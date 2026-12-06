@@ -1,10 +1,14 @@
 ---
-import type { Language } from "../lib/cms";
+import type { Entry, Language } from "../lib/cms";
+import LanguageSwitcher from "../components/LanguageSwitcher.astro";
+
 interface Props {
   lang: string;
   langs: Language[];
+  entry?: Entry;
+  translations?: Entry[];
 }
-const { lang, langs } = Astro.props;
+const { lang, langs, entry, translations = [] } = Astro.props;
 const dir = langs.find((l) => l.code === lang)?.direction ?? "ltr";
 ---
 <!doctype html>
@@ -15,6 +19,7 @@ const dir = langs.find((l) => l.code === lang)?.direction ?? "ltr";
     <slot name="head" />
   </head>
   <body>
+    {entry && <LanguageSwitcher entry={entry} translations={translations} langs={langs} />}
     <main><slot /></main>
   </body>
 </html>

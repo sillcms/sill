@@ -3,7 +3,9 @@
 import type { GetStaticPaths } from "astro";
 import Base from "../layouts/Base.astro";
 import Seo from "../components/Seo.astro";
-import { entries, entryPath, languages, type Entry } from "../lib/cms";
+import { entries, languages } from "../lib/cms";
+import { entryPath } from "../lib/paths";
+import type { Entry } from "../lib/cms";
 import { toHTML } from "../lib/portabletext";
 
 export const getStaticPaths = (async () => {
@@ -18,7 +20,7 @@ export const getStaticPaths = (async () => {
 const { entry, langs, translations } = Astro.props;
 const html = toHTML(entry.body, (type) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`));
 ---
-<Base lang={entry.lang} langs={langs}>
+<Base lang={entry.lang} langs={langs} entry={entry} translations={translations as Entry[]}>
   <Seo slot="head" entry={entry} langs={langs} translations={translations as Entry[]} />
   <article>
     <h1>{entry.title}</h1>
