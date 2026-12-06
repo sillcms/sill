@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/redirects"
 )
 
 func main() {
@@ -57,9 +58,11 @@ func main() {
 	}
 
 	notifier := deploy.NewNotifier(jobs, settings)
+	redirectStore := redirects.NewStore(pool, notifier)
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
+		Redirects:   redirectStore,
 		Auth:        auth.NewStore(pool),
 		Deploys:     notifier,
 		PublicToken: cfg.PublicToken,

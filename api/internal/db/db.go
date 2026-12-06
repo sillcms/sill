@@ -29,7 +29,9 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Migrate applies the CMS schema (goose) and River's job tables.
+// Migrate applies the CMS schema (goose) and River's job tables. Missing
+// lower-numbered migrations are applied too: branches built in parallel each
+// add a migration, so a database can meet them out of order.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func(d *sql.DB) { _ = d.Close() }(sqlDB)
@@ -38,7 +40,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := goose.SetDialect("postgres"); err != nil {
 		return err
 	}
-	if err := goose.UpContext(ctx, sqlDB, "migrations"); err != nil {
+	if err := goose.UpContext(ctx, sqlDB, "migrations", goose.WithAllowMissing()); err != nil {
 		return fmt.Errorf("cms migrations: %w", err)
 	}
 

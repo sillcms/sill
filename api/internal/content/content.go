@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/redirects"
 )
 
 var (
@@ -227,11 +229,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) (Entry,
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var before string
-	err = tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1 FOR UPDATE`, id).Scan(&before)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Entry{}, ErrNotFound
-	}
+	before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return Entry{}, err
 	}
@@ -239,7 +237,15 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) (Entry,
 	if err != nil {
 		return Entry{}, mapErr(err)
 	}
-	if before == "published" || e.Status == "published" {
+	if before.Status == "published" && e.Status == "published" &&
+		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang) {
+		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
+		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
+		if err := redirects.RecordEntryMoveTx(ctx, tx, oldRef, newRef); err != nil {
+			return Entry{}, fmt.Errorf("record entry redirect: %w", err)
+		}
+	}
+	if before.Status == "published" || e.Status == "published" {
 		if err := s.notify.PublicContentChangedTx(ctx, tx); err != nil {
 			return Entry{}, fmt.Errorf("queue deploy: %w", err)
 		}

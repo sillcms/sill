@@ -17,11 +17,13 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *content.Store
+	Redirects   *redirects.Store
 	Auth        *auth.Store
 	Deploys     *deploy.Notifier
 	PublicToken string
@@ -60,6 +62,8 @@ func New(d Deps) *fiber.App {
 	})
 
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
+	registerRedirectRoutes(pub, adm, d)
+
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		var authorID *uuid.UUID
@@ -310,17 +314,20 @@ func errorHandler(c fiber.Ctx, err error) error {
 	code, msg := fiber.StatusInternalServerError, "internal error"
 	var fe *fiber.Error
 	var ve content.ValidationError
+	var rve redirects.ValidationError
 	var ave auth.ValidationError
 	switch {
 	case errors.As(err, &fe):
 		code, msg = fe.Code, fe.Message
 	case errors.As(err, &ve):
 		code, msg = fiber.StatusUnprocessableEntity, ve.Msg
+	case errors.As(err, &rve):
+		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
 	case errors.As(err, &ave):
 		code, msg = fiber.StatusUnprocessableEntity, ave.Msg
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound):
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound):
 		code, msg = fiber.StatusNotFound, "not found"
-	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict):
+	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict):
 		code, msg = fiber.StatusConflict, err.Error()
 	case errors.Is(err, auth.ErrInvalidToken):
 		code, msg = fiber.StatusUnauthorized, "unauthorized"
