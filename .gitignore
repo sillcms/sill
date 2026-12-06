@@ -4,3 +4,4 @@ dist/
 .astro/
 api/server
 .osrc/
+.outsourcerer/
