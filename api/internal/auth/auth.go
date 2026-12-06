@@ -1,0 +1,194 @@
+// Package auth implements users, WordPress-style capabilities and API tokens.
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrInvalidToken = errors.New("invalid token")
+	ErrNotFound     = errors.New("not found")
+	ErrConflict     = errors.New("already exists")
+)
+
+// ValidationError is safe to show to API callers.
+type ValidationError struct{ Msg string }
+
+func (e ValidationError) Error() string { return e.Msg }
+
+type Role string
+
+const (
+	RoleAdministrator Role = "administrator"
+	RoleEditor        Role = "editor"
+	RoleAuthor        Role = "author"
+	RoleContributor   Role = "contributor"
+)
+
+type Capability string
+
+const (
+	CapEntriesRead       Capability = "entries:read"
+	CapEntriesCreate     Capability = "entries:create"
+	CapEntriesEditOwn    Capability = "entries:edit_own"
+	CapEntriesPublishOwn Capability = "entries:publish_own"
+	CapEntriesDeleteOwn  Capability = "entries:delete_own"
+	CapEntriesEditAny    Capability = "entries:edit_any"
+	CapEntriesPublishAny Capability = "entries:publish_any"
+	CapEntriesDeleteAny  Capability = "entries:delete_any"
+	CapUsersManage       Capability = "users:manage"
+	CapTokensManageOwn   Capability = "tokens:manage_own"
+	CapTokensManageAny   Capability = "tokens:manage_any"
+	CapDeploysManage     Capability = "deploys:manage"
+)
+
+// RoleCapabilities follows WordPress' roles: contributors write drafts,
+// authors publish their own work, editors publish everyone's work, and
+// administrators also manage users, tokens and deploys.
+var RoleCapabilities = map[Role]map[Capability]bool{
+	RoleContributor: capabilitySet(
+		CapEntriesRead,
+		CapEntriesCreate,
+		CapEntriesEditOwn,
+		CapEntriesDeleteOwn,
+		CapTokensManageOwn,
+	),
+	RoleAuthor: capabilitySet(
+		CapEntriesRead,
+		CapEntriesCreate,
+		CapEntriesEditOwn,
+		CapEntriesPublishOwn,
+		CapEntriesDeleteOwn,
+		CapTokensManageOwn,
+	),
+	RoleEditor: capabilitySet(
+		CapEntriesRead,
+		CapEntriesCreate,
+		CapEntriesEditOwn,
+		CapEntriesPublishOwn,
+		CapEntriesDeleteOwn,
+		CapEntriesEditAny,
+		CapEntriesPublishAny,
+		CapEntriesDeleteAny,
+		CapTokensManageOwn,
+	),
+	RoleAdministrator: capabilitySet(
+		CapEntriesRead,
+		CapEntriesCreate,
+		CapEntriesEditOwn,
+		CapEntriesPublishOwn,
+		CapEntriesDeleteOwn,
+		CapEntriesEditAny,
+		CapEntriesPublishAny,
+		CapEntriesDeleteAny,
+		CapUsersManage,
+		CapTokensManageOwn,
+		CapTokensManageAny,
+		CapDeploysManage,
+	),
+}
+
+func capabilitySet(caps ...Capability) map[Capability]bool {
+	set := make(map[Capability]bool, len(caps))
+	for _, c := range caps {
+		set[c] = true
+	}
+	return set
+}
+
+func (r Role) Valid() bool {
+	_, ok := RoleCapabilities[r]
+	return ok
+}
+
+func ParseRole(s string) (Role, error) {
+	r := Role(strings.ToLower(strings.TrimSpace(s)))
+	if !r.Valid() {
+		return "", ValidationError{"role must be administrator, editor, author or contributor"}
+	}
+	return r, nil
+}
+
+func (u *User) Has(c Capability) bool {
+	if u == nil {
+		return false
+	}
+	return RoleCapabilities[u.Role][c]
+}
+
+func ownsEntry(u *User, authorID *uuid.UUID) bool {
+	return u != nil && authorID != nil && *authorID == u.ID
+}
+
+// CanAccessEntry reports whether the user may see an entry in the admin API.
+func CanAccessEntry(u *User, authorID *uuid.UUID) bool {
+	if u == nil {
+		return false
+	}
+	return u.Has(CapEntriesEditAny) || ownsEntry(u, authorID)
+}
+
+// CanEditEntry reports whether the user may change an entry's fields.
+// Contributors are limited to their own drafts, as in WordPress.
+func CanEditEntry(u *User, authorID *uuid.UUID, status string) bool {
+	if u == nil {
+		return false
+	}
+	if u.Has(CapEntriesEditAny) {
+		return true
+	}
+	if !u.Has(CapEntriesEditOwn) || !ownsEntry(u, authorID) {
+		return false
+	}
+	return u.Role != RoleContributor || status == "draft"
+}
+
+func CanPublishEntry(u *User, authorID *uuid.UUID) bool {
+	if u == nil {
+		return false
+	}
+	return u.Has(CapEntriesPublishAny) || (u.Has(CapEntriesPublishOwn) && ownsEntry(u, authorID))
+}
+
+func CanDeleteEntry(u *User, authorID *uuid.UUID, status string) bool {
+	if u == nil {
+		return false
+	}
+	if u.Has(CapEntriesDeleteAny) {
+		return true
+	}
+	if !u.Has(CapEntriesDeleteOwn) || !ownsEntry(u, authorID) {
+		return false
+	}
+	return u.Role != RoleContributor || status == "draft"
+}
+
+const TokenPrefix = "cms_"
+
+// GenerateToken returns a new plaintext API token. Only its SHA-256 hash may
+// be stored; the plaintext is shown to the caller once.
+func GenerateToken() (string, error) {
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return TokenPrefix + hex.EncodeToString(random[:]), nil
+}
+
+func HashToken(token string) [32]byte {
+	return sha256.Sum256([]byte(token))
+}
+
+func validTokenFormat(token string) bool {
+	if len(token) != len(TokenPrefix)+64 || !strings.HasPrefix(token, TokenPrefix) {
+		return false
+	}
+	_, err := hex.DecodeString(token[len(TokenPrefix):])
+	return err == nil
+}

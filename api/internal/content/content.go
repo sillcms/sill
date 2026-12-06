@@ -30,6 +30,7 @@ type Entry struct {
 	Slug             string          `json:"slug"`
 	Lang             string          `json:"lang"`
 	TranslationGroup uuid.UUID       `json:"translation_group"`
+	AuthorID         *uuid.UUID      `json:"author_id,omitempty"`
 	Status           string          `json:"status"`
 	Title            string          `json:"title"`
 	Body             json.RawMessage `json:"body"`
@@ -78,11 +79,11 @@ func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: notify}
 }
 
-const cols = `id, type, slug, lang, translation_group, status, title, body, seo, published_at, created_at, updated_at`
+const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, created_at, updated_at`
 
 func scan(row pgx.Row) (Entry, error) {
 	var e Entry
-	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.Status, &e.Title,
+	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
 		&e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
@@ -159,15 +160,17 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 
 // ---- admin ----
 
-func (s *Store) ListAll(ctx context.Context) ([]Entry, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries ORDER BY updated_at DESC LIMIT 500`))
+// ListAll returns recent entries. A non-nil authorID limits the list to that author.
+func (s *Store) ListAll(ctx context.Context, authorID *uuid.UUID) ([]Entry, error) {
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+		WHERE $1::uuid IS NULL OR author_id = $1 ORDER BY updated_at DESC LIMIT 500`, authorID))
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
 }
 
-func (s *Store) Create(ctx context.Context, in Input) (Entry, error) {
+func (s *Store) Create(ctx context.Context, in Input, authorID uuid.UUID) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -175,9 +178,9 @@ func (s *Store) Create(ctx context.Context, in Input) (Entry, error) {
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
 	}
-	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, body, seo)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+cols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, in.Title, in.Body, in.SEO))
+	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO))
 	return e, mapErr(err)
 }
 

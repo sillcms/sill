@@ -1,0 +1,239 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type User struct {
+	ID        uuid.UUID `json:"id"`
+	Email     string    `json:"email"`
+	Name      string    `json:"name"`
+	Role      Role      `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type Token struct {
+	ID         uuid.UUID  `json:"id"`
+	UserID     uuid.UUID  `json:"user_id"`
+	Name       string     `json:"name"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+const userCols = `id, email, name, role, created_at, updated_at`
+const tokenCols = `id, user_id, name, last_used_at, expires_at, created_at`
+
+func scanUser(row pgx.Row) (User, error) {
+	var u User
+	var role string
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	u.Role = Role(role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return u, ErrNotFound
+	}
+	return u, err
+}
+
+func collectUsers(rows pgx.Rows, err error) ([]User, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func scanToken(row pgx.Row) (Token, error) {
+	var t Token
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+func collectTokens(rows pgx.Rows, err error) ([]Token, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Token{}
+	for rows.Next() {
+		tok, err := scanToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tok)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (User, error) {
+	email = normalizeEmail(email)
+	name = strings.TrimSpace(name)
+	if err := validateUserInput(email, name, role); err != nil {
+		return User{}, err
+	}
+	u, err := scanUser(s.pool.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
+		VALUES ($1, $2, $3, $4) RETURNING `+userCols, uuid.New(), email, name, string(role)))
+	return u, mapErr(err)
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
+	return collectUsers(s.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY email`))
+}
+
+func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
+	if !role.Valid() {
+		return User{}, ValidationError{"role must be administrator, editor, author or contributor"}
+	}
+	return scanUser(s.pool.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
+		WHERE id = $1 RETURNING `+userCols, id, string(role)))
+}
+
+func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
+	res, err := s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CreateToken returns the plaintext token once plus its stored metadata. The
+// database only receives the token's SHA-256 hash.
+func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, expiresAt *time.Time) (string, Token, error) {
+	name = strings.TrimSpace(name)
+	if len(name) > 100 {
+		return "", Token{}, ValidationError{"token name must be at most 100 characters"}
+	}
+	if expiresAt != nil && !expiresAt.After(time.Now()) {
+		return "", Token{}, ValidationError{"expires_at must be in the future"}
+	}
+	plaintext, err := GenerateToken()
+	if err != nil {
+		return "", Token{}, err
+	}
+	hash := HashToken(plaintext)
+	tok, err := scanToken(s.pool.QueryRow(ctx, `INSERT INTO api_tokens (id, user_id, name, token_hash, expires_at)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+tokenCols,
+		uuid.New(), userID, name, hash[:], expiresAt))
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return plaintext, tok, mapErr(err)
+}
+
+func (s *Store) ListTokens(ctx context.Context, userID uuid.UUID) ([]Token, error) {
+	return collectTokens(s.pool.Query(ctx, `SELECT `+tokenCols+` FROM api_tokens
+		WHERE user_id = $1 ORDER BY created_at DESC`, userID))
+}
+
+func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) error {
+	res, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE id = $1 AND user_id = $2`, tokenID, userID)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ResolveToken authenticates a plaintext cms_ token. The stored and computed
+// hashes are compared in constant time, and last_used_at moves forward at most
+// once per minute.
+func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Token, error) {
+	if !validTokenFormat(plaintext) {
+		return nil, nil, ErrInvalidToken
+	}
+	hash := HashToken(plaintext)
+	row := s.pool.QueryRow(ctx, `SELECT
+		t.token_hash,
+		t.id, t.user_id, t.name, t.last_used_at, t.expires_at, t.created_at,
+		u.id, u.email, u.name, u.role, u.created_at, u.updated_at
+		FROM api_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1`, hash[:])
+
+	var storedHash []byte
+	var tok Token
+	var u User
+	var role string
+	err := row.Scan(&storedHash,
+		&tok.ID, &tok.UserID, &tok.Name, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	u.Role = Role(role)
+	if subtle.ConstantTimeCompare(storedHash, hash[:]) != 1 {
+		return nil, nil, ErrInvalidToken
+	}
+	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(time.Now()) {
+		return nil, nil, ErrInvalidToken
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at = now()
+		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, tok.ID); err != nil {
+		return nil, nil, err
+	}
+	return &u, &tok, nil
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validateUserInput(email, name string, role Role) error {
+	addr, err := mail.ParseAddress(email)
+	switch {
+	case err != nil || addr.Address != email || len(email) > 320:
+		return ValidationError{"email must be a valid email address"}
+	case name == "" || len(name) > 200:
+		return ValidationError{"name is required (at most 200 characters)"}
+	case !role.Valid():
+		return ValidationError{"role must be administrator, editor, author or contributor"}
+	}
+	return nil
+}
+
+func mapErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) && pgErr.SQLState() == "23505" {
+		return ErrConflict
+	}
+	return err
+}
