@@ -1,0 +1,3 @@
+[factory]
+check = "scripts/check.sh"
+parallel = 3

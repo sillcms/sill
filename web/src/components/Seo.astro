@@ -1,0 +1,38 @@
+---
+// Head output for every page: built here once so themes cannot get it wrong.
+import type { Entry, Language } from "../lib/cms";
+import { entryPath } from "../lib/cms";
+
+interface Props {
+  entry: Entry;
+  langs: Language[];
+  translations: Entry[];
+}
+const { entry, langs, translations } = Astro.props;
+const site = Astro.site!;
+const title = entry.seo.title || entry.title;
+const canonical = entry.seo.canonical || new URL(entryPath(entry, langs), site).href;
+const alternates = [entry, ...translations].map((e) => ({ lang: e.lang, href: new URL(entryPath(e, langs), site).href }));
+const defaultLang = langs.find((l) => l.is_default)?.code;
+const xDefault = alternates.find((a) => a.lang === defaultLang);
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": entry.type === "post" ? "BlogPosting" : "WebPage",
+  headline: title,
+  url: canonical,
+  inLanguage: entry.lang,
+  ...(entry.published_at ? { datePublished: entry.published_at } : {}),
+};
+---
+<title>{title}</title>
+{entry.seo.description && <meta name="description" content={entry.seo.description} />}
+<link rel="canonical" href={canonical} />
+{entry.seo.robots && <meta name="robots" content={entry.seo.robots} />}
+<meta property="og:title" content={title} />
+<meta property="og:url" content={canonical} />
+<meta property="og:type" content={entry.type === "post" ? "article" : "website"} />
+{entry.seo.description && <meta property="og:description" content={entry.seo.description} />}
+{entry.seo.og_image && <meta property="og:image" content={entry.seo.og_image} />}
+{alternates.length > 1 && alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
+{alternates.length > 1 && xDefault && <link rel="alternate" hreflang="x-default" href={xDefault.href} />}
+<script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, "\\u003c")} />

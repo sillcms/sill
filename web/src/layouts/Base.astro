@@ -1,0 +1,20 @@
+---
+import type { Language } from "../lib/cms";
+interface Props {
+  lang: string;
+  langs: Language[];
+}
+const { lang, langs } = Astro.props;
+const dir = langs.find((l) => l.code === lang)?.direction ?? "ltr";
+---
+<!doctype html>
+<html lang={lang} dir={dir}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <slot name="head" />
+  </head>
+  <body>
+    <main><slot /></main>
+  </body>
+</html>

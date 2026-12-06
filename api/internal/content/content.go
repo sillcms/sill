@@ -1,0 +1,296 @@
+// Package content stores entries (posts and pages) and their translations.
+package content
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrNotFound = errors.New("not found")
+	ErrConflict = errors.New("an entry with this type, language and slug already exists")
+)
+
+// ValidationError is safe to show to API callers.
+type ValidationError struct{ Msg string }
+
+func (e ValidationError) Error() string { return e.Msg }
+
+type Entry struct {
+	ID               uuid.UUID       `json:"id"`
+	Type             string          `json:"type"`
+	Slug             string          `json:"slug"`
+	Lang             string          `json:"lang"`
+	TranslationGroup uuid.UUID       `json:"translation_group"`
+	Status           string          `json:"status"`
+	Title            string          `json:"title"`
+	Body             json.RawMessage `json:"body"`
+	SEO              json.RawMessage `json:"seo"`
+	PublishedAt      *time.Time      `json:"published_at,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
+}
+
+// Translation points at another language version of the same entry (for hreflang).
+type Translation struct {
+	Lang string `json:"lang"`
+	Slug string `json:"slug"`
+}
+
+type Language struct {
+	Code      string `json:"code"`
+	URLPrefix string `json:"url_prefix"`
+	IsDefault bool   `json:"is_default"`
+	Direction string `json:"direction"`
+}
+
+// Input is what the admin API accepts for create and update.
+type Input struct {
+	Type             string          `json:"type"`
+	Slug             string          `json:"slug"`
+	Lang             string          `json:"lang"`
+	TranslationGroup *uuid.UUID      `json:"translation_group,omitempty"`
+	Title            string          `json:"title"`
+	Body             json.RawMessage `json:"body"`
+	SEO              json.RawMessage `json:"seo"`
+}
+
+// PublicChangeNotifier is told, inside the same transaction, that published
+// content changed, so the static site can be rebuilt.
+type PublicChangeNotifier interface {
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error
+}
+
+type Store struct {
+	pool   *pgxpool.Pool
+	notify PublicChangeNotifier
+}
+
+func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: notify}
+}
+
+const cols = `id, type, slug, lang, translation_group, status, title, body, seo, published_at, created_at, updated_at`
+
+func scan(row pgx.Row) (Entry, error) {
+	var e Entry
+	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.Status, &e.Title,
+		&e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return e, ErrNotFound
+	}
+	return e, err
+}
+
+func collect(rows pgx.Rows, err error) ([]Entry, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Entry{}
+	for rows.Next() {
+		e, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---- public reads: published only ----
+
+func (s *Store) Languages(ctx context.Context) ([]Language, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT code, url_prefix, is_default, direction FROM languages WHERE active ORDER BY is_default DESC, code`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Language{}
+	for rows.Next() {
+		var l Language
+		if err := rows.Scan(&l.Code, &l.URLPrefix, &l.IsDefault, &l.Direction); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// ListPublished returns published entries; empty lang or typ means all.
+func (s *Store) ListPublished(ctx context.Context, lang, typ string) ([]Entry, error) {
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+		WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
+		ORDER BY published_at DESC`, lang, typ))
+}
+
+func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, error) {
+	e, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
+		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug))
+	if err != nil {
+		return e, nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT lang, slug FROM entries
+		WHERE translation_group = $1 AND status = 'published' AND id <> $2 ORDER BY lang`,
+		e.TranslationGroup, e.ID)
+	if err != nil {
+		return e, nil, err
+	}
+	defer rows.Close()
+	tr := []Translation{}
+	for rows.Next() {
+		var t Translation
+		if err := rows.Scan(&t.Lang, &t.Slug); err != nil {
+			return e, nil, err
+		}
+		tr = append(tr, t)
+	}
+	return e, tr, rows.Err()
+}
+
+// ---- admin ----
+
+func (s *Store) ListAll(ctx context.Context) ([]Entry, error) {
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries ORDER BY updated_at DESC LIMIT 500`))
+}
+
+func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
+	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+}
+
+func (s *Store) Create(ctx context.Context, in Input) (Entry, error) {
+	if err := in.validate(); err != nil {
+		return Entry{}, err
+	}
+	group := uuid.New()
+	if in.TranslationGroup != nil {
+		group = *in.TranslationGroup
+	}
+	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, body, seo)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+cols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, in.Title, in.Body, in.SEO))
+	return e, mapErr(err)
+}
+
+// Update changes an entry's fields; its status is untouched.
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Entry, error) {
+	if err := in.validate(); err != nil {
+		return Entry{}, err
+	}
+	return s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+		return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+			body = $6, seo = $7, updated_at = now() WHERE id = $1 RETURNING `+cols,
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
+	})
+}
+
+var statuses = map[string]bool{"draft": true, "published": true, "private": true, "trash": true}
+
+// SetStatus publishes, unpublishes or trashes an entry. Scheduling comes later
+// as a River job at the publish time.
+func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string) (Entry, error) {
+	if !statuses[status] {
+		return Entry{}, ValidationError{"status must be draft, published, private or trash"}
+	}
+	return s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
+			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
+			updated_at = now() WHERE id = $1 RETURNING `+cols, id, status))
+	})
+}
+
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+	_, err := s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+		return scan(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+cols, id))
+	})
+	return err
+}
+
+// write runs a change in a transaction and, when the entry was or now is
+// public, records the change and queues a deploy in that same transaction.
+func (s *Store) write(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var before string
+	err = tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1 FOR UPDATE`, id).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Entry{}, ErrNotFound
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	e, err := fn(tx)
+	if err != nil {
+		return Entry{}, mapErr(err)
+	}
+	if before == "published" || e.Status == "published" {
+		if err := s.notify.PublicContentChangedTx(ctx, tx); err != nil {
+			return Entry{}, fmt.Errorf("queue deploy: %w", err)
+		}
+	}
+	return e, tx.Commit(ctx)
+}
+
+var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+func (in *Input) validate() error {
+	switch {
+	case in.Type != "post" && in.Type != "page":
+		return ValidationError{"type must be post or page"}
+	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
+		return ValidationError{"slug must be lowercase letters, digits and single dashes"}
+	case in.Lang == "":
+		return ValidationError{"lang is required"}
+	case in.Title == "" || len(in.Title) > 500:
+		return ValidationError{"title is required (at most 500 characters)"}
+	}
+	if len(in.Body) == 0 {
+		in.Body = json.RawMessage(`[]`)
+	}
+	var blocks []map[string]any
+	if err := json.Unmarshal(in.Body, &blocks); err != nil {
+		return ValidationError{"body must be an array of Portable Text blocks"}
+	}
+	for _, b := range blocks {
+		if t, _ := b["_type"].(string); t == "" {
+			return ValidationError{"every body block needs a _type"}
+		}
+	}
+	if len(in.SEO) == 0 {
+		in.SEO = json.RawMessage(`{}`)
+	}
+	var seo map[string]any
+	if err := json.Unmarshal(in.SEO, &seo); err != nil {
+		return ValidationError{"seo must be an object"}
+	}
+	return nil
+}
+
+func mapErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) {
+		switch pgErr.SQLState() {
+		case "23505":
+			return ErrConflict
+		case "23503":
+			return ValidationError{"unknown language"}
+		}
+	}
+	return err
+}
