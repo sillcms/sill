@@ -11,6 +11,7 @@
     "astro": "^7.4.12"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "typescript": "^6.0.2"
   }
 }
