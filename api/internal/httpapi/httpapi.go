@@ -18,11 +18,13 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *content.Store
+	Redirects   *redirects.Store
 	Deploys     *deploy.Notifier
 	AdminToken  string
 	PublicToken string
@@ -61,6 +63,8 @@ func New(d Deps) *fiber.App {
 	})
 
 	adm := app.Group("/api/v1/admin", bearer(d.AdminToken))
+	registerRedirectRoutes(pub, adm, d)
+
 	adm.Get("/entries", func(c fiber.Ctx) error {
 		list, err := d.Store.ListAll(c.Context())
 		if err != nil {
@@ -177,14 +181,17 @@ func errorHandler(c fiber.Ctx, err error) error {
 	code, msg := fiber.StatusInternalServerError, "internal error"
 	var fe *fiber.Error
 	var ve content.ValidationError
+	var rve redirects.ValidationError
 	switch {
 	case errors.As(err, &fe):
 		code, msg = fe.Code, fe.Message
 	case errors.As(err, &ve):
 		code, msg = fiber.StatusUnprocessableEntity, ve.Msg
-	case errors.Is(err, content.ErrNotFound):
+	case errors.As(err, &rve):
+		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, redirects.ErrNotFound):
 		code, msg = fiber.StatusNotFound, "not found"
-	case errors.Is(err, content.ErrConflict):
+	case errors.Is(err, content.ErrConflict), errors.Is(err, redirects.ErrConflict):
 		code, msg = fiber.StatusConflict, err.Error()
 	default:
 		// Log the cause server-side; never send it to the client.

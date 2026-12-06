@@ -1,0 +1,314 @@
+// Package redirects stores managed redirects and logs paths that were not found.
+package redirects
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrNotFound = errors.New("not found")
+	ErrConflict = errors.New("a redirect with this source path already exists")
+)
+
+// ValidationError is safe to show to API callers.
+type ValidationError struct{ Msg string }
+
+func (e ValidationError) Error() string { return e.Msg }
+
+type Redirect struct {
+	ID         uuid.UUID `json:"id"`
+	SourcePath string    `json:"source_path"`
+	Target     string    `json:"target"`
+	Status     int       `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type Input struct {
+	SourcePath string `json:"source_path"`
+	Target     string `json:"target"`
+	Status     int    `json:"status"`
+}
+
+type NotFound struct {
+	Path      string    `json:"path"`
+	Hits      int64     `json:"hits"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+}
+
+// EntryRef is the part of an entry that determines its public URL.
+type EntryRef struct {
+	Type string
+	Slug string
+	Lang string
+}
+
+// Language is the part of a language that determines its public URL prefix.
+type Language struct {
+	Code      string
+	URLPrefix string
+	IsDefault bool
+}
+
+// EntryPath is the Go equivalent of web/src/lib/cms.ts entryPath.
+func EntryPath(e EntryRef, langs []Language) string {
+	prefix := ""
+	for _, lang := range langs {
+		if lang.Code == e.Lang {
+			if !lang.IsDefault && lang.URLPrefix != "" {
+				prefix = lang.URLPrefix + "/"
+			}
+			break
+		}
+	}
+	if e.Type == "page" && e.Slug == "home" {
+		return "/" + prefix
+	}
+	if e.Type == "post" {
+		return "/" + prefix + "blog/" + e.Slug + "/"
+	}
+	return "/" + prefix + e.Slug + "/"
+}
+
+// PublicChangeNotifier is told, inside the same transaction, that public content changed.
+type PublicChangeNotifier interface {
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error
+}
+
+type Store struct {
+	pool   *pgxpool.Pool
+	notify PublicChangeNotifier
+}
+
+func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: notify}
+}
+
+const cols = `id, source_path, target, status, created_at, updated_at`
+
+func scan(row pgx.Row) (Redirect, error) {
+	var r Redirect
+	err := row.Scan(&r.ID, &r.SourcePath, &r.Target, &r.Status, &r.CreatedAt, &r.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
+}
+
+func collect(rows pgx.Rows, err error) ([]Redirect, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Redirect{}
+	for rows.Next() {
+		r, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) List(ctx context.Context) ([]Redirect, error) {
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM redirects ORDER BY source_path`))
+}
+
+func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
+	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
+}
+
+func (s *Store) Create(ctx context.Context, in Input) (Redirect, error) {
+	if err := in.validate(); err != nil {
+		return Redirect{}, err
+	}
+	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
+		return scan(tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status)
+			VALUES ($1, $2, $3, $4) RETURNING `+cols, uuid.New(), in.SourcePath, in.Target, in.Status))
+	})
+}
+
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, error) {
+	if err := in.validate(); err != nil {
+		return Redirect{}, err
+	}
+	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
+		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
+			updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+	})
+}
+
+func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+	_, err := s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
+		return scan(tx.QueryRow(ctx, `DELETE FROM redirects WHERE id = $1 RETURNING `+cols, id))
+	})
+	return err
+}
+
+// RecordEntryMoveTx records a permanent redirect when a published entry moves.
+func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, before, after EntryRef) error {
+	if before == after {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT code, url_prefix, is_default FROM languages WHERE active`)
+	if err != nil {
+		return err
+	}
+	langs := []Language{}
+	for rows.Next() {
+		var lang Language
+		if err := rows.Scan(&lang.Code, &lang.URLPrefix, &lang.IsDefault); err != nil {
+			rows.Close()
+			return err
+		}
+		langs = append(langs, lang)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	from := EntryPath(before, langs)
+	to := EntryPath(after, langs)
+	if from == to {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
+		VALUES ($1, $2, $3, 301)
+		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()`,
+		uuid.New(), from, to)
+	return err
+}
+
+func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, error) {
+	if err := ValidateNotFoundPath(path); err != nil {
+		return NotFound{}, err
+	}
+	var nf NotFound
+	err := s.pool.QueryRow(ctx, `INSERT INTO not_found_log (path, hits)
+		VALUES ($1, 1)
+		ON CONFLICT (path) DO UPDATE SET hits = not_found_log.hits + 1, last_seen = now()
+		RETURNING path, hits, first_seen, last_seen`, path).
+		Scan(&nf.Path, &nf.Hits, &nf.FirstSeen, &nf.LastSeen)
+	return nf, err
+}
+
+func (s *Store) ListNotFound(ctx context.Context) ([]NotFound, error) {
+	rows, err := s.pool.Query(ctx, `SELECT path, hits, first_seen, last_seen
+		FROM not_found_log ORDER BY hits DESC, path LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NotFound{}
+	for rows.Next() {
+		var nf NotFound
+		if err := rows.Scan(&nf.Path, &nf.Hits, &nf.FirstSeen, &nf.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, nf)
+	}
+	return out, rows.Err()
+}
+
+// write runs a redirect change and its deploy notification in one transaction.
+func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (Redirect, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Redirect{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	r, err := fn(tx)
+	if err != nil {
+		return Redirect{}, mapErr(err)
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx); err != nil {
+		return Redirect{}, fmt.Errorf("queue deploy: %w", err)
+	}
+	return r, tx.Commit(ctx)
+}
+
+var validStatus = map[int]bool{301: true, 302: true, 307: true, 410: true, 451: true}
+
+func (in Input) validate() error {
+	if !validSitePath(in.SourcePath) {
+		return ValidationError{Msg: "source_path must be a site path starting with /"}
+	}
+	if !validTarget(in.Target) {
+		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL"}
+	}
+	if !validStatus[in.Status] {
+		return ValidationError{Msg: "status must be one of 301, 302, 307, 410 or 451"}
+	}
+	return nil
+}
+
+func validTarget(target string) bool {
+	if validSitePath(target) {
+		return true
+	}
+	if hasSpaceOrControl(target) {
+		return false
+	}
+	u, err := url.Parse(target)
+	return err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"))
+}
+
+func validSitePath(path string) bool {
+	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !hasSpaceOrControl(path)
+}
+
+func hasSpaceOrControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateNotFoundPath applies the public hit endpoint's size and character limits.
+func ValidateNotFoundPath(path string) error {
+	switch {
+	case !strings.HasPrefix(path, "/"):
+		return ValidationError{Msg: "path must start with /"}
+	case utf8.RuneCountInString(path) > 500:
+		return ValidationError{Msg: "path must be at most 500 characters"}
+	}
+	for _, r := range path {
+		if unicode.IsControl(r) {
+			return ValidationError{Msg: "path must not contain control characters"}
+		}
+	}
+	return nil
+}
+
+func mapErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) {
+		switch pgErr.SQLState() {
+		case "23505":
+			return ErrConflict
+		case "23514":
+			return ValidationError{Msg: "invalid redirect"}
+		}
+	}
+	return err
+}
