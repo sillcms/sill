@@ -1,0 +1,52 @@
+// Package testdb gives integration tests a migrated, clean PostgreSQL database.
+package testdb
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
+)
+
+// Open opens TEST_DATABASE_URL, applies the CMS and River migrations, clears
+// mutable tables, and closes the pool when the test finishes. Tests skip when
+// TEST_DATABASE_URL is unset.
+func Open(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+	Reset(t, pool)
+	return pool
+}
+
+// Reset removes rows written by a test and returns the singleton site state to
+// a fresh timestamp. river_job is included so queued deploys cannot leak from
+// one test into another.
+func Reset(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx, `TRUNCATE entries, deploys, river_job RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatalf("truncate test tables: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
+		t.Fatalf("reset site_state: %v", err)
+	}
+}
