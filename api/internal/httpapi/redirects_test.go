@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/redirects"
@@ -60,7 +61,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
 		Redirects:   redirectStore,
-		AdminToken:  "admin-token-123456",
+		Auth:        auth.NewStore(pool),
 		PublicToken: "public-token-123456",
 	}), pool
 }
@@ -108,7 +109,15 @@ func decodeData[T any](t *testing.T, raw []byte) T {
 
 func TestRedirectAPI(t *testing.T) {
 	app, pool := testApp(t)
-	admin := "admin-token-123456"
+	authStore := auth.NewStore(pool)
+	editor, err := authStore.CreateUser(context.Background(), uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	admin, _, err := authStore.CreateToken(context.Background(), editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
 	public := "public-token-123456"
 	source := "/api-old-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] + "/"
 

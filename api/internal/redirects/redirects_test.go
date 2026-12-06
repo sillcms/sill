@@ -240,3 +240,52 @@ func TestNotFoundLogUpsert(t *testing.T) {
 		t.Fatal("invalid path accepted")
 	}
 }
+
+func TestEntryMoveBackAndForthNeverLoops(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	a, b, c := "a-"+token(), "b-"+token(), "c-"+token()
+	move := func(from, to string) {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if err := RecordEntryMoveTx(ctx, tx, EntryRef{Type: "page", Slug: from, Lang: "en"}, EntryRef{Type: "page", Slug: to, Lang: "en"}); err != nil {
+			t.Fatalf("move %s -> %s: %v", from, to, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := func(slug string) string {
+		t.Helper()
+		var out string
+		err := pool.QueryRow(ctx, `SELECT target FROM redirects WHERE source_path = $1`, "/"+slug+"/").Scan(&out)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	move(a, b)
+	move(b, a) // back again: the page lives at a, so a must not redirect anywhere
+	if got := target(a); got != "" {
+		t.Fatalf("redirect away from the live path a: %q", got)
+	}
+	if got := target(b); got != "/"+a+"/" {
+		t.Fatalf("b target = %q, want /%s/", got, a)
+	}
+
+	move(a, c) // chain: b pointed at a, must now point straight at c
+	if got := target(b); got != "/"+c+"/" {
+		t.Fatalf("b target after second move = %q, want /%s/", got, c)
+	}
+	if got := target(a); got != "/"+c+"/" {
+		t.Fatalf("a target = %q, want /%s/", got, c)
+	}
+}

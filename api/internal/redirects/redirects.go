@@ -186,6 +186,14 @@ func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, before, after EntryRef) e
 	if from == to {
 		return nil
 	}
+	// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
+	if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
+		return err
+	}
+	// Collapse chains: anything that pointed at the old path now points at the new one.
+	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, updated_at = now() WHERE target = $1`, from, to); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
 		VALUES ($1, $2, $3, 301)
 		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()`,

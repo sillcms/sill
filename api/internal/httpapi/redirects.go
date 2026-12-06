@@ -3,6 +3,7 @@ package httpapi
 import (
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/redirects"
 )
 
@@ -28,14 +29,14 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": nf})
 	})
 
-	adm.Get("/redirects", func(c fiber.Ctx) error {
+	adm.Get("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		list, err := d.Redirects.List(c.Context())
 		if err != nil {
 			return err
 		}
 		return c.JSON(fiber.Map{"data": list})
 	})
-	adm.Post("/redirects", func(c fiber.Ctx) error {
+	adm.Post("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		var in redirects.Input
 		if err := c.Bind().Body(&in); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
@@ -46,7 +47,7 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": r})
 	})
-	adm.Put("/redirects/:id", func(c fiber.Ctx) error {
+	adm.Put("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		id, err := idParam(c)
 		if err != nil {
 			return err
@@ -61,7 +62,7 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": r})
 	})
-	adm.Delete("/redirects/:id", func(c fiber.Ctx) error {
+	adm.Delete("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		id, err := idParam(c)
 		if err != nil {
 			return err
@@ -71,7 +72,7 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Get("/not-found", func(c fiber.Ctx) error {
+	adm.Get("/not-found", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		list, err := d.Redirects.ListNotFound(c.Context())
 		if err != nil {
 			return err

@@ -60,7 +60,7 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	oldSlug := "old-" + token()
 	newSlug := "new-" + token()
 
-	entry, err := contentStore.Create(context.Background(), Input{
+	entry, err := createAs(t, contentStore, pool, Input{
 		Type: "post", Slug: oldSlug, Lang: "en", Title: "Redirect test",
 	})
 	if err != nil {
@@ -102,7 +102,7 @@ func TestDraftSlugUpdateCreatesNoRedirect(t *testing.T) {
 	oldSlug := "draft-old-" + token()
 	newSlug := "draft-new-" + token()
 
-	entry, err := contentStore.Create(context.Background(), Input{
+	entry, err := createAs(t, contentStore, pool, Input{
 		Type: "page", Slug: oldSlug, Lang: "en", Title: "Draft redirect test",
 	})
 	if err != nil {
@@ -121,4 +121,14 @@ func TestDraftSlugUpdateCreatesNoRedirect(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("draft move created %d redirects, want 0", count)
 	}
+}
+
+func createAs(t *testing.T, store *Store, pool *pgxpool.Pool, in Input) (Entry, error) {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, email, name, role) VALUES ($1, $2, 'Test', 'editor')`,
+		id, id.String()+"@example.test"); err != nil {
+		t.Fatalf("create test user: %v", err)
+	}
+	return store.Create(context.Background(), in, id)
 }

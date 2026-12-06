@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
@@ -23,7 +24,8 @@ import (
 )
 
 func main() {
-	_ = godotenv.Load("../.env", ".env")
+	_ = godotenv.Load("../.env")
+	_ = godotenv.Load(".env")
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -61,8 +63,8 @@ func main() {
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
 		Redirects:   redirectStore,
+		Auth:        auth.NewStore(pool),
 		Deploys:     notifier,
-		AdminToken:  cfg.AdminToken,
 		PublicToken: cfg.PublicToken,
 	})
 

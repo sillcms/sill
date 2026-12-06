@@ -1,7 +1,7 @@
 ---
 // Head output for every page: built here once so themes cannot get it wrong.
 import type { Entry, Language } from "../lib/cms";
-import { entryPath } from "../lib/cms";
+import { blogPath, entryPath, homePath } from "../lib/paths";
 
 interface Props {
   entry: Entry;
@@ -12,7 +12,8 @@ const { entry, langs, translations } = Astro.props;
 const site = Astro.site!;
 const title = entry.seo.title || entry.title;
 const canonical = entry.seo.canonical || new URL(entryPath(entry, langs), site).href;
-const alternates = [entry, ...translations].map((e) => ({ lang: e.lang, href: new URL(entryPath(e, langs), site).href }));
+const translationSet = [...new Map([entry, ...translations].map((item) => [item.lang, item])).values()];
+const alternates = translationSet.map((item) => ({ lang: item.lang, href: new URL(entryPath(item, langs), site).href }));
 const defaultLang = langs.find((l) => l.is_default)?.code;
 const xDefault = alternates.find((a) => a.lang === defaultLang);
 const jsonLd = {
@@ -22,7 +23,36 @@ const jsonLd = {
   url: canonical,
   inLanguage: entry.lang,
   ...(entry.published_at ? { datePublished: entry.published_at } : {}),
+  ...(entry.updated_at ? { dateModified: entry.updated_at } : {}),
 };
+const breadcrumbLd = entry.type === "post"
+  ? {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: new URL(homePath(entry.lang, langs), site).href,
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Blog",
+          item: new URL(blogPath(entry.lang, langs), site).href,
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: entry.title,
+          item: canonical,
+        },
+      ],
+    }
+  : null;
+const jsonLdHtml = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
+const breadcrumbJsonLdHtml = breadcrumbLd ? JSON.stringify(breadcrumbLd).replace(/</g, "\\u003c") : "";
 ---
 <title>{title}</title>
 {entry.seo.description && <meta name="description" content={entry.seo.description} />}
@@ -35,4 +65,5 @@ const jsonLd = {
 {entry.seo.og_image && <meta property="og:image" content={entry.seo.og_image} />}
 {alternates.length > 1 && alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
 {alternates.length > 1 && xDefault && <link rel="alternate" hreflang="x-default" href={xDefault.href} />}
-<script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, "\\u003c")} />
+<script type="application/ld+json" set:html={jsonLdHtml} />
+{breadcrumbJsonLdHtml && <script type="application/ld+json" set:html={breadcrumbJsonLdHtml} />}

@@ -1,0 +1,31 @@
+---
+import type { Entry, Language } from "../lib/cms";
+import { entryPath } from "../lib/paths";
+
+interface Props {
+  entry: Entry;
+  translations: Entry[];
+  langs: Language[];
+}
+const { entry, translations, langs } = Astro.props;
+const byLang = new Map([entry, ...translations].map((item) => [item.lang, item]));
+const items = langs
+  .map((lang) => byLang.get(lang.code))
+  .filter((item): item is Entry => item !== undefined);
+---
+{items.length > 1 && (
+  <nav aria-label="Language">
+    <ul>
+      {items.map((item) => (
+        <li>
+          <a
+            href={entryPath(item, langs)}
+            hreflang={item.lang}
+            lang={item.lang}
+            aria-current={item.id === entry.id ? "page" : undefined}
+          >{item.lang}</a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+)}

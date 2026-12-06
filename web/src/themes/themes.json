@@ -1,0 +1,16 @@
+{
+  "_note": "Palettes from the theme-factory skill. ink = darkest, paper = lightest; light mode puts ink on paper, dark mode paper on ink. accent/accent2 must be contrast-checked before use as text.",
+  "default": "modern-minimalist",
+  "themes": {
+    "ocean-depths":      { "name": "Ocean Depths",      "ink": "#1a2332", "paper": "#f1faee", "accent": "#2d8b8b", "accent2": "#a8dadc", "heading": "sans" },
+    "sunset-boulevard":  { "name": "Sunset Boulevard",  "ink": "#264653", "paper": "#fdf8ee", "accent": "#e76f51", "accent2": "#f4a261", "highlight": "#e9c46a", "heading": "serif" },
+    "forest-canopy":     { "name": "Forest Canopy",     "ink": "#2d4a2b", "paper": "#faf9f6", "accent": "#7d8471", "accent2": "#a4ac86", "heading": "serif" },
+    "modern-minimalist": { "name": "Modern Minimalist", "ink": "#36454f", "paper": "#ffffff", "accent": "#708090", "accent2": "#d3d3d3", "heading": "sans" },
+    "golden-hour":       { "name": "Golden Hour",       "ink": "#4a403a", "paper": "#f7efe3", "accent": "#f4a900", "accent2": "#c1666b", "highlight": "#d4b896", "heading": "sans" },
+    "arctic-frost":      { "name": "Arctic Frost",      "ink": "#22344f", "paper": "#fafafa", "accent": "#4a6fa5", "accent2": "#d4e4f7", "highlight": "#c0c0c0", "heading": "sans" },
+    "desert-rose":       { "name": "Desert Rose",       "ink": "#5d2e46", "paper": "#f6ece3", "accent": "#b87d6d", "accent2": "#d4a5a5", "highlight": "#e8d5c4", "heading": "sans" },
+    "tech-innovation":   { "name": "Tech Innovation",   "ink": "#1e1e1e", "paper": "#ffffff", "accent": "#0066ff", "accent2": "#00ffff", "heading": "sans" },
+    "botanical-garden":  { "name": "Botanical Garden",  "ink": "#2f4a38", "paper": "#f5f3ed", "accent": "#4a7c59", "accent2": "#f9a620", "highlight": "#b7472a", "heading": "serif" },
+    "midnight-galaxy":   { "name": "Midnight Galaxy",   "ink": "#2b1e3e", "paper": "#e6e6fa", "accent": "#4a4e8f", "accent2": "#a490c2", "heading": "sans" }
+  }
+}
