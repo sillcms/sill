@@ -40,6 +40,9 @@ func TestRoleCapabilities(t *testing.T) {
 	if !auth.CanEditEntry(editor, &otherID, "published") || !auth.CanPublishEntry(editor, &otherID) {
 		t.Fatal("editor should edit and publish any entry")
 	}
+	if !editor.Has(auth.CapTermsManage) {
+		t.Fatal("editor should manage terms")
+	}
 	if editor.Has(auth.CapUsersManage) || editor.Has(auth.CapDeploysManage) {
 		t.Fatal("editor should not manage users or deploys")
 	}
@@ -51,6 +54,7 @@ func TestRoleCapabilities(t *testing.T) {
 		auth.CapUsersManage,
 		auth.CapTokensManageAny,
 		auth.CapDeploysManage,
+		auth.CapTermsManage,
 	} {
 		if !admin.Has(capability) {
 			t.Fatalf("administrator should have %s", capability)

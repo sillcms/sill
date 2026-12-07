@@ -26,6 +26,7 @@ import (
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/terms"
 )
 
 func main() {
@@ -132,6 +133,7 @@ func main() {
 		Media:         mediaStore,
 		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
 		Menus:         menuStore,
+		Terms:         terms.NewStore(pool, notifier),
 	})
 
 	go func() {

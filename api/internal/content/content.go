@@ -271,9 +271,18 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	if err != nil {
 		return Entry{}, err
 	}
+	termTags, err := entryTermTagsTx(ctx, tx, id)
+	if err != nil {
+		return Entry{}, err
+	}
 	e, err := fn(tx)
 	if err != nil {
 		return Entry{}, mapErr(err)
+	}
+	if before.Lang != e.Lang {
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+			return Entry{}, err
+		}
 	}
 	entryMoved := before.Status == "published" && e.Status == "published" &&
 		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
@@ -285,7 +294,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
-		tags := TagsForChange(before, e, deleted)
+		tags := append(TagsForChange(before, e, deleted), termTags...)
 		if inMenu && navigationChanged(before, e, deleted) {
 			tags = append(tags, "site")
 		}
@@ -297,6 +306,26 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 		}
 	}
 	return e, tx.Commit(ctx)
+}
+
+// entryTermTagsTx returns the cache tags for term archives containing this
+// entry. It runs before the mutation so deleting a published entry still
+// invalidates every archive it used to appear on.
+func entryTermTagsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT term_id FROM entry_terms WHERE entry_id = $1 ORDER BY term_id`, entryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tags := []string{}
+	for rows.Next() {
+		var termID uuid.UUID
+		if err := rows.Scan(&termID); err != nil {
+			return nil, err
+		}
+		tags = append(tags, "term:"+termID.String())
+	}
+	return tags, rows.Err()
 }
 
 // TagsForChange returns the cache tags a published-entry write can affect. The

@@ -22,7 +22,7 @@ behind an interface, chosen by an env var.
    cache -> on a miss, proxy to Astro, store the HTML with its tags, serve it. The admin API stays on its
    own port and hostname.
 3. **Tags:** Astro returns the tags a page depends on in an `X-Cache-Tags` response header (stripped
-   before the visitor sees it): `entry:<id>`, `group:<translation_group>`, `list:<type>:<lang>`,
+   before the visitor sees it): `entry:<id>`, `group:<translation_group>`, `term:<id>`, `list:<type>:<lang>`,
    `lang:<code>`, `site`.
 4. **Purge, not rebuild:** a content write records the affected tags in the same transaction and queues
    one debounced River job (the existing deploy job, generalised). The job runs every configured

@@ -14,6 +14,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/terms"
 )
 
 func TestMiddlewareAuthenticationAndCapability(t *testing.T) {
@@ -101,6 +102,7 @@ func TestUserAndTokenRoutes(t *testing.T) {
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       content.NewStore(pool, nil),
+		Terms:       terms.NewStore(pool, nil),
 		Auth:        authStore,
 		PublicToken: "public-token-for-tests",
 	})
@@ -219,6 +221,7 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       contentStore,
+		Terms:       terms.NewStore(pool, nil),
 		Auth:        authStore,
 		PublicToken: "public-token-for-tests",
 	})

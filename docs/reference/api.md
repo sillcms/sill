@@ -39,6 +39,11 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
+| `GET /api/v1/public/terms?taxonomy=&lang=` | public | Categories or tags with counts of published entries (`limit` default 50, max 100; `offset`) |
+| `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | public | Published entries in one category or tag, newest first (`limit`, `offset`) |
+| `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |
+| `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
+| `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
 | `GET /api/v1/public/menus/:location/:lang` | public | Navigation menu tree with resolved `href`s; unknown menus are empty |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |

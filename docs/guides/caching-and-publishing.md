@@ -33,7 +33,7 @@ Any write that touches published content records the affected tags in `pending_p
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
 `group:<translation_group>`; when a slug, type, language or status change affects navigation they
 also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
-Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Menu writes also record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
+Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
