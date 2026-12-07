@@ -14,23 +14,31 @@ import (
 )
 
 type Config struct {
-	DatabaseURL      logging.Secret
-	ListenAddr       string
-	SiteListenAddr   string
-	RenderOriginURL  string
-	PublicToken      logging.Secret
-	DeployHookURL    logging.Secret
-	DeployHookSecret logging.Secret
-	DeployDebounce   time.Duration
-	CMSSigningKey    logging.Secret
-	PageCache        string
-	PageCacheMaxMB   int
-	PageCacheTTL     time.Duration
-	Publishers       []string
-	MediaDriver      string
-	MediaDir         string
-	MediaMaxMB       int
-	LogRequests      bool
+	DatabaseURL            logging.Secret
+	ListenAddr             string
+	SiteListenAddr         string
+	RenderOriginURL        string
+	PublicToken            logging.Secret
+	DeployHookURL          logging.Secret
+	DeployHookSecret       logging.Secret
+	DeployDebounce         time.Duration
+	CMSSigningKey          logging.Secret
+	PageCache              string
+	PageCacheMaxMB         int
+	PageCacheTTL           time.Duration
+	Publishers             []string
+	MediaDriver            string
+	MediaDir               string
+	MediaMaxMB             int
+	LogRequests            bool
+	MediaS3Endpoint        string
+	MediaS3Region          string
+	MediaS3Bucket          string
+	MediaS3Prefix          string
+	MediaS3AccessKeyID     string
+	MediaS3SecretAccessKey logging.Secret
+	MediaS3PathStyle       bool
+	MediaPublicURL         string
 
 	SiteRenderMode     string
 	StaticOutputDir    string
@@ -45,23 +53,30 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		DatabaseURL:      logging.Secret(os.Getenv("DATABASE_URL")),
-		ListenAddr:       getenv("LISTEN_ADDR", ":8795"),
-		SiteListenAddr:   getenv("SITE_LISTEN_ADDR", ":8080"),
-		RenderOriginURL:  getenv("RENDER_ORIGIN_URL", "http://localhost:4321"),
-		PublicToken:      logging.Secret(os.Getenv("PUBLIC_TOKEN")),
-		DeployHookURL:    logging.Secret(os.Getenv("DEPLOY_HOOK_URL")),
-		DeployHookSecret: logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
-		DeployDebounce:   30 * time.Second,
-		CMSSigningKey:    logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
-		PageCache:        getenv("PAGE_CACHE", "memory"),
-		PageCacheMaxMB:   256,
-		PageCacheTTL:     time.Minute,
-		Publishers:       []string{"cache"},
-		MediaDriver:      getenv("MEDIA_DRIVER", "local"),
-		MediaDir:         getenv("MEDIA_DIR", "./data/media"),
-		MediaMaxMB:       10,
-		LogRequests:      true,
+		DatabaseURL:            logging.Secret(os.Getenv("DATABASE_URL")),
+		ListenAddr:             getenv("LISTEN_ADDR", ":8795"),
+		SiteListenAddr:         getenv("SITE_LISTEN_ADDR", ":8080"),
+		RenderOriginURL:        getenv("RENDER_ORIGIN_URL", "http://localhost:4321"),
+		PublicToken:            logging.Secret(os.Getenv("PUBLIC_TOKEN")),
+		DeployHookURL:          logging.Secret(os.Getenv("DEPLOY_HOOK_URL")),
+		DeployHookSecret:       logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
+		DeployDebounce:         30 * time.Second,
+		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
+		PageCache:              getenv("PAGE_CACHE", "memory"),
+		PageCacheMaxMB:         256,
+		PageCacheTTL:           time.Minute,
+		Publishers:             []string{"cache"},
+		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
+		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
+		MediaMaxMB:             10,
+		LogRequests:            true,
+		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
+		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
+		MediaS3Bucket:          os.Getenv("MEDIA_S3_BUCKET"),
+		MediaS3Prefix:          os.Getenv("MEDIA_S3_PREFIX"),
+		MediaS3AccessKeyID:     os.Getenv("MEDIA_S3_ACCESS_KEY_ID"),
+		MediaS3SecretAccessKey: logging.Secret(os.Getenv("MEDIA_S3_SECRET_ACCESS_KEY")),
+		MediaPublicURL:         os.Getenv("MEDIA_PUBLIC_URL"),
 
 		SiteRenderMode:     getenv("SITE_RENDER_MODE", "live"),
 		StaticOutputDir:    getenv("STATIC_OUTPUT_DIR", "./data/site"),
@@ -139,6 +154,13 @@ func Load() (Config, error) {
 			c.TrustedProxies = append(c.TrustedProxies, proxy)
 		}
 	}
+	if v := os.Getenv("MEDIA_S3_PATH_STYLE"); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("MEDIA_S3_PATH_STYLE must be true or false")
+		}
+		c.MediaS3PathStyle = on
+	}
 	if v := os.Getenv("PUBLISHERS"); v != "" {
 		c.Publishers = nil
 		for _, name := range strings.Split(v, ",") {
@@ -156,8 +178,35 @@ func Load() (Config, error) {
 	default:
 		return c, errors.New("PAGE_CACHE must be memory or off")
 	}
-	if c.MediaDriver != "local" {
-		return c, fmt.Errorf("unknown MEDIA_DRIVER %q (supported: local)", c.MediaDriver)
+	switch c.MediaDriver {
+	case "local":
+	case "s3":
+		if c.MediaS3Bucket == "" {
+			return c, errors.New("MEDIA_S3_BUCKET is required when MEDIA_DRIVER=s3")
+		}
+		if c.MediaS3AccessKeyID == "" {
+			return c, errors.New("MEDIA_S3_ACCESS_KEY_ID is required when MEDIA_DRIVER=s3")
+		}
+		if c.MediaS3SecretAccessKey == "" {
+			return c, errors.New("MEDIA_S3_SECRET_ACCESS_KEY is required when MEDIA_DRIVER=s3")
+		}
+		if strings.HasPrefix(c.MediaS3Prefix, "/") || strings.HasSuffix(c.MediaS3Prefix, "/") {
+			return c, errors.New("MEDIA_S3_PREFIX must not have a leading or trailing slash")
+		}
+		if strings.Contains(c.MediaS3Endpoint, "://") {
+			u, err := url.Parse(c.MediaS3Endpoint)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return c, errors.New("MEDIA_S3_ENDPOINT must be a host or an absolute http(s) URL")
+			}
+		}
+		if c.MediaPublicURL != "" {
+			u, err := url.Parse(c.MediaPublicURL)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+				return c, errors.New("MEDIA_PUBLIC_URL must be an absolute http(s) URL without credentials, query or fragment")
+			}
+		}
+	default:
+		return c, fmt.Errorf("unknown MEDIA_DRIVER %q (supported: local, s3)", c.MediaDriver)
 	}
 	for _, name := range c.Publishers {
 		switch name {

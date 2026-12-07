@@ -1,6 +1,7 @@
 package sitecache
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -210,27 +211,88 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
+	// Browser uploads land under pending/ before they are checked.
+	if strings.HasPrefix(key, "pending/") {
+		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if public, ok := d.media.(mediaPublicURLer); ok {
+		if target := public.PublicURL(key); target != "" {
+			c.Set(fiber.HeaderLocation, target)
+			return c.SendStatus(fiber.StatusMovedPermanently)
+		}
+	}
 	r, err := d.media.Open(requestContext(c), key)
 	if err != nil {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
-	defer r.Close()
-	data, err := io.ReadAll(r)
-	if err != nil {
+	buffered := bufio.NewReader(r)
+	head, err := buffered.Peek(512)
+	if err != nil && !errors.Is(err, io.EOF) {
+		_ = r.Close()
 		return badGateway(c)
 	}
-	mimeType := storage.Sniff(data)
+	mimeType := storage.Sniff(head)
 	c.Set(fiber.HeaderContentType, mimeType)
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
 	if mimeType == "application/pdf" {
 		c.Set(fiber.HeaderContentDisposition, "attachment")
 	}
+	var size int64 = -1
+	var etag string
+	var lastModified time.Time
+	if meta, ok := r.(storage.ObjectReader); ok {
+		size = meta.Size()
+		etag = meta.ETag()
+		lastModified = meta.LastModified()
+		if etag != "" {
+			c.Set(fiber.HeaderETag, etag)
+		}
+		if !lastModified.IsZero() {
+			c.Set(fiber.HeaderLastModified, lastModified.UTC().Format(http.TimeFormat))
+		}
+		if mediaNotModified(c, etag, lastModified) {
+			_ = r.Close()
+			c.Response().Header.Del(fiber.HeaderContentLength)
+			return c.SendStatus(fiber.StatusNotModified)
+		}
+	}
 	if c.Method() == http.MethodHead {
+		if size >= 0 {
+			c.Set(fiber.HeaderContentLength, fmt.Sprintf("%d", size))
+		}
+		_ = r.Close()
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
-	return c.Send(data)
+	stream := &mediaStream{reader: buffered, closer: r}
+	if size >= 0 && int64(int(size)) == size {
+		return c.SendStream(stream, int(size))
+	}
+	return c.SendStream(stream)
+}
+
+type mediaPublicURLer interface {
+	PublicURL(key string) string
+}
+
+type mediaStream struct {
+	reader *bufio.Reader
+	closer io.Closer
+}
+
+func (s *mediaStream) Read(p []byte) (int, error) { return s.reader.Read(p) }
+func (s *mediaStream) Close() error               { return s.closer.Close() }
+
+func mediaNotModified(c fiber.Ctx, etag string, lastModified time.Time) bool {
+	if noneMatch := c.Get(fiber.HeaderIfNoneMatch); noneMatch != "" {
+		return etag != "" && matchesETag(noneMatch, etag)
+	}
+	if lastModified.IsZero() {
+		return false
+	}
+	since, err := http.ParseTime(c.Get(fiber.HeaderIfModifiedSince))
+	return err == nil && !lastModified.Truncate(time.Second).After(since)
 }
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
@@ -492,11 +554,9 @@ func isHTML(contentType string) bool {
 }
 
 func matchesETag(header, etag string) bool {
+	etag = strings.TrimPrefix(etag, "W/")
 	for _, candidate := range strings.Split(header, ",") {
-		candidate = strings.TrimSpace(candidate)
-		if strings.HasPrefix(candidate, "W/") {
-			candidate = strings.TrimPrefix(candidate, "W/")
-		}
+		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
 		if candidate == "*" || candidate == etag {
 			return true
 		}

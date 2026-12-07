@@ -1,0 +1,175 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"image"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/storage"
+)
+
+var ErrSignedUploadsUnsupported = errors.New("signed uploads require s3 media storage")
+
+// SignedUpload is the browser upload grant returned for a pending media row.
+type SignedUpload struct {
+	ID        uuid.UUID         `json:"id"`
+	UploadURL string            `json:"upload_url"`
+	Method    string            `json:"method"`
+	Headers   map[string]string `json:"headers"`
+	ExpiresAt time.Time         `json:"expires_at"`
+}
+
+// Browser uploads land under this prefix and are never served; completion copies
+// the checked bytes to their final key.
+const pendingKeyPrefix = "pending/"
+
+// CreateSignedUpload creates a pending row and signs one direct browser upload.
+func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, size, max int64, user *auth.User) (SignedUpload, error) {
+	signer, ok := s.driver.(storage.UploadSigner)
+	if !ok {
+		return SignedUpload{}, ErrSignedUploadsUnsupported
+	}
+	ext, ok := allowed[contentType]
+	if !ok {
+		return SignedUpload{}, ValidationError{Msg: "unsupported file type", Field: "content_type"}
+	}
+	if size <= 0 {
+		return SignedUpload{}, ValidationError{Msg: "size must be greater than zero", Field: "size"}
+	}
+	if size > max {
+		return SignedUpload{}, ValidationError{Msg: "file is too large", Field: "size"}
+	}
+	id := uuid.New()
+	now := time.Now().UTC()
+	key := pendingKeyPrefix + storageKey(id, now, ext)
+	grant, err := signer.PresignPut(ctx, key, contentType, 15*time.Minute)
+	if err != nil {
+		return SignedUpload{}, err
+	}
+	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending')`,
+		id, key, filepath.Base(filename), contentType, size, user.ID, now)
+	if err != nil {
+		return SignedUpload{}, err
+	}
+	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt}, nil
+}
+
+// CompleteSignedUpload validates the uploaded object and makes its pending row live.
+func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int64, user *auth.User) (Item, error) {
+	statter, ok := s.driver.(storage.StatDriver)
+	if !ok {
+		return Item{}, ErrSignedUploadsUnsupported
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var item Item
+	var status string
+	err = tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
+		Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, ErrNotFound
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	if !canManage(user, item.UploadedBy) {
+		return Item{}, ErrForbidden
+	}
+	if status != "pending" {
+		return Item{}, ValidationError{Msg: "upload is not pending"}
+	}
+
+	stat, err := statter.Stat(ctx, item.StorageKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return Item{}, ErrNotFound
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	if stat.Size > max {
+		_ = s.driver.Delete(ctx, item.StorageKey)
+		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
+	}
+	r, err := s.driver.Open(ctx, item.StorageKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return Item{}, ErrNotFound
+	}
+	if err != nil {
+		return Item{}, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(r, max+1))
+	closeErr := r.Close()
+	if readErr != nil {
+		return Item{}, readErr
+	}
+	if closeErr != nil {
+		return Item{}, closeErr
+	}
+	mime := storage.Sniff(data)
+	if mime != item.MIME {
+		_ = s.driver.Delete(ctx, item.StorageKey)
+		return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
+	}
+	if int64(len(data)) > max {
+		_ = s.driver.Delete(ctx, item.StorageKey)
+		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
+	}
+	var width, height *int
+	if cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
+		width, height = &cfg.Width, &cfg.Height
+	}
+	sum := sha256.Sum256(data)
+	item.Size = int64(len(data))
+	item.Width, item.Height = width, height
+	item.SHA256 = hex.EncodeToString(sum[:])
+
+	// The signed URL stays valid after completion, so live content must live at a
+	// key the URL cannot write: the checked bytes are written to their final key.
+	pendingKey := item.StorageKey
+	finalKey := strings.TrimPrefix(pendingKey, pendingKeyPrefix)
+	if finalKey == pendingKey {
+		return Item{}, ValidationError{Msg: "upload is not pending"}
+	}
+	if err := s.driver.Put(ctx, finalKey, bytes.NewReader(data), item.Size, item.MIME); err != nil {
+		return Item{}, err
+	}
+	result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5 WHERE id=$1 AND status='pending'`,
+		id, item.Size, width, height, item.SHA256, finalKey)
+	if err != nil {
+		_ = s.driver.Delete(ctx, finalKey)
+		return Item{}, err
+	}
+	if result.RowsAffected() != 1 {
+		_ = s.driver.Delete(ctx, finalKey)
+		return Item{}, ErrNotFound
+	}
+	if s.notify != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
+			_ = s.driver.Delete(ctx, finalKey)
+			return Item{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		_ = s.driver.Delete(ctx, finalKey)
+		return Item{}, err
+	}
+	_ = s.driver.Delete(ctx, pendingKey)
+	item.StorageKey = finalKey
+	item.URL = "/media/" + item.StorageKey
+	return item, nil
+}

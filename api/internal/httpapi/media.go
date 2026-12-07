@@ -35,6 +35,46 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		}
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": item})
 	})
+	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		var body struct {
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			Size        int64  `json:"size"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		}
+		if body.Filename == "" {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "filename is required")
+		}
+		if body.Size > d.MediaMaxBytes {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "file is too large")
+		}
+		u, _ := auth.UserFromContext(c)
+		grant, err := d.Media.CreateSignedUpload(c.Context(), body.Filename, body.ContentType, body.Size, d.MediaMaxBytes, u)
+		if errors.Is(err, media.ErrSignedUploadsUnsupported) {
+			return fiber.NewError(fiber.StatusNotImplemented, "signed uploads require MEDIA_DRIVER=s3")
+		}
+		if err != nil {
+			return err
+		}
+		return c.Status(fiber.StatusCreated).JSON(grant)
+	})
+	adm.Post("/media/uploads/:id/complete", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := idParam(c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		item, err := d.Media.CompleteSignedUpload(c.Context(), id, d.MediaMaxBytes, u)
+		if errors.Is(err, media.ErrSignedUploadsUnsupported) {
+			return fiber.NewError(fiber.StatusNotImplemented, "signed uploads require MEDIA_DRIVER=s3")
+		}
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": item})
+	})
 	adm.Get("/media", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		limit, offset := 50, 0
 		var err error

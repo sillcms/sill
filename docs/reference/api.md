@@ -89,9 +89,11 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
-| `POST/GET /api/v1/admin/media` | author | Upload and list media |
+| `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
+| `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
+| `POST /api/v1/admin/media/uploads/:id/complete` | author | Verify the uploaded object and make the media row live |
 | `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
-| `GET /media/<key>` | none | Public immutable media bytes on the site listener |
+| `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
 
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
 An image block has this shape:

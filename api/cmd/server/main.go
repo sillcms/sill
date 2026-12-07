@@ -29,7 +29,6 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
-	"gocms/api/internal/storage"
 	"gocms/api/internal/terms"
 )
 
@@ -58,6 +57,15 @@ func main() {
 	if err := db.Migrate(ctx, pool); err != nil {
 		fatal("migrate", err)
 	}
+	mediaDriver, err := newMediaDriver(cfg)
+	if err != nil {
+		fatal("media storage", err)
+	}
+	checkCtx, cancelCheck := context.WithTimeout(ctx, 5*time.Second)
+	if err := mediaBucketProblem(checkCtx, mediaDriver); err != nil {
+		slog.Warn("media storage bucket check failed; continuing because scoped tokens may not allow it", "event", "media.bucket_check_failed", "err", err)
+	}
+	cancelCheck()
 
 	var signingKey *botauth.Key
 	if cfg.CMSSigningKey != "" {
@@ -77,8 +85,9 @@ func main() {
 	publishers := newPublishers(cfg, pool, settings)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob()},
 		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
 		Workers:      workers,
 	})
@@ -124,10 +133,6 @@ func main() {
 		}()
 	}
 
-	mediaDriver, err := storage.NewLocal(cfg.MediaDir)
-	if err != nil {
-		fatal("media storage", err)
-	}
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{

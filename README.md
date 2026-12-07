@@ -115,6 +115,7 @@ Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people 
 | [API reference](docs/reference/api.md) | Routes, roles and tokens |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
+| [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
 | [Hosting](docs/guides/hosting.md) | Docker, Railway and Hetzner |
 | [ADR 0001](docs/adr/0001-host-agnostic-rendering-and-cache.md) | Why rendering and caching work this way |
 

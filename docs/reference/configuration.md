@@ -32,7 +32,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
-| `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
+| `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
 | `LOG_FORMAT` | `json` | Log output format: `json` or `text` |
@@ -40,6 +40,14 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |
 | `OTEL_SERVICE_NAME` | `go-cms` | Service name on every log record and the OTel resource's `service.name` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP/HTTP endpoint logs are also exported to; standard `OTEL_EXPORTER_OTLP_*` variables (including `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`) are read by the exporter itself |
+| `MEDIA_S3_ENDPOINT` | AWS endpoint for the region | S3 API endpoint for `s3`; a bare host uses HTTPS, or use an absolute `http(s)` URL. This is not the public media URL |
+| `MEDIA_S3_REGION` | `us-east-1` | S3 region (`auto` for Cloudflare R2) |
+| `MEDIA_S3_BUCKET` | required for `s3` | S3 bucket name |
+| `MEDIA_S3_PREFIX` | empty | Optional key prefix without leading or trailing slashes |
+| `MEDIA_S3_ACCESS_KEY_ID` | required for `s3` | S3 access key ID |
+| `MEDIA_S3_SECRET_ACCESS_KEY` | required for `s3` | S3 secret access key; never exposed to the browser or static build |
+| `MEDIA_S3_PATH_STYLE` | `false` | Use path-style bucket addressing, commonly needed for MinIO |
+| `MEDIA_PUBLIC_URL` | empty | Optional public CDN/custom-domain origin. When set, `/media/` requests redirect there and the Astro build allows resized images from its host |
 | `SITE_THEME` | `modern-minimalist` | Theme key from `web/src/themes/themes.json`, read by the Astro renderer; unknown values use the default |
 | `SITE_AI_SEARCH` | `yes` | Allow (`yes`) or block (`no`) AI search and answer crawlers; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |

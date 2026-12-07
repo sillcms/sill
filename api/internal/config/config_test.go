@@ -162,3 +162,62 @@ func TestLoadRejectsInvalidPublicAPISettings(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadS3Settings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("MEDIA_DRIVER", "s3")
+	t.Setenv("MEDIA_S3_ENDPOINT", "https://account.r2.cloudflarestorage.com")
+	t.Setenv("MEDIA_S3_REGION", "auto")
+	t.Setenv("MEDIA_S3_BUCKET", "media-prod")
+	t.Setenv("MEDIA_S3_PREFIX", "site")
+	t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "key")
+	t.Setenv("MEDIA_S3_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("MEDIA_S3_PATH_STYLE", "true")
+	t.Setenv("MEDIA_PUBLIC_URL", "https://media.example.com/base")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MediaDriver != "s3" || cfg.MediaS3Bucket != "media-prod" || cfg.MediaS3Prefix != "site" || !cfg.MediaS3PathStyle || cfg.MediaPublicURL != "https://media.example.com/base" {
+		t.Fatalf("s3 settings = %#v", cfg)
+	}
+}
+
+func TestLoadRejectsIncompleteS3Settings(t *testing.T) {
+	for _, missing := range []string{"MEDIA_S3_BUCKET", "MEDIA_S3_ACCESS_KEY_ID", "MEDIA_S3_SECRET_ACCESS_KEY"} {
+		t.Run(missing, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+			t.Setenv("MEDIA_DRIVER", "s3")
+			t.Setenv("MEDIA_S3_BUCKET", "media-prod")
+			t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "key")
+			t.Setenv("MEDIA_S3_SECRET_ACCESS_KEY", "secret")
+			t.Setenv(missing, "")
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded without %s", missing)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidS3PrefixAndPublicURL(t *testing.T) {
+	base := func() {
+		t.Setenv("DATABASE_URL", "postgres://example")
+		t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+		t.Setenv("MEDIA_DRIVER", "s3")
+		t.Setenv("MEDIA_S3_BUCKET", "media-prod")
+		t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "key")
+		t.Setenv("MEDIA_S3_SECRET_ACCESS_KEY", "secret")
+	}
+	base()
+	t.Setenv("MEDIA_S3_PREFIX", "/media")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with a leading-slash MEDIA_S3_PREFIX")
+	}
+	base()
+	t.Setenv("MEDIA_PUBLIC_URL", "https://media.example.com?x=1")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with a MEDIA_PUBLIC_URL query")
+	}
+}

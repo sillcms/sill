@@ -4,11 +4,13 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var ErrNotFound = errors.New("storage object not found")
@@ -17,6 +19,42 @@ type Driver interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
 	Delete(ctx context.Context, key string) error
+}
+
+// ObjectReader is a storage object with the metadata a server needs for
+// conditional responses. Open may return a reader without this interface.
+type ObjectReader interface {
+	io.ReadCloser
+	Size() int64
+	ETag() string
+	LastModified() time.Time
+}
+
+// ObjectInfo describes one stored object without opening it.
+type ObjectInfo struct {
+	Size         int64
+	ETag         string
+	ContentType  string
+	CacheControl string
+	LastModified time.Time
+}
+
+// StatDriver is implemented by drivers that can stat an object.
+type StatDriver interface {
+	Stat(ctx context.Context, key string) (ObjectInfo, error)
+}
+
+// SignedPut is a browser upload signed for one object key.
+type SignedPut struct {
+	URL       string
+	Method    string
+	Headers   map[string]string
+	ExpiresAt time.Time
+}
+
+// UploadSigner is implemented by drivers that can sign browser uploads.
+type UploadSigner interface {
+	PresignPut(ctx context.Context, key, mime string, expires time.Duration) (SignedPut, error)
 }
 
 type Local struct{ root string }
@@ -92,8 +130,30 @@ func (l *Local) Open(_ context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(path)
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &localObject{
+		File: file, size: info.Size(),
+		etag: fmt.Sprintf(`W/"%x-%x"`, info.Size(), info.ModTime().UnixNano()),
+		last: info.ModTime(),
+	}, nil
 }
+
+type localObject struct {
+	*os.File
+	size int64
+	etag string
+	last time.Time
+}
+
+func (o *localObject) Size() int64             { return o.size }
+func (o *localObject) ETag() string            { return o.etag }
+func (o *localObject) LastModified() time.Time { return o.last }
 
 func (l *Local) Delete(_ context.Context, key string) error {
 	path, err := l.path(key)

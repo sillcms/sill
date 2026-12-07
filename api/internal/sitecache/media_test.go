@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"gocms/api/internal/storage"
 )
@@ -46,6 +49,21 @@ func TestSiteServesMediaWithImmutableHeaders(t *testing.T) {
 	if got := resp.Header.Get("Content-Disposition"); got != "attachment" {
 		t.Errorf("Content-Disposition = %q", got)
 	}
+	etag := resp.Header.Get("ETag")
+	resp.Body.Close()
+	if etag == "" {
+		t.Fatal("local media response has no ETag")
+	}
+	req := httptest.NewRequest("GET", "/media/2026/12/file.pdf", nil)
+	req.Header.Set("If-None-Match", etag)
+	resp, err = app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 304 {
+		t.Fatalf("conditional local media status = %d, want 304", resp.StatusCode)
+	}
+	resp.Body.Close()
 }
 
 func TestUnknownMediaIsPlain404(t *testing.T) {
@@ -66,5 +84,117 @@ func TestUnknownMediaIsPlain404(t *testing.T) {
 	}
 	if got := resp.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", got)
+	}
+}
+
+type fakeMediaDriver struct {
+	body      []byte
+	publicURL string
+	opens     int
+}
+
+func (d *fakeMediaDriver) Put(context.Context, string, io.Reader, int64, string) error { return nil }
+func (d *fakeMediaDriver) Delete(context.Context, string) error                        { return nil }
+func (d *fakeMediaDriver) PublicURL(string) string                                     { return d.publicURL }
+func (d *fakeMediaDriver) Open(context.Context, string) (io.ReadCloser, error) {
+	d.opens++
+	return &fakeMediaObject{Reader: bytes.NewReader(d.body), size: int64(len(d.body))}, nil
+}
+
+type fakeMediaObject struct {
+	*bytes.Reader
+	size int64
+}
+
+func (o *fakeMediaObject) Close() error { return nil }
+func (o *fakeMediaObject) Size() int64  { return o.size }
+func (o *fakeMediaObject) ETag() string { return `"abc123"` }
+func (o *fakeMediaObject) LastModified() time.Time {
+	return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+}
+
+func TestMediaStreamsWithConditionalHeaders(t *testing.T) {
+	body := []byte("\x89PNG\r\n\x1a\nmedia")
+	driver := &fakeMediaDriver{body: body}
+	app, err := NewApp(Config{Origin: "http://renderer.invalid", Media: driver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := app.Test(httptest.NewRequest("GET", "/media/2026/12/a.png", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("ETag"); got != `"abc123"` {
+		t.Fatalf("ETag = %q", got)
+	}
+	if got := resp.Header.Get("Last-Modified"); got != "Tue, 01 Dec 2026 12:00:00 GMT" {
+		t.Fatalf("Last-Modified = %q", got)
+	}
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("body = %x", got)
+	}
+	resp.Body.Close()
+
+	req := httptest.NewRequest("GET", "/media/2026/12/a.png", nil)
+	req.Header.Set("If-None-Match", `"other", W/"abc123"`)
+	resp, err = app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 304 {
+		t.Fatalf("conditional status = %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp, err = app.Test(httptest.NewRequest("HEAD", "/media/2026/12/a.png", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Length") != "13" {
+		t.Fatalf("HEAD status/length = %d/%q", resp.StatusCode, resp.Header.Get("Content-Length"))
+	}
+	resp.Body.Close()
+}
+
+func TestMediaRedirectsToPublicURL(t *testing.T) {
+	driver := &fakeMediaDriver{publicURL: "https://media.example.com/assets/2026/12/a.png"}
+	app, err := NewApp(Config{Origin: "http://renderer.invalid", Media: driver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := app.Test(httptest.NewRequest("GET", "/media/2026/12/a.png", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 301 || resp.Header.Get("Location") != driver.publicURL {
+		t.Fatalf("redirect = %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if driver.opens != 0 {
+		t.Fatalf("redirect opened object %d times", driver.opens)
+	}
+	resp.Body.Close()
+}
+
+func TestMediaNeverServesUncheckedUploads(t *testing.T) {
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Put(t.Context(), "pending/2026/05/a.png", strings.NewReader("unchecked"), 9, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewApp(Config{Origin: "http://renderer.invalid", Media: driver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, body := request(t, app, http.MethodGet, "/media/pending/2026/05/a.png", nil); status != http.StatusNotFound {
+		t.Fatalf("pending upload = %d %q, want 404", status, body)
 	}
 }

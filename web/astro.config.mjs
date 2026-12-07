@@ -6,6 +6,12 @@ const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
 const siteURL = new URL(process.env.SITE_URL ?? "http://localhost:4321");
 // Where the renderer reads uploaded media from: the front door, which serves /media/.
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
+const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";
+const mediaPublicURL = mediaPublicValue ? new URL(mediaPublicValue) : null;
+const remotePatterns = [{ protocol: mediaURL.protocol.slice(0, -1), hostname: mediaURL.hostname, port: mediaURL.port, pathname: "/media/**" }];
+if (mediaPublicURL) {
+  remotePatterns.push({ protocol: mediaPublicURL.protocol.slice(0, -1), hostname: mediaPublicURL.hostname, port: mediaPublicURL.port, pathname: "/**" });
+}
 
 // Astro excludes underscore-prefixed files in src/pages. Inject compatibility
 // files explicitly so their output keeps the required URL and filename.
@@ -37,6 +43,6 @@ export default defineConfig({
   image: {
     layout: "constrained",
     responsiveStyles: true,
-    remotePatterns: [{ protocol: mediaURL.protocol.slice(0, -1), hostname: mediaURL.hostname, port: mediaURL.port, pathname: "/media/**" }],
+    remotePatterns,
   },
 });

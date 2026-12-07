@@ -71,6 +71,10 @@ var allowed = map[string]string{
 	"image/webp": ".webp", "image/avif": ".avif", "application/pdf": ".pdf",
 }
 
+func storageKey(id uuid.UUID, at time.Time, ext string) string {
+	return fmt.Sprintf("%04d/%02d/%s%s", at.Year(), at.Month(), id, ext)
+}
+
 func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, max int64, user *auth.User) (Item, error) {
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -86,7 +90,7 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 	}
 	id := uuid.New()
 	now := time.Now().UTC()
-	key := fmt.Sprintf("%04d/%02d/%s%s", now.Year(), now.Month(), id, ext)
+	key := storageKey(id, now, ext)
 	var width, height *int
 	if cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
 		width, height = &cfg.Width, &cfg.Height
@@ -118,7 +122,7 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -5,9 +5,10 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
-# Image resizing is allowed only for this media host; it is fixed at build time.
+# Image resizing is allowed only for media hosts fixed at build time.
 ARG CMS_MEDIA_URL
-ENV OUTPUT=server CMS_MEDIA_URL=$CMS_MEDIA_URL
+ARG MEDIA_PUBLIC_URL
+ENV OUTPUT=server CMS_MEDIA_URL=$CMS_MEDIA_URL MEDIA_PUBLIC_URL=$MEDIA_PUBLIC_URL
 RUN bun run build
 
 FROM oven/bun:1.3 AS deps

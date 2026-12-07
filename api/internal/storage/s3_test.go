@@ -1,0 +1,212 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
+)
+
+func testS3Config() S3Config {
+	return S3Config{
+		Endpoint: "localhost:9490", Region: "us-east-1", Bucket: "media", Prefix: "site/media",
+		AccessKeyID: "key", SecretAccessKey: "secret", PathStyle: true,
+		PublicURL: "https://media.example.com/base",
+	}
+}
+
+func TestS3ObjectKeysAndPublicURLs(t *testing.T) {
+	d, err := NewS3(testS3Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := d.ObjectKey("2026/12/a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "site/media/2026/12/a.png" {
+		t.Fatalf("object key = %q", key)
+	}
+	if got := d.PublicURL("2026/12/a.png"); got != "https://media.example.com/base/site/media/2026/12/a.png" {
+		t.Fatalf("public URL = %q", got)
+	}
+	for _, bad := range []string{"../a.png", "a/../b.png", "/a.png", "a//b.png", ""} {
+		if _, err := d.ObjectKey(bad); err == nil {
+			t.Fatalf("ObjectKey(%q) succeeded", bad)
+		}
+		if got := d.PublicURL(bad); got != "" {
+			t.Fatalf("PublicURL(%q) = %q", bad, got)
+		}
+	}
+}
+
+func TestS3RejectsInvalidConfiguration(t *testing.T) {
+	valid := testS3Config()
+	for name, change := range map[string]func(*S3Config){
+		"missing bucket":       func(c *S3Config) { c.Bucket = "" },
+		"missing access key":   func(c *S3Config) { c.AccessKeyID = "" },
+		"missing secret":       func(c *S3Config) { c.SecretAccessKey = "" },
+		"prefix leading slash": func(c *S3Config) { c.Prefix = "/media" },
+		"prefix dot segment":   func(c *S3Config) { c.Prefix = "media/../x" },
+		"public URL query":     func(c *S3Config) { c.PublicURL = "https://media.example.com?x=1" },
+	} {
+		cfg := valid
+		change(&cfg)
+		if _, err := NewS3(cfg); err == nil {
+			t.Fatalf("NewS3 succeeded with %s", name)
+		}
+	}
+}
+
+func TestS3PresignsContentType(t *testing.T) {
+	d, err := NewS3(testS3Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := d.PresignPut(context.Background(), "2026/12/a.png", "image/png", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant.Method != "PUT" || grant.Headers["Content-Type"] != "image/png" {
+		t.Fatalf("grant method/headers = %q %#v", grant.Method, grant.Headers)
+	}
+	u, err := url.Parse(grant.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed := u.Query().Get("X-Amz-SignedHeaders"); signed != "content-type;host" && signed != "host;content-type" {
+		t.Fatalf("signed headers = %q", signed)
+	}
+	if time.Until(grant.ExpiresAt) <= 14*time.Minute || time.Until(grant.ExpiresAt) > 15*time.Minute {
+		t.Fatalf("expires at = %s", grant.ExpiresAt)
+	}
+}
+
+func testS3IntegrationDriver(t *testing.T) *S3 {
+	t.Helper()
+	endpoint := os.Getenv("TEST_S3_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("TEST_S3_ENDPOINT is not set")
+	}
+	cfg := testS3Config()
+	cfg.Endpoint = endpoint
+	cfg.Bucket = "media-test-" + strings.ToLower(uuid.NewString()[:8])
+	cfg.AccessKeyID, cfg.SecretAccessKey = "minioadmin", "minioadmin"
+	d, err := NewS3(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := d.client.MakeBucket(ctx, cfg.Bucket, minio.MakeBucketOptions{}); err != nil {
+		t.Fatalf("MakeBucket: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for object := range d.client.ListObjects(ctx, cfg.Bucket, minio.ListObjectsOptions{Recursive: true}) {
+			_ = d.client.RemoveObject(ctx, cfg.Bucket, object.Key, minio.RemoveObjectOptions{})
+		}
+		_ = d.client.RemoveBucket(ctx, cfg.Bucket)
+	})
+	return d
+}
+
+func TestS3RoundTripPrefixAndMetadata(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := context.Background()
+	body := []byte("media round trip")
+	if err := d.Put(ctx, "2026/12/file.txt", bytes.NewReader(body), int64(len(body)), "text/plain"); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	object, err := d.client.StatObject(ctx, d.bucket, "site/media/2026/12/file.txt", minio.StatObjectOptions{})
+	if err != nil {
+		t.Fatalf("prefixed StatObject: %v", err)
+	}
+	if got := object.Metadata.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if object.ContentType != "text/plain" {
+		t.Fatalf("Content-Type = %q", object.ContentType)
+	}
+	r, err := d.Open(ctx, "2026/12/file.txt")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	got, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("body = %q", got)
+	}
+	meta, ok := r.(ObjectReader)
+	if !ok || meta.Size() != int64(len(body)) || meta.ETag() == "" {
+		t.Fatalf("object metadata = %#v size implementation %v", meta, ok)
+	}
+	stat, err := d.Stat(ctx, "2026/12/file.txt")
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if stat.Size != int64(len(body)) || stat.CacheControl != "public, max-age=31536000, immutable" {
+		t.Fatalf("Stat = %+v", stat)
+	}
+	if err := d.Delete(ctx, "2026/12/file.txt"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := d.Open(ctx, "2026/12/file.txt"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Open after Delete error = %v", err)
+	}
+}
+
+func TestS3MissingObjectIsErrNotFound(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	if _, err := d.Open(context.Background(), "missing.png"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Open error = %v", err)
+	}
+	if _, err := d.Stat(context.Background(), "missing.png"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Stat error = %v", err)
+	}
+}
+
+func TestS3PresignedPutUploadsWithItsContentTypeOnly(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := context.Background()
+	grant, err := d.PresignPut(ctx, "2026/12/upload.png", "image/png", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(contentType string) int {
+		req, err := http.NewRequestWithContext(ctx, grant.Method, grant.URL, strings.NewReader("png-bytes"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", contentType)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := put("text/html"); status < 400 {
+		t.Fatalf("upload with a different Content-Type = %d, want it refused", status)
+	}
+	if status := put("image/png"); status != http.StatusOK {
+		t.Fatalf("upload with the signed Content-Type = %d, want 200", status)
+	}
+	info, err := d.Stat(ctx, "2026/12/upload.png")
+	if err != nil || info.Size != int64(len("png-bytes")) {
+		t.Fatalf("Stat after upload = %+v, %v", info, err)
+	}
+}
