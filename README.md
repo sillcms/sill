@@ -104,6 +104,8 @@ scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
 
 The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the check script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
 
+Run `scripts/agent-readiness.sh` separately against the compose application stack to update the [agent readiness report](docs/agent-readiness/README.md).
+
 Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people and coding agents alike.
 
 | Document | Covers |

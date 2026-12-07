@@ -1,0 +1,1477 @@
+{
+  "version": 1,
+  "target": "http://localhost:8080/",
+  "scannedAt": "2026-12-07T05:31:18.715Z",
+  "tool": {
+    "name": "agent-readiness",
+    "version": "0.4.0"
+  },
+  "summary": {
+    "discoverability": {
+      "pass": 2,
+      "fail": 2,
+      "total": 4
+    },
+    "content": {
+      "pass": 2,
+      "fail": 6,
+      "total": 8
+    },
+    "bot-access": {
+      "pass": 2,
+      "fail": 2,
+      "total": 4
+    },
+    "capabilities": {
+      "pass": 0,
+      "fail": 0,
+      "total": 0
+    },
+    "commerce": {
+      "pass": 0,
+      "fail": 0,
+      "total": 0
+    }
+  },
+  "checks": [
+    {
+      "id": "robots-txt",
+      "category": "discoverability",
+      "title": "robots.txt",
+      "spec": {
+        "url": "https://datatracker.ietf.org/doc/html/rfc9309",
+        "asOf": "2026-04-17"
+      },
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73,
+          "finalUrl": "http://localhost:8080/robots.txt",
+          "preview": "User-agent: *\nAllow: /\n\nSitemap: http://localhost:4321/sitemap-index.xml\n"
+        }
+      },
+      "status": "pass",
+      "message": "Valid robots.txt with 1 User-agent group(s)",
+      "scored": true
+    },
+    {
+      "id": "sitemap",
+      "category": "discoverability",
+      "title": "sitemap.xml",
+      "spec": {
+        "url": "https://www.sitemaps.org/protocol.html",
+        "asOf": "2026-04-17"
+      },
+      "status": "pass",
+      "message": "Valid sitemap (robots-discovered)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:4321/sitemap-index.xml"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "application/xml; charset=utf-8",
+          "bytes": 276,
+          "finalUrl": "http://localhost:4321/sitemap-index.xml"
+        },
+        "note": "Discovered via robots.txt Sitemap: directive"
+      },
+      "scored": true
+    },
+    {
+      "id": "sitemap-lastmod",
+      "category": "discoverability",
+      "title": "Sitemap lastmod coverage",
+      "spec": {
+        "url": "https://www.sitemaps.org/protocol.html",
+        "asOf": "2026-10-13"
+      },
+      "status": "warn",
+      "message": "Sitemap index lists no readable same-origin sitemaps with <url> entries",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:4321/sitemap-index.xml"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "application/xml; charset=utf-8",
+          "bytes": 276
+        },
+        "note": "Sitemap index: read 0 of 2 listed sitemap(s)"
+      },
+      "remediation": {
+        "suggestion": "Add <lastmod> to sitemap <url> entries — agents use it as a freshness signal when deciding what to fetch and cite.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only sitemap-lastmod"
+      },
+      "scored": false
+    },
+    {
+      "id": "link-header-api-catalog",
+      "category": "discoverability",
+      "title": "Link header advertising api-catalog",
+      "spec": {
+        "url": "https://datatracker.ietf.org/doc/html/rfc8288",
+        "asOf": "2026-04-17"
+      },
+      "status": "fail",
+      "message": "No Link header on root response",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "finalUrl": "http://localhost:8080/"
+        },
+        "note": "No Link header on root response"
+      },
+      "remediationPromptPath": "prompts/link-header-api-catalog.md",
+      "remediation": {
+        "suggestion": "After publishing an API catalog, add Link: </.well-known/api-catalog>; rel=\"api-catalog\" to the root response.",
+        "promptPath": "prompts/link-header-api-catalog.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only link-header-api-catalog"
+      },
+      "scored": true
+    },
+    {
+      "id": "dns-aid",
+      "category": "discoverability",
+      "title": "DNS for AI Discovery (DNS-AID draft)",
+      "spec": {
+        "url": "https://datatracker.ietf.org/doc/draft-mozleywilliams-dnsop-dnsaid/",
+        "asOf": "2026-08-04"
+      },
+      "status": "skip",
+      "message": "DNS-AID is not applicable to local/private targets",
+      "evidence": {
+        "request": {
+          "method": "DNS SVCB/HTTPS",
+          "url": "_index._agents.localhost"
+        },
+        "note": "Experimental draft check. The runtime resolver does not expose the DNSSEC AD bit, so DNSSEC validation is reported as unavailable."
+      },
+      "scored": false
+    },
+    {
+      "id": "rss-atom",
+      "category": "discoverability",
+      "title": "RSS/Atom feed",
+      "spec": {
+        "url": "https://www.rssboard.org/rss-specification",
+        "asOf": "2026-10-13"
+      },
+      "status": "warn",
+      "message": "No RSS/Atom feed advertised — optional machine-readable freshness channel",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "remediation": {
+        "suggestion": "Optionally expose an RSS/Atom feed and advertise it with <link rel=\"alternate\" type=\"application/rss+xml\">.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only rss-atom"
+      },
+      "scored": false
+    },
+    {
+      "id": "markdown-negotiation",
+      "category": "content",
+      "title": "Markdown content negotiation",
+      "spec": {
+        "url": "https://blog.cloudflare.com/agent-readiness/",
+        "asOf": "2026-04-17"
+      },
+      "status": "fail",
+      "message": "content-type \"text/html\" is not text/markdown",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/",
+          "headers": {
+            "Accept": "text/markdown"
+          }
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-"
+        }
+      },
+      "remediationPromptPath": "prompts/markdown-negotiation.md",
+      "remediation": {
+        "suggestion": "Return Markdown plus Content-Type: text/markdown and Vary: Accept for requests accepting text/markdown. On Cloudflare, enable Markdown for Agents in AI Crawl Control.",
+        "promptPath": "prompts/markdown-negotiation.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only markdown-negotiation"
+      },
+      "scored": true
+    },
+    {
+      "id": "markdown-mirror",
+      "category": "content",
+      "title": "Per-page .md markdown mirror",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-13"
+      },
+      "status": "fail",
+      "message": "No .md markdown mirror found for the content page",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/.md"
+        },
+        "note": "Tried: http://localhost:8080/blog/hello-agents/index.md, http://localhost:8080/blog/hello-agents/index.html.md"
+      },
+      "remediationPromptPath": "prompts/markdown-mirror.md",
+      "remediation": {
+        "suggestion": "Serve a markdown mirror of key pages at <path>.md (or via Link: rel=\"alternate\" type=\"text/markdown\"), generated from the same source as the HTML page.",
+        "promptPath": "prompts/markdown-mirror.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only markdown-mirror"
+      },
+      "scored": true
+    },
+    {
+      "id": "markdown-link-rel",
+      "category": "content",
+      "title": "Markdown discovery link relations",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-13"
+      },
+      "status": "warn",
+      "message": "No link relations advertising a markdown variant or describing llms.txt coverage",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "remediation": {
+        "suggestion": "Advertise agent formats with Link: rel=\"alternate\" type=\"text/markdown\" and rel=\"describedby\" pointing at the covering llms.txt.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only markdown-link-rel"
+      },
+      "scored": false
+    },
+    {
+      "id": "llms-txt",
+      "category": "content",
+      "title": "llms.txt",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-04-17"
+      },
+      "status": "fail",
+      "message": "Not found (HTTP 404)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/llms.txt"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-"
+        }
+      },
+      "remediationPromptPath": "prompts/llms-txt.md",
+      "remediation": {
+        "suggestion": "Publish /llms.txt as text/plain or text/markdown with an H1 and curated links to the most useful agent-facing content.",
+        "promptPath": "prompts/llms-txt.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only llms-txt"
+      },
+      "scored": true
+    },
+    {
+      "id": "llms-full-txt",
+      "category": "content",
+      "title": "llms-full.txt",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-13"
+      },
+      "status": "fail",
+      "message": "Not found (HTTP 404)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/llms-full.txt"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-"
+        }
+      },
+      "remediationPromptPath": "prompts/llms-full-txt.md",
+      "remediation": {
+        "suggestion": "Publish /llms-full.txt as text/plain or text/markdown with the full text of the pages llms.txt indexes.",
+        "promptPath": "prompts/llms-full-txt.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only llms-full-txt"
+      },
+      "scored": true
+    },
+    {
+      "id": "sitemap-md",
+      "category": "content",
+      "title": "sitemap.md markdown index",
+      "spec": {
+        "url": "https://vercel.com/kb/guide/agent-readability-spec",
+        "asOf": "2026-10-13"
+      },
+      "status": "warn",
+      "message": "Not found (HTTP 404) — optional markdown site index",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/sitemap.md"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-"
+        }
+      },
+      "remediation": {
+        "suggestion": "Optionally publish /sitemap.md — a markdown index of documentation pages agents can keep reading from.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only sitemap-md"
+      },
+      "scored": false
+    },
+    {
+      "id": "agents-md",
+      "category": "content",
+      "title": "AGENTS.md instruction file",
+      "spec": {
+        "url": "https://agents.md/",
+        "asOf": "2026-10-13"
+      },
+      "status": "fail",
+      "message": "No AGENTS.md instruction file found",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/AGENTS.md"
+        }
+      },
+      "remediationPromptPath": "prompts/agents-md.md",
+      "remediation": {
+        "suggestion": "Publish /AGENTS.md with install, config, and usage sections so coding agents can work with your product correctly.",
+        "promptPath": "prompts/agents-md.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only agents-md --include-agents-md"
+      },
+      "scored": true
+    },
+    {
+      "id": "page-html-quality",
+      "category": "content",
+      "title": "Page-level HTML readability",
+      "spec": {
+        "url": "https://vercel.com/kb/guide/agent-readability-spec",
+        "asOf": "2026-10-13"
+      },
+      "status": "fail",
+      "message": "Text-to-HTML ratio 1.4% (min 15%) — likely an SPA shell or markup-heavy page agents can't read",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "remediationPromptPath": "prompts/page-html-quality.md",
+      "remediation": {
+        "suggestion": "Serve real content in the initial HTML: SSR or prerender, text-to-HTML ratio above 15%, plus html lang, meta description, og:title/og:description, a canonical link, and semantic headings.",
+        "promptPath": "prompts/page-html-quality.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only page-html-quality"
+      },
+      "scored": true
+    },
+    {
+      "id": "json-ld",
+      "category": "content",
+      "title": "JSON-LD structured data",
+      "spec": {
+        "url": "https://schema.org/",
+        "asOf": "2026-10-13"
+      },
+      "status": "pass",
+      "message": "2 JSON-LD block(s), @type: BlogPosting, BreadcrumbList",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "scored": true
+    },
+    {
+      "id": "freshness-signals",
+      "category": "content",
+      "title": "Content freshness signals",
+      "spec": {
+        "url": "https://agent-ready.dev/what-is-an-agent-ready-website",
+        "asOf": "2026-10-13"
+      },
+      "status": "pass",
+      "message": "Freshness signals: datePublished=2026-12-07T05:31:09.64985Z; dateModified=2026-12-07T05:31:09.64985Z",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "scored": false
+    },
+    {
+      "id": "semantic-controls",
+      "category": "content",
+      "title": "Semantic agent-navigable controls",
+      "spec": {
+        "url": "https://axd.md/",
+        "asOf": "2026-10-13"
+      },
+      "status": "pass",
+      "message": "2 links, 1 buttons — all semantic",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "scored": false
+    },
+    {
+      "id": "content-signal",
+      "category": "bot-access",
+      "title": "Content Signals policy",
+      "spec": {
+        "url": "https://contentsignals.org/",
+        "asOf": "2026-08-04"
+      },
+      "status": "fail",
+      "message": "No valid Content-Signal policy in robots.txt or the content response header",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/",
+          "headers": {
+            "Accept": "text/markdown"
+          }
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "robots.txt: no directive (HTTP 200); response header: absent"
+      },
+      "remediationPromptPath": "prompts/content-signal.md",
+      "remediation": {
+        "suggestion": "Choose an explicit policy and send valid search, ai-input, and ai-train directives from the origin Content-Signal header or robots.txt.",
+        "promptPath": "prompts/content-signal.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only content-signal"
+      },
+      "scored": true
+    },
+    {
+      "id": "ai-bot-rules",
+      "category": "bot-access",
+      "title": "AI bot rules in robots.txt",
+      "spec": {
+        "url": "https://blog.cloudflare.com/agent-readiness/",
+        "asOf": "2026-04-17"
+      },
+      "status": "fail",
+      "message": "No User-agent: lines reference any of the 14 known AI bots",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73
+        }
+      },
+      "remediationPromptPath": "prompts/ai-bot-rules.md",
+      "remediation": {
+        "suggestion": "Add explicit robots.txt User-agent groups for the AI crawlers you intend to allow or block; preserve the site owner policy rather than assuming allow or deny.",
+        "promptPath": "prompts/ai-bot-rules.md",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ai-bot-rules"
+      },
+      "scored": true
+    },
+    {
+      "id": "bot-policy-matrix",
+      "category": "bot-access",
+      "title": "Bot policy matrix (Search / Agent / Training)",
+      "spec": {
+        "url": "https://developers.cloudflare.com/bots/concepts/bot/verified-bots/",
+        "asOf": "2026-08-04"
+      },
+      "status": "warn",
+      "message": "No explicit Search, Agent, or Training bot policies found",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73
+        },
+        "note": "Search=unset; Agent=unset; Training=unset"
+      },
+      "remediation": {
+        "suggestion": "Document explicit Search, Agent, and Training bot policies in robots.txt so each use category has an intentional stance.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only bot-policy-matrix"
+      },
+      "scored": false
+    },
+    {
+      "id": "x-robots-tag",
+      "category": "bot-access",
+      "title": "X-Robots-Tag agent blocking",
+      "spec": {
+        "url": "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag",
+        "asOf": "2026-10-13"
+      },
+      "status": "pass",
+      "message": "No X-Robots-Tag restrictions",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "scored": true
+    },
+    {
+      "id": "tdmrep",
+      "category": "bot-access",
+      "title": "TDMRep / ai.txt policy signal",
+      "spec": {
+        "url": "https://www.w3.org/community/reports/tdmrep/CG-FINAL-tdmrep-20240510/",
+        "asOf": "2026-10-13"
+      },
+      "status": "warn",
+      "message": "No TDMRep or ai.txt policy signal — purpose-based AI control absent",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/.well-known/tdmrep.json"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605
+        }
+      },
+      "remediation": {
+        "suggestion": "Optionally declare a text-and-data-mining policy via /.well-known/tdmrep.json, a TDM-Reservation header, or /ai.txt.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only tdmrep"
+      },
+      "scored": false
+    },
+    {
+      "id": "bot-ua-differential",
+      "category": "bot-access",
+      "title": "AI-bot vs browser UA differential",
+      "spec": {
+        "url": "https://developers.cloudflare.com/bots/concepts/bot/verified-bots/",
+        "asOf": "2026-10-13"
+      },
+      "status": "pass",
+      "message": "GPTBot and ClaudeBot receive the same 200 response as a browser UA",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/",
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+          }
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "scored": true
+    },
+    {
+      "id": "ard-catalog",
+      "category": "discoverability",
+      "title": "ARD / AI catalog discovery",
+      "spec": {
+        "url": "https://agenticresourcediscovery.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "fail",
+      "message": "No ARD catalog found (Not found (HTTP 404))",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/.well-known/ard.json"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/.well-known/ard.json"
+        }
+      },
+      "remediationPromptPath": "prompts/ard-catalog.md",
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ard-catalog"
+      },
+      "scored": true
+    },
+    {
+      "id": "ard-entries-valid",
+      "category": "discoverability",
+      "title": "ARD catalog entry validity",
+      "spec": {
+        "url": "https://ai-catalog.io/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No catalog to validate",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "ard-trust-manifest",
+      "category": "discoverability",
+      "title": "ARD trust manifest",
+      "spec": {
+        "url": "https://ai-catalog.io/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No catalog to inspect",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "ai-catalog-published",
+      "category": "discoverability",
+      "title": "AI Catalog (ai-catalog.json) published",
+      "spec": {
+        "url": "https://ai-catalog.io/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No ai-catalog.json (Not found (HTTP 404))",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/.well-known/ai-catalog.json"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/.well-known/ai-catalog.json"
+        }
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ai-catalog-published"
+      },
+      "scored": false
+    },
+    {
+      "id": "agent-discovery-file",
+      "category": "discoverability",
+      "title": "Agent discovery file (agent.json)",
+      "spec": {
+        "url": "https://agent.json",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No agent discovery file at /.well-known/agent.json, /agent.json, /.well-known/agents.json (Not found (HTTP 404))",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only agent-discovery-file"
+      },
+      "scored": false
+    },
+    {
+      "id": "agent-plugins-repo",
+      "category": "discoverability",
+      "title": "Agent plugin manifest (ai-plugin.json)",
+      "spec": {
+        "url": "https://platform.openai.com/docs/plugins",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No ai-plugin.json / plugin.json manifest found",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only agent-plugins-repo"
+      },
+      "scored": false
+    },
+    {
+      "id": "metadata-completeness",
+      "category": "content",
+      "title": "Metadata completeness",
+      "spec": {
+        "url": "https://ogp.me/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Missing: meta description, og:image",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only metadata-completeness"
+      },
+      "scored": false
+    },
+    {
+      "id": "json-ld-entity-linking",
+      "category": "content",
+      "title": "JSON-LD entity linking (sameAs)",
+      "spec": {
+        "url": "https://schema.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "JSON-LD has no sameAs links to official profiles",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only json-ld-entity-linking"
+      },
+      "scored": false
+    },
+    {
+      "id": "org-schema-completeness",
+      "category": "content",
+      "title": "Organization schema completeness",
+      "spec": {
+        "url": "https://schema.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No Organization type in JSON-LD",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only org-schema-completeness"
+      },
+      "scored": false
+    },
+    {
+      "id": "schema-type-breadth",
+      "category": "content",
+      "title": "Schema type breadth",
+      "spec": {
+        "url": "https://schema.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "3 schema types: BlogPosting, BreadcrumbList, ListItem",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "scored": false
+    },
+    {
+      "id": "ax-document-structure",
+      "category": "capabilities",
+      "title": "Accessible document structure",
+      "spec": {
+        "url": "https://developer.chrome.com/docs/lighthouse/agentic-browsing/scoring",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Structure gaps: no <nav>/role=navigation",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ax-document-structure"
+      },
+      "scored": false
+    },
+    {
+      "id": "ax-native-controls",
+      "category": "capabilities",
+      "title": "Native interactive controls",
+      "spec": {
+        "url": "https://developer.chrome.com/docs/lighthouse/agentic-browsing/scoring",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Too little content on the page to evaluate controls",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ax-native-controls"
+      },
+      "scored": false
+    },
+    {
+      "id": "ax-accessible-names",
+      "category": "capabilities",
+      "title": "Accessible names on controls",
+      "spec": {
+        "url": "https://developer.chrome.com/docs/lighthouse/agentic-browsing/scoring",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "1 controls all have computable names",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "scored": false
+    },
+    {
+      "id": "ax-form-labeling",
+      "category": "capabilities",
+      "title": "Form control labeling",
+      "spec": {
+        "url": "https://developer.chrome.com/docs/lighthouse/agentic-browsing/scoring",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No forms on the page",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "ax-tree-injection-safe",
+      "category": "capabilities",
+      "title": "Accessibility-tree injection safety",
+      "spec": {
+        "url": "https://developer.chrome.com/docs/lighthouse/agentic-browsing/scoring",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Too little content on the page to evaluate hidden text",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only ax-tree-injection-safe"
+      },
+      "scored": false
+    },
+    {
+      "id": "markdown-frontmatter",
+      "category": "content",
+      "title": "Markdown frontmatter metadata",
+      "spec": {
+        "url": "https://frontmatter.codes/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No markdown variant to inspect",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "page-token-budget",
+      "category": "content",
+      "title": "Page fits an agent token budget",
+      "spec": {
+        "url": "https://agent-ready.dev/what-is-an-agent-ready-website",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Only 193 chars extracted — too little content to evaluate",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/",
+          "headers": {
+            "Accept": "text/markdown"
+          }
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        }
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only page-token-budget"
+      },
+      "scored": false
+    },
+    {
+      "id": "code-fence-validity",
+      "category": "content",
+      "title": "Markdown code fences valid",
+      "spec": {
+        "url": "https://spec.commonmark.org/0.31.2/#fenced-code-blocks",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No markdown variant to inspect",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "llms-txt-formatting",
+      "category": "content",
+      "title": "llms.txt formatting",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No llms.txt to grade",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "llms-txt-links-resolve",
+      "category": "content",
+      "title": "llms.txt links resolve",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No llms.txt to check",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "modular-llms-txt",
+      "category": "content",
+      "title": "Modular llms.txt per product area",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "skip",
+      "message": "No llms.txt to inspect",
+      "evidence": {},
+      "scored": false
+    },
+    {
+      "id": "agent-friendly-404",
+      "category": "content",
+      "title": "Agent-friendly 404s",
+      "spec": {
+        "url": "https://developers.google.com/search/docs/crawling-indexing/http-network-errors",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "Real HTTP 404 for missing paths",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/agent-readiness-probe-1796621478652-jkcs56"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/agent-readiness-probe-1796621478652-jkcs56"
+        }
+      },
+      "scored": true
+    },
+    {
+      "id": "redirect-hygiene",
+      "category": "content",
+      "title": "Redirect hygiene",
+      "spec": {
+        "url": "https://developers.google.com/search/docs/crawling-indexing/301-redirects",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "Too little content on the page to evaluate redirect hygiene",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only redirect-hygiene"
+      },
+      "scored": false
+    },
+    {
+      "id": "pricing-md",
+      "category": "content",
+      "title": "pricing.md exists",
+      "spec": {
+        "url": "https://agenticweb.ai/pricing-md",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No /pricing.md (HTTP 404)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/pricing.md"
+        },
+        "response": {
+          "status": 404,
+          "contentType": "text/html",
+          "bytes": 13605,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/pricing.md"
+        }
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only pricing-md"
+      },
+      "scored": false
+    },
+    {
+      "id": "pricing-info",
+      "category": "content",
+      "title": "Pricing info accessible",
+      "spec": {
+        "url": "https://agenticweb.ai/pricing-md",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No readable pricing page discovered (checked homepage links and /pricing)",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only pricing-info"
+      },
+      "scored": false
+    },
+    {
+      "id": "agent-mode-view",
+      "category": "content",
+      "title": "Agent mode view (?mode=agent)",
+      "spec": {
+        "url": "https://vercel.com/kb/guide/agent-readability-spec",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "Agent view served (text/html)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/?mode=agent"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/?mode=agent"
+        }
+      },
+      "scored": false
+    },
+    {
+      "id": "trust-anchors",
+      "category": "content",
+      "title": "Trust anchor pages",
+      "spec": {
+        "url": "https://agent-ready.dev/what-is-an-agent-ready-website",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No about/contact/privacy/security.txt pages found — agents cannot verify legitimacy",
+      "evidence": {
+        "note": "reachable: none"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only trust-anchors"
+      },
+      "scored": false
+    },
+    {
+      "id": "public-api-docs",
+      "category": "content",
+      "title": "Public API/docs linked from homepage",
+      "spec": {
+        "url": "https://spec.openapis.org/oas/latest.html",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No documentation or API link found on the homepage",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only public-api-docs"
+      },
+      "scored": false
+    },
+    {
+      "id": "developer-portal",
+      "category": "content",
+      "title": "Developer portal / self-serve signup",
+      "spec": {
+        "url": "https://agent-ready.dev/what-is-an-agent-ready-website",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No developer portal or signup link found on the homepage",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only developer-portal"
+      },
+      "scored": false
+    },
+    {
+      "id": "agent-instruction",
+      "category": "content",
+      "title": "Agent instruction / when-to-use guidance",
+      "spec": {
+        "url": "https://llmstxt.org/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No machine-readable \"when to use us\" guidance (llms.txt, agent.json, or descriptive meta)",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only agent-instruction"
+      },
+      "scored": false
+    },
+    {
+      "id": "docs-auth-gate",
+      "category": "content",
+      "title": "Content behind auth",
+      "spec": {
+        "url": "https://agent-ready.dev/what-is-an-agent-ready-website",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "1 sampled content pages publicly readable",
+      "evidence": {
+        "note": "sampled: /blog/hello-agents/"
+      },
+      "scored": false
+    },
+    {
+      "id": "nlweb-schema-feeds",
+      "category": "content",
+      "title": "NLWeb schema feeds (schemamap)",
+      "spec": {
+        "url": "https://github.com/nlweb-ai/NLWeb",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No Schemamap robots directive or /.well-known/feeds.json",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73,
+          "preview": "User-agent: *\nAllow: /\n\nSitemap: http://localhost:4321/sitemap-index.xml\n",
+          "finalUrl": "http://localhost:8080/robots.txt"
+        },
+        "note": "ChatGPT-User:allowed; Claude-User:allowed; Perplexity-User:allowed"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only nlweb-schema-feeds"
+      },
+      "scored": false
+    },
+    {
+      "id": "mcp-well-known-discovery",
+      "category": "content",
+      "title": "MCP well-known discovery",
+      "spec": {
+        "url": "https://modelcontextprotocol.io/",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No MCP discovery surface (server-card, mcp.json, catalog entry, or llms.txt mention)",
+      "evidence": {},
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only mcp-well-known-discovery"
+      },
+      "scored": false
+    },
+    {
+      "id": "link-headers-discovery",
+      "category": "content",
+      "title": "HTTP Link headers for agent discovery",
+      "spec": {
+        "url": "https://datatracker.ietf.org/doc/html/rfc8288",
+        "asOf": "2026-10-22"
+      },
+      "status": "warn",
+      "message": "No Link headers pointing agents at sitemap, catalog, or docs",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/blog/hello-agents/"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/html",
+          "bytes": 13720,
+          "preview": "<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><script>\n      try {\n        const scheme = localStorage.getItem(\"color-",
+          "finalUrl": "http://localhost:8080/blog/hello-agents/"
+        },
+        "note": "no Link header"
+      },
+      "remediation": {
+        "suggestion": "See docs/checks.md for this check's pass criteria, implement the missing artifact or signal, then rerun the targeted verification.",
+        "verifyCommand": "agent-readiness http://localhost:8080/ --only link-headers-discovery"
+      },
+      "scored": false
+    },
+    {
+      "id": "robots-ai-policy-quality",
+      "category": "bot-access",
+      "title": "robots.txt AI search crawler policy",
+      "spec": {
+        "url": "https://developers.cloudflare.com/bots/concepts/bot/verified-bots/",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "AI search crawlers can read public pages (OAI-SearchBot, Claude-SearchBot, PerplexityBot)",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73,
+          "preview": "User-agent: *\nAllow: /\n\nSitemap: http://localhost:4321/sitemap-index.xml\n",
+          "finalUrl": "http://localhost:8080/robots.txt"
+        },
+        "note": "ChatGPT-User:allowed; Claude-User:allowed; Perplexity-User:allowed"
+      },
+      "scored": false
+    },
+    {
+      "id": "robots-agent-user-policy",
+      "category": "bot-access",
+      "title": "robots.txt agent-user policy",
+      "spec": {
+        "url": "https://developers.cloudflare.com/bots/concepts/bot/verified-bots/",
+        "asOf": "2026-10-22"
+      },
+      "status": "pass",
+      "message": "ChatGPT-User:allowed; Claude-User:allowed; Perplexity-User:allowed",
+      "evidence": {
+        "request": {
+          "method": "GET",
+          "url": "http://localhost:8080/robots.txt"
+        },
+        "response": {
+          "status": 200,
+          "contentType": "text/plain; charset=utf-8",
+          "bytes": 73,
+          "preview": "User-agent: *\nAllow: /\n\nSitemap: http://localhost:4321/sitemap-index.xml\n",
+          "finalUrl": "http://localhost:8080/robots.txt"
+        },
+        "note": "ChatGPT-User:allowed; Claude-User:allowed; Perplexity-User:allowed"
+      },
+      "scored": false
+    }
+  ],
+  "score": {
+    "value": 38,
+    "grade": "F",
+    "passed": 6,
+    "total": 16
+  }
+}
