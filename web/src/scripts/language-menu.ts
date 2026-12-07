@@ -33,6 +33,16 @@ export function fallbackPosition(
   return { top, left };
 }
 
+// Without native popover there is no light dismiss, and a mouse open leaves
+// focus outside the menu, so Escape has to be caught page-wide.
+export function closeOnEscape(target: EventTarget, isOpen: () => boolean, close: () => void) {
+  target.addEventListener("keydown", (event) => {
+    if ((event as KeyboardEvent).key !== "Escape" || !isOpen()) return;
+    event.preventDefault();
+    close();
+  });
+}
+
 const supportsPopover = () => Object.hasOwn(HTMLElement.prototype, "popover");
 const supportsInvokers = () =>
   "commandForElement" in HTMLButtonElement.prototype || "command" in HTMLButtonElement.prototype;
@@ -110,6 +120,10 @@ function bindLanguageMenu(root: HTMLElement) {
 
   if (!popover) {
     trigger.addEventListener("click", () => (isOpen() ? closeMenu() : openMenu(enterOnOpen)));
+    closeOnEscape(document, isOpen, () => {
+      trigger.focus({ preventScroll: true });
+      closeMenu();
+    });
   }
 
   menu.addEventListener("toggle", (event) => {
