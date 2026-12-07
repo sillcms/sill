@@ -73,6 +73,7 @@ if (resolution.kind === "entry") {
 
 if (entry) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry)));
+  Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (resolution.kind === "blog" && !missing) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(listCacheTags("post", resolution.lang)));
 } else {

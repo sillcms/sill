@@ -2,7 +2,7 @@
 import type { Language } from "../lib/cms";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
 import type { LanguageLink } from "../lib/language-links";
-import { homePath } from "../lib/paths";
+import { blogPath, homePath } from "../lib/paths";
 import { getTheme, themeCss } from "../lib/theme";
 
 interface Props {
@@ -47,6 +47,10 @@ const speculationRules = JSON.stringify({
     <header class="site-header">
       <div class="site-header-inner">
         <a class="site-name" href={homePath(lang, langs)}>{siteName}</a>
+        <nav aria-label="Site navigation">
+          <a href={homePath(lang, langs)}>Home</a>
+          <a href={blogPath(lang, langs)}>Blog</a>
+        </nav>
         <div class="site-actions">
           <LanguageSwitcher links={links} langs={langs} />
           <button class="theme-toggle" id="theme-toggle" type="button">

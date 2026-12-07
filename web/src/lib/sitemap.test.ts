@@ -46,6 +46,7 @@ test("languageSitemapXml includes lastmod, translation hreflang links, and x-def
   expect(xml).toContain('hreflang="de" href="https://example.test/de/blog/hallo/"');
   expect(xml).toContain('hreflang="x-default" href="https://example.test/blog/hello/"');
   expect(xml).toContain("<loc>https://example.test/blog/</loc>");
+  expect(xml).toContain("<loc>https://example.test/blog/</loc>\n    <lastmod>2026-01-02T03:04:05Z</lastmod>");
   expect(xml).toContain('hreflang="de" href="https://example.test/de/blog/"');
 });
 

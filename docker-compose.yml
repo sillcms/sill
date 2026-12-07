@@ -56,6 +56,8 @@ services:
       SITE_AI_SEARCH: ${SITE_AI_SEARCH:-}
       SITE_AI_INPUT: ${SITE_AI_INPUT:-}
       SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}
+      SITE_NAME: ${SITE_NAME:-Go CMS}
+      SITE_LOGO_URL: ${SITE_LOGO_URL:-}
     ports:
       - "4321:4321"
 

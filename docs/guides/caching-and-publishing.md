@@ -29,6 +29,10 @@ without changing publishers or the front door.
 With several API instances, each instance has its own memory cache. Purges are broadcast on the
 PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
 
+Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
+the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
+carries the same date.
+
 ## Tag publishing and publishers
 
 Any write that touches published content records the affected tags in `pending_publish_tags` in the

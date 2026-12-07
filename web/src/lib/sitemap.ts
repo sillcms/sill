@@ -39,7 +39,7 @@ export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[],
   return links;
 }
 
-function blogIndexUrl(langs: Language[], site: string | URL, lang: string): SitemapUrl {
+function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl {
   const alternates = langs.map((candidate) => ({
     hreflang: candidate.code,
     href: absolute(blogPath(candidate.code, langs), site),
@@ -47,12 +47,17 @@ function blogIndexUrl(langs: Language[], site: string | URL, lang: string): Site
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const defaultHref = alternates.find((candidate) => candidate.hreflang === defaultLang)?.href;
   if (defaultHref) alternates.push({ hreflang: "x-default", href: defaultHref });
-  return { loc: absolute(blogPath(lang, langs), site), alternates };
+  const lastmod = entries
+    .filter((entry) => entry.type === "post" && entry.lang === lang && !hasNoindex(entry))
+    .map((entry) => entry.updated_at)
+    .sort()
+    .at(-1);
+  return { loc: absolute(blogPath(lang, langs), site), lastmod, alternates };
 }
 
 export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
   return [
-    blogIndexUrl(langs, site, lang),
+    blogIndexUrl(entries, langs, site, lang),
     ...entries
       .filter((entry) => entry.lang === lang && !hasNoindex(entry))
       .map((entry) => ({
