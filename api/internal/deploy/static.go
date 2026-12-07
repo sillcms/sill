@@ -2,12 +2,16 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -109,9 +113,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
 		buildOutput := output.String()
-		if p.PublicToken != "" {
-			buildOutput = strings.ReplaceAll(buildOutput, p.PublicToken, "[redacted]")
-		}
+		buildOutput = redactStaticToken(buildOutput, p.PublicToken)
 		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
 		if removeErr != nil {
 			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
@@ -159,6 +161,58 @@ func staticBuildEnviron(environ []string) []string {
 		}
 	}
 	return out
+}
+
+var percentEscape = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+
+// redactStaticToken replaces the token itself, then drops every line that
+// still holds any 8-character run of the token or of its URL-escaped or
+// base64 forms, or 16 digits of its hex form: build tools print tokens truncated, inside URLs and inside
+// Basic auth headers, where the base64 alignment depends on what precedes it.
+func redactStaticToken(output, token string) string {
+	if token == "" {
+		return output
+	}
+	output = strings.ReplaceAll(output, token, "[redacted]")
+	forms := []string{token, url.QueryEscape(token), url.PathEscape(token)}
+	for shift := 0; shift < 3; shift++ {
+		encoded := base64.StdEncoding.EncodeToString([]byte(strings.Repeat(":", shift) + token))
+		// Drop the characters that also encode the preceding bytes or padding.
+		start, end := (shift*4+2)/3, len(encoded)-4
+		if end > start {
+			forms = append(forms, encoded[start:end])
+			urlSafe := strings.NewReplacer("+", "-", "/", "_").Replace(encoded[start:end])
+			forms = append(forms, urlSafe)
+		}
+	}
+	hexed := hex.EncodeToString([]byte(token))
+	var fragments []string
+	for _, f := range []struct {
+		forms  []string
+		window int
+	}{{forms, 8}, {[]string{hexed, strings.ToUpper(hexed)}, 16}} {
+		for _, form := range f.forms {
+			if len(form) <= f.window {
+				fragments = append(fragments, form)
+				continue
+			}
+			for i := 0; i+f.window <= len(form); i++ {
+				fragments = append(fragments, form[i:i+f.window])
+			}
+		}
+	}
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		// url escapes are uppercase, but decoders accept either case.
+		line = percentEscape.ReplaceAllStringFunc(line, strings.ToUpper)
+		for _, fragment := range fragments {
+			if strings.Contains(line, fragment) {
+				lines[i] = "[redacted line]"
+				break
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func staticValueOr(value, fallback string) string {

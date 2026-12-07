@@ -94,3 +94,18 @@ export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}${body ? "\n" : ""}</sitemapindex>\n`;
 }
+
+// Tags the front door purges when an entry changes (content.TagsForChange):
+// navigation changes purge lang:<lang>, title/body/SEO edits purge
+// list:<type>:<lang>. Every language is tagged with both because hreflang
+// alternates link translations in the other languages and drop the noindex
+// ones; one list tag per type and language stays small where a group:<id> tag
+// per translation group would grow with the site.
+export function languageSitemapCacheTags(entries: Entry[], langs: Language[], lang: string): string[] {
+  const types = new Set(["post", ...entries.map((entry) => entry.type)]);
+  return [
+    "site",
+    ...langs.map((candidate) => `lang:${candidate.code}`),
+    ...langs.flatMap((candidate) => [...types].map((type) => `list:${type}:${candidate.code}`)),
+  ];
+}

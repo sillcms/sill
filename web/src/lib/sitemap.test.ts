@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry, Language } from "./cms";
-import { languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
+import { languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -79,4 +79,32 @@ test("languageSitemapXml does not reference noindex translations as alternates",
 test("sitemapIndexXml escapes sitemap locations", () => {
   const xml = sitemapIndexXml([{ loc: "https://example.test/sitemap.xml?a=1&b=2" }]);
   expect(xml).toContain("https://example.test/sitemap.xml?a=1&amp;b=2");
+});
+
+// Purge tags written by content.TagsForChange in api/internal/content/content.go.
+const publishTags = (entry: Entry) => [`entry:${entry.id}`, `group:${entry.translation_group}`, `list:${entry.type}:${entry.lang}`, `lang:${entry.lang}`];
+const editTags = (entry: Entry) => [`entry:${entry.id}`, `group:${entry.translation_group}`, `list:${entry.type}:${entry.lang}`];
+const purges = (cached: string[], purged: string[]) => purged.some((tag) => cached.includes(tag));
+
+test("publishing an entry purges its language sitemap and the other languages' sitemaps", () => {
+  const en = makeEntry({});
+  const de = makeEntry({ id: "00000000-0000-0000-0000-000000000005", lang: "de", slug: "hallo" });
+  expect(purges(languageSitemapCacheTags([en], langs, "de"), publishTags(de))).toBe(true);
+  expect(purges(languageSitemapCacheTags([en], langs, "en"), publishTags(de))).toBe(true);
+});
+
+test("editing a page's body purges its language sitemap, whose lastmod changes", () => {
+  const page = makeEntry({ type: "page", slug: "about" });
+  expect(purges(languageSitemapCacheTags([page], langs, "en"), editTags(page))).toBe(true);
+});
+
+test("marking a translation noindex purges the other languages' sitemaps, which list it as an alternate", () => {
+  const en = makeEntry({});
+  const de = makeEntry({ id: "00000000-0000-0000-0000-000000000005", lang: "de", slug: "hallo", type: "page" });
+  expect(purges(languageSitemapCacheTags([en, de], langs, "en"), editTags(de))).toBe(true);
+});
+
+test("publishing the first post of a language purges that language's sitemap blog lastmod", () => {
+  const post = makeEntry({ lang: "de" });
+  expect(purges(languageSitemapCacheTags([], langs, "de"), editTags(post))).toBe(true);
 });

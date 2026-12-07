@@ -88,7 +88,7 @@ func main() {
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob()},
-		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
+		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}, scheduler.Queue: {MaxWorkers: 1}},
 		Workers:      workers,
 	})
 	if err != nil {

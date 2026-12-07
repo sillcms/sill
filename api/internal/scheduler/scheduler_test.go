@@ -147,3 +147,13 @@ func TestWorkerPurgesMenuAndTermPages(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledPublishingDoesNotWaitBehindStaticBuilds(t *testing.T) {
+	scheduled := scheduler.PublishDueArgs{}.InsertOpts().Queue
+	if scheduled != scheduler.Queue {
+		t.Fatalf("scheduler job queue = %q, want %q", scheduled, scheduler.Queue)
+	}
+	if build := (deploy.StaticDeployArgs{}).InsertOpts().Queue; scheduled == build {
+		t.Fatalf("scheduler shares queue %q with static builds", build)
+	}
+}

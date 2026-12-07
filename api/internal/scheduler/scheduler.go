@@ -13,13 +13,17 @@ import (
 	"gocms/api/internal/content"
 )
 
+// Queue keeps scheduled publishing off the deploy queue, where one static
+// build can run for minutes on its single worker.
+const Queue = "scheduler"
+
 type PublishDueArgs struct{}
 
 func (PublishDueArgs) Kind() string { return "publish_due_entries" }
 
 func (PublishDueArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: "deploy", MaxAttempts: 5,
+		Queue: Queue, MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
 			rivertype.JobStateRunning, rivertype.JobStateScheduled,
