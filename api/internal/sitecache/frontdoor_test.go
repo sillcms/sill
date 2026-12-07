@@ -313,3 +313,45 @@ func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
 		t.Fatalf("asset got page-cache Cache-Control %q", got)
 	}
 }
+
+func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
+	var renders atomic.Int64
+	var sawCredentials atomic.Bool
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			sawCredentials.Store(true)
+		}
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/cookie/":
+			w.Header().Set("Set-Cookie", "session=abc")
+		case "/private/":
+			w.Header().Set("Cache-Control", "private, max-age=0")
+		}
+		_, _ = io.WriteString(w, "page "+r.URL.RawQuery)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+	credentials := map[string]string{"Cookie": "session=visitor", "Authorization": "Bearer secret"}
+
+	for _, path := range []string{"/cookie/", "/private/"} {
+		before := renders.Load()
+		request(t, app, http.MethodGet, path, credentials)
+		request(t, app, http.MethodGet, path, nil)
+		if got := renders.Load() - before; got != 2 {
+			t.Fatalf("%s renders = %d, want 2: a per-visitor response was shared", path, got)
+		}
+	}
+	if sawCredentials.Load() {
+		t.Fatal("the renderer received a visitor's cookie or authorization header")
+	}
+
+	// A query string never fills or reads the shared copy of the path.
+	_, _, body := request(t, app, http.MethodGet, "/page/?variant=evil", nil)
+	if string(body) != "page variant=evil" {
+		t.Fatalf("query response = %q", body)
+	}
+	if _, _, body := request(t, app, http.MethodGet, "/page/", nil); string(body) != "page " {
+		t.Fatalf("plain response = %q; the query variant was cached for everyone", body)
+	}
+}

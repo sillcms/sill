@@ -293,6 +293,10 @@ func tagsForChange(before, after Entry, deleted bool) []string {
 			tags = append(tags, "lang:"+before.Lang)
 		}
 	}
+	if !navigationChanged && before.Title != after.Title {
+		// Index pages show titles, so a retitled entry also refreshes its list.
+		tags = append(tags, "list:"+after.Type+":"+after.Lang)
+	}
 	return tags
 }
 

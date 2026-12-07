@@ -109,6 +109,16 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 	}
 
+	// The cache key is the path alone, so a request with a query string is never
+	// cached or shared: it could otherwise store a query-specific page for everyone.
+	if len(c.Request().URI().QueryString()) > 0 {
+		resp, err := d.fetch(c, method)
+		if err != nil {
+			return badGateway(c)
+		}
+		return writeOriginResponse(c, resp, method == http.MethodHead)
+	}
+
 	if entry, ok, err := d.cache.Get(requestContext(c), path); err == nil && ok && fresh(entry, d.now()) {
 		return writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -141,7 +151,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		cancel()
 	}
 
-	if resp.status == http.StatusOK && isHTML(resp.header.Get("Content-Type")) {
+	if resp.status == http.StatusOK && isHTML(resp.header.Get("Content-Type")) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		_ = d.cache.Set(requestContext(c), path, entry)
 		return writeEntry(c, entry, method == http.MethodHead)
@@ -220,6 +230,16 @@ func writeOriginResponse(c fiber.Ctx, resp *originResponse, head bool) error {
 func badGateway(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 	return c.Status(fiber.StatusBadGateway).Send([]byte("Bad gateway\n"))
+}
+
+// shareable reports whether one visitor's response may be stored and served to
+// everyone: never one that sets a cookie or that the renderer marked private.
+func shareable(header http.Header) bool {
+	if len(header.Values("Set-Cookie")) > 0 {
+		return false
+	}
+	control := strings.ToLower(strings.Join(header.Values("Cache-Control"), ","))
+	return !strings.Contains(control, "private") && !strings.Contains(control, "no-store")
 }
 
 func parseTags(value string) []string {
@@ -310,6 +330,13 @@ func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
 		return nil, err
 	}
 	copyRequestHeaders(req, c)
+	if method == http.MethodGet || method == http.MethodHead {
+		// A page render may be shared with every visitor, so it must not depend on
+		// who asked: no credentials, and no conditional or partial requests.
+		for _, name := range []string{"Cookie", "Authorization", "If-None-Match", "If-Modified-Since", "Range"} {
+			req.Header.Del(name)
+		}
+	}
 	req.Header.Set("X-Forwarded-Host", c.Host())
 	req.Header.Set("X-Forwarded-Proto", c.Scheme())
 	if ip := c.IP(); ip != "" {

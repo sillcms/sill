@@ -117,7 +117,7 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	}
 }
 
-func TestPublishedBodyUpdateRecordsEntryAndGroupTagsOnly(t *testing.T) {
+func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
 	pool := testPool(t)
 	notify := &countingNotifier{}
 	contentStore := NewStore(pool, notify)
@@ -141,12 +141,12 @@ func TestPublishedBodyUpdateRecordsEntryAndGroupTagsOnly(t *testing.T) {
 		t.Fatalf("notifier calls = %d, want 2", notify.calls)
 	}
 	last := notify.tags[len(notify.tags)-1]
-	for _, want := range []string{"entry:" + entry.ID.String(), "group:" + entry.TranslationGroup.String()} {
+	for _, want := range []string{"entry:" + entry.ID.String(), "group:" + entry.TranslationGroup.String(), "list:post:en"} {
 		if !hasTag(last, want) {
 			t.Fatalf("body update tags %#v missing %q", last, want)
 		}
 	}
-	for _, unwanted := range []string{"list:post:en", "lang:en"} {
+	for _, unwanted := range []string{"lang:en"} {
 		if hasTag(last, unwanted) {
 			t.Fatalf("body update tags %#v include navigation tag %q although the URL/status did not change", last, unwanted)
 		}
