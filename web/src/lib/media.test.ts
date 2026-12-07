@@ -53,3 +53,47 @@ test("the availability check gives up after a timeout and does not follow redire
   const redirect = (async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/" } })) as unknown as typeof fetch;
   expect(await mediaAvailable("http://media.local/media/a.png", redirect)).toBe(false);
 });
+
+test("with a public media URL, a redirect to that origin is followed once and no further", async () => {
+  const pub = "https://bucket.example";
+  const calls: string[] = [];
+  const routes: Record<string, Response> = {
+    "http://media.local/media/a.png": new Response(null, { status: 301, headers: { location: "https://bucket.example/prefix/a.png" } }),
+    "https://bucket.example/prefix/a.png": new Response(null, { status: 200, headers: { "content-type": "image/png" } }),
+    "http://media.local/media/b.png": new Response(null, { status: 301, headers: { location: "https://bucket.example/prefix/b.png" } }),
+    "https://bucket.example/prefix/b.png": new Response(null, { status: 302, headers: { location: "https://bucket.example/prefix/c.png" } }),
+    "http://media.local/media/evil.png": new Response(null, { status: 302, headers: { location: "http://127.0.0.1/" } }),
+  };
+  const fetcher = (async (url: string, options?: RequestInit) => {
+    calls.push(url);
+    expect(options?.redirect).toBe("manual");
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    return routes[url] ?? new Response(null, { status: 200, headers: { "content-type": "image/png" } });
+  }) as unknown as typeof fetch;
+  expect(await mediaAvailable("http://media.local/media/a.png", fetcher, pub)).toBe(true);
+  expect(calls).toEqual(["http://media.local/media/a.png", "https://bucket.example/prefix/a.png"]);
+  calls.length = 0;
+  expect(await mediaAvailable("http://media.local/media/b.png", fetcher, pub)).toBe(false);
+  expect(calls).toEqual(["http://media.local/media/b.png", "https://bucket.example/prefix/b.png"]);
+  calls.length = 0;
+  expect(await mediaAvailable("http://media.local/media/evil.png", fetcher, pub)).toBe(false);
+  expect(calls).toEqual(["http://media.local/media/evil.png"]);
+  calls.length = 0;
+  expect(await mediaAvailable("http://media.local/media/a2.png", (async (url: string) => {
+    calls.push(url);
+    return new Response(null, { status: 301, headers: { location: "https://bucket.example/a.png" } });
+  }) as unknown as typeof fetch)).toBe(false);
+  expect(calls).toEqual(["http://media.local/media/a2.png"]);
+});
+
+test("with a public media URL, a hero image on that origin is accepted", () => {
+  const media = "http://media.local";
+  const site = "http://site.local";
+  const pub = "https://bucket.example";
+  expect(heroImageSrc("https://bucket.example/prefix/a.png", media, site, pub)).toBe("https://bucket.example/prefix/a.png");
+  expect(heroImageSrc("/media/a.png", media, site, pub)).toBe("http://media.local/media/a.png");
+  for (const bad of ["https://bucket.example.evil/a.png", "http://bucket.example/a.png", "http://127.0.0.1:9/x", "https://cdn.example/a.png"]) {
+    expect(heroImageSrc(bad, media, site, pub)).toBe("");
+  }
+  expect(heroImageSrc("https://bucket.example/prefix/a.png", media, site)).toBe("");
+});

@@ -39,7 +39,12 @@ export default defineConfig({
   trailingSlash: "always",
   integrations: [policyFiles()],
   // Resizing is only allowed for the media host baked in here, so pages must use the same one.
-  vite: { define: { __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin) } },
+  vite: {
+    define: {
+      __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),
+      __CMS_MEDIA_PUBLIC_ORIGIN__: JSON.stringify(mediaPublicURL ? mediaPublicURL.origin : ""),
+    },
+  },
   image: {
     layout: "constrained",
     responsiveStyles: true,
