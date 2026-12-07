@@ -98,6 +98,7 @@ func main() {
 		Cache:     cacheStore,
 		Redirects: redirectStore,
 		NotFound:  redirectStore,
+		CacheTTL:  cfg.PageCacheTTL,
 		Media:     mediaDriver,
 	})
 	if err != nil {

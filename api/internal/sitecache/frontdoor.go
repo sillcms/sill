@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -20,10 +21,15 @@ import (
 	"gocms/api/internal/storage"
 )
 
-const (
-	cacheTTL     = 60 * time.Second
-	cacheControl = "public, s-maxage=60, stale-while-revalidate=600"
-)
+const defaultCacheTTL = 60 * time.Second
+
+func cacheControlValue(ttl time.Duration) string {
+	seconds := int64(ttl / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600", seconds)
+}
 
 // RedirectLookup is implemented by redirects.Store.
 type RedirectLookup interface {
@@ -42,20 +48,23 @@ type Config struct {
 	NotFound   NotFoundRecorder
 	HTTPClient *http.Client
 	Timeout    time.Duration
+	CacheTTL   time.Duration
 	Now        func() time.Time
 	Media      storage.Driver
 }
 
 type frontDoor struct {
-	origin    *url.URL
-	cache     Store
-	redirects RedirectLookup
-	notFound  NotFoundRecorder
-	client    *http.Client
-	timeout   time.Duration
-	now       func() time.Time
-	media     storage.Driver
-	group     renderGroup
+	origin       *url.URL
+	cache        Store
+	redirects    RedirectLookup
+	notFound     NotFoundRecorder
+	client       *http.Client
+	timeout      time.Duration
+	cacheTTL     time.Duration
+	cacheControl string
+	now          func() time.Time
+	media        storage.Driver
+	group        renderGroup
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -81,13 +90,18 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	cacheTTL := cfg.CacheTTL
+	if cacheTTL <= 0 {
+		cacheTTL = defaultCacheTTL
+	}
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
 	}
 	door := &frontDoor{
 		origin: origin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
-		client: client, timeout: timeout, now: now, media: cfg.Media,
+		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		now: now, media: cfg.Media,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
 	if cfg.Media != nil {
@@ -152,7 +166,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 
 	if entry, ok, err := d.cache.Get(requestContext(c), path); err == nil && ok && fresh(entry, d.now()) {
-		return writeEntry(c, entry, method == http.MethodHead)
+		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 
 	// HEAD has the same representation headers as GET. Render it as GET so a
@@ -167,7 +181,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if err != nil || (resp != nil && resp.status >= 500) {
 		if entry, ok, lookupErr := d.cache.Get(requestContext(c), path); lookupErr == nil && ok {
-			return writeEntry(c, entry, method == http.MethodHead)
+			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
 		if err != nil {
 			return badGateway(c)
@@ -186,7 +200,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusOK && isHTML(resp.header.Get("Content-Type")) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		_ = d.cache.Set(requestContext(c), path, entry)
-		return writeEntry(c, entry, method == http.MethodHead)
+		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
@@ -229,13 +243,13 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 		Tags:      parseTags(resp.header.Get("X-Cache-Tags")),
 		ETag:      `"` + hex.EncodeToString(sum[:]) + `"`,
 		StoredAt:  now,
-		ExpiresAt: now.Add(cacheTTL),
+		ExpiresAt: now.Add(d.cacheTTL),
 	}
 }
 
-func writeEntry(c fiber.Ctx, entry Entry, head bool) error {
+func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	c.Set(fiber.HeaderCacheControl, cacheControl)
+	c.Set(fiber.HeaderCacheControl, d.cacheControl)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
