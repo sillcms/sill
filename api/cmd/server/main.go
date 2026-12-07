@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
 )
 
@@ -57,12 +58,15 @@ func main() {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		Queues:  map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
-		Workers: workers,
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob()},
+		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
+		Workers:      workers,
 	})
 	if err != nil {
 		log.Fatalf("river: %v", err)
 	}
+	notifier := deploy.NewNotifier(jobs, settings)
+	river.AddWorker(workers, scheduler.NewWorker(pool, notifier))
 	if err := jobs.Start(ctx); err != nil {
 		log.Fatalf("river start: %v", err)
 	}
@@ -81,7 +85,6 @@ func main() {
 		}()
 	}
 
-	notifier := deploy.NewNotifier(jobs, settings)
 	redirectStore := redirects.NewStore(pool, notifier)
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,

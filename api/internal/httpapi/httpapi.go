@@ -132,7 +132,8 @@ func New(d Deps) *fiber.App {
 			return err
 		}
 		var body struct {
-			Status string `json:"status"`
+			Status    string     `json:"status"`
+			PublishAt *time.Time `json:"publish_at"`
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
@@ -145,7 +146,7 @@ func New(d Deps) *fiber.App {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatus(c.Context(), id, body.Status)
+		e, err := d.Store.SetStatus(c.Context(), id, body.Status, body.PublishAt)
 		if err != nil {
 			return err
 		}
