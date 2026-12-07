@@ -171,6 +171,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	}
 	if resp.status == http.StatusOK && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
+		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
 		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = []string{publicAPITag}
 		_ = d.cache.Set(requestContext(c), cacheKey, entry)
@@ -180,7 +181,11 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) writePublicAPIEntry(c fiber.Ctx, entry Entry, head bool) error {
-	copyHeaders(c, entry.Header)
+	// The request id belongs to one visitor; entries cached before it was
+	// stripped may still carry one.
+	header := cloneHeader(entry.Header)
+	header.Del(fiber.HeaderXRequestID)
+	copyHeaders(c, header)
 	c.Set(fiber.HeaderCacheControl, publicAPICacheControl)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	setPublicAPIHeaders(c)

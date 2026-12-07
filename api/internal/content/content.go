@@ -154,7 +154,8 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 		return e, nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT lang, slug FROM entries
-		WHERE translation_group = $1 AND status = 'published' AND id <> $2 ORDER BY lang`,
+		WHERE translation_group = $1 AND status = 'published' AND id <> $2
+		  AND lang IN (SELECT code FROM languages WHERE active) ORDER BY lang`,
 		e.TranslationGroup, e.ID)
 	if err != nil {
 		return e, nil, err
@@ -173,10 +174,29 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 
 // ---- admin ----
 
-// ListAll returns recent entries. A non-nil authorID limits the list to that author.
-func (s *Store) ListAll(ctx context.Context, authorID *uuid.UUID) ([]Entry, error) {
+// ListFilter narrows an admin entry list. Empty strings and a nil AuthorID
+// match everything; Limit is clamped to 1..100 (default 50).
+type ListFilter struct {
+	AuthorID *uuid.UUID
+	Type     string
+	Lang     string
+	Status   string
+	Limit    int
+	Offset   int
+}
+
+// ListAll returns recent entries matching the filter, newest edit first.
+func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	f.Limit = min(f.Limit, 100)
+	f.Offset = max(f.Offset, 0)
 	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
-		WHERE $1::uuid IS NULL OR author_id = $1 ORDER BY updated_at DESC LIMIT 500`, authorID))
+		WHERE ($1::uuid IS NULL OR author_id = $1)
+		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
+		ORDER BY updated_at DESC, id LIMIT $5 OFFSET $6`,
+		f.AuthorID, f.Type, f.Lang, f.Status, f.Limit, f.Offset))
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
@@ -232,6 +252,9 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 		if err != nil {
 			return Entry{}, err
 		}
+		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
+			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
+		}
 		if err := s.saveRevisionTx(ctx, tx, before, in, editor); err != nil {
 			return Entry{}, err
 		}
@@ -254,6 +277,9 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 	}
 	if status == "scheduled" && publishAt == nil {
 		return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
+	}
+	if status == "scheduled" && !publishAt.After(time.Now()) {
+		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
 	return s.write(ctx, id, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,

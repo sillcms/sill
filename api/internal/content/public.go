@@ -61,6 +61,7 @@ func (s *Store) PublishedTranslations(ctx context.Context, entries []Entry) (map
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, translation_group, lang, slug FROM entries
 		WHERE status = 'published' AND translation_group = ANY($1::uuid[])
+		  AND lang IN (SELECT code FROM languages WHERE active)
 		ORDER BY lang`, groups)
 	if err != nil {
 		return nil, err

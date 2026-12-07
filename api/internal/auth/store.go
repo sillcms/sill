@@ -105,25 +105,78 @@ func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (
 	return u, mapErr(err)
 }
 
-func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	return collectUsers(s.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY email`))
+func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]User, error) {
+	return collectUsers(s.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY email
+		LIMIT $1 OFFSET $2`, limit, offset))
 }
 
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
 	if !role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
-	return scanUser(s.pool.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if role != RoleAdministrator {
+		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
+	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
 		WHERE id = $1 RETURNING `+userCols, id, string(role)))
+	if err != nil {
+		return User{}, err
+	}
+	return u, tx.Commit(ctx)
 }
 
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
-	res, err := s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := keepAnAdministrator(ctx, tx, id); err != nil {
+		return err
+	}
+	res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
 	if res.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
+// keepAnAdministrator refuses a change that would take away the last
+// administrator. Locking every administrator row makes concurrent demotions
+// wait for each other, so two of them cannot both see a second admin.
+func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	others, isAdmin := 0, false
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if id == leaving {
+			isAdmin = true
+		} else {
+			others++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if isAdmin && others == 0 {
+		return ValidationError{Msg: "at least one administrator must remain"}
 	}
 	return nil
 }
@@ -166,6 +219,12 @@ func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) erro
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RevokeAllTokens deletes every token the user holds.
+func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, userID)
+	return err
 }
 
 // ResolveToken authenticates a plaintext cms_ token. The stored and computed

@@ -232,3 +232,11 @@ func TestLoadRejectsInvalidS3PrefixAndPublicURL(t *testing.T) {
 		t.Fatal("Load succeeded with a MEDIA_PUBLIC_URL query")
 	}
 }
+
+func TestLoadRejectsExamplePublicToken(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "change-me-public")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted the example PUBLIC_TOKEN")
+	}
+}

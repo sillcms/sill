@@ -118,12 +118,16 @@ func New(d Deps) *fiber.App {
 	registerTermRoutes(pub, adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		u, _ := auth.UserFromContext(c)
-		var authorID *uuid.UUID
-		if !u.Has(auth.CapEntriesEditAny) {
-			authorID = &u.ID
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
 		}
-		list, err := d.Store.ListAll(c.Context(), authorID)
+		u, _ := auth.UserFromContext(c)
+		f := content.ListFilter{Limit: limit, Offset: offset}
+		if !u.Has(auth.CapEntriesEditAny) {
+			f.AuthorID = &u.ID
+		}
+		list, err := d.Store.ListAll(c.Context(), f)
 		if err != nil {
 			return err
 		}
@@ -241,7 +245,11 @@ func New(d Deps) *fiber.App {
 	})
 
 	adm.Get("/users", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
-		users, err := d.Auth.ListUsers(c.Context())
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		users, err := d.Auth.ListUsers(c.Context(), limit, offset)
 		if err != nil {
 			return err
 		}
@@ -298,6 +306,27 @@ func New(d Deps) *fiber.App {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
+	adm.Get("/users/:id/tokens", auth.Require(auth.CapTokensManageAny), func(c fiber.Ctx) error {
+		id, err := idParam(c)
+		if err != nil {
+			return err
+		}
+		tokens, err := d.Auth.ListTokens(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": tokens})
+	})
+	adm.Delete("/users/:id/tokens", auth.Require(auth.CapTokensManageAny), func(c fiber.Ctx) error {
+		id, err := idParam(c)
+		if err != nil {
+			return err
+		}
+		if err := d.Auth.RevokeAllTokens(c.Context(), id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 	adm.Get("/tokens", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		tokens, err := d.Auth.ListTokens(c.Context(), u.ID)

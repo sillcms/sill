@@ -30,7 +30,11 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 	})
 
 	adm.Get("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
-		list, err := d.Redirects.List(c.Context())
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Redirects.ListPage(c.Context(), limit, offset)
 		if err != nil {
 			return err
 		}

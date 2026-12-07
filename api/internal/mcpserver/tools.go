@@ -20,6 +20,7 @@ type listEntriesInput struct {
 	Lang   string `json:"lang,omitempty"`
 	Status string `json:"status,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
+	Offset int    `json:"offset,omitempty"`
 }
 
 type idInput struct {
@@ -74,26 +75,11 @@ func registerTools(server *mcp.Server, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			var authorID *uuid.UUID
+			f := content.ListFilter{Type: in.Type, Lang: in.Lang, Status: in.Status, Limit: clampLimit(in.Limit), Offset: max(in.Offset, 0)}
 			if !u.Has(auth.CapEntriesEditAny) {
-				authorID = &u.ID
+				f.AuthorID = &u.ID
 			}
-			entries, err := d.Store.ListAll(ctx, authorID)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]content.Entry, 0, len(entries))
-			for _, entry := range entries {
-				if in.Type != "" && entry.Type != in.Type || in.Lang != "" && entry.Lang != in.Lang || in.Status != "" && entry.Status != in.Status {
-					continue
-				}
-				out = append(out, entry)
-			}
-			limit := clampLimit(in.Limit)
-			if len(out) > limit {
-				out = out[:limit]
-			}
-			return out, nil
+			return d.Store.ListAll(ctx, f)
 		})
 
 	addTool(server, "get_entry", "Read one entry visible to the caller. Does not change the public site.", idSchema, readOnly,
@@ -422,6 +408,7 @@ var listEntriesSchema = schema(map[string]any{
 	"lang":   stringSchema("optional language filter"),
 	"status": map[string]any{"type": "string", "enum": []string{"draft", "scheduled", "published", "private", "trash"}, "description": "optional status filter"},
 	"limit":  map[string]any{"type": "integer", "description": "maximum entries to return; clamped to 100, default 50"},
+	"offset": map[string]any{"type": "integer", "description": "entries to skip; default 0"},
 })
 
 var listTermsSchema = schema(map[string]any{

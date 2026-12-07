@@ -248,6 +248,9 @@ func Load() (Config, error) {
 	if len(c.PublicToken) < 16 {
 		return c, errors.New("PUBLIC_TOKEN must be at least 16 characters")
 	}
+	if c.PublicToken == "change-me-public" {
+		return c, errors.New("PUBLIC_TOKEN must not be the example value from .env.example")
+	}
 	return c, nil
 }
 

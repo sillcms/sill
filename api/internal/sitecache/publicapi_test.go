@@ -312,6 +312,31 @@ func TestPublicAPIRequestLogsReportCacheState(t *testing.T) {
 	}
 }
 
+func TestPublicAPICacheDoesNotReplayRequestID(t *testing.T) {
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-Id", r.Header.Get("X-Request-Id"))
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	})
+	app, cache := newPublicAPITestDoor(t, upstream, nil)
+	path := "/api/public/v1/languages"
+
+	request(t, app, http.MethodGet, path, map[string]string{"X-Request-Id": "visitor-one"})
+	entry, ok, err := cache.Get(context.Background(), path)
+	if err != nil || !ok {
+		t.Fatalf("cache entry ok=%v err=%v", ok, err)
+	}
+	if got := http.Header(entry.Header).Get("X-Request-Id"); got != "" {
+		t.Fatalf("cached X-Request-Id = %q, want none", got)
+	}
+	_, header, _ := request(t, app, http.MethodGet, path, map[string]string{"X-Request-Id": "visitor-two"})
+	for _, got := range header.Values("X-Request-Id") {
+		if got == "visitor-one" {
+			t.Fatalf("second visitor saw the first visitor's request id: %v", header.Values("X-Request-Id"))
+		}
+	}
+}
+
 func TestPublicAPIDoesNotServePurgedEntryOnError(t *testing.T) {
 	var calls atomic.Int64
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

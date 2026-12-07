@@ -96,15 +96,18 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
 	})
 	get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		entry, translations, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
 		}
 		termList, err := d.Terms.SummariesForEntry(c.Context(), entry.ID)
-		if err != nil {
-			return err
-		}
-		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
 		}
@@ -142,15 +145,18 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
 		}
 		entries, more, err := d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, cursor)
-		if err != nil {
-			return err
-		}
-		langs, err := d.Store.Languages(c.Context())
 		if err != nil {
 			return err
 		}
@@ -161,6 +167,13 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
 	})
 	get("/terms/:taxonomy/:lang/:slug", func(c fiber.Ctx) error {
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
@@ -168,6 +181,13 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return c.JSON(fiber.Map{"data": term})
 	})
 	get("/menus/:location/:lang", func(c fiber.Ctx) error {
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, c.Params("lang")) {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
 		menu, err := d.Menus.Public(c.Context(), c.Params("location"), c.Params("lang"))
 		if err != nil {
 			return err

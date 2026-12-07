@@ -44,7 +44,7 @@ services:
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
-      PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+      PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
       SITE_URL: ${SITE_URL:-http://localhost:8080}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
@@ -90,7 +90,7 @@ services:
         condition: service_healthy
     environment:
       CMS_API_URL: http://api:8795
-      CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+      CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
       SITE_AI_SEARCH: ${SITE_AI_SEARCH:-}
       SITE_AI_INPUT: ${SITE_AI_INPUT:-}
       SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}

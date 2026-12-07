@@ -329,3 +329,70 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 		t.Fatalf("openapi paths = %v, want %v", gotPaths, wantPaths)
 	}
 }
+
+func TestPublicAPIHidesInactiveLanguage(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	id, _ := insertPublicAPIEntry(t, pool, lang, "retired-entry", "published", &published, nil, "", "")
+	termID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'tag', $2, 'retired', 'Retired', $3)`, termID, lang, uuid.New()); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, id, termID); err != nil {
+		t.Fatalf("link term: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO menus (id, location, lang, name) VALUES ($1, 'main', $2, 'Main')`, uuid.New(), lang); err != nil {
+		t.Fatalf("insert menu: %v", err)
+	}
+	paths := []string{
+		"/api/public/v1/entries/post/" + lang + "/retired-entry",
+		"/api/public/v1/terms/tag/" + lang + "/retired/entries",
+		"/api/public/v1/terms/tag/" + lang + "/retired",
+		"/api/public/v1/menus/main/" + lang,
+	}
+	for _, path := range paths {
+		if status, raw := apiRequest(t, app, http.MethodGet, path, "", nil); status != http.StatusOK {
+			t.Fatalf("active GET %s status = %d, body %s", path, status, raw)
+		}
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE languages SET active = false WHERE code = $1`, lang); err != nil {
+		t.Fatalf("deactivate language: %v", err)
+	}
+	for _, path := range paths {
+		if status, raw := apiRequest(t, app, http.MethodGet, path, "", nil); status != http.StatusNotFound {
+			t.Errorf("inactive GET %s status = %d, want 404, body %s", path, status, raw)
+		}
+	}
+}
+
+func TestPublicAPIOmitsInactiveLanguageTranslations(t *testing.T) {
+	app, pool := testApp(t)
+	lang, retired := publicAPILanguage(t, pool), publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	_, group := insertPublicAPIEntry(t, pool, lang, "kept-entry", "published", &published, nil, "", "")
+	retiredID, _ := insertPublicAPIEntry(t, pool, retired, "kept-entry", "published", &published, nil, "", "")
+	if _, err := pool.Exec(context.Background(), `UPDATE entries SET translation_group = $1 WHERE id = $2`, group, retiredID); err != nil {
+		t.Fatalf("join translation group: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE languages SET active = false WHERE code = $1`, retired); err != nil {
+		t.Fatalf("deactivate language: %v", err)
+	}
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/post/"+lang+"/kept-entry", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("detail status = %d, body %s", status, raw)
+	}
+	if got := decodePublicAPIBody(t, raw)["data"].(map[string]any)["translations"].([]any); len(got) != 0 {
+		t.Errorf("detail translations = %v, want none", got)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang="+lang, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d, body %s", status, raw)
+	}
+	for _, item := range decodePublicAPIBody(t, raw)["data"].([]any) {
+		if got := item.(map[string]any)["translations"].([]any); len(got) != 0 {
+			t.Errorf("list translations = %v, want none", got)
+		}
+	}
+}

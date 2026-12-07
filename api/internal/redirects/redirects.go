@@ -135,6 +135,12 @@ func (s *Store) List(ctx context.Context) ([]Redirect, error) {
 	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM redirects ORDER BY source_path`))
 }
 
+// ListPage returns one page of redirects for the admin list.
+func (s *Store) ListPage(ctx context.Context, limit, offset int) ([]Redirect, error) {
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM redirects ORDER BY source_path
+		LIMIT $1 OFFSET $2`, limit, offset))
+}
+
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
 }
