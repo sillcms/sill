@@ -3,6 +3,7 @@ package content_test
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -46,7 +47,7 @@ func TestUpdateRevisionAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if full.Title != original.Title || string(full.Body) != string(original.Body) || full.AuthorID == nil || *full.AuthorID != editor.ID {
+	if full.Title != original.Title || !sameJSON(full.Body, original.Body) || full.AuthorID == nil || *full.AuthorID != editor.ID {
 		t.Fatalf("revision did not preserve old state/editor: %+v", full)
 	}
 	if _, err := store.Update(t.Context(), entry.ID, changed, editor); err != nil {
@@ -99,7 +100,7 @@ func TestRevisionLimitAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Title != target.Title || string(restored.Body) != string(target.Body) {
+	if restored.Title != target.Title || !sameJSON(restored.Body, target.Body) {
 		t.Fatalf("restored title/body = %q/%s, want %q/%s", restored.Title, restored.Body, target.Title, target.Body)
 	}
 	wantTag := "entry:" + entry.ID.String()
@@ -115,4 +116,10 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// sameJSON compares JSON values, because PostgreSQL jsonb does not keep whitespace.
+func sameJSON(a, b json.RawMessage) bool {
+	var av, bv any
+	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
 }

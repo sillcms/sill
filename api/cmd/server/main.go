@@ -20,8 +20,11 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 )
 
 func main() {
@@ -57,12 +60,15 @@ func main() {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		Queues:  map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
-		Workers: workers,
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob()},
+		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
+		Workers:      workers,
 	})
 	if err != nil {
 		log.Fatalf("river: %v", err)
 	}
+	notifier := deploy.NewNotifier(jobs, settings)
+	river.AddWorker(workers, scheduler.NewWorker(pool, notifier))
 	if err := jobs.Start(ctx); err != nil {
 		log.Fatalf("river start: %v", err)
 	}
@@ -81,24 +87,31 @@ func main() {
 		}()
 	}
 
-	notifier := deploy.NewNotifier(jobs, settings)
 	redirectStore := redirects.NewStore(pool, notifier)
+	mediaDriver, err := storage.NewLocal(cfg.MediaDir)
+	if err != nil {
+		log.Fatalf("media storage: %v", err)
+	}
+	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
 		Redirects: redirectStore,
 		NotFound:  redirectStore,
+		Media:     mediaDriver,
 	})
 	if err != nil {
 		log.Fatalf("site front door: %v", err)
 	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:        pool,
-		Store:       content.NewStore(pool, notifier),
-		Redirects:   redirectStore,
-		Auth:        auth.NewStore(pool),
-		Deploys:     notifier,
-		PublicToken: cfg.PublicToken,
+		Pool:          pool,
+		Store:         content.NewStore(pool, notifier),
+		Redirects:     redirectStore,
+		Auth:          auth.NewStore(pool),
+		Deploys:       notifier,
+		PublicToken:   cfg.PublicToken,
+		Media:         mediaStore,
+		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
 	})
 
 	go func() {

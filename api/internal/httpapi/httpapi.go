@@ -17,22 +17,29 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 )
 
 type Deps struct {
-	Pool        *pgxpool.Pool
-	Store       *content.Store
-	Redirects   *redirects.Store
-	Auth        *auth.Store
-	Deploys     *deploy.Notifier
-	PublicToken string
+	Pool          *pgxpool.Pool
+	Store         *content.Store
+	Redirects     *redirects.Store
+	Auth          *auth.Store
+	Deploys       *deploy.Notifier
+	PublicToken   string
+	Media         *media.Store
+	MediaMaxBytes int64
 }
 
 func New(d Deps) *fiber.App {
+	bodyLimit := 4 << 20
+	if d.MediaMaxBytes > 0 {
+		bodyLimit = int(d.MediaMaxBytes + 64<<10)
+	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true, // fasthttp reuses buffers; keep strings valid after the handler
-		BodyLimit:    4 << 20,
+		BodyLimit:    bodyLimit,
 		ErrorHandler: errorHandler,
 	})
 
@@ -64,6 +71,7 @@ func New(d Deps) *fiber.App {
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
 	registerRedirectRoutes(pub, adm, d)
 	registerRevisionRoutes(pub, adm, d)
+	registerMediaRoutes(pub, adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -133,7 +141,8 @@ func New(d Deps) *fiber.App {
 			return err
 		}
 		var body struct {
-			Status string `json:"status"`
+			Status    string     `json:"status"`
+			PublishAt *time.Time `json:"publish_at"`
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
@@ -146,7 +155,7 @@ func New(d Deps) *fiber.App {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatus(c.Context(), id, body.Status)
+		e, err := d.Store.SetStatus(c.Context(), id, body.Status, body.PublishAt)
 		if err != nil {
 			return err
 		}
@@ -320,6 +329,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 	var ve content.ValidationError
 	var rve redirects.ValidationError
 	var ave auth.ValidationError
+	var mve media.ValidationError
 	switch {
 	case errors.As(err, &fe):
 		code, msg = fe.Code, fe.Message
@@ -329,9 +339,13 @@ func errorHandler(c fiber.Ctx, err error) error {
 		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
 	case errors.As(err, &ave):
 		code, msg = fiber.StatusUnprocessableEntity, ave.Msg
+	case errors.As(err, &mve):
+		code, msg = fiber.StatusUnprocessableEntity, mve.Msg
 	case errors.Is(err, content.ErrForbidden):
 		code, msg = fiber.StatusForbidden, "forbidden"
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound):
+	case errors.Is(err, media.ErrForbidden):
+		code, msg = fiber.StatusForbidden, "forbidden"
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, media.ErrNotFound):
 		code, msg = fiber.StatusNotFound, "not found"
 	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict):
 		code, msg = fiber.StatusConflict, err.Error()
@@ -340,6 +354,9 @@ func errorHandler(c fiber.Ctx, err error) error {
 	default:
 		// Log the cause server-side; never send it to the client.
 		c.App().Server().Logger.Printf("request %s %s: %v", c.Method(), c.Path(), err)
+	}
+	if code == fiber.StatusRequestEntityTooLarge {
+		return c.Status(code).SendString(msg)
 	}
 	return c.Status(code).JSON(fiber.Map{"error": msg})
 }

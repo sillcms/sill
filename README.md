@@ -58,7 +58,7 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
-| `POST /api/v1/admin/entries/:id/status` | user | `{"status":"published"}` (or draft, private, trash) when the role may publish it |
+| `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
@@ -71,6 +71,9 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
+| `POST/GET /api/v1/admin/media` | author | Upload and list media |
+| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
+| `GET /media/<key>` | none | Public immutable media bytes on the site listener |
 
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
@@ -152,6 +155,9 @@ endpoint returns the 100 most-hit paths for editorial review.
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
+| `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
+| `MEDIA_DIR` | `./data/media` | Local media storage directory |
+| `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
 
 ## Docker and hosting
 
@@ -185,5 +191,5 @@ PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load bal
 
 ## Not in the scaffold yet
 
-One table per content type, scheduled publishing, taxonomies, menus, media, revisions,
+One table per content type, taxonomies, menus, media, revisions,
 the admin app, MCP, plugins, production Astro SSR output and token themes (the next wave-2 web task).
