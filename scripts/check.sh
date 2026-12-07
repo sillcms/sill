@@ -2,7 +2,13 @@
 # The repo's done check: Go format, vet and tests (one package at a time), web type check and tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgres://cms:cms@localhost:5442/cms_test?sslmode=disable}"
+# Each checkout gets its own test database, so agents working in parallel worktrees
+# cannot truncate each other's tables.
+if [ -z "${TEST_DATABASE_URL:-}" ]; then
+  db="cms_test_$(pwd | cksum | cut -d' ' -f1)"
+  docker exec go-laravel-postgres-1 psql -U cms -d cms -qc "CREATE DATABASE $db" >/dev/null 2>&1 || true
+  export TEST_DATABASE_URL="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
+fi
 (
   cd api
   unformatted=$(gofmt -s -l .)

@@ -178,7 +178,10 @@ func New(d Deps) *fiber.App {
 	})
 	adm.Post("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
 		if err := d.Deploys.Trigger(c.Context()); err != nil {
-			return fiber.NewError(fiber.StatusConflict, err.Error())
+			if errors.Is(err, deploy.ErrHookNotConfigured) {
+				return fiber.NewError(fiber.StatusConflict, err.Error())
+			}
+			return err
 		}
 		return c.SendStatus(fiber.StatusAccepted)
 	})
