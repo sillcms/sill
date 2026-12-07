@@ -217,6 +217,7 @@ func (d *frontDoor) verifyBot(c fiber.Ctx) {
 		return
 	}
 	copyRequestHeaders(req, c)
+	req.RemoteAddr = publicAPIClientIP(c, d.trustedProxies)
 	_ = d.botVerifier.VerifyRequest(requestContext(c), req)
 }
 

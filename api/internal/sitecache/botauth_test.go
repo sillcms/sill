@@ -1,9 +1,12 @@
 package sitecache
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -245,5 +248,94 @@ func TestIncomingBotSignatureIsCheckedWithoutChangingResponse(t *testing.T) {
 	badStatus, badHeader, badBody := request(t, app, http.MethodGet, "/signed/", badHeaders)
 	if badStatus != unsignedStatus || string(badBody) != string(unsignedBody) || badHeader.Get("Cache-Control") != unsignedHeader.Get("Cache-Control") {
 		t.Fatalf("bad signed response = %d %q %q, want unchanged %d %q %q", badStatus, badBody, badHeader.Get("Cache-Control"), unsignedStatus, unsignedBody, unsignedHeader.Get("Cache-Control"))
+	}
+}
+
+type agentDirectoryTransport struct {
+	body  []byte
+	hosts chan string
+}
+
+func (tr *agentDirectoryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.hosts <- r.URL.Host
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{botauth.DirectoryContentType}},
+		Body:       io.NopCloser(bytes.NewReader(tr.body)),
+		Request:    r,
+	}, nil
+}
+
+func TestIncomingBotFetchBudgetIsPerForwardedClient(t *testing.T) {
+	key := frontDoorBotKey(t)
+	directoryBody, err := key.DirectoryJSON()
+	if err != nil {
+		t.Fatalf("DirectoryJSON: %v", err)
+	}
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("public page"))
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+
+	for _, tc := range []struct {
+		name           string
+		trustedProxies []string
+		secondFetches  bool
+	}{
+		// app.Test connects from 0.0.0.0, which plays the proxy here.
+		{name: "trusted proxy", trustedProxies: []string{"0.0.0.0/32"}, secondFetches: true},
+		{name: "untrusted peer", secondFetches: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := &agentDirectoryTransport{body: directoryBody, hosts: make(chan string, 64)}
+			verifier := botauth.NewVerifier(&http.Client{Transport: transport})
+			app, err := NewApp(Config{
+				Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second,
+				BotVerifier: verifier, TrustedProxies: tc.trustedProxies,
+			})
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			agent := 0
+			fetched := func(clientIP string) bool {
+				t.Helper()
+				agent++
+				signer, err := botauth.NewSigner(key, fmt.Sprintf("https://agent%d.example", agent))
+				if err != nil {
+					t.Fatalf("NewSigner: %v", err)
+				}
+				botRequest, err := http.NewRequest(http.MethodGet, "http://example.com/budget/", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				signer.SignRequest(botRequest)
+				request(t, app, http.MethodGet, "/budget/", map[string]string{
+					"X-Forwarded-For": clientIP,
+					"Signature-Agent": botRequest.Header.Get("Signature-Agent"),
+					"Signature-Input": botRequest.Header.Get("Signature-Input"),
+					"Signature":       botRequest.Header.Get("Signature"),
+				})
+				select {
+				case <-transport.hosts:
+					return true
+				default:
+					return false
+				}
+			}
+
+			for i := range 5 {
+				if !fetched("198.51.100.7") {
+					t.Fatalf("first client's fetch %d was refused", i+1)
+				}
+			}
+			if fetched("198.51.100.7") {
+				t.Fatal("first client fetched past its budget")
+			}
+			if got := fetched("198.51.100.8"); got != tc.secondFetches {
+				t.Fatalf("second forwarded client fetched = %v, want %v", got, tc.secondFetches)
+			}
+		})
 	}
 }

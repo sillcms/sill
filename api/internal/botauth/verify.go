@@ -28,6 +28,11 @@ const (
 	// must not be fetched again and again, nor by many requests at once.
 	directoryFailureTTL = 5 * time.Minute
 	maxDirectoryFetches = 4
+	// A visitor picks the agent host, so one client could otherwise spend every
+	// fetch on hosts it controls and keep known agents' directories out of cache.
+	clientFetchBudget = 5
+	clientFetchWindow = 10 * time.Minute
+	maxFetchClients   = 1000
 	// Each request verifies against at most one key, and a visitor chooses the
 	// directory, so neither the directory size nor the signature lifetime may be
 	// left to the remote side.
@@ -35,13 +40,17 @@ const (
 	maxSignatureWindow = 5 * time.Minute
 )
 
-var errDirectoryBusy = errors.New("agent directory fetches are at capacity")
+var (
+	errDirectoryBusy    = errors.New("agent directory fetches are at capacity")
+	errClientOverBudget = errors.New("client has used its agent directory fetch budget")
+)
 
 // ErrBadSignature means the request's signature material was malformed, outside
 // its time window, or not signed by the key it named.
 var ErrBadSignature = errors.New("web bot signature is invalid")
 
 type directoryCacheEntry struct {
+	url       string
 	keys      []directoryJWK
 	expiresAt time.Time
 	storedAt  time.Time
@@ -57,7 +66,13 @@ type Verifier struct {
 	failures    map[string]time.Time
 	badLogged   map[string]time.Time
 	goodLogged  map[string]time.Time
+	clients     map[string]clientFetches
 	fetchSlots  chan struct{}
+}
+
+type clientFetches struct {
+	windowStart time.Time
+	count       int
 }
 
 // NewVerifier returns a verifier. A nil client uses an HTTPS-only transport
@@ -73,6 +88,7 @@ func NewVerifier(client *http.Client) *Verifier {
 		failures:    make(map[string]time.Time),
 		badLogged:   make(map[string]time.Time),
 		goodLogged:  make(map[string]time.Time),
+		clients:     make(map[string]clientFetches),
 		fetchSlots:  make(chan struct{}, maxDirectoryFetches),
 	}
 }
@@ -150,6 +166,7 @@ var globalUnicast6 = netip.MustParsePrefix("2000::/3")
 
 // VerifyRequest verifies a request carrying Signature, Signature-Input and
 // Signature-Agent. It returns nil without doing work when any header is absent.
+// req.RemoteAddr identifies the client for the directory fetch budget.
 func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
 	if req.Header.Get("Signature") == "" || req.Header.Get("Signature-Input") == "" || req.Header.Get("Signature-Agent") == "" {
 		return nil
@@ -180,7 +197,7 @@ func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
 		if err != nil {
 			return ErrBadSignature
 		}
-		keys, err := v.directoryKeys(ctx, agentURL)
+		keys, err := v.directoryKeys(ctx, clientKey(req.RemoteAddr), agentURL)
 		if err != nil {
 			return err
 		}
@@ -195,6 +212,13 @@ func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
 		return nil
 	}
 	return ErrBadSignature
+}
+
+func clientKey(remoteAddr string) string {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	return remoteAddr
 }
 
 func directoryHost(rawURL string) string {
@@ -238,15 +262,22 @@ func (v *Verifier) firstLogThisHour(logged map[string]time.Time, host string) bo
 	return true
 }
 
-func (v *Verifier) directoryKeys(ctx context.Context, rawURL string) ([]directoryJWK, error) {
+// Directories and failures are cached per agent host, so a visitor rotating
+// paths on one host gets one fetch, not one per path. A host serves a single
+// directory at a time: another path on a cached host is refused until the entry
+// expires rather than fetched over it.
+func (v *Verifier) directoryKeys(ctx context.Context, client, rawURL string) ([]directoryJWK, error) {
+	host := directoryHost(rawURL)
 	now := v.now()
 	v.mu.Lock()
-	if entry, ok := v.directories[rawURL]; ok && now.Before(entry.expiresAt) {
-		keys := append([]directoryJWK(nil), entry.keys...)
+	if entry, ok := v.directories[host]; ok && now.Before(entry.expiresAt) {
 		v.mu.Unlock()
-		return keys, nil
+		if entry.url != rawURL {
+			return nil, errors.New("agent host has a different directory cached")
+		}
+		return append([]directoryJWK(nil), entry.keys...), nil
 	}
-	if failedAt, ok := v.failures[rawURL]; ok && now.Sub(failedAt) < directoryFailureTTL {
+	if failedAt, ok := v.failures[host]; ok && now.Sub(failedAt) < directoryFailureTTL {
 		v.mu.Unlock()
 		return nil, errors.New("agent directory failed recently")
 	}
@@ -258,16 +289,48 @@ func (v *Verifier) directoryKeys(ctx context.Context, rawURL string) ([]director
 	default:
 		return nil, errDirectoryBusy
 	}
+	if !v.spendClientFetch(client, now) {
+		return nil, errClientOverBudget
+	}
 	keys, err := v.fetchDirectory(ctx, rawURL)
 	if err != nil {
-		v.recordFailure(rawURL)
+		v.recordFailure(host)
 		return nil, err
 	}
-	v.storeDirectory(rawURL, keys)
+	v.storeDirectory(host, rawURL, keys)
 	return keys, nil
 }
 
-func (v *Verifier) recordFailure(rawURL string) {
+// spendClientFetch records one directory fetch for client, or reports false when
+// the client has used its budget for the current window. When every tracked
+// client is inside its window, unknown clients are refused rather than evicting
+// one, so many addresses cannot reset each other's budgets.
+func (v *Verifier) spendClientFetch(client string, now time.Time) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	budget, ok := v.clients[client]
+	if !ok || now.Sub(budget.windowStart) >= clientFetchWindow {
+		if !ok && len(v.clients) >= maxFetchClients {
+			for key, b := range v.clients {
+				if now.Sub(b.windowStart) >= clientFetchWindow {
+					delete(v.clients, key)
+				}
+			}
+			if len(v.clients) >= maxFetchClients {
+				return false
+			}
+		}
+		budget = clientFetches{windowStart: now}
+	}
+	if budget.count >= clientFetchBudget {
+		return false
+	}
+	budget.count++
+	v.clients[client] = budget
+	return true
+}
+
+func (v *Verifier) recordFailure(host string) {
 	now := v.now()
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -278,7 +341,7 @@ func (v *Verifier) recordFailure(rawURL string) {
 			}
 		}
 	}
-	if _, exists := v.failures[rawURL]; !exists && len(v.failures) >= maxDirectories {
+	if _, exists := v.failures[host]; !exists && len(v.failures) >= maxDirectories {
 		oldestKey := ""
 		var oldest time.Time
 		for key, at := range v.failures {
@@ -288,7 +351,7 @@ func (v *Verifier) recordFailure(rawURL string) {
 		}
 		delete(v.failures, oldestKey)
 	}
-	v.failures[rawURL] = now
+	v.failures[host] = now
 }
 
 func (v *Verifier) fetchDirectory(ctx context.Context, rawURL string) ([]directoryJWK, error) {
@@ -332,7 +395,7 @@ func (v *Verifier) fetchDirectory(ctx context.Context, rawURL string) ([]directo
 	return keys, nil
 }
 
-func (v *Verifier) storeDirectory(rawURL string, keys []directoryJWK) {
+func (v *Verifier) storeDirectory(host, rawURL string, keys []directoryJWK) {
 	storedAt := v.now()
 	v.mu.Lock()
 	for key, entry := range v.directories {
@@ -340,7 +403,7 @@ func (v *Verifier) storeDirectory(rawURL string, keys []directoryJWK) {
 			delete(v.directories, key)
 		}
 	}
-	if _, exists := v.directories[rawURL]; !exists && len(v.directories) >= maxDirectories {
+	if _, exists := v.directories[host]; !exists && len(v.directories) >= maxDirectories {
 		oldestKey := ""
 		var oldest time.Time
 		for key, entry := range v.directories {
@@ -350,8 +413,8 @@ func (v *Verifier) storeDirectory(rawURL string, keys []directoryJWK) {
 		}
 		delete(v.directories, oldestKey)
 	}
-	v.directories[rawURL] = directoryCacheEntry{keys: append([]directoryJWK(nil), keys...), expiresAt: storedAt.Add(directoryCacheTTL), storedAt: storedAt}
-	delete(v.failures, rawURL)
+	v.directories[host] = directoryCacheEntry{url: rawURL, keys: append([]directoryJWK(nil), keys...), expiresAt: storedAt.Add(directoryCacheTTL), storedAt: storedAt}
+	delete(v.failures, host)
 	v.mu.Unlock()
 }
 

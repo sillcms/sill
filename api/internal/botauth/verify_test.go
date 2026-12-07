@@ -280,7 +280,7 @@ func TestDirectoryCacheNeverExceedsOneHundredDirectories(t *testing.T) {
 
 	for i := 0; i < 102; i++ {
 		agentURL := fmt.Sprintf("https://agent-%d.example%s", i, DirectoryPath)
-		if _, err := verifier.directoryKeys(context.Background(), agentURL); err != nil {
+		if _, err := verifier.directoryKeys(context.Background(), fmt.Sprintf("client-%d", i), agentURL); err != nil {
 			t.Fatalf("directoryKeys %d: %v", i, err)
 		}
 	}
@@ -411,18 +411,18 @@ func TestFailedDirectoryStaysSuppressedWhenTheFailureCacheIsFull(t *testing.T) {
 	verifier := NewVerifier(nil)
 	verifier.now = func() time.Time { return now }
 	for i := range maxDirectories {
-		verifier.recordFailure(fmt.Sprintf("https://agent%d.example%s", i, DirectoryPath))
+		verifier.recordFailure(fmt.Sprintf("agent%d.example", i))
 		now = now.Add(time.Second)
 	}
-	verifier.recordFailure("https://new.example" + DirectoryPath)
+	verifier.recordFailure("new.example")
 
 	if len(verifier.failures) != maxDirectories {
 		t.Fatalf("failure cache holds %d entries, want %d", len(verifier.failures), maxDirectories)
 	}
-	if _, ok := verifier.failures["https://agent0.example"+DirectoryPath]; ok {
+	if _, ok := verifier.failures["agent0.example"]; ok {
 		t.Fatal("the oldest failure was kept, want it evicted")
 	}
-	if _, err := verifier.directoryKeys(context.Background(), "https://agent99.example"+DirectoryPath); err == nil || errors.Is(err, errDirectoryBusy) {
+	if _, err := verifier.directoryKeys(context.Background(), "client", "https://agent99.example"+DirectoryPath); err == nil || errors.Is(err, errDirectoryBusy) {
 		t.Fatalf("recent failure after a full cache = %v, want it still suppressed", err)
 	}
 }
@@ -605,5 +605,92 @@ func TestVerifierLogsSuccessOncePerHostPerHour(t *testing.T) {
 	}
 	if got := strings.Count(logs.String(), "verified web bot signature"); got != 1 {
 		t.Fatalf("success log lines = %d, want 1:\n%s", got, logs.String())
+	}
+}
+
+func countingDirectoryClient(hits *atomic.Int32, status int) *http.Client {
+	return &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"keys":[]}`)), Request: req}, nil
+	})}
+}
+
+func TestDirectoryCachesAreKeyedByAgentHost(t *testing.T) {
+	var hits atomic.Int32
+	verifier := NewVerifier(countingDirectoryClient(&hits, http.StatusOK))
+	verifier.now = func() time.Time { return time.Unix(1_765_000_000, 0) }
+	if _, err := verifier.directoryKeys(context.Background(), "client", "https://agent.example"+DirectoryPath); err != nil {
+		t.Fatalf("first directory: %v", err)
+	}
+	for i := range 3 {
+		if _, err := verifier.directoryKeys(context.Background(), fmt.Sprintf("client-%d", i), fmt.Sprintf("https://agent.example/rotated/%d", i)); err == nil {
+			t.Fatalf("rotated path %d on a cached host succeeded, want refusal", i)
+		}
+	}
+	if got := hits.Load(); got != 1 || len(verifier.directories) != 1 {
+		t.Fatalf("fetches = %d, cached directories = %d; want 1 and 1", got, len(verifier.directories))
+	}
+
+	hits.Store(0)
+	failing := NewVerifier(countingDirectoryClient(&hits, http.StatusInternalServerError))
+	failing.now = verifier.now
+	for i := range 3 {
+		if _, err := failing.directoryKeys(context.Background(), fmt.Sprintf("client-%d", i), fmt.Sprintf("https://down.example/%d", i)); err == nil {
+			t.Fatalf("failing directory %d succeeded", i)
+		}
+	}
+	if got := hits.Load(); got != 1 || len(failing.failures) != 1 {
+		t.Fatalf("fetches = %d, failure entries = %d; want 1 and 1", got, len(failing.failures))
+	}
+}
+
+func TestClientDirectoryFetchBudget(t *testing.T) {
+	var hits atomic.Int32
+	now := time.Unix(1_765_000_000, 0)
+	verifier := NewVerifier(countingDirectoryClient(&hits, http.StatusOK))
+	verifier.now = func() time.Time { return now }
+	agent := 0
+	fetch := func(client string) error {
+		agent++
+		_, err := verifier.directoryKeys(context.Background(), client, fmt.Sprintf("https://agent%d.example%s", agent, DirectoryPath))
+		return err
+	}
+	for i := range clientFetchBudget {
+		if err := fetch("198.51.100.7"); err != nil {
+			t.Fatalf("fetch %d within budget: %v", i, err)
+		}
+	}
+	if err := fetch("198.51.100.7"); !errors.Is(err, errClientOverBudget) {
+		t.Fatalf("fetch over budget = %v, want errClientOverBudget", err)
+	}
+	if got := hits.Load(); got != clientFetchBudget {
+		t.Fatalf("directory fetches = %d, want %d", got, clientFetchBudget)
+	}
+	if err := fetch("203.0.113.9"); err != nil {
+		t.Fatalf("another client's fetch: %v", err)
+	}
+	now = now.Add(clientFetchWindow)
+	if err := fetch("198.51.100.7"); err != nil {
+		t.Fatalf("fetch after the window: %v", err)
+	}
+}
+
+func TestVerifyRequestBudgetsByRemoteAddress(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+	verifier.clients["198.51.100.7"] = clientFetches{windowStart: created, count: clientFetchBudget}
+
+	req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+	req.RemoteAddr = "198.51.100.7:4711"
+	if err := verifier.VerifyRequest(context.Background(), req); !errors.Is(err, errClientOverBudget) {
+		t.Fatalf("VerifyRequest from a spent client = %v, want errClientOverBudget", err)
+	}
+	req.RemoteAddr = "203.0.113.9:4711"
+	if err := verifier.VerifyRequest(context.Background(), req); err != nil {
+		t.Fatalf("VerifyRequest from a fresh client: %v", err)
 	}
 }
