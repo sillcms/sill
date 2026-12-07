@@ -19,6 +19,9 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [judging-alternatives](judging-alternatives/SKILL.md) | Compare two solutions to one task and recommend which to land. |
 | [analyzing-delegate-runs](analyzing-delegate-runs/SKILL.md) | Find wasted time and repeated mistakes across delegate runs, and recommend fixes. |
 | [wordpress-plugin-port](wordpress-plugin-port/SKILL.md) | Map WordPress plugin behavior and data to native CMS boundaries or future extension work. |
+| [go-expert](go-expert/SKILL.md) | Write, review and test Go in `api/`: errors, context, concurrency, safety, security, and this repository's Fiber, pgx, River and slog conventions. |
+| [modern-go](modern-go/SKILL.md) | Check what the `go` line in `api/go.mod` allows, modernize old idioms, and bump the Go version. |
+| [go-performance](go-performance/SKILL.md) | Make working Go code faster with benchmarks, profiles, fewer allocations and cheaper queries. |
 
 ## Origin
 
@@ -27,3 +30,5 @@ These skills are adapted from the agent skills in [emdash-cms/emdash](https://gi
 `building-cms-site`, `wordpress-theme-port` and `wordpress-plugin-port` are rewrites of EmDash's `building-emdash-site`, `wordpress-theme-to-emdash` and `wordpress-plugin-to-emdash` skills for this CMS's shipped Go and Astro boundaries. EmDash skills for its CLI, upgrades and implemented plugin runtime are not copied. Missing CMS extension surfaces remain tracked in the **Plugins** and **Content features** GitHub epics.
 
 `writing-comments`, `triaging-bugs`, `writing-prs`, `landing-branches` (from `merge`), `building-alternatives` and `judging-alternatives` (from `astro-adversary-blue` and `astro-adversary-purple`) and `analyzing-delegate-runs` (from `analyze-github-action-logs`) are adapted from the agent skills in [withastro/astro](https://github.com/withastro/astro) (`.agents/skills/`), which are MIT licensed (copyright 2021 Fred K. Schott; license text in [ASTRO-LICENSE.txt](ASTRO-LICENSE.txt)). The finding threshold and failure-handling checks in `reviewing-changes`, the "How to work" rules in `AGENTS.md`, and the server-first rule in `building-cms-site` come from Astro's code review skill, its `AGENTS.md` and its [design principles](https://docs.astro.build/en/concepts/why-astro/). Astro's `astro-developer` (a guide to Astro's own internals) and `changeset` (this repository has no packages or changelog) are not copied, and neither are its per-skill `evals/` files, which need Astro's eval runner.
+
+`go-expert`, `modern-go` and `go-performance` come from [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (MIT licensed) through an intermediate adaptation written for another company's Go services. They are rewritten for this repository's stack. Each skill's `NOTICE.md` names the upstream commit and holds the license text.
