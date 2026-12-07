@@ -24,7 +24,9 @@ export type Redirect = {
   created_at: string;
   updated_at: string;
 };
-export type PTSpan = { _type: "span"; text: string; marks?: string[] };
+export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
+export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
+export type PTSpan ={ _type: "span"; text: string; marks?: string[] };
 export type PTBlock = {
   _type: string;
   _key?: string;
@@ -68,6 +70,8 @@ const esc = encodeURIComponent;
 export const languages = async () => (await get<{ data: Language[] }>("/api/v1/public/languages")).data;
 export const entries = async (lang = "", type = "") =>
   (await get<{ data: Entry[] }>(`/api/v1/public/entries?lang=${esc(lang)}&type=${esc(type)}`)).data;
+export const menu = async (location: string, lang: string) =>
+  (await getOptional<{ data: Menu }>(`/api/v1/public/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
 export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;
 
 export async function publishedEntry(

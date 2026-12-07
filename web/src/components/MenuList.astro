@@ -1,0 +1,18 @@
+---
+import type { NavLink } from "../lib/menus";
+
+interface Props {
+  links: NavLink[];
+}
+const { links } = Astro.props;
+---
+<ul>
+  {links.map((link) => (
+    <li>
+      <a href={link.href} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
+        {link.label}
+      </a>
+      {link.children.length > 0 && <Astro.self links={link.children} />}
+    </li>
+  ))}
+</ul>

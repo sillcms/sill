@@ -16,6 +16,8 @@ The front door exposes a read-only JSON API under `/api/public/v1` on `SITE_LIST
 
 Entry lists and term-entry archives return `{"data":[...],"next_cursor":"..."}`. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned. The term list itself keeps the build API's offset paging: `limit` defaults to 50 and is clamped to 100, and `offset` defaults to 0.
 
+Menu locations are free lowercase slugs. The bundled site renders two: `main` in the header and `footer` in the footer, one menu per language. An unknown location returns an empty `items` list; the site then keeps its built-in Home and Blog header links and shows no footer links. Menu edits publish the `site` cache tag, which every rendered page carries.
+
 An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes.
 
 Every response carries discovery metadata:

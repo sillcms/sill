@@ -1,7 +1,9 @@
 ---
 import type { Language } from "../lib/cms";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
+import MenuList from "../components/MenuList.astro";
 import type { LanguageLink } from "../lib/language-links";
+import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks } from "../lib/menus";
 import { blogPath, homePath } from "../lib/paths";
 import { getTheme, themeCss } from "../lib/theme";
 
@@ -18,6 +20,12 @@ const links = languageLinks ?? langs.map((item) => ({
   href: homePath(item.code, langs),
   current: item.code === lang,
 }));
+const [headerMenu, footerMenu] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang)]);
+const headerLinks = navLinks(headerMenu, [
+  { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
+  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
+]);
+const footerLinks = navLinks(footerMenu, []);
 const theme = themeCss(getTheme());
 const speculationRules = JSON.stringify({
   prefetch: [{ tag: "cms-prefetch", where: { href_matches: "/*" }, eagerness: "eager" }],
@@ -49,9 +57,8 @@ const speculationRules = JSON.stringify({
     <header class="site-header">
       <div class="site-header-inner">
         <a class="site-name" href={homePath(lang, langs)}>{siteName}</a>
-        <nav aria-label="Site navigation">
-          <a href={homePath(lang, langs)}>Home</a>
-          <a href={blogPath(lang, langs)}>Blog</a>
+        <nav class="site-nav" aria-label="Site navigation">
+          <MenuList links={headerLinks} />
         </nav>
         <div class="site-actions">
           <LanguageSwitcher links={links} langs={langs} />
@@ -71,6 +78,11 @@ const speculationRules = JSON.stringify({
     </header>
     <main id="content" tabindex="-1"><slot /></main>
     <footer class="site-footer">
+      {footerLinks.length > 0 && (
+        <nav class="footer-nav" aria-label="Footer navigation">
+          <MenuList links={footerLinks} />
+        </nav>
+      )}
       <p>Powered by a small Go CMS.</p>
     </footer>
     <script>
@@ -473,6 +485,54 @@ const speculationRules = JSON.stringify({
     color: var(--color-muted);
     padding: var(--space-5) var(--space-4);
     text-align: center;
+  }
+
+  .site-nav ul,
+  .footer-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .site-nav li {
+    position: relative;
+  }
+
+  /* Nested items open on hover or keyboard focus, without script. */
+  .site-nav li > ul {
+    display: none;
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-start: 0;
+    z-index: 10;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-inline-size: 12rem;
+    padding: var(--space-3);
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+  }
+
+  .site-nav li > ul ul {
+    inset-block-start: 0;
+    inset-inline-start: 100%;
+  }
+
+  .site-nav li:hover > ul,
+  .site-nav li:focus-within > ul {
+    display: flex;
+  }
+
+  .footer-nav ul {
+    justify-content: center;
+    margin-block-end: var(--space-3);
+  }
+
+  .footer-nav ul ul {
+    margin: 0;
   }
 
   .site-footer p {
