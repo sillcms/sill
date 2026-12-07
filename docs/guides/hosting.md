@@ -39,6 +39,20 @@ other on the compose network. Compose refuses to start until `POSTGRES_PASSWORD`
 `docker-compose.yml`); choose a long random URL-safe value, because it is also placed in the API's
 `DATABASE_URL`. The password only applies when the PostgreSQL volume is first created.
 
+### Pinned images
+
+Base images in both Dockerfiles, `docker-compose.yml` and `.github/workflows/check.yml` are pinned by
+digest, with the tag kept for readability (`postgres:17@sha256:...`); Docker pulls by the digest and
+ignores the tag. To bump one, pick the new tag, read its multi-platform index digest and replace the
+whole reference everywhere it appears:
+
+```sh
+docker buildx imagetools inspect postgres:17 --format '{{json .Manifest.Digest}}'
+grep -rn 'postgres:17@' api/Dockerfile web/Dockerfile docker-compose.yml .github/workflows
+```
+
+`scripts/agent-readiness.sh` pins `agent-readiness-cli` to an exact npm version; bump it there.
+
 ### Railway notes
 
 Railway can run the API image directly from `api/Dockerfile`, plus a separate web service and a

@@ -41,13 +41,13 @@ fi
 
 mkdir -p "$root_dir/docs/agent-readiness"
 cd "$root_dir"
-npx --yes agent-readiness-cli "$base_url" \
+npx --yes agent-readiness-cli@0.4.0 "$base_url" \
   --preset content \
   --include-llms-txt \
   --include-agents-md \
   --content-url "${base_url}${content_path}" \
   --format json > docs/agent-readiness/latest.json
-npx --yes agent-readiness-cli "$base_url" \
+npx --yes agent-readiness-cli@0.4.0 "$base_url" \
   --preset content \
   --include-llms-txt \
   --include-agents-md \

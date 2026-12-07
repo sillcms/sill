@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     environment:
       POSTGRES_USER: cms
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -18,7 +18,7 @@ services:
   # MinIO no longer publishes container images, so tests use RustFS, an S3-compatible server.
   s3:
     profiles: ["test"]
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     command: /data
     environment:
       RUSTFS_ACCESS_KEY: minioadmin
