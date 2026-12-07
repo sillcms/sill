@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -370,6 +372,24 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// The renderer only resizes images from the media origin, so other hosts would not render.
+func validImageSrc(src string) bool {
+	if !strings.HasPrefix(src, "/media/") || strings.ContainsAny(src, "?#%\\") {
+		return false
+	}
+	for _, seg := range strings.Split(src, "/") {
+		if seg == ".." || seg == "." {
+			return false
+		}
+	}
+	return true
+}
+
+func positiveJSONInt(value any) bool {
+	n, ok := value.(float64)
+	return ok && n > 0 && math.Trunc(n) == n
+}
+
 func (in *Input) validate() error {
 	switch {
 	case in.Type != "post" && in.Type != "page":
@@ -388,9 +408,26 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
 		return ValidationError{"body must be an array of Portable Text blocks"}
 	}
-	for _, b := range blocks {
-		if t, _ := b["_type"].(string); t == "" {
+	for i, b := range blocks {
+		t, _ := b["_type"].(string)
+		if t == "" {
 			return ValidationError{"every body block needs a _type"}
+		}
+		if t != "image" {
+			continue
+		}
+		src, ok := b["src"].(string)
+		if !ok || !validImageSrc(src) {
+			return ValidationError{fmt.Sprintf("body[%d]: image src must be a /media/ path", i)}
+		}
+		if _, ok := b["alt"].(string); !ok {
+			return ValidationError{fmt.Sprintf("body[%d]: image alt must be a string", i)}
+		}
+		if !positiveJSONInt(b["width"]) {
+			return ValidationError{fmt.Sprintf("body[%d]: image width must be a positive integer", i)}
+		}
+		if !positiveJSONInt(b["height"]) {
+			return ValidationError{fmt.Sprintf("body[%d]: image height must be a positive integer", i)}
 		}
 	}
 	if len(in.SEO) == 0 {

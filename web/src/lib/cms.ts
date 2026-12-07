@@ -39,8 +39,6 @@ export type PTBlock = {
   markDefs?: { _key: string; _type: string; href?: string }[];
   code?: string;
   language?: string;
-  url?: string;
-  asset?: string | { url?: string };
 };
 
 export { entryPath } from "./paths";

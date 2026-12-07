@@ -142,15 +142,8 @@ function codeBlock(block: PTBlock): string {
   return `${fence}${language}\n${code.replace(/\n+$/u, "")}\n${fence}`;
 }
 
-function imageUrl(block: PTBlock): string {
-  if (typeof block.src === "string") return block.src;
-  if (typeof block.url === "string") return block.url;
-  if (typeof block.asset === "string") return block.asset;
-  return block.asset?.url ?? "";
-}
-
 function imageBlock(block: PTBlock): string {
-  const url = imageUrl(block);
+  const url = typeof block.src === "string" ? block.src : "";
   if (!url || safeHref(url) === "#") return "";
   const alt = escapeText((block.alt ?? "").replace(/\n/g, " "));
   return `![${alt}](${destination(url)})`;

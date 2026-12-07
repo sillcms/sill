@@ -54,5 +54,14 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener |
 
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
+An image block has this shape:
+
+```text
+{"_type":"image","_key"?:string,"src":string,"alt":string,"width":int,"height":int}
+```
+
+`src` is a site path starting with `/media/`, as returned by a media upload. `alt` may be empty only
+for a decorative image. `width` and `height` are positive pixel sizes.
+
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.

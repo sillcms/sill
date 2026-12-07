@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -31,6 +32,10 @@ func validInput(slug, lang string) content.Input {
 		Body:  json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`),
 		SEO:   json.RawMessage(`{"title":"Hello"}`),
 	}
+}
+
+func bodyWithImage(fields string) json.RawMessage {
+	return json.RawMessage(`[{"_type":"block"},{"_type":"block"},{"_type":"image",` + fields + `}]`)
 }
 
 func TestCreateUpdateStatusDelete(t *testing.T) {
@@ -116,6 +121,76 @@ func TestSlugValidation(t *testing.T) {
 		if !errors.As(err, &ve) {
 			t.Errorf("slug %q error = %T %v, want ValidationError", slug, err, err)
 		}
+	}
+}
+
+func TestImageBlockValidation(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+	author := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+
+	srcErr := "body[2]: image src must be a /media/ path"
+	altErr := "body[2]: image alt must be a string"
+	widthErr := "body[2]: image width must be a positive integer"
+	heightErr := "body[2]: image height must be a positive integer"
+	tests := []struct {
+		name    string
+		fields  string
+		wantErr string
+	}{
+		{"missing src", `"alt":"Diagram","width":640,"height":480`, srcErr},
+		{"non-string src", `"src":7,"alt":"Diagram","width":640,"height":480`, srcErr},
+		{"site path outside media", `"src":"/images/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+		{"protocol-relative src", `"src":"//media/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+		{"non-http URL", `"src":"ftp://example.test/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+		{"missing alt", `"src":"/media/diagram.png","width":640,"height":480`, altErr},
+		{"non-string alt", `"src":"/media/diagram.png","alt":null,"width":640,"height":480`, altErr},
+		{"missing width", `"src":"/media/diagram.png","alt":"Diagram","height":480`, widthErr},
+		{"fractional width", `"src":"/media/diagram.png","alt":"Diagram","width":640.5,"height":480`, widthErr},
+		{"zero width", `"src":"/media/diagram.png","alt":"Diagram","width":0,"height":480`, widthErr},
+		{"missing height", `"src":"/media/diagram.png","alt":"Diagram","width":640`, heightErr},
+		{"negative height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":-1`, heightErr},
+		{"non-number height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":"480"`, heightErr},
+		{"valid media path", `"src":"/media/diagram.png","alt":"","width":640,"height":480`, ""},
+		{"absolute URL", `"src":"https://cdn.example.test/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+		{"parent segment", `"src":"/media/../admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+		{"encoded parent segment", `"src":"/media/%2e%2e/admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := validInput("image-block-"+strconv.Itoa(i), "en")
+			in.Body = bodyWithImage(tc.fields)
+			_, err := store.Create(t.Context(), in, author)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("valid image block error = %v", err)
+				}
+				return
+			}
+			var ve content.ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("error = %T %v, want ValidationError", err, err)
+			}
+			if ve.Msg != tc.wantErr {
+				t.Fatalf("validation = %q, want %q", ve.Msg, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestStoreRejectsBadImageBlock(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+	in := validInput("bad-image-block", "en")
+	in.Body = json.RawMessage(`[{"_type":"image","src":"/media/chart.png","alt":"Chart","width":1.5,"height":100}]`)
+
+	_, err := store.Create(t.Context(), in, &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	var ve content.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("error = %T %v, want ValidationError", err, err)
+	}
+	if ve.Msg != "body[0]: image width must be a positive integer" {
+		t.Fatalf("validation = %q", ve.Msg)
 	}
 }
 
