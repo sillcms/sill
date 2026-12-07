@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -115,10 +116,11 @@ func TestMediaAPI(t *testing.T) {
 	if item.MIME != "image/png" || item.Width == nil || *item.Width != 3 || *item.Height != 2 || item.Alt != "a picture" {
 		t.Fatalf("unexpected item: %+v", item)
 	}
-	if item.URL != "/media/"+item.StorageKey || bytes.Contains([]byte(item.StorageKey), []byte("evil")) {
-		t.Fatalf("storage key must be server generated: %q", item.StorageKey)
+	key, ok := strings.CutPrefix(item.URL, "/media/")
+	if !ok || key == "" || strings.Contains(key, "evil") || strings.Contains(key, "..") {
+		t.Fatalf("storage key must be server generated: %q", item.URL)
 	}
-	if r, err := driver.Open(t.Context(), item.StorageKey); err != nil {
+	if r, err := driver.Open(t.Context(), key); err != nil {
 		t.Fatalf("stored file missing: %v", err)
 	} else {
 		_ = r.Close()
@@ -141,7 +143,7 @@ func TestMediaAPI(t *testing.T) {
 	if code, _ := request(t, app, http.MethodDelete, path, author, ""); code != http.StatusNoContent {
 		t.Fatalf("owner delete = %d, want 204", code)
 	}
-	if _, err := driver.Open(t.Context(), item.StorageKey); err == nil {
+	if _, err := driver.Open(t.Context(), key); err == nil {
 		t.Fatal("file should be deleted with its row")
 	}
 }
