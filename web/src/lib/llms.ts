@@ -21,7 +21,7 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function escapeInline(value: string): string {
+export function escapeMarkdownInline(value: string): string {
   return oneLine(value)
     .replace(/([\\`*_[\]<>])/g, "\\$1")
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
@@ -38,8 +38,8 @@ function mirrorURL(entry: Entry, langs: Language[], site: string | URL): string 
 }
 
 function linkLine(entry: Entry, url: string): string {
-  const description = escapeInline(entry.seo.description ?? "");
-  return `- [${escapeInline(entry.title)}](${url})${description ? `: ${description}` : ""}`;
+  const description = escapeMarkdownInline(entry.seo.description ?? "");
+  return `- [${escapeMarkdownInline(entry.title)}](${url})${description ? `: ${description}` : ""}`;
 }
 
 function entryMirrorLine(entry: Entry, langs: Language[], site: string | URL): string {
@@ -73,6 +73,10 @@ export function llmsCacheTags(langs: Language[]): string[] {
   return ["site", ...langs.flatMap((lang) => [`list:post:${lang.code}`, `list:page:${lang.code}`])];
 }
 
+export function siteSummary(entries: Entry[], langs: Language[], configuredDescription = ""): string {
+  return oneLine(configuredDescription) || homeDescription(entries, langs);
+}
+
 export function llmsText(
   entries: Entry[],
   langs: Language[],
@@ -80,12 +84,12 @@ export function llmsText(
   siteName: string,
   configuredDescription = "",
 ): string {
-  const lines = [`# ${escapeInline(siteName)}`];
-  const summary = oneLine(configuredDescription) || homeDescription(entries, langs);
-  if (summary) lines.push("", `> ${escapeInline(summary)}`);
+  const lines = [`# ${escapeMarkdownInline(siteName)}`];
+  const summary = siteSummary(entries, langs, configuredDescription);
+  if (summary) lines.push("", `> ${escapeMarkdownInline(summary)}`);
 
   for (const lang of langs) {
-    lines.push("", `## ${escapeInline(languageName(lang.code))}`, "");
+    lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
     const pages = entries.filter((entry) => entry.lang === lang.code && entry.type === "page");
     const posts = entries
       .filter((entry) => entry.lang === lang.code && entry.type === "post")
@@ -128,7 +132,7 @@ export function llmsFullText(
 export function sitemapMarkdown(entries: Entry[], langs: Language[], site: string | URL): string {
   const lines = ["# Sitemap"];
   for (const lang of langs) {
-    lines.push("", `## ${escapeInline(languageName(lang.code))}`, "");
+    lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
     for (const entry of entries.filter((candidate) => candidate.lang === lang.code)) {
       const line = entryMirrorLine(entry, langs, site);
       if (line) lines.push(line);

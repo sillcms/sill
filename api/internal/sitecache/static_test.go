@@ -46,6 +46,7 @@ func staticFixtureFiles() map[string]string {
 		"llms.txt":                "# Example\n",
 		"llms-full.txt":           "# Full\n",
 		"sitemap.md":              "# Sitemap\n",
+		"AGENTS.md":               "# Example\n\n## Setup\n",
 		"sitemap-index.xml":       "<?xml version=\"1.0\"?><sitemapindex/>\n",
 		"assets/site.css":         "body{color:black}",
 		".well-known/tdmrep.json": "{\"tdm\":false}",
@@ -87,6 +88,7 @@ func TestStaticServesFilesWithTypesAndValidators(t *testing.T) {
 		{"/llms.txt", "# Example\n", "text/plain; charset=utf-8"},
 		{"/llms-full.txt", "# Full\n", "text/plain; charset=utf-8"},
 		{"/sitemap.md", "# Sitemap\n", "text/markdown; charset=utf-8"},
+		{"/AGENTS.md", "# Example\n\n## Setup\n", "text/markdown; charset=utf-8"},
 		{"/sitemap-index.xml", "<?xml version=\"1.0\"?><sitemapindex/>\n", "application/xml; charset=utf-8"},
 		{"/assets/site.css", "body{color:black}", "text/css; charset=utf-8"},
 		{"/.well-known/tdmrep.json", "{\"tdm\":false}", "application/json"},
@@ -357,5 +359,9 @@ func TestStaticNegotiatesMarkdownMirror(t *testing.T) {
 	status, header, body = request(t, app, http.MethodGet, "/llms.txt", map[string]string{"Accept": "text/markdown"})
 	if status != http.StatusOK || string(body) != "# Example\n" || !strings.HasPrefix(header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("llms.txt with markdown Accept = %d %q %q, want the plain-text file", status, header.Get("Content-Type"), body)
+	}
+	status, header, body = request(t, app, http.MethodGet, "/AGENTS.md", map[string]string{"Accept": "text/markdown"})
+	if status != http.StatusOK || string(body) != "# Example\n\n## Setup\n" || !strings.HasPrefix(header.Get("Content-Type"), "text/markdown") {
+		t.Fatalf("AGENTS.md with markdown Accept = %d %q %q, want the markdown file", status, header.Get("Content-Type"), body)
 	}
 }

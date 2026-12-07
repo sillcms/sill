@@ -1,0 +1,106 @@
+import { contentSignal, type AIPolicy } from "./aipolicy";
+import type { Entry, Language } from "./cms";
+import { escapeMarkdownInline, languageName, siteSummary } from "./llms";
+import { markdownMirrorPath } from "./markdown";
+import { entryPath, homePath } from "./paths";
+
+type MirrorExample = { htmlPath: string; markdownPath: string };
+
+function absolute(path: string, site: string | URL): string {
+  return new URL(path, site).href;
+}
+
+function mirrorExample(entries: Entry[], langs: Language[]): MirrorExample | undefined {
+  const active = new Set(langs.map((lang) => lang.code));
+  const candidates = entries
+    .filter((entry) => active.has(entry.lang))
+    .map((entry) => {
+      const htmlPath = entryPath(entry, langs);
+      return { entry, htmlPath, markdownPath: markdownMirrorPath(htmlPath) };
+    })
+    .filter((candidate) => candidate.markdownPath !== "");
+  const entriesOnly = candidates.filter((candidate) => !(candidate.entry.type === "page" && candidate.entry.slug === "home"));
+  const pool = entriesOnly.length > 0 ? entriesOnly : candidates;
+  return pool
+    .sort((a, b) => a.htmlPath.localeCompare(b.htmlPath))
+    .map(({ htmlPath, markdownPath }) => ({ htmlPath, markdownPath }))[0];
+}
+
+export function agentsMarkdown(
+  entries: Entry[],
+  langs: Language[],
+  site: string | URL,
+  siteName: string,
+  configuredDescription: string,
+  policy: AIPolicy,
+): string {
+  const lines = [`# ${escapeMarkdownInline(siteName)}`];
+  const summary = siteSummary(entries, langs, configuredDescription);
+  if (summary) lines.push("", escapeMarkdownInline(summary));
+
+  lines.push(
+    "",
+    "## Setup",
+    "",
+    "No account or API key is needed to read this site.",
+    "",
+    "Languages and URL prefixes:",
+    "",
+  );
+  for (const lang of langs) {
+    const label = `${escapeMarkdownInline(languageName(lang.code))} (\`${lang.code}\`)`;
+    const suffix = lang.is_default ? " (default language)" : "";
+    lines.push(`- ${label}: \`${homePath(lang.code, langs)}\`${suffix}`);
+  }
+
+  lines.push(
+    "",
+    "## Usage",
+    "",
+    "### Entry markdown",
+    "",
+    "Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path.",
+  );
+  const example = mirrorExample(entries, langs);
+  if (example) {
+    lines.push(
+      "",
+      `For example, this site answers \`${example.htmlPath}\`; these requests return its markdown:`,
+      "",
+      "```sh",
+      `curl ${absolute(example.markdownPath, site)}`,
+      `curl -H "Accept: text/markdown" ${absolute(example.htmlPath, site)}`,
+      "```",
+    );
+  } else {
+    lines.push("", "No published post or page is available yet, so no entry markdown example is listed.");
+  }
+
+  lines.push(
+    "",
+    "### Indexes and sitemaps",
+    "",
+    "- `/llms.txt`: a compact plain-text index of published pages and posts.",
+    "- `/llms-full.txt`: every published entry as markdown, truncated when needed to stay under 5 MB.",
+    "- `/sitemap.md`: a markdown index of entry mirror URLs.",
+    "- `/sitemap-index.xml`: the XML index of per-language sitemaps.",
+    "",
+    "```sh",
+    `curl ${absolute("/llms.txt", site)}`,
+    `curl ${absolute("/llms-full.txt", site)}`,
+    `curl ${absolute("/sitemap.md", site)}`,
+    `curl ${absolute("/sitemap-index.xml", site)}`,
+    "```",
+    "",
+    "## Configuration",
+    "",
+    `The resolved \`Content-Signal\` policy is \`${contentSignal(policy)}\`.`,
+    "",
+    "- `search`: search and AI answer use.",
+    "- `ai-input`: user-triggered retrieval.",
+    "- `ai-train`: model training.",
+    "",
+    "`/robots.txt` is the authoritative machine-readable usage policy. It carries the same `Content-Signal` value and any crawler-specific restrictions.",
+  );
+  return `${lines.join("\n")}\n`;
+}

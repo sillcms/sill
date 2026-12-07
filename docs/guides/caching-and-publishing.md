@@ -55,6 +55,13 @@ to 5 MB. `/sitemap.md` lists every published entry's mirror URL as a markdown in
 generated in live and static mode and depend on `site` plus the `list:post:<lang>` and
 `list:page:<lang>` tags of every active language.
 
+`/AGENTS.md` tells agents that the public site needs no credential, lists active languages and URL
+prefixes, and shows examples for paths the site answers. Those examples are generated from the active
+languages and published entries. The site summary comes from `SITE_DESCRIPTION` or the home page's
+SEO description, and the AI policy uses the same resolved `SITE_AI_*` values as `robots.txt`, which
+remains the authority. It is generated in live and static mode with the same cache tags as the other
+agent indexes.
+
 ## Tag publishing and publishers
 
 Any write that touches published content records the affected tags in `pending_publish_tags` in the

@@ -35,6 +35,6 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |
-| `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation and structured metadata |
-| `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` summary; empty falls back to the home page's SEO description |
+| `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
+| `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |

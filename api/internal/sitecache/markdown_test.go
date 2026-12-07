@@ -196,6 +196,9 @@ func TestAgentFilesKeepTheirTypeAndAreNotNegotiated(t *testing.T) {
 		case "/sitemap.md":
 			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 			_, _ = io.WriteString(w, "# Sitemap\n")
+		case "/AGENTS.md":
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = io.WriteString(w, "# Example\n\n## Setup\n")
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -210,6 +213,7 @@ func TestAgentFilesKeepTheirTypeAndAreNotNegotiated(t *testing.T) {
 		{"/llms.txt", "text/plain; charset=utf-8"},
 		{"/llms-full.txt", "text/plain; charset=utf-8"},
 		{"/sitemap.md", "text/markdown; charset=utf-8"},
+		{"/AGENTS.md", "text/markdown; charset=utf-8"},
 	} {
 		for range 2 {
 			status, header, body := request(t, app, http.MethodGet, test.path, map[string]string{"Accept": "text/markdown"})
