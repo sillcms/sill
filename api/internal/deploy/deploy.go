@@ -77,6 +77,9 @@ type PublisherFunc func(context.Context, PublishEvent) error
 
 func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { return f(ctx, event) }
 
+// ErrHookNotConfigured is safe to show to API callers.
+var ErrHookNotConfigured = errors.New("deploy hook is not configured")
+
 // Notifier implements content.PublicChangeNotifier.
 type Notifier struct {
 	client   *river.Client[pgx.Tx]
@@ -261,7 +264,7 @@ func NewWebhookPublisher(s Settings) *WebhookPublisher {
 
 func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
 	if p.settings.HookURL == "" {
-		return fmt.Errorf("DEPLOY_HOOK_URL is not set")
+		return ErrHookNotConfigured
 	}
 	tags := uniqueTags(event.Tags)
 	if tags == nil {
@@ -275,7 +278,8 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.settings.HookURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		// The parse error quotes the URL, which carries a secret.
+		return errors.New("deploy hook: invalid hook URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if p.settings.HookSecret != "" {

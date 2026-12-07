@@ -1,0 +1,47 @@
+---
+import type { Entry } from "../lib/cms";
+import { entryPath } from "../lib/paths";
+import type { Language } from "../lib/cms";
+
+interface Props {
+  posts: Entry[];
+  langs: Language[];
+  lang: string;
+}
+const { posts, langs, lang } = Astro.props;
+const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
+function excerpt(entry: Entry): string {
+  for (const block of entry.body) {
+    const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
+    if (text) return text.length > 180 ? `${text.slice(0, 177)}…` : text;
+  }
+  return "";
+}
+---
+<section class="blog-index">
+  <header class="page-heading">
+    <p class="eyebrow">Blog</p>
+    <h1>Blog</h1>
+  </header>
+  {posts.length === 0 ? (
+    <p class="muted">No posts have been published yet.</p>
+  ) : (
+    <ol class="post-list">
+      {posts.map((post) => (
+        <li class="post-card" lang={post.lang}>
+          <a class="post-card-link" href={entryPath(post, langs)}>
+            <div class="post-card-layout">
+              <div class="post-card-text">
+                <h2>{post.title}</h2>
+                {excerpt(post) && <p>{excerpt(post)}</p>}
+              </div>
+              {post.published_at && (
+                <time datetime={post.published_at}>{dateFormat.format(new Date(post.published_at))}</time>
+              )}
+            </div>
+          </a>
+        </li>
+      ))}
+    </ol>
+  )}
+</section>

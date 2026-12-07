@@ -1,245 +1,168 @@
-package deploy
+package deploy_test
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"reflect"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
 )
 
-var (
-	migrateOnce sync.Once
-	migrateErr  error
-)
+func staticJob(reason string) *river.Job[deploy.StaticDeployArgs] {
+	return &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: reason}}
+}
 
-func testPool(t *testing.T) *pgxpool.Pool {
+func onlyDeploy(t *testing.T, pool *pgxpool.Pool) (status, detail string) {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
+	if err := pool.QueryRow(t.Context(), `SELECT status, detail FROM deploys ORDER BY id DESC LIMIT 1`).Scan(&status, &detail); err != nil {
+		t.Fatalf("read deploy: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	migrateOnce.Do(func() { migrateErr = db.Migrate(ctx, pool) })
-	if migrateErr != nil {
-		pool.Close()
-		t.Fatalf("migrate test database: %v", migrateErr)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return status, detail
 }
 
-func seedTags(t *testing.T, pool *pgxpool.Pool, tags ...string) {
+func deployCount(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
-	tx, err := pool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM deploys`).Scan(&n); err != nil {
+		t.Fatalf("count deploys: %v", err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := RecordTagsTx(context.Background(), tx, tags); err != nil {
-		t.Fatalf("record tags: %v", err)
-	}
-	if err := tx.Commit(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	return n
 }
 
-func TestWorkerDrainsPendingTagsExactlyOnce(t *testing.T) {
-	pool := testPool(t)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
-		t.Fatalf("clear pending tags: %v", err)
-	}
-	suffix := uuid.NewString()[:8]
-	want := []string{"entry:" + suffix, "list:post:en", "site"}
-	seedTags(t, pool, want[0], want[1], want[2], want[0])
+func TestWorkerPostsSignedHook(t *testing.T) {
+	pool := testdb.Open(t)
+	secret := "test-hook-secret"
 
-	var events []PublishEvent
-	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(ctx context.Context, event PublishEvent) error {
-		events = append(events, event)
-		return nil
-	}))
-	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err != nil {
-		t.Fatalf("first work: %v", err)
-	}
-	if len(events) != 1 {
-		t.Fatalf("publisher events = %d, want 1", len(events))
-	}
-	if !reflect.DeepEqual(events[0].Tags, want) {
-		t.Fatalf("published tags = %#v, want %#v", events[0].Tags, want)
-	}
-	var pending int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_tags`).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
-	if pending != 0 {
-		t.Fatalf("pending tags after drain = %d, want 0", pending)
-	}
-
-	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "retry"}}); err != nil {
-		t.Fatalf("second work: %v", err)
-	}
-	if len(events) != 2 || len(events[1].Tags) != 0 {
-		t.Fatalf("second drain events = %#v; tags were not drained exactly once", events)
-	}
-}
-
-func TestWorkerRestoresDrainedTagsForRetry(t *testing.T) {
-	pool := testPool(t)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
-		t.Fatalf("clear pending tags: %v", err)
-	}
-	tag := "entry:retry-" + uuid.NewString()[:8]
-	seedTags(t, pool, tag)
-
-	attempts := 0
-	var events [][]string
-	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(ctx context.Context, event PublishEvent) error {
-		attempts++
-		events = append(events, append([]string{}, event.Tags...))
-		if attempts == 1 {
-			return errors.New("temporary publisher failure")
-		}
-		return nil
-	}))
-	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err == nil {
-		t.Fatal("first work succeeded, want publisher error")
-	}
-	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err != nil {
-		t.Fatalf("retry work: %v", err)
-	}
-	if len(events) != 2 || !reflect.DeepEqual(events[0], []string{tag}) || !reflect.DeepEqual(events[1], []string{tag}) {
-		t.Fatalf("retry events = %#v, want the drained tag on both attempts", events)
-	}
-}
-
-func TestWorkerSnoozesWhenTagsArriveDuringRun(t *testing.T) {
-	pool := testPool(t)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
-		t.Fatalf("clear pending tags: %v", err)
-	}
-	first := "entry:first-" + uuid.NewString()[:8]
-	second := "entry:second-" + uuid.NewString()[:8]
-	seedTags(t, pool, first)
-
-	var runs [][]string
-	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(ctx context.Context, event PublishEvent) error {
-		runs = append(runs, append([]string{}, event.Tags...))
-		if len(runs) == 1 {
-			_, err := pool.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)`, second)
-			return err
-		}
-		return nil
-	}))
-	err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}})
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
-		t.Fatalf("first work error = %v, want JobSnooze", err)
-	}
-	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err != nil {
-		t.Fatalf("second work: %v", err)
-	}
-	if len(runs) != 2 || !reflect.DeepEqual(runs[0], []string{first}) || !reflect.DeepEqual(runs[1], []string{second}) {
-		t.Fatalf("runs = %#v, want first then second tag", runs)
-	}
-}
-
-func TestWebhookPublisherSendsSignedTags(t *testing.T) {
-	type call struct {
-		body      map[string]any
-		signature string
-	}
-	calls := make(chan call, 1)
+	var gotBody []byte
+	var gotSignature, gotContentType, gotMethod string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var decoded map[string]any
-		if err := json.Unmarshal(body, &decoded); err != nil {
-			t.Errorf("decode webhook body: %v", err)
-		}
-		mac := hmac.New(sha256.New, []byte("secret"))
-		mac.Write(body)
-		calls <- call{body: decoded, signature: r.Header.Get("X-CMS-Signature")}
-		if r.Header.Get("X-CMS-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
-			t.Errorf("bad webhook signature %q", r.Header.Get("X-CMS-Signature"))
-		}
+		gotMethod = r.Method
+		gotContentType = r.Header.Get("Content-Type")
+		gotSignature = r.Header.Get("X-CMS-Signature")
+		gotBody, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer server.Close()
 
-	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, HookSecret: "secret"})
-	event := PublishEvent{Reason: "content_changed", Tags: []string{"entry:1", "site"}, ChangedAt: time.Now()}
-	if err := publisher.Publish(context.Background(), event); err != nil {
-		t.Fatalf("publish webhook: %v", err)
+	worker := newHookWorker(pool, deploy.Settings{HookURL: server.URL, HookSecret: secret, Debounce: time.Second})
+	if err := worker.Work(t.Context(), staticJob("manual")); err != nil {
+		t.Fatalf("Work: %v", err)
 	}
-	select {
-	case got := <-calls:
-		tags, ok := got.body["tags"].([]any)
-		if !ok || len(tags) != 2 || tags[0] != "entry:1" || tags[1] != "site" {
-			t.Fatalf("webhook tags = %#v, want entry:1 and site", got.body["tags"])
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("webhook was not called")
+
+	if gotMethod != http.MethodPost {
+		t.Fatalf("hook method = %q, want POST", gotMethod)
+	}
+	if gotContentType != "application/json" {
+		t.Fatalf("hook content type = %q", gotContentType)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(gotBody)
+	wantSignature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if gotSignature != wantSignature {
+		t.Fatalf("signature = %q, want %q", gotSignature, wantSignature)
+	}
+
+	var payload struct {
+		Event     string `json:"event"`
+		Reason    string `json:"reason"`
+		ChangedAt string `json:"changed_at"`
+	}
+	if err := json.Unmarshal(gotBody, &payload); err != nil {
+		t.Fatalf("hook body is not JSON: %v", err)
+	}
+	if payload.Event != "site.content_changed" || payload.Reason != "manual" {
+		t.Fatalf("hook payload = %#v", payload)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, payload.ChangedAt); err != nil {
+		t.Fatalf("changed_at %q does not parse: %v", payload.ChangedAt, err)
+	}
+
+	if n := deployCount(t, pool); n != 1 {
+		t.Fatalf("deploy count = %d, want 1", n)
+	}
+	status, detail := onlyDeploy(t, pool)
+	if status != "succeeded" || detail != "" {
+		t.Fatalf("deploy status/detail = %q/%q, want succeeded/empty", status, detail)
 	}
 }
 
-func TestDrainPendingTagsConcurrentlyReturnsEachTagOnce(t *testing.T) {
-	pool := testPool(t)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
-		t.Fatalf("clear pending tags: %v", err)
-	}
-	suffix := uuid.NewString()[:8]
-	seedTags(t, pool, "entry:a-"+suffix, "entry:b-"+suffix, "entry:c-"+suffix)
+func TestWorkerNon2xxRecordsFailedDeploy(t *testing.T) {
+	pool := testdb.Open(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no", http.StatusInternalServerError)
+	}))
+	defer server.Close()
 
-	type result struct {
-		tags []string
-		err  error
+	worker := newHookWorker(pool, deploy.Settings{HookURL: server.URL, Debounce: time.Second})
+	err := worker.Work(t.Context(), staticJob("content_changed"))
+	if err == nil || !strings.Contains(err.Error(), "deploy hook returned 500") {
+		t.Fatalf("Work error = %v, want deploy hook returned 500", err)
 	}
-	results := make(chan result, 2)
-	for i := 0; i < 2; i++ {
-		go func() {
-			tags, _, err := drainPendingTags(ctx, pool)
-			results <- result{tags: tags, err: err}
-		}()
+
+	if n := deployCount(t, pool); n != 1 {
+		t.Fatalf("deploy count = %d, want 1", n)
 	}
-	seen := map[string]int{}
-	for i := 0; i < 2; i++ {
-		got := <-results
-		if got.err != nil {
-			t.Fatalf("concurrent drain: %v", got.err)
-		}
-		for _, tag := range got.tags {
-			seen[tag]++
-		}
+	status, detail := onlyDeploy(t, pool)
+	if status != "failed" {
+		t.Fatalf("deploy status = %q, want failed", status)
 	}
-	if len(seen) != 3 {
-		t.Fatalf("drained tag set = %#v, want 3 distinct tags", seen)
+	if !strings.Contains(detail, "deploy hook returned 500") {
+		t.Fatalf("deploy detail = %q", detail)
 	}
-	for tag, count := range seen {
-		if count != 1 {
-			t.Fatalf("tag %s returned %d times", tag, count)
-		}
+}
+
+func TestWorkerHookErrorDoesNotStoreHookURL(t *testing.T) {
+	pool := testdb.Open(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	hookURL := server.URL + "/secret-hook-path?token=secret-token"
+	server.Close()
+
+	worker := newHookWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
+	err := worker.Work(t.Context(), staticJob("content_changed"))
+	if err == nil {
+		t.Fatal("Work error = nil, want hook error")
 	}
+
+	status, detail := onlyDeploy(t, pool)
+	if status != "failed" {
+		t.Fatalf("deploy status = %q, want failed", status)
+	}
+	if strings.Contains(detail, hookURL) || strings.Contains(detail, "secret-hook-path") || strings.Contains(detail, "secret-token") {
+		t.Fatalf("deploy detail leaks hook URL: %q", detail)
+	}
+}
+
+func TestWorkerMalformedHookErrorDoesNotStoreHookURL(t *testing.T) {
+	pool := testdb.Open(t)
+	hookURL := "http://example.com/%zz/secret-hook-path?token=secret-token"
+
+	worker := newHookWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
+	err := worker.Work(t.Context(), staticJob("content_changed"))
+	if err == nil {
+		t.Fatal("Work error = nil, want hook error")
+	}
+
+	status, detail := onlyDeploy(t, pool)
+	if status != "failed" {
+		t.Fatalf("deploy status = %q, want failed", status)
+	}
+	if strings.Contains(detail, hookURL) || strings.Contains(detail, "secret-hook-path") || strings.Contains(detail, "secret-token") {
+		t.Fatalf("deploy detail leaks hook URL: %q", detail)
+	}
+}
+
+// newHookWorker is a worker whose only publisher is the signed webhook.
+func newHookWorker(pool *pgxpool.Pool, s deploy.Settings) *deploy.Worker {
+	return deploy.NewWorker(pool, s, deploy.NewWebhookPublisher(s))
 }

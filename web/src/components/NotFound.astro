@@ -1,0 +1,24 @@
+---
+import type { Language } from "../lib/cms";
+import Base from "../layouts/Base.astro";
+import { homePath } from "../lib/paths";
+
+interface Props { langs: Language[] }
+const { langs } = Astro.props;
+const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code ?? "en";
+const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: lang.code === defaultLang }));
+---
+<Base lang={defaultLang} langs={langs} languageLinks={links}>
+  <title slot="head">404 — Page not found</title>
+  <meta slot="head" name="robots" content="noindex" />
+  <section class="not-found">
+    <p class="eyebrow">404</p>
+    <h1>Page not found</h1>
+    <p>The page you are looking for does not exist or may have moved.</p>
+    <ul class="plain-list">
+      {langs.map((lang) => (
+        <li><a href={homePath(lang.code, langs)} hreflang={lang.code} lang={lang.code}>{lang.code} home</a></li>
+      ))}
+    </ul>
+  </section>
+</Base>
