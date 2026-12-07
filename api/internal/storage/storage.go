@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,11 +84,15 @@ func (l *Local) Open(_ context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrNotFound
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() ||
+		strings.HasPrefix(filepath.Base(path), ".") {
+		return nil, ErrNotFound // directories and unfinished uploads are not objects
 	}
-	return f, err
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
 }
 
 func (l *Local) Delete(_ context.Context, key string) error {
@@ -112,4 +117,16 @@ func (r *contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(p)
+}
+
+// Sniff reports a file's type from its bytes. Go's sniffer does not know AVIF,
+// so its ISO media brand is checked here.
+func Sniff(data []byte) string {
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		switch string(data[8:12]) {
+		case "avif", "avis":
+			return "image/avif"
+		}
+	}
+	return http.DetectContentType(data)
 }

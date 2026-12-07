@@ -17,3 +17,12 @@ func TestLocalRejectsTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestSniffKnowsAVIF(t *testing.T) {
+	if got := Sniff([]byte("\x00\x00\x00\x1cftypavif\x00\x00\x00\x00")); got != "image/avif" {
+		t.Fatalf("Sniff = %q", got)
+	}
+	if got := Sniff([]byte("<html>")); got == "image/avif" {
+		t.Fatalf("Sniff = %q", got)
+	}
+}

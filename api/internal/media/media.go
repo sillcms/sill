@@ -13,7 +13,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -75,7 +74,7 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 	if int64(len(data)) > max {
 		return Item{}, ValidationError{"file is too large"}
 	}
-	mime := http.DetectContentType(data)
+	mime := storage.Sniff(data)
 	ext, ok := allowed[mime]
 	if !ok {
 		return Item{}, ValidationError{"unsupported file type"}

@@ -110,7 +110,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	if err != nil {
 		return badGateway(c)
 	}
-	mimeType := http.DetectContentType(data)
+	mimeType := storage.Sniff(data)
 	c.Set(fiber.HeaderContentType, mimeType)
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
