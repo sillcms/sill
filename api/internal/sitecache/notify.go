@@ -88,6 +88,7 @@ type NotifyListener struct {
 	Store     Store
 	Channel   string
 	Redirects RedirectReloader
+	OnError   func(error)
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
@@ -133,8 +134,8 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			return err
 		}
 		if l.Redirects != nil && reloadsRedirects(message.Tags) {
-			if err := l.Redirects.Reload(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				return err
+			if err := l.Redirects.Reload(ctx); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+				l.OnError(err)
 			}
 		}
 	}

@@ -93,7 +93,10 @@ func main() {
 	}
 	defer func() { _ = cacheStore.Close() }()
 	if cfg.PageCache == "memory" {
-		listener := &sitecache.NotifyListener{Pool: pool, Store: cacheStore, Redirects: redirectCache}
+		listener := &sitecache.NotifyListener{
+			Pool: pool, Store: cacheStore, Redirects: redirectCache,
+			OnError: func(err error) { log.Printf("redirect cache reload after purge: %v", err) },
+		}
 		go func() {
 			if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("page cache listener stopped: %v", err)
