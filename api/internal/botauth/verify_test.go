@@ -1,11 +1,14 @@
 package botauth
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,8 +82,10 @@ func TestVerifyRequestWithKeysAcceptsWebBotAuthDraftVector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse Signature: %v", err)
 	}
-	if !validSignatureMetadata(inputs[0], time.Unix(1735689601, 0)) {
-		t.Fatal("draft vector parameters rejected")
+	// The draft vector expires about a century after it was created, beyond the
+	// five-minute window this verifier allows.
+	if validSignatureMetadata(inputs[0], time.Unix(1735689601, 0)) {
+		t.Fatal("draft vector's century-long window accepted")
 	}
 	if member, ok := coveredAgentMember(inputs[0]); !ok || member != "sig2" {
 		t.Fatalf("covered member = %q, %v; want sig2", member, ok)
@@ -419,5 +424,186 @@ func TestFailedDirectoryStaysSuppressedWhenTheFailureCacheIsFull(t *testing.T) {
 	}
 	if _, err := verifier.directoryKeys(context.Background(), "https://agent99.example"+DirectoryPath); err == nil || errors.Is(err, errDirectoryBusy) {
 		t.Fatalf("recent failure after a full cache = %v, want it still suppressed", err)
+	}
+}
+
+func TestPublicAddressControlRejectsSharedReservedAndTranslationRanges(t *testing.T) {
+	for _, address := range []string{
+		"100.100.100.200:443",
+		"100.64.0.1:443",
+		"198.18.0.1:443",
+		"192.0.0.1:443",
+		"240.0.0.1:443",
+		"0.1.2.3:443",
+		"[64:ff9b::a00:1]:443",
+		"[64:ff9b:1::a00:1]:443",
+		"[2002:a00:1::1]:443",
+		"[2001:0:a00:1::1]:443",
+		"[2001:db8::1]:443",
+		"192.88.99.1:443",
+		"192.31.196.1:443",
+		"192.52.193.1:443",
+		"192.175.48.1:443",
+		"[2001:20::1]:443",
+		"[2620:4f:8000::1]:443",
+		"[5f00::1]:443",
+		"[4000::1]:443",
+		"[::ffff:10.0.0.1]:443",
+		"[::ffff:100.64.0.1]:443",
+	} {
+		if err := publicAddressControl("tcp", address, nil); err == nil {
+			t.Errorf("publicAddressControl(%s) succeeded, want refusal", address)
+		}
+	}
+	for _, address := range []string{"100.128.0.1:443", "198.20.0.1:443", "[2606:4700::1111]:443"} {
+		if err := publicAddressControl("tcp", address, nil); err != nil {
+			t.Errorf("publicAddressControl(%s): %v, want allowed", address, err)
+		}
+	}
+}
+
+func TestFetchDirectoryKeepsFewKeysAndTheFirstPerKid(t *testing.T) {
+	var keys []directoryJWK
+	for i := 0; i < 200; i++ {
+		seed := testSeed()
+		seed[0], seed[1] = byte(i), byte(i>>8)
+		key, err := ParseKey(base64.StdEncoding.EncodeToString(seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kid := "same"
+		if i%2 == 1 {
+			kid = fmt.Sprintf("kid-%d", i)
+		}
+		keys = append(keys, directoryJWK{Kty: "OKP", Crv: "Ed25519", X: key.x, Kid: kid})
+	}
+	body, err := json.Marshal(map[string]any{"keys": keys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := NewVerifier(&http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Request: req}, nil
+	})})
+
+	got, err := verifier.fetchDirectory(context.Background(), "https://agent.example"+DirectoryPath)
+	if err != nil {
+		t.Fatalf("fetchDirectory: %v", err)
+	}
+	if len(got) > maxDirectoryKeys {
+		t.Fatalf("kept %d keys, want at most %d", len(got), maxDirectoryKeys)
+	}
+	seen := map[string]bool{}
+	for _, key := range got {
+		if seen[key.Kid] {
+			t.Fatalf("kid %q kept twice", key.Kid)
+		}
+		seen[key.Kid] = true
+	}
+	if len(got) == 0 || got[0].Kid != "same" || got[0].X != keys[0].X {
+		t.Fatalf("first kept key = %+v, want the first key in the directory", got)
+	}
+}
+
+func TestVerifySignatureChecksOnlyOneKeyPerKid(t *testing.T) {
+	key := testKey(t)
+	created := time.Now().Add(-time.Minute)
+	req := signedBotRequest(t, key, "https://agent.example"+DirectoryPath, "https://public.example/page", created)
+	inputs, err := parseSignatureInput(req.Header.Get("Signature-Input"))
+	if err != nil || len(inputs) != 1 {
+		t.Fatalf("parse Signature-Input: %v", err)
+	}
+	signatures, err := parseSignatureHeader(req.Header.Get("Signature"))
+	if err != nil {
+		t.Fatalf("parse Signature: %v", err)
+	}
+	otherSeed := testSeed()
+	otherSeed[0] ^= 0xff
+	other, err := ParseKey(base64.StdEncoding.EncodeToString(otherSeed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []directoryJWK{
+		{Kty: "OKP", Crv: "Ed25519", X: other.x, Kid: key.kid},
+		{Kty: "OKP", Crv: "Ed25519", X: key.x, Kid: key.kid},
+	}
+	if verifySignature(req, inputs[0], signatures[inputs[0].label], keys) {
+		t.Fatal("signature verified against a second key with the same kid")
+	}
+	if !verifySignature(req, inputs[0], signatures[inputs[0].label], keys[1:]) {
+		t.Fatal("signature did not verify against its own key")
+	}
+}
+
+func TestSignatureWindowIsAtMostFiveMinutes(t *testing.T) {
+	now := time.Unix(1735689601, 0)
+	for _, tc := range []struct {
+		expires int64
+		want    bool
+	}{
+		{1735689600 + 300, true},
+		{1735689600 + 301, false},
+		{4889289600, false},
+	} {
+		header := fmt.Sprintf(`sig1=("@authority");created=1735689600;expires=%d;keyid="k";alg="ed25519";tag="web-bot-auth"`, tc.expires)
+		inputs, err := parseSignatureInput(header)
+		if err != nil || len(inputs) != 1 {
+			t.Fatalf("parse %q: %v", header, err)
+		}
+		if got := validSignatureMetadata(inputs[0], now); got != tc.want {
+			t.Errorf("expires=%d: validSignatureMetadata = %v, want %v", tc.expires, got, tc.want)
+		}
+	}
+}
+
+func TestSignatureWindowRejectsOverflowingTimestamps(t *testing.T) {
+	now := time.Unix(1735689601, 0)
+	header := `sig1=("@authority");created=-999999999999999;expires=999999999999999;keyid="k";alg="ed25519";tag="web-bot-auth"`
+	inputs, err := parseSignatureInput(header)
+	if err != nil || len(inputs) != 1 {
+		t.Fatalf("parse %q: %v", header, err)
+	}
+	if validSignatureMetadata(inputs[0], now) {
+		t.Error("a window spanning negative created was accepted")
+	}
+	header = `sig1=("@authority");created=-9223372036854775000;expires=9223372036854775000;keyid="k";alg="ed25519";tag="web-bot-auth"`
+	if inputs, err = parseSignatureInput(header); err == nil && len(inputs) == 1 && validSignatureMetadata(inputs[0], now) {
+		t.Error("an overflowing expires-created window was accepted")
+	}
+}
+
+func TestDictionaryMemberValueKeepsMemberParameters(t *testing.T) {
+	for header, want := range map[string]string{
+		`sig1="https://agent.example";type=directory`:    `"https://agent.example";type=directory`,
+		`a=1, sig1="https://agent.example";x;y="z", b=2`: `"https://agent.example";x;y="z"`,
+		`sig1="https://agent.example";flag=?0`:           `"https://agent.example";flag=?0`,
+		`sig1="https://agent.example"`:                   `"https://agent.example"`,
+	} {
+		got, err := dictionaryMemberValue(header, "sig1")
+		if err != nil || got != want {
+			t.Errorf("dictionaryMemberValue(%q) = %q, %v; want %q", header, got, err, want)
+		}
+	}
+}
+
+func TestVerifierLogsSuccessOncePerHostPerHour(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+	for i := 0; i < 3; i++ {
+		req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+		if err := verifier.VerifyRequest(context.Background(), req); err != nil {
+			t.Fatalf("VerifyRequest %d: %v", i, err)
+		}
+	}
+	if got := strings.Count(logs.String(), "verified web bot signature"); got != 1 {
+		t.Fatalf("success log lines = %d, want 1:\n%s", got, logs.String())
 	}
 }

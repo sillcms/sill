@@ -28,6 +28,11 @@ const (
 	// must not be fetched again and again, nor by many requests at once.
 	directoryFailureTTL = 5 * time.Minute
 	maxDirectoryFetches = 4
+	// Each request verifies against at most one key, and a visitor chooses the
+	// directory, so neither the directory size nor the signature lifetime may be
+	// left to the remote side.
+	maxDirectoryKeys   = 16
+	maxSignatureWindow = 5 * time.Minute
 )
 
 var errDirectoryBusy = errors.New("agent directory fetches are at capacity")
@@ -51,6 +56,7 @@ type Verifier struct {
 	directories map[string]directoryCacheEntry
 	failures    map[string]time.Time
 	badLogged   map[string]time.Time
+	goodLogged  map[string]time.Time
 	fetchSlots  chan struct{}
 }
 
@@ -66,6 +72,7 @@ func NewVerifier(client *http.Client) *Verifier {
 		directories: make(map[string]directoryCacheEntry),
 		failures:    make(map[string]time.Time),
 		badLogged:   make(map[string]time.Time),
+		goodLogged:  make(map[string]time.Time),
 		fetchSlots:  make(chan struct{}, maxDirectoryFetches),
 	}
 }
@@ -99,11 +106,47 @@ func publicAddressControl(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() ||
+		(ip.Is6() && !globalUnicast6.Contains(ip)) {
 		return errors.New("agent directory host resolves to a non-public address")
+	}
+	for _, prefix := range nonPublicPrefixes {
+		if prefix.Contains(ip) {
+			return errors.New("agent directory host resolves to a non-public address")
+		}
 	}
 	return nil
 }
+
+// The netip predicates miss these special-purpose ranges. Shared (CGNAT) space
+// can hold a host's own peers, and the IPv6 translation prefixes can reach
+// private IPv4 through a NAT64 or relay.
+var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("192.31.196.0/24"),
+	netip.MustParsePrefix("192.52.193.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.175.48.0/24"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2620:4f:8000::/48"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+// IANA allocates global unicast IPv6 only from 2000::/3; anything else, such as
+// the 5f00::/16 SRv6 SID block, is special-purpose.
+var globalUnicast6 = netip.MustParsePrefix("2000::/3")
 
 // VerifyRequest verifies a request carrying Signature, Signature-Input and
 // Signature-Agent. It returns nil without doing work when any header is absent.
@@ -146,7 +189,9 @@ func (v *Verifier) VerifyRequest(ctx context.Context, req *http.Request) error {
 			v.logBadSignature(host)
 			return ErrBadSignature
 		}
-		slog.Info("verified web bot signature", "agent_host", host)
+		if v.firstLogThisHour(v.goodLogged, host) {
+			slog.Info("verified web bot signature", "agent_host", host)
+		}
 		return nil
 	}
 	return ErrBadSignature
@@ -161,28 +206,36 @@ func directoryHost(rawURL string) string {
 }
 
 func (v *Verifier) logBadSignature(host string) {
+	if v.firstLogThisHour(v.badLogged, host) {
+		slog.Warn("web bot signature rejected", "agent_host", host)
+	}
+}
+
+// firstLogThisHour reports whether host has not been logged in logged within the
+// last hour, and records it. Verification runs on every request, so per-request
+// log lines would let any signed client flood the logs.
+func (v *Verifier) firstLogThisHour(logged map[string]time.Time, host string) bool {
 	if host == "" {
-		return
+		return false
 	}
 	now := v.now()
 	v.mu.Lock()
-	if last, ok := v.badLogged[host]; ok && now.Sub(last) < time.Hour {
-		v.mu.Unlock()
-		return
+	defer v.mu.Unlock()
+	if last, ok := logged[host]; ok && now.Sub(last) < time.Hour {
+		return false
 	}
-	if len(v.badLogged) >= maxDirectories {
+	if len(logged) >= maxDirectories {
 		oldestKey := ""
 		var oldest time.Time
-		for key, at := range v.badLogged {
+		for key, at := range logged {
 			if oldestKey == "" || at.Before(oldest) {
 				oldestKey, oldest = key, at
 			}
 		}
-		delete(v.badLogged, oldestKey)
+		delete(logged, oldestKey)
 	}
-	v.badLogged[host] = now
-	v.mu.Unlock()
-	slog.Warn("web bot signature rejected", "agent_host", host)
+	logged[host] = now
+	return true
 }
 
 func (v *Verifier) directoryKeys(ctx context.Context, rawURL string) ([]directoryJWK, error) {
@@ -265,9 +318,14 @@ func (v *Verifier) fetchDirectory(ctx context.Context, rawURL string) ([]directo
 	if err := json.Unmarshal(body, &document); err != nil {
 		return nil, errors.New("agent directory is not valid JSON")
 	}
-	keys := make([]directoryJWK, 0, len(document.Keys))
+	keys := make([]directoryJWK, 0, maxDirectoryKeys)
+	seen := make(map[string]bool, maxDirectoryKeys)
 	for _, key := range document.Keys {
-		if _, ok := jwkPublicKey(key); ok && key.Kid != "" {
+		if len(keys) == maxDirectoryKeys {
+			break
+		}
+		if _, ok := jwkPublicKey(key); ok && key.Kid != "" && !seen[key.Kid] {
+			seen[key.Kid] = true
 			keys = append(keys, key)
 		}
 	}
@@ -322,9 +380,7 @@ func verifySignature(req *http.Request, input signatureInput, signature []byte, 
 			continue
 		}
 		public, ok := jwkPublicKey(jwk)
-		if ok && ed25519.Verify(public, []byte(base), signature) {
-			return true
-		}
+		return ok && ed25519.Verify(public, []byte(base), signature)
 	}
 	return false
 }
@@ -376,7 +432,8 @@ func validSignatureMetadata(input signatureInput, now time.Time) bool {
 		return false
 	}
 	expires, err := strconv.ParseInt(expiresText, 10, 64)
-	if err != nil || expires <= created {
+	// A negative created would let expires-created overflow past the window check.
+	if err != nil || created < 0 || expires <= created || expires-created > int64(maxSignatureWindow/time.Second) {
 		return false
 	}
 	nowUnix := now.Unix()
@@ -453,14 +510,17 @@ func dictionaryMemberValue(header, key string) (string, error) {
 			return "", ErrBadSignature
 		}
 		found = true
-		parts := splitTopLevel(rest, ';')
-		p := &structuredParser{input: strings.TrimSpace(parts[0])}
+		p := &structuredParser{input: strings.TrimSpace(rest)}
 		item, err := p.item()
+		if err != nil {
+			return "", ErrBadSignature
+		}
+		params, err := p.params()
 		p.skipSpaces()
 		if err != nil || !p.eof() {
 			return "", ErrBadSignature
 		}
-		value = serializeStructuredItem(item)
+		value = serializeStructuredItem(item) + serializeSignatureParams(params)
 	}
 	if !found {
 		return "", ErrBadSignature
@@ -721,11 +781,7 @@ func serializeSignatureParams(params []signatureParam) string {
 			continue
 		}
 		out.WriteByte('=')
-		if param.value.kind == "string" {
-			out.WriteString(structuredString(param.value.text))
-		} else {
-			out.WriteString(param.value.text)
-		}
+		out.WriteString(serializeStructuredItem(param.value))
 	}
 	return out.String()
 }
