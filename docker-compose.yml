@@ -51,6 +51,9 @@ services:
     environment:
       CMS_API_URL: http://api:8795
       CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+      SITE_AI_SEARCH: ${SITE_AI_SEARCH:-}
+      SITE_AI_INPUT: ${SITE_AI_INPUT:-}
+      SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}
     ports:
       - "4321:4321"
 

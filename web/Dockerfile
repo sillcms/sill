@@ -15,6 +15,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 RUN addgroup -S astro && adduser -S astro -G astro
 COPY --from=build --chown=astro:astro /app/dist ./dist
+COPY --from=build --chown=astro:astro /app/start.mjs /app/aipolicy-env.mjs ./
 USER astro
 EXPOSE 4321
-CMD ["node", "dist/server/entry.mjs"]
+CMD ["node", "start.mjs"]

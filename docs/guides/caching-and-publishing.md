@@ -2,6 +2,8 @@
 
 How the Go front door serves pages, and how a content change reaches visitors without rebuilding the site. The decision behind this design is [ADR 0001](../adr/0001-host-agnostic-rendering-and-cache.md).
 
+AI crawler access and training reservations are configured separately in [Control AI use of public content](ai-policy.md).
+
 ## Front door and page cache
 
 `SITE_LISTEN_ADDR` serves only public GET/HEAD traffic and asset proxying; no admin API is exposed

@@ -3,16 +3,19 @@ import node from "@astrojs/node";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 
-// Astro excludes underscore-prefixed files in src/pages, so inject the endpoint
-// explicitly; static endpoint output keeps the extensionless dist/_redirects name.
-// Redirects are a static-host compatibility feature only: in server mode the Go
-// front door applies them before a request reaches Astro.
-function redirectsFile() {
+// Astro excludes underscore-prefixed files in src/pages. Inject compatibility
+// files explicitly so their output keeps the required URL and filename.
+function policyFiles() {
   return {
-    name: "cms-redirects-file",
+    name: "cms-policy-files",
     hooks: {
       "astro:config:setup": ({ injectRoute }) => {
-        injectRoute({ pattern: "/_redirects", entrypoint: "./src/pages/_redirects.ts", prerender: true });
+        if (output === "static") {
+          injectRoute({ pattern: "/_redirects", entrypoint: "./src/pages/_redirects.ts", prerender: true });
+          injectRoute({ pattern: "/_headers", entrypoint: "./src/pages/_headers.ts", prerender: true });
+        }
+        // Rendered per request in server mode so it follows the runtime SITE_AI_TRAIN, like robots.txt.
+        injectRoute({ pattern: "/.well-known/tdmrep.json", entrypoint: "./src/pages/_tdmrep.ts", prerender: output === "static" });
       },
     },
   };
@@ -23,5 +26,5 @@ export default defineConfig({
   output,
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
-  integrations: output === "static" ? [redirectsFile()] : [],
+  integrations: [policyFiles()],
 });
