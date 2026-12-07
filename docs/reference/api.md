@@ -95,6 +95,8 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
 
+Uploads accept JPEG, PNG, GIF, WebP, AVIF and PDF files. JPEG, PNG, GIF and WebP images whose header is unreadable, whose width or height exceeds 12,000 pixels, or whose area exceeds 40 megapixels are rejected with a 422 validation error. JPEG, PNG and WebP uploads are stored without EXIF, XMP, IPTC or text metadata and without re-encoding; a JPEG orientation tag is preserved so rotated photos stay upright, PNG color profiles are kept, and GIF bytes are unchanged.
+
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
 An image block has this shape:
 

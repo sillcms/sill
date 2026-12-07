@@ -8,10 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"path/filepath"
 	"strings"
@@ -88,12 +84,16 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 	if !ok {
 		return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
 	}
+	data, widthValue, heightValue, err := sanitizeUpload(data, mime)
+	if err != nil {
+		return Item{}, err
+	}
 	id := uuid.New()
 	now := time.Now().UTC()
 	key := storageKey(id, now, ext)
 	var width, height *int
-	if cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
-		width, height = &cfg.Width, &cfg.Height
+	if widthValue > 0 {
+		width, height = &widthValue, &heightValue
 	}
 	sum := sha256.Sum256(data)
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
