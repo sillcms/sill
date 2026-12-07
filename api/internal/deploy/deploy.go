@@ -57,6 +57,8 @@ type Settings struct {
 	Debounce   time.Duration
 }
 
+var ErrHookNotConfigured = errors.New("deploy hook is not configured")
+
 // Notifier implements content.PublicChangeNotifier.
 type Notifier struct {
 	client   *river.Client[pgx.Tx]
@@ -82,7 +84,7 @@ func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error 
 // Trigger queues a deploy now (the admin "Deploy" button).
 func (n *Notifier) Trigger(ctx context.Context) error {
 	if n.settings.HookURL == "" {
-		return fmt.Errorf("DEPLOY_HOOK_URL is not set")
+		return ErrHookNotConfigured
 	}
 	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)
 	return err
@@ -141,7 +143,7 @@ func (w *Worker) callHook(ctx context.Context, reason string, changedAt time.Tim
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.settings.HookURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return errors.New("deploy hook: invalid hook URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if w.settings.HookSecret != "" {

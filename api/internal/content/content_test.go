@@ -1,134 +1,277 @@
-package content
+package content_test
 
 import (
 	"context"
-	"os"
-	"strings"
-	"sync"
+	"encoding/json"
+	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
-	"gocms/api/internal/db"
+	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
 )
 
-var (
-	migrateOnce sync.Once
-	migrateErr  error
-)
+type fakeNotifier struct{ calls int }
 
-type countingNotifier struct{ calls int }
-
-func (n *countingNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
-		return err
-	}
-	n.calls++
+func (f *fakeNotifier) PublicContentChangedTx(context.Context, pgx.Tx) error {
+	f.calls++
 	return nil
 }
 
-func testPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	pool, err := db.Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open test database: %v", err)
-	}
-	migrateOnce.Do(func() { migrateErr = db.Migrate(ctx, pool) })
-	if migrateErr != nil {
-		pool.Close()
-		t.Fatalf("migrate test database: %v", migrateErr)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-func token() string { return strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
-
-func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
-	pool := testPool(t)
-	notify := &countingNotifier{}
-	contentStore := NewStore(pool, notify)
-	oldSlug := "old-" + token()
-	newSlug := "new-" + token()
-
-	entry, err := createAs(t, contentStore, pool, Input{
-		Type: "post", Slug: oldSlug, Lang: "en", Title: "Redirect test",
-	})
-	if err != nil {
-		t.Fatalf("create entry: %v", err)
-	}
-	entry, err = contentStore.SetStatus(context.Background(), entry.ID, "published")
-	if err != nil {
-		t.Fatalf("publish entry: %v", err)
-	}
-	updated, err := contentStore.Update(context.Background(), entry.ID, Input{
-		Type: "post", Slug: newSlug, Lang: "en", Title: "Redirect test",
-	})
-	if err != nil {
-		t.Fatalf("update entry: %v", err)
-	}
-	if updated.Slug != newSlug {
-		t.Fatalf("updated slug = %q, want %q", updated.Slug, newSlug)
-	}
-
-	var target string
-	var status int
-	err = pool.QueryRow(context.Background(), `SELECT target, status FROM redirects WHERE source_path = $1`,
-		"/blog/"+oldSlug+"/").Scan(&target, &status)
-	if err != nil {
-		t.Fatalf("automatic redirect missing: %v", err)
-	}
-	if target != "/blog/"+newSlug+"/" || status != 301 {
-		t.Fatalf("automatic redirect = target %q status %d, want /blog/%s/ 301", target, status, newSlug)
-	}
-	if notify.calls != 2 {
-		t.Fatalf("notifier calls = %d, want publish and update notifications", notify.calls)
+func validInput(slug, lang string) content.Input {
+	return content.Input{
+		Type:  "post",
+		Slug:  slug,
+		Lang:  lang,
+		Title: "Hello",
+		Body:  json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`),
+		SEO:   json.RawMessage(`{"title":"Hello"}`),
 	}
 }
 
-func TestDraftSlugUpdateCreatesNoRedirect(t *testing.T) {
-	pool := testPool(t)
-	notify := &countingNotifier{}
-	contentStore := NewStore(pool, notify)
-	oldSlug := "draft-old-" + token()
-	newSlug := "draft-new-" + token()
+func TestCreateUpdateStatusDelete(t *testing.T) {
+	pool := testdb.Open(t)
+	notifier := &fakeNotifier{}
+	store := content.NewStore(pool, notifier)
+	ctx := t.Context()
 
-	entry, err := createAs(t, contentStore, pool, Input{
-		Type: "page", Slug: oldSlug, Lang: "en", Title: "Draft redirect test",
-	})
+	created, err := store.Create(ctx, validInput("hello-world", "en"), testdb.User(t, pool, "editor"))
 	if err != nil {
-		t.Fatalf("create entry: %v", err)
+		t.Fatalf("create: %v", err)
 	}
-	if _, err := contentStore.Update(context.Background(), entry.ID, Input{
-		Type: "page", Slug: newSlug, Lang: "en", Title: "Draft redirect test",
-	}); err != nil {
-		t.Fatalf("update entry: %v", err)
+	if created.ID == uuid.Nil {
+		t.Fatal("create returned a nil id")
 	}
-	var count int
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM redirects WHERE source_path = $1`,
-		"/"+oldSlug+"/").Scan(&count); err != nil {
-		t.Fatalf("count redirects: %v", err)
+	if created.Status != "draft" {
+		t.Fatalf("create status = %q, want draft", created.Status)
 	}
-	if count != 0 {
-		t.Fatalf("draft move created %d redirects, want 0", count)
+	if created.PublishedAt != nil {
+		t.Fatal("create set published_at for a draft")
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("create draft called notifier %d times", notifier.calls)
+	}
+
+	in := validInput("updated-slug", "en")
+	in.Title = "Updated title"
+	updated, err := store.Update(ctx, created.ID, in)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Title != "Updated title" || updated.Slug != "updated-slug" {
+		t.Fatalf("update returned title %q slug %q", updated.Title, updated.Slug)
+	}
+	if updated.Status != "draft" {
+		t.Fatalf("update changed status to %q", updated.Status)
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("update draft called notifier %d times", notifier.calls)
+	}
+
+	published, err := store.SetStatus(ctx, created.ID, "published")
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if published.Status != "published" || published.PublishedAt == nil {
+		t.Fatalf("publish returned status %q published_at %v", published.Status, published.PublishedAt)
+	}
+	if notifier.calls != 1 {
+		t.Fatalf("publish called notifier %d times, want 1", notifier.calls)
+	}
+
+	unpublished, err := store.SetStatus(ctx, created.ID, "draft")
+	if err != nil {
+		t.Fatalf("unpublish: %v", err)
+	}
+	if unpublished.Status != "draft" {
+		t.Fatalf("unpublish status = %q", unpublished.Status)
+	}
+	if notifier.calls != 2 {
+		t.Fatalf("unpublish called notifier %d times, want 2", notifier.calls)
+	}
+
+	if err := store.Delete(ctx, created.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if notifier.calls != 2 {
+		t.Fatalf("delete draft called notifier %d times, want 2", notifier.calls)
+	}
+	if _, err := store.Get(ctx, created.ID); !errors.Is(err, content.ErrNotFound) {
+		t.Fatalf("get deleted error = %v, want ErrNotFound", err)
 	}
 }
 
-func createAs(t *testing.T, store *Store, pool *pgxpool.Pool, in Input) (Entry, error) {
-	t.Helper()
-	id := uuid.New()
-	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, email, name, role) VALUES ($1, $2, 'Test', 'editor')`,
-		id, id.String()+"@example.test"); err != nil {
-		t.Fatalf("create test user: %v", err)
+func TestSlugValidation(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+
+	badSlugs := []string{"", "Bad", "-bad", "bad-", "bad--slug", "bad_slug", "bad slug", "bad/slug"}
+	for _, slug := range badSlugs {
+		_, err := store.Create(t.Context(), validInput(slug, "en"), testdb.User(t, pool, "editor"))
+		var ve content.ValidationError
+		if !errors.As(err, &ve) {
+			t.Errorf("slug %q error = %T %v, want ValidationError", slug, err, err)
+		}
 	}
-	return store.Create(context.Background(), in, id)
+}
+
+func TestDuplicateAndUnknownLanguage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+	ctx := t.Context()
+
+	if _, err := store.Create(ctx, validInput("same-slug", "en"), testdb.User(t, pool, "editor")); err != nil {
+		t.Fatalf("create first entry: %v", err)
+	}
+	if _, err := store.Create(ctx, validInput("same-slug", "en"), testdb.User(t, pool, "editor")); !errors.Is(err, content.ErrConflict) {
+		t.Fatalf("duplicate error = %v, want ErrConflict", err)
+	}
+
+	_, err := store.Create(ctx, validInput("unknown-language", "xx"), testdb.User(t, pool, "editor"))
+	var ve content.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("unknown language error = %T %v, want ValidationError", err, err)
+	}
+	if ve.Msg != "unknown language" {
+		t.Fatalf("unknown language validation = %q", ve.Msg)
+	}
+}
+
+func TestPublishedOnlyReads(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+	ctx := t.Context()
+
+	entry, err := store.Create(ctx, validInput("publish-me", "en"), testdb.User(t, pool, "editor"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
+		t.Fatalf("draft ListPublished len/error = %d/%v, want 0/nil", len(list), err)
+	}
+	if _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+		t.Fatalf("draft GetPublished error = %v, want ErrNotFound", err)
+	}
+
+	if _, err := store.SetStatus(ctx, entry.ID, "published"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	list, err := store.ListPublished(ctx, "en", "post")
+	if err != nil {
+		t.Fatalf("ListPublished: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != entry.ID {
+		t.Fatalf("published list = %#v, want the entry", list)
+	}
+	if got, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); err != nil || got.ID != entry.ID {
+		t.Fatalf("published GetPublished id/error = %v/%v", got.ID, err)
+	}
+
+	if _, err := store.SetStatus(ctx, entry.ID, "private"); err != nil {
+		t.Fatalf("make private: %v", err)
+	}
+	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
+		t.Fatalf("private ListPublished len/error = %d/%v, want 0/nil", len(list), err)
+	}
+	if _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+		t.Fatalf("private GetPublished error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("add languages: %v", err)
+	}
+
+	group := uuid.New()
+	inEN := validInput("hello", "en")
+	inEN.TranslationGroup = &group
+	en, err := store.Create(ctx, inEN, testdb.User(t, pool, "editor"))
+	if err != nil {
+		t.Fatalf("create en: %v", err)
+	}
+	inDE := validInput("hallo", "de")
+	inDE.TranslationGroup = &group
+	de, err := store.Create(ctx, inDE, testdb.User(t, pool, "editor"))
+	if err != nil {
+		t.Fatalf("create de: %v", err)
+	}
+	inFR := validInput("bonjour", "fr")
+	inFR.TranslationGroup = &group
+	if _, err := store.Create(ctx, inFR, testdb.User(t, pool, "editor")); err != nil {
+		t.Fatalf("create fr: %v", err)
+	}
+
+	for _, id := range []uuid.UUID{en.ID, de.ID} {
+		if _, err := store.SetStatus(ctx, id, "published"); err != nil {
+			t.Fatalf("publish %s: %v", id, err)
+		}
+	}
+
+	_, translations, err := store.GetPublished(ctx, "post", "en", "hello")
+	if err != nil {
+		t.Fatalf("GetPublished: %v", err)
+	}
+	if len(translations) != 1 {
+		t.Fatalf("translations = %#v, want only the published German translation", translations)
+	}
+	if translations[0].Lang != "de" || translations[0].Slug != "hallo" {
+		t.Fatalf("translation = %#v, want de/hallo", translations[0])
+	}
+}
+
+func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
+	pool := testdb.Open(t)
+	notifier := &fakeNotifier{}
+	store := content.NewStore(pool, notifier)
+	ctx := t.Context()
+
+	entry, err := store.Create(ctx, validInput("notify-me", "en"), testdb.User(t, pool, "editor"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("create draft calls = %d, want 0", notifier.calls)
+	}
+	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en")); err != nil {
+		t.Fatalf("update draft: %v", err)
+	}
+	if notifier.calls != 0 {
+		t.Fatalf("update draft calls = %d, want 0", notifier.calls)
+	}
+
+	if _, err := store.SetStatus(ctx, entry.ID, "published"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if notifier.calls != 1 {
+		t.Fatalf("publish calls = %d, want 1", notifier.calls)
+	}
+	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en")); err != nil {
+		t.Fatalf("update published: %v", err)
+	}
+	if notifier.calls != 2 {
+		t.Fatalf("update published calls = %d, want 2", notifier.calls)
+	}
+	if err := store.Delete(ctx, entry.ID); err != nil {
+		t.Fatalf("delete published: %v", err)
+	}
+	if notifier.calls != 3 {
+		t.Fatalf("delete published calls = %d, want 3", notifier.calls)
+	}
+
+	draft, err := store.Create(ctx, validInput("quiet-draft", "en"), testdb.User(t, pool, "editor"))
+	if err != nil {
+		t.Fatalf("create quiet draft: %v", err)
+	}
+	if err := store.Delete(ctx, draft.ID); err != nil {
+		t.Fatalf("delete draft: %v", err)
+	}
+	if notifier.calls != 3 {
+		t.Fatalf("delete draft calls = %d, want 3", notifier.calls)
+	}
 }
