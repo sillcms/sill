@@ -24,6 +24,7 @@ Check these references against the code when the repository has changed. `web/sr
 5. Set `X-Cache-Tags` on every HTML response. Include every object and list that can change the response.
 6. Keep server and `OUTPUT=static` paths equivalent. Static builds must enumerate every generated route and obtain the same content shape.
 7. Put reusable presentation in components. Keep API reads and response headers in the route that owns them.
+8. Render on the server and ship no JavaScript by default. Write `.astro` components; add a framework component with a `client:*` directive only for a part of the page that must respond to the reader, and prefer `client:visible` or `client:idle` to `client:load`. Content, navigation, language switching and SEO markup must work with JavaScript off. The site is content first, and the front door's page cache assumes the HTML is the whole page.
 
 ## Respect missing product surfaces
 

@@ -2,6 +2,16 @@
 
 Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site rendered behind the Go front door (static export still available). See README.md and docs/adr/.
 
+## How to work
+- Think before coding: state your assumptions; when a task can be read two ways or a simpler approach
+  exists, say so before you build. If something is unclear, name it in your report instead of guessing.
+- Simplicity first: the least code that does the task. No features, options or abstractions nobody
+  asked for, and no handling for cases that cannot happen.
+- Surgical changes: every changed line traces to the task. Match the surrounding style; remove only
+  the imports and helpers your own change left unused.
+- Goal-driven: turn the task into a check you can run ("write a test that reproduces the bug, then
+  make it pass") and loop until it passes.
+
 ## Always
 - Run `scripts/check.sh` before you say you are done. It needs PostgreSQL on localhost:5442
   (`docker compose up -d`); tests use `TEST_DATABASE_URL` (database `cms_test`).
@@ -30,7 +40,7 @@ Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site
 - A bug fix comes with a test that fails without the fix, when the failure is deterministic.
 - A test must be able to fail on a real regression: no constants asserted back at themselves, no mocks
   returning the value under test. Never change a test only to make it pass; find out why it fails.
-- Comments are for future readers of the code: only a non-obvious why. No narration, no justification,
+- Comments are for future readers of the code (see `skills/writing-comments/`): only a non-obvious why. No narration, no justification,
   no references to tasks, issues or reviews.
 - Skills for this repo are in `skills/` (see `skills/README.md`). Load the one that fits the task.
 

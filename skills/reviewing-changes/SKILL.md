@@ -36,8 +36,20 @@ A prompt to enumerate from, not a checklist to recite.
 - **Resources:** unbounded lists without a clamped `limit`, unbounded table growth, missing timeouts on outbound HTTP, goroutine or row leaks.
 - **Tests:** a fix without a test that fails without it; a test that cannot fail on a real regression (a constant asserted back at itself, a mock returning the value under test); database tests that do not skip without `TEST_DATABASE_URL`. Flag such a test for deletion or rewriting against observable behavior.
 - **Spec conformance:** behavior the spec requires and the change omits, behavior it adds that the spec did not ask for, and verification the spec asked for that is missing.
-- **Comments:** comments that restate the code, justify a decision, address the reviewer or reference tasks and issues. Comments are for future readers of the code.
+- **Failure handling:** a broad or empty error check that turns an unexpected failure into success; a default that hides corrupt input or a permission failure; an error wrapped without the operation or `%w`; continuing after a failed read, parse or write; a goroutine or River job whose error nobody sees; a multi-step write that can leave partial state. Propagating an error to the layer that owns it is correct; do not ask for local handling only because a call can fail.
+- **Comments:** judge against `skills/writing-comments/SKILL.md`. Report a comment only when it is false or misleading enough to send a caller wrong, or when it narrates history, addresses the reviewer or references tasks and issues.
 - **AGENTS.md conventions.**
+
+## Finding threshold
+
+A finding is a verified problem the author should fix before landing. Sort every concern:
+
+- Verified problem: a finding.
+- Missing information that could hide a problem: a question, listed under Residual risk with the evidence that would settle it.
+- A limit of your review (a path you could not run, a file you did not read): Residual risk.
+- A cleaner alternative, a preference or a speculative future concern: leave it out, unless it is a `suggestion` worth one line.
+
+Every finding names the input or call path that triggers it, the wrong result, the smallest changed line it points to, and a fix direction. Merge repeated symptoms of one root cause into one finding that lists every location. A missing-test finding names the untested scenario and the regression the test would catch; never write "add more tests". Duplicated code is a finding only when it splits one rule (a validation, a cache-tag set) so the copies can drift into a bug.
 
 ## Severity and verdict
 
@@ -51,7 +63,7 @@ Calibrate. Do not tag things `needs_fixing` to look thorough, and do not downgra
 
 ## Output
 
-Write the review to the path you were given, starting with the line `VERDICT: PASS` or `VERDICT: FAIL`, then:
+Write the review to the path you were given. If you were given no path, or writing is refused, send the whole review as your final message instead; do not stop to ask for write access. Start with the line `VERDICT: PASS` or `VERDICT: FAIL`, then:
 
 1. **Approach:** one paragraph judging whether this is the right change for the spec.
 2. **Checked:** what you read and ran, and the headline conclusion.
