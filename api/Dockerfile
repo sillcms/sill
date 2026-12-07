@@ -9,8 +9,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/cms-ser
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates \
   && addgroup -S cms \
-  && adduser -S -G cms -H -h /nonexistent cms
+  && adduser -S -G cms -H -h /nonexistent cms \
+  && mkdir -p /data/media \
+  && chown cms:cms /data/media
 COPY --from=build /out/cms-server /usr/local/bin/cms-server
+ENV MEDIA_DIR=/data/media
 USER cms
 EXPOSE 8080 8795
 ENTRYPOINT ["cms-server"]

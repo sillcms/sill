@@ -33,11 +33,13 @@ services:
       DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
       DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
       DEPLOY_HOOK_SECRET: ${DEPLOY_HOOK_SECRET:-}
+    volumes:
+      - media:/data/media
     ports:
       - "8795:8795"
       - "8080:8080"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8795/healthz"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8795/healthz"]
       interval: 5s
       timeout: 2s
       retries: 20
@@ -59,3 +61,4 @@ services:
 
 volumes:
   pgdata:
+  media:
