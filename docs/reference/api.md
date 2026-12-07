@@ -39,6 +39,10 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
+| `GET /api/v1/public/menus/:location/:lang` | public | Navigation menu tree with resolved `href`s; unknown menus are empty |
+| `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
+| `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
+| `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Upload and list media |
 | `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |

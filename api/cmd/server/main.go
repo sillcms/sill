@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/media"
+	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
@@ -93,6 +94,7 @@ func main() {
 		log.Fatalf("media storage: %v", err)
 	}
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
+	menuStore := menus.NewStore(pool, notifier)
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
@@ -112,6 +114,7 @@ func main() {
 		PublicToken:   cfg.PublicToken,
 		Media:         mediaStore,
 		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
+		Menus:         menuStore,
 	})
 
 	go func() {

@@ -70,7 +70,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 ## Features
 
-**Content**: posts and pages in many languages, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.
+**Content**: posts and pages in many languages, nested navigation menus per language, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.
 
 **Users**: administrator, editor, author and contributor roles with WordPress-style capabilities; per-user API tokens, stored hashed.
 
@@ -80,7 +80,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 **Agents**: [agent skills](skills/README.md), task specs in [`docs/specs/`](docs/specs/), and UX acceptance journeys in [`acceptance/`](acceptance/).
 
-Categories and tags, navigation menus, the admin app, an MCP server, plugins and the WordPress importer are on the [roadmap](https://github.com/itaides/go-cms/issues?q=is%3Aissue+label%3Aepic).
+Categories and tags, the admin app, an MCP server, plugins and the WordPress importer are on the [roadmap](https://github.com/itaides/go-cms/issues?q=is%3Aissue+label%3Aepic).
 
 ## Portable platforms
 
@@ -120,7 +120,7 @@ Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people 
 api/
   cmd/server/     API, jobs and the public front door in one binary
   cmd/cms/        CLI (cms user create)
-  internal/       content, auth, redirects, media, scheduler, sitecache, deploy, httpapi
+  internal/       content, auth, redirects, menus, media, scheduler, sitecache, deploy, httpapi
 web/              Astro site: pages, layout, components, themes
 skills/           agent skills, adapted from EmDash
 acceptance/       UX acceptance journeys and tester instructions
