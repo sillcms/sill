@@ -1,0 +1,51 @@
+# Contributing
+
+How work moves from an issue to `main`. The same rules apply to people and coding agents; the code
+rules are in [AGENTS.md](AGENTS.md).
+
+## Issues
+
+Every change starts from a GitHub issue. Larger work gets a spec in `docs/specs/` that the issue
+links to.
+
+## Branches
+
+Branch from `main` and keep the branch short-lived: one issue, one branch.
+
+| Prefix | For |
+| --- | --- |
+| `feat/` | new behavior |
+| `fix/` | a bug fix |
+| `docs/` | documentation only |
+
+## Commits
+
+A commit message is one plain sentence that says what changed, for example
+`Front door passes the renderer's redirects to the visitor instead of following them`. No type
+prefixes. Add a body when the why is not obvious.
+
+## Pull requests
+
+- **Title:** what the change does, ending with the issue number it closes:
+  `Page quality for agents: JSON-LD graph, lastmod and a real 404 (#99)`. Several issues:
+  `(#90, #91)`.
+- **Body:** `Closes #N` for each issue, what changed and why, how it was checked, and any review
+  suggestion left for later.
+- **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
+  `main`.
+- **Review:** a model or person other than the author reviews the change, and the review is posted
+  on the pull request. Fix each finding, or answer it with the reason it is not a bug.
+
+## Merging
+
+Pull requests are squash-merged, so the PR title becomes the commit on `main`. Merged branches are
+deleted.
+
+| Change | Who merges |
+| --- | --- |
+| Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
+| A database migration, login or tokens, deploy or the front door (Dockerfiles, compose, `sitecache`), or a new dependency | the owner |
+
+## After merging
+
+Close the issue if the merge did not close it, and mark the work done wherever it is tracked.

@@ -108,7 +108,7 @@ The check needs PostgreSQL from `docker compose up -d`. Database tests skip when
 
 Run `scripts/agent-readiness.sh` separately against the compose application stack to update the [agent readiness report](docs/agent-readiness/README.md).
 
-Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people and coding agents alike.
+Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people and coding agents alike. [CONTRIBUTING.md](CONTRIBUTING.md) covers issues, branches, pull requests and who merges.
 
 | Document | Covers |
 | --- | --- |

@@ -13,6 +13,8 @@ Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site
   make it pass") and loop until it passes.
 
 ## Always
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md) for branches, commits and pull requests: a PR title ends
+  with the issue number it closes, e.g. `(#99)`, and the body says `Closes #99`.
 - Run `scripts/check.sh` before you say you are done. It needs PostgreSQL on localhost:5442
   (`docker compose up -d`); tests use `TEST_DATABASE_URL` (database `cms_test`).
 - Go: `gofmt -s`, never run parallel builds: `go test -p 1`, `go vet -p 1`.
