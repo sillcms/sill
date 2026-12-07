@@ -1,0 +1,90 @@
+// Package mcpserver exposes the CMS's admin content operations over MCP.
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	cmsauth "gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/media"
+	"gocms/api/internal/menus"
+	"gocms/api/internal/redirects"
+	"gocms/api/internal/terms"
+)
+
+type Deps struct {
+	Auth      *cmsauth.Store
+	Store     *content.Store
+	Redirects *redirects.Store
+	Media     *media.Store
+	Menus     *menus.Store
+	Terms     *terms.Store
+	// MaxBodyBytes matches the admin API's body limit, so a request it accepts is accepted here too.
+	MaxBodyBytes int64
+}
+
+// NewHandler returns the authenticated Streamable HTTP handler mounted at /mcp.
+func NewHandler(d Deps) http.Handler {
+	server := newServer(d)
+	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return server
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: d.MaxBodyBytes})
+
+	verifier := func(ctx context.Context, plaintext string, _ *http.Request) (*auth.TokenInfo, error) {
+		u, tok, err := d.Auth.ResolveToken(ctx, plaintext)
+		if errors.Is(err, cmsauth.ErrInvalidToken) {
+			return nil, auth.ErrInvalidToken
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "resolve MCP token", "err", err)
+			return nil, errors.New("internal error")
+		}
+		var expiration time.Time
+		if tok.ExpiresAt != nil {
+			expiration = *tok.ExpiresAt
+		}
+		return &auth.TokenInfo{
+			UserID:     u.ID.String(),
+			Expiration: expiration,
+			Extra:      map[string]any{"user": u},
+		}, nil
+	}
+	return auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
+}
+
+func newServer(d Deps) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "gocms", Version: "v1"}, &mcp.ServerOptions{
+		Instructions: "Manage Go CMS content with the caller's admin API capabilities.",
+	})
+	registerTools(server, d)
+	return server
+}
+
+func userFromRequest(req *mcp.CallToolRequest) (*cmsauth.User, error) {
+	if req.Extra == nil || req.Extra.TokenInfo == nil {
+		return nil, errors.New("internal error")
+	}
+	u, ok := req.Extra.TokenInfo.Extra["user"].(*cmsauth.User)
+	if !ok || u == nil {
+		return nil, errors.New("internal error")
+	}
+	return u, nil
+}
+
+func requireCapability(req *mcp.CallToolRequest, capability cmsauth.Capability) (*cmsauth.User, error) {
+	u, err := userFromRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	if !u.Has(capability) {
+		return nil, errForbidden
+	}
+	return u, nil
+}

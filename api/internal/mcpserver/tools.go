@@ -1,0 +1,480 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/redirects"
+)
+
+type emptyInput struct{}
+
+type listEntriesInput struct {
+	Type   string `json:"type,omitempty"`
+	Lang   string `json:"lang,omitempty"`
+	Status string `json:"status,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type idInput struct {
+	ID string `json:"id"`
+}
+
+type listTermsInput struct {
+	Taxonomy string `json:"taxonomy,omitempty"`
+	Lang     string `json:"lang,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+}
+
+type listMediaInput struct {
+	Limit  int `json:"limit,omitempty"`
+	Offset int `json:"offset,omitempty"`
+}
+
+type entryInput struct {
+	Type             string          `json:"type"`
+	Slug             string          `json:"slug"`
+	Lang             string          `json:"lang"`
+	TranslationGroup string          `json:"translation_group,omitempty"`
+	Title            string          `json:"title"`
+	Body             json.RawMessage `json:"body,omitempty"`
+	SEO              json.RawMessage `json:"seo,omitempty"`
+	PublishAt        *time.Time      `json:"publish_at,omitempty"`
+}
+
+type updateEntryInput struct {
+	ID string `json:"id"`
+	entryInput
+}
+
+type setEntryTermsInput struct {
+	ID      string      `json:"id"`
+	TermIDs []uuid.UUID `json:"term_ids"`
+}
+
+type revisionInput struct {
+	EntryID    string `json:"entry_id"`
+	RevisionID string `json:"revision_id,omitempty"`
+}
+
+func registerTools(server *mcp.Server, d Deps) {
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	destructive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)}
+
+	addTool(server, "list_entries", "List entries visible to the caller. Does not change the public site.", listEntriesSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in listEntriesInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesRead)
+			if err != nil {
+				return nil, err
+			}
+			var authorID *uuid.UUID
+			if !u.Has(auth.CapEntriesEditAny) {
+				authorID = &u.ID
+			}
+			entries, err := d.Store.ListAll(ctx, authorID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]content.Entry, 0, len(entries))
+			for _, entry := range entries {
+				if in.Type != "" && entry.Type != in.Type || in.Lang != "" && entry.Lang != in.Lang || in.Status != "" && entry.Status != in.Status {
+					continue
+				}
+				out = append(out, entry)
+			}
+			limit := clampLimit(in.Limit)
+			if len(out) > limit {
+				out = out[:limit]
+			}
+			return out, nil
+		})
+
+	addTool(server, "get_entry", "Read one entry visible to the caller. Does not change the public site.", idSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesRead)
+			if err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			entry, err := d.Store.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanAccessEntry(u, entry.AuthorID) {
+				return nil, errForbidden
+			}
+			return entry, nil
+		})
+
+	addTool(server, "list_terms", "List categories and tags. Does not change the public site.", listTermsSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in listTermsInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapTermsManage); err != nil {
+				return nil, err
+			}
+			return d.Terms.List(ctx, in.Taxonomy, in.Lang, clampLimit(in.Limit), in.Offset)
+		})
+
+	addTool(server, "list_menus", "List navigation menus. Does not change the public site.", emptySchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapMenusManage); err != nil {
+				return nil, err
+			}
+			return d.Menus.List(ctx)
+		})
+
+	addTool(server, "get_menu", "Read one navigation menu. Does not change the public site.", idSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapMenusManage); err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			return d.Menus.Get(ctx, id)
+		})
+
+	addTool(server, "list_redirects", "List managed redirects. Does not change the public site.", emptySchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
+				return nil, err
+			}
+			return d.Redirects.List(ctx)
+		})
+
+	addTool(server, "list_media", "List uploaded media. Does not change the public site.", listMediaSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in listMediaInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapMediaUpload); err != nil {
+				return nil, err
+			}
+			return d.Media.List(ctx, clampLimit(in.Limit), in.Offset)
+		})
+
+	addTool(server, "list_revisions", "List revision metadata for one visible entry. Does not change the public site.", revisionListSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in revisionInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesRead)
+			if err != nil {
+				return nil, err
+			}
+			entry, err := revisionEntry(ctx, d, in.EntryID)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanAccessEntry(u, entry.AuthorID) {
+				return nil, errForbidden
+			}
+			return d.Store.ListRevisions(ctx, entry.ID)
+		})
+
+	addTool(server, "create_entry", "Create a draft entry. The public site changes only after the entry is published.", entrySchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in entryInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesCreate)
+			if err != nil {
+				return nil, err
+			}
+			input, err := in.contentInput()
+			if err != nil {
+				return nil, err
+			}
+			return d.Store.Create(ctx, input, u)
+		})
+
+	addTool(server, "update_entry", "Replace an entry's fields. If the entry is published, its public pages change after the publish purge.", updateEntrySchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in updateEntryInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesEditOwn)
+			if err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			current, err := d.Store.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanEditEntry(u, current.AuthorID, current.Status) {
+				return nil, errForbidden
+			}
+			input, err := in.contentInput()
+			if err != nil {
+				return nil, err
+			}
+			return d.Store.Update(ctx, id, input, u)
+		})
+
+	addTool(server, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			return setEntryStatus(ctx, req, d, in.ID, "published")
+		})
+
+	addTool(server, "unpublish_entry", "Return a published entry to draft, removing it from the public site and purging affected pages.", idSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			return setEntryStatus(ctx, req, d, in.ID, "draft")
+		})
+
+	addTool(server, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge.", setEntryTermsSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in setEntryTermsInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesEditOwn)
+			if err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			entry, err := d.Store.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+				return nil, errForbidden
+			}
+			if in.TermIDs == nil {
+				return nil, safeError("term_ids is required")
+			}
+			if err := d.Terms.SetEntryTerms(ctx, id, in.TermIDs); err != nil {
+				return nil, err
+			}
+			return d.Terms.EntryTerms(ctx, id)
+		})
+
+	addTool(server, "create_redirect", "Create a redirect rule. The public front door uses it after the publish purge.", redirectSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in redirects.Input) (any, error) {
+			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
+				return nil, err
+			}
+			return d.Redirects.Create(ctx, in)
+		})
+
+	addTool(server, "restore_revision", "Restore one revision into its entry. If the entry is published, its public pages change after the publish purge.", restoreRevisionSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in revisionInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesEditOwn)
+			if err != nil {
+				return nil, err
+			}
+			entry, err := revisionEntry(ctx, d, in.EntryID)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+				return nil, errForbidden
+			}
+			revisionID, err := parseRevisionUUID(in.RevisionID)
+			if err != nil {
+				return nil, err
+			}
+			return d.Store.RestoreRevision(ctx, entry.ID, revisionID, u)
+		})
+
+	addTool(server, "delete_entry", "Delete an entry, removing it and its public pages from the site after the publish purge.", idSchema, destructive,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesDeleteOwn)
+			if err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			current, err := d.Store.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
+				return nil, errForbidden
+			}
+			if err := d.Store.Delete(ctx, id); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"deleted": true}, nil
+		})
+
+	addTool(server, "delete_redirect", "Delete a redirect rule, removing it from the public front door after the publish purge.", idSchema, destructive,
+		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
+			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			if err := d.Redirects.Delete(ctx, id); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"deleted": true}, nil
+		})
+}
+
+func addTool[In any](server *mcp.Server, name, description string, inputSchema any, annotations *mcp.ToolAnnotations, handler func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        name,
+		Description: description,
+		InputSchema: inputSchema,
+		Annotations: annotations,
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		out, err := handler(ctx, req, in)
+		if err != nil {
+			return nil, nil, safeToolError(ctx, name, err)
+		}
+		raw, err := json.Marshal(map[string]any{"data": out})
+		if err != nil {
+			return nil, nil, safeToolError(ctx, name, err)
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil, nil
+	})
+}
+
+func setEntryStatus(ctx context.Context, req *mcp.CallToolRequest, d Deps, rawID, status string) (any, error) {
+	u, err := requireCapability(req, auth.CapEntriesPublishOwn)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseUUID(rawID)
+	if err != nil {
+		return nil, err
+	}
+	current, err := d.Store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !auth.CanPublishEntry(u, current.AuthorID) {
+		return nil, errForbidden
+	}
+	return d.Store.SetStatus(ctx, id, status)
+}
+
+func revisionEntry(ctx context.Context, d Deps, rawID string) (content.Entry, error) {
+	id, err := parseUUID(rawID)
+	if err != nil {
+		return content.Entry{}, err
+	}
+	return d.Store.Get(ctx, id)
+}
+
+func (in entryInput) contentInput() (content.Input, error) {
+	out := content.Input{
+		Type:      in.Type,
+		Slug:      in.Slug,
+		Lang:      in.Lang,
+		Title:     in.Title,
+		Body:      in.Body,
+		SEO:       in.SEO,
+		PublishAt: in.PublishAt,
+	}
+	if in.TranslationGroup != "" {
+		group, err := parseUUID(in.TranslationGroup)
+		if err != nil {
+			return out, err
+		}
+		out.TranslationGroup = &group
+	}
+	return out, nil
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func clampLimit(limit int) int {
+	if limit <= 0 {
+		return 50
+	}
+	if limit > 100 {
+		return 100
+	}
+	return limit
+}
+
+func schema(properties map[string]any, required ...string) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"properties":           properties,
+		"required":             required,
+		"additionalProperties": false,
+	}
+}
+
+func stringSchema(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+func idStringSchema(description string) map[string]any {
+	return map[string]any{"type": "string", "format": "uuid", "description": description}
+}
+
+var emptySchema = schema(map[string]any{})
+
+var idSchema = schema(map[string]any{
+	"id": idStringSchema("entry, menu or redirect id"),
+}, "id")
+
+var listEntriesSchema = schema(map[string]any{
+	"type":   map[string]any{"type": "string", "enum": []string{"post", "page"}, "description": "optional entry type filter"},
+	"lang":   stringSchema("optional language filter"),
+	"status": map[string]any{"type": "string", "enum": []string{"draft", "scheduled", "published", "private", "trash"}, "description": "optional status filter"},
+	"limit":  map[string]any{"type": "integer", "description": "maximum entries to return; clamped to 100, default 50"},
+})
+
+var listTermsSchema = schema(map[string]any{
+	"taxonomy": map[string]any{"type": "string", "enum": []string{"category", "tag"}, "description": "optional taxonomy filter"},
+	"lang":     stringSchema("optional language filter"),
+	"limit":    map[string]any{"type": "integer", "minimum": 1, "description": "maximum terms to return; values over 100 return 100, default 50"},
+	"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "number of terms to skip"},
+})
+
+var listMediaSchema = schema(map[string]any{
+	"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "maximum media items to return, 1 to 100, default 50"},
+	"offset": map[string]any{"type": "integer", "minimum": 0, "description": "number of media items to skip"},
+})
+
+var entrySchema = schema(map[string]any{
+	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}},
+	"slug":              stringSchema("lowercase URL slug"),
+	"lang":              stringSchema("language code"),
+	"translation_group": idStringSchema("optional existing translation group"),
+	"title":             stringSchema("entry title"),
+	"body":              map[string]any{"type": "array", "description": "Portable Text blocks"},
+	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
+	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
+}, "type", "slug", "lang", "title")
+
+var updateEntrySchema = schema(map[string]any{
+	"id":                idStringSchema("entry id"),
+	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}},
+	"slug":              stringSchema("lowercase URL slug"),
+	"lang":              stringSchema("language code"),
+	"translation_group": idStringSchema("optional existing translation group"),
+	"title":             stringSchema("entry title"),
+	"body":              map[string]any{"type": "array", "description": "Portable Text blocks"},
+	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
+	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
+}, "id", "type", "slug", "lang", "title")
+
+var setEntryTermsSchema = schema(map[string]any{
+	"id":       idStringSchema("entry id"),
+	"term_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "complete replacement term id set"},
+}, "id", "term_ids")
+
+var redirectSchema = schema(map[string]any{
+	"source_path": stringSchema("site path beginning with /"),
+	"target":      stringSchema("site path or absolute http(s) URL"),
+	"status":      map[string]any{"type": "integer", "enum": []int{301, 302, 307, 410, 451}},
+}, "source_path", "target", "status")
+
+var revisionListSchema = schema(map[string]any{
+	"entry_id": idStringSchema("entry id"),
+}, "entry_id")
+
+var restoreRevisionSchema = schema(map[string]any{
+	"entry_id":    idStringSchema("entry id"),
+	"revision_id": idStringSchema("revision id"),
+}, "entry_id", "revision_id")

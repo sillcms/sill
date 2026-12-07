@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,6 +19,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -55,6 +57,15 @@ func New(d Deps) *fiber.App {
 	}
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
+	app.All("/mcp", adaptor.HTTPHandler(mcpserver.NewHandler(mcpserver.Deps{
+		Auth:         d.Auth,
+		Store:        d.Store,
+		Redirects:    d.Redirects,
+		Media:        d.Media,
+		Menus:        d.Menus,
+		Terms:        d.Terms,
+		MaxBodyBytes: int64(bodyLimit),
+	})))
 
 	pub := app.Group("/api/v1/public", bearer(d.PublicToken))
 	pub.Get("/languages", func(c fiber.Ctx) error {
