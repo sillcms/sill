@@ -22,6 +22,7 @@ type Config struct {
 	DeployHookURL    logging.Secret
 	DeployHookSecret logging.Secret
 	DeployDebounce   time.Duration
+	CMSSigningKey    logging.Secret
 	PageCache        string
 	PageCacheMaxMB   int
 	PageCacheTTL     time.Duration
@@ -52,6 +53,7 @@ func Load() (Config, error) {
 		DeployHookURL:    logging.Secret(os.Getenv("DEPLOY_HOOK_URL")),
 		DeployHookSecret: logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
 		DeployDebounce:   30 * time.Second,
+		CMSSigningKey:    logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
 		PageCache:        getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:   256,
 		PageCacheTTL:     time.Minute,

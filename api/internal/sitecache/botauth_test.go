@@ -1,0 +1,249 @@
+package sitecache
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gocms/api/internal/botauth"
+)
+
+func frontDoorBotSeed() []byte {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(0x40 + i)
+	}
+	return seed
+}
+
+func frontDoorBotKey(t *testing.T) *botauth.Key {
+	t.Helper()
+	key, err := botauth.ParseKey(base64.StdEncoding.EncodeToString(frontDoorBotSeed()))
+	if err != nil {
+		t.Fatalf("ParseKey: %v", err)
+	}
+	return key
+}
+
+func TestBotAuthKeyDirectory(t *testing.T) {
+	key := frontDoorBotKey(t)
+	var renders atomic.Int32
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		http.NotFound(w, r)
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, BotAuthKey: key})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	status, header, body := request(t, app, http.MethodGet, botauth.DirectoryPath, nil)
+	if status != http.StatusOK {
+		t.Fatalf("directory status = %d body %q", status, body)
+	}
+	if got := header.Get("Content-Type"); got != botauth.DirectoryContentType {
+		t.Fatalf("directory Content-Type = %q, want %q", got, botauth.DirectoryContentType)
+	}
+	if got := header.Get("Cache-Control"); got != "public, max-age=86400" {
+		t.Fatalf("directory Cache-Control = %q", got)
+	}
+	var directory struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Crv string `json:"crv"`
+			X   string `json:"x"`
+			Kid string `json:"kid"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(body, &directory); err != nil {
+		t.Fatalf("directory JSON: %v", err)
+	}
+	if len(directory.Keys) != 1 || directory.Keys[0].Kty != "OKP" || directory.Keys[0].Crv != "Ed25519" || directory.Keys[0].Kid != key.KeyID() || directory.Keys[0].X == "" {
+		t.Fatalf("directory keys = %+v", directory.Keys)
+	}
+	if strings.Contains(string(body), base64.StdEncoding.EncodeToString(frontDoorBotSeed())) {
+		t.Fatal("directory response contains private seed material")
+	}
+	status, header, body = request(t, app, http.MethodHead, botauth.DirectoryPath, nil)
+	if status != http.StatusOK || len(body) != 0 || header.Get("Content-Type") != botauth.DirectoryContentType {
+		t.Fatalf("HEAD directory = %d body %q type %q", status, body, header.Get("Content-Type"))
+	}
+	if got := renders.Load(); got != 0 {
+		t.Fatalf("renderer calls = %d, want the front door to answer directly", got)
+	}
+}
+
+func TestBotAuthKeyDirectoryIs404WithoutKeyAndWorksInStaticMode(t *testing.T) {
+	var renders atomic.Int32
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		http.NotFound(w, r)
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	status, _, _ := request(t, app, http.MethodGet, botauth.DirectoryPath, nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("directory without key = %d, want 404", status)
+	}
+	if got := renders.Load(); got != 0 {
+		t.Fatalf("renderer calls without key = %d, want 0", got)
+	}
+
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	staticApp, err := NewApp(Config{
+		Origin:     server.URL,
+		Cache:      NewMemoryStore(1 << 20),
+		Timeout:    time.Second,
+		StaticDir:  outputDir,
+		BotAuthKey: frontDoorBotKey(t),
+	})
+	if err != nil {
+		t.Fatalf("static NewApp: %v", err)
+	}
+	status, header, body := request(t, staticApp, http.MethodGet, botauth.DirectoryPath, nil)
+	if status != http.StatusOK || header.Get("Content-Type") != botauth.DirectoryContentType || !strings.Contains(string(body), `"keys"`) {
+		t.Fatalf("static directory = %d type %q body %q", status, header.Get("Content-Type"), body)
+	}
+}
+
+func TestBrowserGPTBotAndClaudeBotGetSameFrontDoorResponse(t *testing.T) {
+	var renders atomic.Int64
+	app, _ := newTestDoor(t, htmlOrigin(&renders, "entry:bots"), nil, nil)
+	agents := []string{
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+		"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ClaudeBot/1.0; +https://www.anthropic.com/claude-bot)",
+	}
+	var wantStatus int
+	var wantBody, wantCacheControl string
+	for i, agent := range agents {
+		status, header, body := request(t, app, http.MethodGet, "/bot-page/", map[string]string{"User-Agent": agent})
+		if i == 0 {
+			wantStatus, wantBody, wantCacheControl = status, string(body), header.Get("Cache-Control")
+			continue
+		}
+		if status != wantStatus || string(body) != wantBody || header.Get("Cache-Control") != wantCacheControl {
+			t.Fatalf("%s response = %d %q %q, want %d %q %q", agent, status, body, header.Get("Cache-Control"), wantStatus, wantBody, wantCacheControl)
+		}
+	}
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renders = %d, want all user agents to share the cached page", got)
+	}
+}
+
+func TestIncomingBotDirectoryFetchFailureDoesNotChangeResponse(t *testing.T) {
+	key := frontDoorBotKey(t)
+	agentDirectory := httptest.NewTLSServer(http.NotFoundHandler())
+	agentOrigin := agentDirectory.URL
+	agentClient := agentDirectory.Client()
+	agentDirectory.Close()
+
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("public page"))
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, BotVerifier: botauth.NewVerifier(agentClient)})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	signer, err := botauth.NewSigner(key, agentOrigin)
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	botRequest, err := http.NewRequest(http.MethodGet, "http://example.com/unreachable-agent/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer.SignRequest(botRequest)
+	headers := map[string]string{
+		"Signature-Agent": botRequest.Header.Get("Signature-Agent"),
+		"Signature-Input": botRequest.Header.Get("Signature-Input"),
+		"Signature":       botRequest.Header.Get("Signature"),
+	}
+
+	unsignedStatus, unsignedHeader, unsignedBody := request(t, app, http.MethodGet, "/unreachable-agent/", nil)
+	signedStatus, signedHeader, signedBody := request(t, app, http.MethodGet, "/unreachable-agent/", headers)
+	if signedStatus != unsignedStatus || string(signedBody) != string(unsignedBody) || signedHeader.Get("Cache-Control") != unsignedHeader.Get("Cache-Control") {
+		t.Fatalf("signed response after directory failure = %d %q %q, want unchanged %d %q %q", signedStatus, signedBody, signedHeader.Get("Cache-Control"), unsignedStatus, unsignedBody, unsignedHeader.Get("Cache-Control"))
+	}
+}
+
+func TestIncomingBotSignatureIsCheckedWithoutChangingResponse(t *testing.T) {
+	key := frontDoorBotKey(t)
+	directoryBody, err := key.DirectoryJSON()
+	if err != nil {
+		t.Fatalf("DirectoryJSON: %v", err)
+	}
+	var directoryHits atomic.Int32
+	agentDirectory := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directoryHits.Add(1)
+		w.Header().Set("Content-Type", botauth.DirectoryContentType)
+		_, _ = w.Write(directoryBody)
+	}))
+	t.Cleanup(agentDirectory.Close)
+
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("same public page"))
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	verifier := botauth.NewVerifier(agentDirectory.Client())
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, BotVerifier: verifier})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	signer, err := botauth.NewSigner(key, agentDirectory.URL)
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	botRequest, err := http.NewRequest(http.MethodGet, "http://example.com/signed/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer.SignRequest(botRequest)
+	headers := map[string]string{
+		"Signature-Agent": botRequest.Header.Get("Signature-Agent"),
+		"Signature-Input": botRequest.Header.Get("Signature-Input"),
+		"Signature":       botRequest.Header.Get("Signature"),
+	}
+
+	unsignedStatus, unsignedHeader, unsignedBody := request(t, app, http.MethodGet, "/signed/", nil)
+	signedStatus, signedHeader, signedBody := request(t, app, http.MethodGet, "/signed/", headers)
+	if signedStatus != unsignedStatus || string(signedBody) != string(unsignedBody) || signedHeader.Get("Cache-Control") != unsignedHeader.Get("Cache-Control") {
+		t.Fatalf("signed response = %d %q %q, want unsigned %d %q %q", signedStatus, signedBody, signedHeader.Get("Cache-Control"), unsignedStatus, unsignedBody, unsignedHeader.Get("Cache-Control"))
+	}
+	if got := directoryHits.Load(); got != 1 {
+		t.Fatalf("agent directory fetches = %d, want 1", got)
+	}
+
+	badHeaders := map[string]string{
+		"Signature-Agent": headers["Signature-Agent"],
+		"Signature-Input": headers["Signature-Input"],
+		"Signature":       headers["Signature"][:len(headers["Signature"])-3] + "A" + headers["Signature"][len(headers["Signature"])-2:],
+	}
+	badStatus, badHeader, badBody := request(t, app, http.MethodGet, "/signed/", badHeaders)
+	if badStatus != unsignedStatus || string(badBody) != string(unsignedBody) || badHeader.Get("Cache-Control") != unsignedHeader.Get("Cache-Control") {
+		t.Fatalf("bad signed response = %d %q %q, want unchanged %d %q %q", badStatus, badBody, badHeader.Get("Cache-Control"), unsignedStatus, unsignedBody, unsignedHeader.Get("Cache-Control"))
+	}
+}

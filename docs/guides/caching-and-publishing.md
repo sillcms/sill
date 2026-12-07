@@ -36,6 +36,24 @@ Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. I
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.
 
+## Web Bot Auth
+
+With `CMS_SIGNING_KEY` set, the front door serves the CMS's public Ed25519 key at
+`/.well-known/http-message-signatures-directory` in both live and static mode. The key id is the
+public JWK's RFC 7638 thumbprint; the private seed is never served. Without the variable the URL is
+a 404 and no outgoing request is signed. Webhook publish requests keep their optional HMAC
+`X-CMS-Signature` and, when the key is configured, also carry RFC 9421 Web Bot Auth headers. Those
+signatures cover the destination authority and the `Signature-Agent` directory URL and expire five
+minutes after creation.
+
+The front door also verifies signed bot requests by fetching the agent's key directory over HTTPS.
+Directory fetches never follow redirects, are limited to 1 MiB and ten seconds, refuse loopback,
+private, link-local and unspecified network addresses at dial time, and are cached in memory for one
+hour (at most 100 directories). Verification only affects logs: a verified request is logged with
+the agent host, a bad signature is rate-limited in the log, and neither verification nor a fetch
+failure changes the response, cache key or cache behavior. Crawler permission and training policy
+remain in `robots.txt`; bots receive the same page bytes whether or not they sign.
+
 ## Markdown mirrors
 
 Every published entry has a markdown representation beside its HTML URL: `/about/` is `/about.md`,

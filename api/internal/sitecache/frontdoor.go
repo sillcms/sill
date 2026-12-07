@@ -18,6 +18,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
@@ -61,6 +62,8 @@ type Config struct {
 	PublicAPIOff   bool
 	TrustedProxies []string
 	LogRequests    bool
+	BotAuthKey     *botauth.Key
+	BotVerifier    *botauth.Verifier
 }
 
 type frontDoor struct {
@@ -81,6 +84,8 @@ type frontDoor struct {
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
+	botAuthKey       *botauth.Key
+	botVerifier      *botauth.Verifier
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -144,17 +149,26 @@ func NewApp(cfg Config) (*fiber.App, error) {
 			return nil, err
 		}
 	}
+	botVerifier := cfg.BotVerifier
+	if botVerifier == nil {
+		botVerifier = botauth.NewVerifier(nil)
+	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
 		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
+		botAuthKey: cfg.BotAuthKey, botVerifier: botVerifier,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
+	app.Use(func(c fiber.Ctx) error {
+		door.verifyBot(c)
+		return c.Next()
+	})
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
@@ -163,6 +177,34 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	app.Use(func(c fiber.Ctx) error { return door.handle(c) })
 	return app, nil
+}
+
+func (d *frontDoor) verifyBot(c fiber.Ctx) {
+	if c.Get("Signature") == "" || c.Get("Signature-Input") == "" || c.Get("Signature-Agent") == "" {
+		return
+	}
+	req, err := http.NewRequestWithContext(requestContext(c), c.Method(), c.Scheme()+"://"+c.Host()+c.OriginalURL(), nil)
+	if err != nil {
+		return
+	}
+	copyRequestHeaders(req, c)
+	_ = d.botVerifier.VerifyRequest(requestContext(c), req)
+}
+
+func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
+	if d.botAuthKey == nil {
+		return c.SendStatus(fiber.StatusNotFound)
+	}
+	body, err := d.botAuthKey.DirectoryJSON()
+	if err != nil {
+		return c.SendStatus(fiber.StatusInternalServerError)
+	}
+	c.Set(fiber.HeaderContentType, botauth.DirectoryContentType)
+	c.Set(fiber.HeaderCacheControl, "public, max-age=86400")
+	if head {
+		return c.Status(fiber.StatusOK).Send(nil)
+	}
+	return c.Send(body)
 }
 
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
@@ -192,6 +234,9 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
 	method := c.Method()
+	if (method == http.MethodGet || method == http.MethodHead) && c.Path() == botauth.DirectoryPath {
+		return d.serveBotDirectory(c, method == http.MethodHead)
+	}
 	if d.static != nil {
 		path := c.Path()
 		if d.redirects != nil {

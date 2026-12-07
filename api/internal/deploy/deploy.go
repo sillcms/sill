@@ -29,6 +29,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/botauth"
 )
 
 type StaticDeployArgs struct {
@@ -59,6 +61,7 @@ type Settings struct {
 	HookURL    string
 	HookSecret string
 	Debounce   time.Duration
+	Signer     *botauth.Signer
 }
 
 // PublishEvent is one settled batch of content changes.
@@ -305,6 +308,9 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		mac := hmac.New(sha256.New, []byte(p.settings.HookSecret))
 		mac.Write(body)
 		req.Header.Set("X-CMS-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	if p.settings.Signer != nil {
+		p.settings.Signer.SignRequest(req)
 	}
 	resp, err := p.http.Do(req)
 	if err != nil {

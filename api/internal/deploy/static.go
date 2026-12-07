@@ -137,7 +137,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 // buildSecrets never reach the build, which runs third-party npm code.
 var buildSecrets = map[string]bool{
 	"DATABASE_URL": true, "TEST_DATABASE_URL": true,
-	"DEPLOY_HOOK_URL": true, "DEPLOY_HOOK_SECRET": true,
+	"DEPLOY_HOOK_URL": true, "DEPLOY_HOOK_SECRET": true, "CMS_SIGNING_KEY": true,
 }
 
 func staticBuildEnviron(environ []string) []string {

@@ -11,6 +11,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `LISTEN_ADDR` | `:8795` | Admin/public JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
+| `SITE_URL` | `http://localhost:8080` | Public origin of the site; Web Bot Auth signs requests with this origin's key-directory URL, and the renderer uses it for canonical URLs |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
 | `PUBLIC_TOKEN` | required, 16+ chars | Read-only token used by Astro for the private `/api/v1/public` build API |
 | `SITE_URL` | `http://localhost:8080` | Absolute public site origin used for absolute URLs in content and the untokened public API |
@@ -22,6 +23,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`; static mode requires `static` |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for `X-CMS-Signature` |
+| `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |

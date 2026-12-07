@@ -1,0 +1,423 @@
+package botauth
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func signedBotRequest(t *testing.T, key *Key, directoryURL, target string, created time.Time) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := &Signer{key: key, directoryURL: directoryURL, now: time.Now}
+	signer.signRequestAt(req, created)
+	return req
+}
+
+func tlsDirectoryServer(t *testing.T, key *Key, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	body, err := key.DirectoryJSON()
+	if err != nil {
+		t.Fatalf("DirectoryJSON: %v", err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != DirectoryPath {
+			http.NotFound(w, r)
+			return
+		}
+		hits.Add(1)
+		w.Header().Set("Content-Type", DirectoryContentType)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func directoryClient(server *httptest.Server) *http.Client {
+	client := server.Client()
+	client.Timeout = 2 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestVerifyRequestWithKeysAcceptsWebBotAuthDraftVector(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "https://example.com/guides", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Signature-Agent", `sig2="https://signature-agent.test"`)
+	req.Header.Set("Signature-Input", `sig2=("@authority" "signature-agent";key="sig2");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;nonce="n9p433xm+NJ3ph3upfBIGmsuwHw387YV7Q/F+6BSpGCVjYCqQw6rznNA8PVVLySrAWsv0hQtFioQb6E1YsauiA==";tag="web-bot-auth"`)
+	req.Header.Set("Signature", `sig2=:CGokAoY/FrPpyuzTe1Fb2kLTAH9Idw6qSFd1+D77r1firsMRCxeuLu5e6O+ek3zQgDMAzjiXtLVfqE00xnABCQ==:`)
+	keys := []directoryJWK{{
+		Kty: "OKP",
+		Crv: "Ed25519",
+		X:   "JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs",
+		Kid: "poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U",
+	}}
+	inputs, err := parseSignatureInput(req.Header.Get("Signature-Input"))
+	if err != nil || len(inputs) != 1 {
+		t.Fatalf("parse Signature-Input: %v", err)
+	}
+	signatures, err := parseSignatureHeader(req.Header.Get("Signature"))
+	if err != nil {
+		t.Fatalf("parse Signature: %v", err)
+	}
+	if !validSignatureMetadata(inputs[0], time.Unix(1735689601, 0)) {
+		t.Fatal("draft vector parameters rejected")
+	}
+	if member, ok := coveredAgentMember(inputs[0]); !ok || member != "sig2" {
+		t.Fatalf("covered member = %q, %v; want sig2", member, ok)
+	}
+	if !verifySignature(req, inputs[0], signatures["sig2"], keys) {
+		t.Fatal("draft vector did not verify")
+	}
+}
+
+func TestSignatureParametersMustHaveTheirRFCTypes(t *testing.T) {
+	now := time.Unix(1735689601, 0)
+	valid := `sig1=("@authority");created=1735689600;expires=1735689900;keyid="k";alg="ed25519";tag="web-bot-auth"`
+	for _, header := range []string{
+		valid,
+		strings.Replace(valid, `created=1735689600`, `created="1735689600"`, 1),
+		strings.Replace(valid, `expires=1735689900`, `expires="1735689900"`, 1),
+		strings.Replace(valid, `keyid="k"`, `keyid=k`, 1),
+		strings.Replace(valid, `alg="ed25519"`, `alg=ed25519`, 1),
+		strings.Replace(valid, `tag="web-bot-auth"`, `tag=web-bot-auth`, 1),
+	} {
+		inputs, err := parseSignatureInput(header)
+		if err != nil || len(inputs) != 1 {
+			t.Fatalf("parse %q: %v", header, err)
+		}
+		if got, want := validSignatureMetadata(inputs[0], now), header == valid; got != want {
+			t.Errorf("validSignatureMetadata(%q) = %v, want %v", header, got, want)
+		}
+	}
+}
+
+func TestVerifierAcceptsValidSignatureAndCachesDirectory(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	directoryURL := server.URL + DirectoryPath
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	now := created.Add(2 * time.Minute)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return now }
+
+	for i := 0; i < 2; i++ {
+		req := signedBotRequest(t, key, directoryURL, "https://public.example/page", created)
+		if err := verifier.VerifyRequest(context.Background(), req); err != nil {
+			t.Fatalf("VerifyRequest %d: %v", i, err)
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("directory fetches = %d, want one cached fetch", got)
+	}
+}
+
+func TestVerifierRejectsChangedSignedHeader(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	directoryURL := server.URL + DirectoryPath
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+	req := signedBotRequest(t, key, directoryURL, "https://public.example/page", created)
+	req.Header.Set("Signature-Agent", strings.Replace(req.Header.Get("Signature-Agent"), signatureLabel+"=", "other=", 1))
+
+	err := verifier.VerifyRequest(context.Background(), req)
+	if !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("VerifyRequest error = %v, want ErrBadSignature", err)
+	}
+}
+
+func TestVerifierRejectsOutsideTimeWindowAndWrongKey(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	directoryURL := server.URL + DirectoryPath
+	now := time.Now().Truncate(time.Second)
+
+	for _, tc := range []struct {
+		name    string
+		created time.Time
+	}{
+		{"expired", now.Add(-10 * time.Minute)},
+		{"future", now.Add(time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verifier := NewVerifier(directoryClient(server))
+			verifier.now = func() time.Time { return now }
+			req := signedBotRequest(t, key, directoryURL, "https://public.example/page", tc.created)
+			if err := verifier.VerifyRequest(context.Background(), req); !errors.Is(err, ErrBadSignature) {
+				t.Fatalf("VerifyRequest error = %v, want ErrBadSignature", err)
+			}
+		})
+	}
+
+	otherSeed := testSeed()
+	otherSeed[0] ^= 0xff
+	otherKey, err := ParseKey(base64.StdEncoding.EncodeToString(otherSeed))
+	if err != nil {
+		t.Fatalf("ParseKey other: %v", err)
+	}
+	created := now.Add(-time.Minute)
+	req := signedBotRequest(t, otherKey, directoryURL, "https://public.example/page", created)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return now }
+	if err := verifier.VerifyRequest(context.Background(), req); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("wrong-key VerifyRequest error = %v, want ErrBadSignature", err)
+	}
+}
+
+func TestDefaultVerifierClientHasTenSecondTimeoutAndNoRedirects(t *testing.T) {
+	verifier := NewVerifier(nil)
+	if verifier.client.Timeout != 10*time.Second {
+		t.Fatalf("directory client timeout = %s, want 10s", verifier.client.Timeout)
+	}
+	if verifier.client.CheckRedirect == nil {
+		t.Fatal("directory client follows redirects")
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://agent.example/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifier.client.CheckRedirect(req, []*http.Request{req}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("redirect policy error = %v, want ErrUseLastResponse", err)
+	}
+}
+
+func TestVerifierRefusesPlainHTTPAgentDirectory(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	directoryURL := server.URL + DirectoryPath
+	created := time.Now().Add(-time.Minute)
+	req := signedBotRequest(t, key, directoryURL, "https://public.example/page", created)
+	verifier := NewVerifier(directoryClient(server))
+
+	if err := verifier.VerifyRequest(context.Background(), req); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("VerifyRequest error = %v, want ErrBadSignature", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("plain HTTP directory fetches = %d, want 0", got)
+	}
+}
+
+func TestVerifierDoesNotFollowDirectoryRedirects(t *testing.T) {
+	key := testKey(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://example.com"+DirectoryPath, http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	created := time.Now().Add(-time.Minute)
+	req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+
+	err := verifier.VerifyRequest(context.Background(), req)
+	if err == nil || errors.Is(err, ErrBadSignature) {
+		t.Fatalf("VerifyRequest error = %v, want a directory fetch failure", err)
+	}
+}
+
+func TestVerifierRefusesDirectoryOverOneMiB(t *testing.T) {
+	key := testKey(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}` + strings.Repeat(" ", maxDirectoryBytes)))
+	}))
+	t.Cleanup(server.Close)
+	created := time.Now().Add(-time.Minute)
+	req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+
+	err := verifier.VerifyRequest(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
+		t.Fatalf("VerifyRequest error = %v, want oversized directory failure", err)
+	}
+}
+
+func TestDirectoryCacheNeverExceedsOneHundredDirectories(t *testing.T) {
+	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{DirectoryContentType}},
+			Body:       io.NopCloser(strings.NewReader(`{"keys":[]}`)),
+			Request:    req,
+		}, nil
+	})}
+	verifier := NewVerifier(client)
+	fixed := time.Unix(1_765_000_000, 0)
+	verifier.now = func() time.Time { return fixed }
+
+	for i := 0; i < 102; i++ {
+		agentURL := fmt.Sprintf("https://agent-%d.example%s", i, DirectoryPath)
+		if _, err := verifier.directoryKeys(context.Background(), agentURL); err != nil {
+			t.Fatalf("directoryKeys %d: %v", i, err)
+		}
+	}
+	if got := len(verifier.directories); got > 100 {
+		t.Fatalf("cached directories = %d, want at most 100", got)
+	}
+}
+
+func TestPublicAddressControlRejectsNonPublicDialedAddresses(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:443", "10.1.2.3:443", "172.16.0.10:443", "192.168.1.10:443", "169.254.169.254:443", "[::1]:443", "[fc00::1]:443", "[::ffff:127.0.0.1]:443", "0.0.0.0:443", "[::]:443"} {
+		if err := publicAddressControl("tcp", address, nil); err == nil {
+			t.Errorf("publicAddressControl(%s) succeeded, want refusal", address)
+		}
+	}
+	if err := publicAddressControl("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Fatalf("publicAddressControl(public address): %v", err)
+	}
+}
+
+func TestSignatureAgentAcceptsCurrentAndLegacyForms(t *testing.T) {
+	agent := "https://agent.example"
+	want := agent + DirectoryPath
+	for header, member := range map[string]string{
+		`sig1="` + agent + DirectoryPath + `"`: "sig1",
+		`sig1="` + agent + `"`:                 "sig1",
+		`"` + agent + DirectoryPath + `"`:      "",
+	} {
+		got, err := signatureAgentURL(header, member)
+		if err != nil || got != want {
+			t.Errorf("signatureAgentURL(%q, %q) = %q, %v; want %q", header, member, got, err, want)
+		}
+	}
+	for _, header := range []string{agent + DirectoryPath, `sig1=` + agent + DirectoryPath} {
+		if got, err := signatureAgentURL(header, "sig1"); err == nil {
+			t.Errorf("unquoted Signature-Agent %q = %q, want rejection", header, got)
+		}
+	}
+}
+
+func TestSignatureAgentUsesOnlyTheCoveredMember(t *testing.T) {
+	header := `evil="https://evil.example", sig1="https://agent.example"`
+	if got, err := signatureAgentURL(header, "sig1"); err != nil || got != "https://agent.example"+DirectoryPath {
+		t.Fatalf("covered member sig1 = %q, %v; want the agent.example directory", got, err)
+	}
+	if got, err := signatureAgentURL(header, ""); err == nil {
+		t.Fatalf("whole-header coverage of two members = %q, want rejection", got)
+	}
+	if got, err := signatureAgentURL(`sig1="https://evil.example", sig1="https://agent.example"`, "sig1"); err == nil {
+		t.Fatalf("repeated member = %q, want rejection", got)
+	}
+}
+
+func TestVerifierFetchesOnlyTheCoveredAgentDirectory(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+	req.Header.Set("Signature-Agent", `evil="https://evil.example", `+req.Header.Get("Signature-Agent"))
+
+	var fetched []string
+	client := directoryClient(server)
+	inner := client.Transport
+	client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		fetched = append(fetched, r.URL.Host)
+		if r.URL.Host != strings.TrimPrefix(server.URL, "https://") {
+			return nil, errors.New("unexpected directory host")
+		}
+		return inner.RoundTrip(r)
+	})
+	verifier := NewVerifier(client)
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+
+	if err := verifier.VerifyRequest(context.Background(), req); err != nil {
+		t.Fatalf("VerifyRequest: %v (fetched %v)", err, fetched)
+	}
+	if len(fetched) != 1 || fetched[0] == "evil.example" {
+		t.Fatalf("fetched directories %v, want only the covered agent's", fetched)
+	}
+}
+
+func TestVerifierRemembersFailedDirectories(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+
+	for range 3 {
+		req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+		if err := verifier.VerifyRequest(context.Background(), req); err == nil {
+			t.Fatal("VerifyRequest succeeded against a failing directory")
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("failing directory fetched %d times, want once", got)
+	}
+}
+
+func TestVerifierDoesNotQueueDirectoryFetches(t *testing.T) {
+	key := testKey(t)
+	var hits atomic.Int32
+	server := tlsDirectoryServer(t, key, &hits)
+	created := time.Now().Add(-time.Minute).Truncate(time.Second)
+	verifier := NewVerifier(directoryClient(server))
+	verifier.now = func() time.Time { return created.Add(time.Minute) }
+	for range maxDirectoryFetches {
+		verifier.fetchSlots <- struct{}{}
+	}
+
+	req := signedBotRequest(t, key, server.URL+DirectoryPath, "https://public.example/page", created)
+	if err := verifier.VerifyRequest(context.Background(), req); !errors.Is(err, errDirectoryBusy) {
+		t.Fatalf("VerifyRequest with every fetch slot taken = %v, want errDirectoryBusy", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("directory fetched %d times while at capacity, want 0", got)
+	}
+}
+
+func TestFailedDirectoryStaysSuppressedWhenTheFailureCacheIsFull(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	verifier := NewVerifier(nil)
+	verifier.now = func() time.Time { return now }
+	for i := range maxDirectories {
+		verifier.recordFailure(fmt.Sprintf("https://agent%d.example%s", i, DirectoryPath))
+		now = now.Add(time.Second)
+	}
+	verifier.recordFailure("https://new.example" + DirectoryPath)
+
+	if len(verifier.failures) != maxDirectories {
+		t.Fatalf("failure cache holds %d entries, want %d", len(verifier.failures), maxDirectories)
+	}
+	if _, ok := verifier.failures["https://agent0.example"+DirectoryPath]; ok {
+		t.Fatal("the oldest failure was kept, want it evicted")
+	}
+	if _, err := verifier.directoryKeys(context.Background(), "https://agent99.example"+DirectoryPath); err == nil || errors.Is(err, errDirectoryBusy) {
+		t.Fatalf("recent failure after a full cache = %v, want it still suppressed", err)
+	}
+}

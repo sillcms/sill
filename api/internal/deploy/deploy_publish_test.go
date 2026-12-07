@@ -2,8 +2,10 @@ package deploy
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/db"
 )
 
@@ -184,6 +189,9 @@ func TestWebhookPublisherSendsSignedTags(t *testing.T) {
 		if r.Header.Get("X-CMS-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
 			t.Errorf("bad webhook signature %q", r.Header.Get("X-CMS-Signature"))
 		}
+		if r.Header.Get("Signature") != "" || r.Header.Get("Signature-Input") != "" || r.Header.Get("Signature-Agent") != "" {
+			t.Errorf("webhook carries Web Bot Auth headers without a signing key")
+		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer server.Close()
@@ -201,6 +209,86 @@ func TestWebhookPublisherSendsSignedTags(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("webhook was not called")
+	}
+}
+
+func TestWebhookPublisherSignsWebBotAuth(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(0x70 + i)
+	}
+	key, err := botauth.ParseKey(base64.StdEncoding.EncodeToString(seed))
+	if err != nil {
+		t.Fatalf("ParseKey: %v", err)
+	}
+	signer, err := botauth.NewSigner(key, "https://site.example")
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+
+	var host, agent, input, signatureHeader string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host = r.Host
+		agent = r.Header.Get("Signature-Agent")
+		input = r.Header.Get("Signature-Input")
+		signatureHeader = r.Header.Get("Signature")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, Signer: signer})
+	if err := publisher.Publish(context.Background(), PublishEvent{Reason: "manual", ChangedAt: time.Now()}); err != nil {
+		t.Fatalf("publish webhook: %v", err)
+	}
+
+	wantAgent := `sig1="https://site.example/.well-known/http-message-signatures-directory"`
+	if agent != wantAgent {
+		t.Fatalf("Signature-Agent = %q, want %q", agent, wantAgent)
+	}
+	params := strings.TrimPrefix(input, "sig1=")
+	if params == input {
+		t.Fatalf("Signature-Input = %q, want sig1 dictionary member", input)
+	}
+	covered := `("@authority" "signature-agent";key="sig1")`
+	if !strings.HasPrefix(params, covered+";") {
+		t.Fatalf("Signature-Input covered components = %q, want prefix %q", params, covered)
+	}
+	parts := strings.Split(strings.TrimPrefix(params, covered+";"), ";")
+	if len(parts) != 5 {
+		t.Fatalf("Signature-Input parameters = %#v", parts)
+	}
+	created, err := strconv.ParseInt(strings.TrimPrefix(parts[0], "created="), 10, 64)
+	if err != nil {
+		t.Fatalf("created parameter: %v", err)
+	}
+	expires, err := strconv.ParseInt(strings.TrimPrefix(parts[1], "expires="), 10, 64)
+	if err != nil {
+		t.Fatalf("expires parameter: %v", err)
+	}
+	if expires-created != 300 {
+		t.Fatalf("expires-created = %d, want 300", expires-created)
+	}
+	if parts[2] != `keyid="`+key.KeyID()+`"` || parts[3] != `alg="ed25519"` || parts[4] != `tag="web-bot-auth"` {
+		t.Fatalf("signature metadata = %#v", parts[2:])
+	}
+
+	encoded := strings.TrimPrefix(signatureHeader, "sig1=:")
+	if encoded == signatureHeader || !strings.HasSuffix(encoded, ":") {
+		t.Fatalf("Signature = %q, want sig1 byte sequence", signatureHeader)
+	}
+	signature, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(encoded, ":"))
+	if err != nil {
+		t.Fatalf("decode Signature: %v", err)
+	}
+	base := "\"@authority\": " + host + "\n" +
+		"\"signature-agent\";key=\"sig1\": \"https://site.example/.well-known/http-message-signatures-directory\"\n" +
+		"\"@signature-params\": " + params
+	if !ed25519.Verify(key.Public(), []byte(base), signature) {
+		t.Fatal("webhook Web Bot Auth signature does not verify")
+	}
+	changed := strings.Replace(base, `"https://site.example/.well-known/http-message-signatures-directory"`, `"https://attacker.example/.well-known/http-message-signatures-directory"`, 1)
+	if ed25519.Verify(key.Public(), []byte(changed), signature) {
+		t.Fatal("webhook signature still verifies after changing Signature-Agent")
 	}
 }
 

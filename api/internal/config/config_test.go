@@ -12,8 +12,11 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.SiteListenAddr != ":8080" || cfg.RenderOriginURL != "http://localhost:4321" {
-		t.Fatalf("front door defaults = %q %q", cfg.SiteListenAddr, cfg.RenderOriginURL)
+	if cfg.SiteListenAddr != ":8080" || cfg.RenderOriginURL != "http://localhost:4321" || cfg.SiteURL != "http://localhost:8080" {
+		t.Fatalf("front door defaults = %q %q %q", cfg.SiteListenAddr, cfg.RenderOriginURL, cfg.SiteURL)
+	}
+	if cfg.CMSSigningKey != "" {
+		t.Fatalf("CMS signing key default = %q, want empty", cfg.CMSSigningKey)
 	}
 	if cfg.PageCache != "memory" || cfg.PageCacheMaxMB != 256 || cfg.PageCacheTTL != time.Minute {
 		t.Fatalf("cache defaults = %q %d %s", cfg.PageCache, cfg.PageCacheMaxMB, cfg.PageCacheTTL)
@@ -49,6 +52,20 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	}
 	if len(cfg.Publishers) != 2 || cfg.Publishers[0] != "cache" || cfg.Publishers[1] != "webhook" {
 		t.Fatalf("publishers = %#v", cfg.Publishers)
+	}
+}
+
+func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SITE_URL", "https://site.example")
+	t.Setenv("CMS_SIGNING_KEY", "c2VlZA==")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SiteURL != "https://site.example" || cfg.CMSSigningKey != "c2VlZA==" {
+		t.Fatalf("bot auth settings did not load: site URL %q, key loaded %v", cfg.SiteURL, cfg.CMSSigningKey == "c2VlZA==")
 	}
 }
 

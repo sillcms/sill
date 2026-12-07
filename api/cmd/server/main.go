@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
@@ -61,7 +62,21 @@ func main() {
 		fatal("migrate", err)
 	}
 
-	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce}
+	var signingKey *botauth.Key
+	if cfg.CMSSigningKey != "" {
+		signingKey, err = botauth.ParseKey(string(cfg.CMSSigningKey))
+		if err != nil {
+			fatal("bot auth signing key", err)
+		}
+	}
+	var signer *botauth.Signer
+	if signingKey != nil {
+		signer, err = botauth.NewSigner(signingKey, cfg.SiteURL)
+		if err != nil {
+			fatal("bot auth signer", err)
+		}
+	}
+	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
 	publishers := newPublishers(cfg, pool, settings)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
@@ -130,6 +145,7 @@ func main() {
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
 		TrustedProxies: cfg.TrustedProxies,
 		LogRequests:    cfg.LogRequests,
+		BotAuthKey:     signingKey,
 	}
 	if cfg.SiteRenderMode == "static" {
 		siteConfig.StaticDir = cfg.StaticOutputDir
