@@ -5,6 +5,7 @@ package sitecache
 import (
 	"container/list"
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,9 @@ type Entry struct {
 	StoredAt  time.Time
 	ExpiresAt time.Time
 	Purged    bool
+	// Generation is the store's purge generation when the render started; a
+	// tag purged after it makes the entry stale on arrival.
+	Generation uint64
 }
 
 func (e Entry) clone() Entry {
@@ -37,6 +41,9 @@ func (e Entry) clone() Entry {
 // same contract later.
 type Store interface {
 	Get(ctx context.Context, key string) (Entry, bool, error)
+	// Generation is read before a render and stored on its Entry, so Set can
+	// tell a render that raced a purge of one of its tags.
+	Generation(ctx context.Context) (uint64, error)
 	Set(ctx context.Context, key string, entry Entry) error
 	PurgeTags(ctx context.Context, tags []string) error
 	Delete(ctx context.Context, key string) error
@@ -67,6 +74,7 @@ func (e ErrUnknownDriver) Error() string { return "unknown page cache driver " +
 type OffStore struct{}
 
 func (OffStore) Get(context.Context, string) (Entry, bool, error) { return Entry{}, false, nil }
+func (OffStore) Generation(context.Context) (uint64, error)       { return 0, nil }
 func (OffStore) Set(context.Context, string, Entry) error         { return nil }
 func (OffStore) PurgeTags(context.Context, []string) error        { return nil }
 func (OffStore) Delete(context.Context, string) error             { return nil }
@@ -76,18 +84,35 @@ type memoryItem struct {
 	key   string
 	entry Entry
 	size  int64
+	lane  *memoryLane
 }
+
+// memoryLane is one byte-bounded LRU. Entries only evict others in their own lane.
+type memoryLane struct {
+	max  int64
+	used int64
+	lru  *list.List
+}
+
+// maxPurgedTags bounds the per-tag purge generations kept in memory. Past it
+// they are dropped and purgeFloor rises to the current generation, so every
+// render that started earlier is treated as purged.
+const maxPurgedTags = 10000
 
 // MemoryStore is a bounded LRU with a tag index. Purging marks entries stale
 // instead of deleting them, so they remain available for stale-if-error until
-// the byte bound evicts them.
+// the byte bound evicts them. Keys with a query string (resized images, public
+// API queries) get a quarter of the budget as their own lane, so a flood of
+// distinct queries cannot evict pages and the total stays within maxBytes.
 type MemoryStore struct {
-	mu      sync.Mutex
-	max     int64
-	used    int64
-	lru     *list.List
-	entries map[string]*list.Element
-	tags    map[string]map[string]struct{}
+	mu         sync.Mutex
+	pages      memoryLane
+	queries    memoryLane
+	entries    map[string]*list.Element
+	tags       map[string]map[string]struct{}
+	generation uint64
+	purgedAt   map[string]uint64
+	purgeFloor uint64
 }
 
 func NewMemoryStore(maxBytes int64) *MemoryStore {
@@ -95,11 +120,18 @@ func NewMemoryStore(maxBytes int64) *MemoryStore {
 		maxBytes = 256 << 20
 	}
 	return &MemoryStore{
-		max:     maxBytes,
-		lru:     list.New(),
-		entries: make(map[string]*list.Element),
-		tags:    make(map[string]map[string]struct{}),
+		pages:    memoryLane{max: maxBytes - maxBytes/4, lru: list.New()},
+		queries:  memoryLane{max: maxBytes / 4, lru: list.New()},
+		entries:  make(map[string]*list.Element),
+		tags:     make(map[string]map[string]struct{}),
+		purgedAt: make(map[string]uint64),
 	}
+}
+
+func (s *MemoryStore) Generation(context.Context) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation, nil
 }
 
 func (s *MemoryStore) Get(_ context.Context, key string) (Entry, bool, error) {
@@ -109,43 +141,68 @@ func (s *MemoryStore) Get(_ context.Context, key string) (Entry, bool, error) {
 	if !ok {
 		return Entry{}, false, nil
 	}
-	s.lru.MoveToFront(element)
-	return element.Value.(*memoryItem).entry.clone(), true, nil
+	item := element.Value.(*memoryItem)
+	item.lane.lru.MoveToFront(element)
+	return item.entry.clone(), true, nil
 }
 
 func (s *MemoryStore) Set(_ context.Context, key string, entry Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry = entry.clone()
+	lane := &s.pages
+	if strings.Contains(key, "?") {
+		lane = &s.queries
+	}
 	size := entrySize(key, entry)
-	if size > s.max {
+	if size > lane.max {
 		return nil
 	}
 	s.removeLocked(key)
-	item := &memoryItem{key: key, entry: entry, size: size}
-	element := s.lru.PushFront(item)
+	if s.purgedSinceLocked(entry) {
+		// Rendered before a purge of one of its tags: keep it only as a purged
+		// copy, never as fresh content and never indexed for a later purge.
+		entry.Purged = true
+		entry.Tags = nil
+	}
+	item := &memoryItem{key: key, entry: entry, size: size, lane: lane}
+	element := lane.lru.PushFront(item)
 	s.entries[key] = element
-	s.used += size
+	lane.used += size
 	for _, tag := range entry.Tags {
 		if s.tags[tag] == nil {
 			s.tags[tag] = make(map[string]struct{})
 		}
 		s.tags[tag][key] = struct{}{}
 	}
-	for s.used > s.max && s.lru.Len() > 0 {
-		oldest := s.lru.Back()
-		if oldest == nil {
-			break
-		}
-		s.removeLocked(oldest.Value.(*memoryItem).key)
+	for lane.used > lane.max && lane.lru.Len() > 0 {
+		s.removeLocked(lane.lru.Back().Value.(*memoryItem).key)
 	}
 	return nil
+}
+
+func (s *MemoryStore) purgedSinceLocked(entry Entry) bool {
+	if entry.Generation < s.purgeFloor {
+		return true
+	}
+	for _, tag := range entry.Tags {
+		if s.purgedAt[tag] > entry.Generation {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *MemoryStore) PurgeTags(_ context.Context, tags []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.generation++
+	if len(s.purgedAt)+len(tags) > maxPurgedTags {
+		clear(s.purgedAt)
+		s.purgeFloor = s.generation
+	}
 	for _, tag := range tags {
+		s.purgedAt[tag] = s.generation
 		for key := range s.tags[tag] {
 			element, ok := s.entries[key]
 			if !ok {
@@ -178,8 +235,8 @@ func (s *MemoryStore) removeLocked(key string) {
 	item := element.Value.(*memoryItem)
 	s.untagLocked(item)
 	delete(s.entries, key)
-	s.lru.Remove(element)
-	s.used -= item.size
+	item.lane.lru.Remove(element)
+	item.lane.used -= item.size
 }
 
 func (s *MemoryStore) untagLocked(item *memoryItem) {

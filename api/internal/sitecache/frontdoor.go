@@ -166,8 +166,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if botVerifier == nil {
 		botVerifier = botauth.NewVerifier(nil)
 	}
+	var notFound NotFoundRecorder
+	if cfg.NotFound != nil {
+		notFound = newNotFoundBudget(cfg.NotFound, now)
+	}
 	door := &frontDoor{
-		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
+		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: notFound,
 		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
@@ -580,12 +584,13 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 	now := d.now()
 	sum := sha256.Sum256(resp.body)
 	return Entry{
-		Body:      append([]byte(nil), resp.body...),
-		Header:    header,
-		Tags:      parseTags(resp.header.Get("X-Cache-Tags")),
-		ETag:      `"` + hex.EncodeToString(sum[:]) + `"`,
-		StoredAt:  now,
-		ExpiresAt: now.Add(d.cacheTTL),
+		Body:       append([]byte(nil), resp.body...),
+		Header:     header,
+		Tags:       parseTags(resp.header.Get("X-Cache-Tags")),
+		ETag:       `"` + hex.EncodeToString(sum[:]) + `"`,
+		StoredAt:   now,
+		ExpiresAt:  now.Add(d.cacheTTL),
+		Generation: resp.generation,
 	}
 }
 
@@ -713,6 +718,8 @@ type originResponse struct {
 	header http.Header
 	body   []byte
 	path   string // the origin path that produced it, when it differs by negotiation
+	// generation is the cache's purge generation before the request was sent.
+	generation uint64
 }
 
 func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
@@ -774,6 +781,10 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	}
 	target.RawQuery = string(c.Request().URI().QueryString())
 
+	// Read before the request: a purge that lands while the origin renders must
+	// still count against this response.
+	generation, _ := d.cache.Generation(requestContext(c))
+
 	var body io.Reader
 	if method != http.MethodGet && method != http.MethodHead {
 		body = bytes.NewReader(c.Body())
@@ -818,7 +829,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		header.Set("Location", public.String())
 	}
 	addMarkdownHeaders(header, c.Path())
-	return &originResponse{status: resp.StatusCode, header: header, body: data}, nil
+	return &originResponse{status: resp.StatusCode, header: header, body: data, generation: generation}, nil
 }
 
 func copyRequestHeaders(req *http.Request, c fiber.Ctx) {

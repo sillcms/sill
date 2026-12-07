@@ -8,7 +8,7 @@ import (
 )
 
 func TestMemoryStoreLRUByteBound(t *testing.T) {
-	store := NewMemoryStore(600)
+	store := NewMemoryStore(800) // a 600-byte page lane: room for two entries
 	now := time.Now()
 	entry := func(body byte) Entry {
 		return Entry{
