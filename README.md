@@ -66,6 +66,10 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
+| `GET /api/v1/public/menus/:location/:lang` | public | Navigation menu tree with resolved `href`s; unknown menus are empty |
+| `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
+| `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
+| `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 
@@ -104,7 +108,7 @@ Any write that touches published content records the affected tags in `pending_p
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
 `group:<translation_group>`; when a slug, type, language or status change affects navigation they
 also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
-Redirect writes record the `site` tag.
+Redirect writes record the `site` tag. Menu writes also record `site` because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that is referenced by a menu adds the same tag.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
@@ -182,5 +186,5 @@ PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load bal
 
 ## Not in the scaffold yet
 
-One table per content type, scheduled publishing, taxonomies, menus, media, revisions,
+One table per content type, scheduled publishing, taxonomies, media, revisions,
 the admin app, MCP, plugins, production Astro SSR output and token themes (the next wave-2 web task).

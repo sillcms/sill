@@ -249,6 +249,12 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	if err != nil {
 		return Entry{}, err
 	}
+	// Menu items are cascaded away with their entry, so membership must be
+	// checked before the mutation for delete to see it.
+	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
+	if err != nil {
+		return Entry{}, err
+	}
 	e, err := fn(tx)
 	if err != nil {
 		return Entry{}, mapErr(err)
@@ -262,26 +268,28 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tagsForChange(before, e, deleted)); err != nil {
+		tags := TagsForChange(before, e, deleted)
+		if inMenu && navigationChanged(before, e, deleted) {
+			tags = append(tags, "site")
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
 	}
 	return e, tx.Commit(ctx)
 }
 
-// tagsForChange returns the cache tags a published-entry write can affect. The
+// TagsForChange returns the cache tags a published-entry write can affect. The
 // entry and group cover detail pages and hreflang alternates. List and
 // language tags cover indexes and navigation, so they are included when the
 // entry's slug, type, language or status moves it in or out of navigation (or
 // the entry is deleted). Old and new values are both included for a move.
-func tagsForChange(before, after Entry, deleted bool) []string {
+func TagsForChange(before, after Entry, deleted bool) []string {
 	tags := []string{
 		"entry:" + after.ID.String(),
 		"group:" + after.TranslationGroup.String(),
 	}
-	navigationChanged := deleted || before.Status != after.Status || before.Slug != after.Slug ||
-		before.Type != after.Type || before.Lang != after.Lang
-	if navigationChanged {
+	if navigationChanged(before, after, deleted) {
 		tags = append(tags,
 			"list:"+after.Type+":"+after.Lang,
 			"lang:"+after.Lang,
@@ -293,11 +301,22 @@ func tagsForChange(before, after Entry, deleted bool) []string {
 			tags = append(tags, "lang:"+before.Lang)
 		}
 	}
-	if !navigationChanged && before.Title != after.Title {
+	if !navigationChanged(before, after, deleted) && before.Title != after.Title {
 		// Index pages show titles, so a retitled entry also refreshes its list.
 		tags = append(tags, "list:"+after.Type+":"+after.Lang)
 	}
 	return tags
+}
+
+func navigationChanged(before, after Entry, deleted bool) bool {
+	return deleted || before.Status != after.Status || before.Slug != after.Slug ||
+		before.Type != after.Type || before.Lang != after.Lang
+}
+
+func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM menu_items WHERE entry_id = $1)`, entryID).Scan(&exists)
+	return exists, err
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)

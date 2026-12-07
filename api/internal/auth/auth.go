@@ -47,6 +47,7 @@ const (
 	CapTokensManageAny   Capability = "tokens:manage_any"
 	CapDeploysManage     Capability = "deploys:manage"
 	CapRedirectsManage   Capability = "redirects:manage"
+	CapMenusManage       Capability = "menus:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -78,6 +79,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesPublishAny,
 		CapEntriesDeleteAny,
 		CapRedirectsManage,
+		CapMenusManage,
 		CapTokensManageOwn,
 	),
 	RoleAdministrator: capabilitySet(
@@ -94,6 +96,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapTokensManageAny,
 		CapDeploysManage,
 		CapRedirectsManage,
+		CapMenusManage,
 	),
 }
 

@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
 )
@@ -83,6 +84,7 @@ func main() {
 
 	notifier := deploy.NewNotifier(jobs, settings)
 	redirectStore := redirects.NewStore(pool, notifier)
+	menuStore := menus.NewStore(pool, notifier)
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
@@ -95,6 +97,7 @@ func main() {
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
+		Menus:       menuStore,
 		Redirects:   redirectStore,
 		Auth:        auth.NewStore(pool),
 		Deploys:     notifier,
