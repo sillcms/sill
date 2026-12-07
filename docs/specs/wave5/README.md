@@ -9,6 +9,7 @@ Read `AGENTS.md`, `CONTRIBUTING.md`, `docs/adr/0001-host-agnostic-rendering-and-
 | API error model and versioning | #101 (part) | [apierrors.md](apierrors.md) |
 | MCP server on the admin port | #61 | [mcp.md](mcp.md) |
 | S3-compatible media storage (S3, R2) | #20 | [storage.md](storage.md) |
+| Structured logs, request logs, OpenTelemetry export | #141 | [logging.md](logging.md) |
 | Public read-only content API (D8) | #138 | [publicapi.md](publicapi.md) |
 | Strip photo metadata, refuse decompression bombs | #136 | [uploadsafety.md](uploadsafety.md) |
 
