@@ -39,6 +39,7 @@ type Store interface {
 	Get(ctx context.Context, key string) (Entry, bool, error)
 	Set(ctx context.Context, key string, entry Entry) error
 	PurgeTags(ctx context.Context, tags []string) error
+	Delete(ctx context.Context, key string) error
 	Close() error
 }
 
@@ -68,6 +69,7 @@ type OffStore struct{}
 func (OffStore) Get(context.Context, string) (Entry, bool, error) { return Entry{}, false, nil }
 func (OffStore) Set(context.Context, string, Entry) error         { return nil }
 func (OffStore) PurgeTags(context.Context, []string) error        { return nil }
+func (OffStore) Delete(context.Context, string) error             { return nil }
 func (OffStore) Close() error                                     { return nil }
 
 type memoryItem struct {
@@ -155,6 +157,14 @@ func (s *MemoryStore) PurgeTags(_ context.Context, tags []string) error {
 		}
 		delete(s.tags, tag)
 	}
+	return nil
+}
+
+// Delete drops a key outright, stale copy included.
+func (s *MemoryStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeLocked(key)
 	return nil
 }
 

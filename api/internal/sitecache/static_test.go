@@ -310,7 +310,7 @@ func TestStaticHidesBuildOnlyFiles(t *testing.T) {
 	outputDir, _ := staticSite(t, files)
 	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
 
-	for _, path := range []string{"/_headers", "/_redirects", "/404.html"} {
+	for _, path := range []string{"/_headers", "/_redirects", "/404.html", "/_Headers", "/404.HTML"} {
 		status, _, body := request(t, app, http.MethodGet, path, nil)
 		if status != http.StatusNotFound || string(body) != "<h1>custom missing</h1>" {
 			t.Errorf("%s = %d %q, want the built 404 page", path, status, body)

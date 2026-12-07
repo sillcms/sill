@@ -220,7 +220,8 @@ func (s *staticFiles) resolve(originalURL string) (string, error) {
 		return "", os.ErrNotExist
 	}
 	rel := strings.Trim(urlPath, "/")
-	if buildOnlyFiles[rel] {
+	// Lower-cased: on a case-insensitive filesystem /_Headers opens _headers.
+	if buildOnlyFiles[strings.ToLower(rel)] {
 		return "", os.ErrNotExist
 	}
 	if rel == "" || strings.HasSuffix(urlPath, "/") {

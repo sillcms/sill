@@ -41,6 +41,14 @@ type Deps struct {
 	Terms         *terms.Store
 }
 
+// minUploadRate is the slowest upload, in bytes per second, that still fits
+// in the read deadline.
+const minUploadRate = 32 << 10
+
+func readTimeout(bodyLimit int) time.Duration {
+	return max(60*time.Second, time.Duration(bodyLimit/minUploadRate)*time.Second)
+}
+
 func New(d Deps) *fiber.App {
 	bodyLimit := 4 << 20
 	if d.MediaMaxBytes > 0 {
@@ -50,7 +58,12 @@ func New(d Deps) *fiber.App {
 		Immutable:    true, // fasthttp reuses buffers; keep strings valid after the handler
 		BodyLimit:    bodyLimit,
 		ErrorHandler: errorHandler,
+		// The read deadline covers the whole body, so it grows with the upload limit.
+		ReadTimeout:  readTimeout(bodyLimit),
+		WriteTimeout: 2 * time.Minute,
+		IdleTimeout:  60 * time.Second,
 	})
+	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
 
 	if d.LogRequests {

@@ -156,7 +156,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		return d.fetchAPIPath(c, upstreamMethod, c.Path())
 	})
 	if err != nil || (resp != nil && resp.status >= 500) {
-		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok {
+		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok && !entry.Purged {
 			logging.SetCacheStatus(c, "stale")
 			return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 		}
@@ -166,6 +166,9 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		return badGateway(c)
 	}
 
+	if resp.status == http.StatusNotFound || resp.status == http.StatusGone {
+		_ = d.cache.Delete(requestContext(c), cacheKey)
+	}
 	if resp.status == http.StatusOK && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)

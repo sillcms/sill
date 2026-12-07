@@ -311,3 +311,57 @@ func TestPublicAPIRequestLogsReportCacheState(t *testing.T) {
 		t.Fatalf("cache states = %v, want miss, hit", states)
 	}
 }
+
+func TestPublicAPIDoesNotServePurgedEntryOnError(t *testing.T) {
+	var calls atomic.Int64
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"title":"removed-entry"}}`))
+		case 2:
+			http.Error(w, "not found", http.StatusNotFound)
+		default:
+			http.Error(w, "down", http.StatusBadGateway)
+		}
+	})
+	app, cache := newPublicAPITestDoor(t, upstream, nil)
+	path := "/api/public/v1/entries/post/en/x"
+
+	if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+		t.Fatalf("published status = %d", status)
+	}
+	if err := cache.PurgeTags(context.Background(), []string{publicAPITag}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusNotFound {
+		t.Fatalf("after purge status = %d, want 404", status)
+	}
+	status, _, body := request(t, app, http.MethodGet, path, nil)
+	if status == http.StatusOK || strings.Contains(string(body), "removed-entry") {
+		t.Fatalf("origin error = %d %q, want the withdrawn entry not served", status, body)
+	}
+}
+
+func TestPublicAPIDoesNotServePurgedEntryOnOriginFailure(t *testing.T) {
+	var calls atomic.Int64
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"title":"removed-entry"}}`))
+	})
+	app, cache := newPublicAPITestDoor(t, upstream, nil)
+	path := "/api/public/v1/entries/post/en/y"
+
+	request(t, app, http.MethodGet, path, nil)
+	if err := cache.PurgeTags(context.Background(), []string{publicAPITag}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, body := request(t, app, http.MethodGet, path, nil)
+	if status == http.StatusOK || strings.Contains(string(body), "removed-entry") {
+		t.Fatalf("purged entry on origin 500 = %d %q, want it not served", status, body)
+	}
+}

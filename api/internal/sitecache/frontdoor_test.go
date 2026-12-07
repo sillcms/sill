@@ -213,20 +213,78 @@ func TestStaleIfOriginError(t *testing.T) {
 		w.Header().Set("X-Cache-Tags", "entry:stale")
 		_, _ = io.WriteString(w, "cached good copy")
 	})
-	cache := NewMemoryStore(1 << 20)
-	app, _ := newTestDoor(t, origin, cache, nil)
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	base := time.Now()
+	now := base
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
 
 	status, _, body := request(t, app, http.MethodGet, "/stable/", nil)
 	if status != http.StatusOK || string(body) != "cached good copy" {
 		t.Fatalf("first response = %d %q", status, body)
 	}
-	if err := cache.PurgeTags(context.Background(), []string{"entry:stale"}); err != nil {
-		t.Fatal(err)
-	}
+	now = base.Add(2 * defaultCacheTTL)
 	fail.Store(true)
 	status, _, body = request(t, app, http.MethodGet, "/stable/", nil)
 	if status != http.StatusOK || string(body) != "cached good copy" {
 		t.Fatalf("stale response = %d %q, want cached good copy", status, body)
+	}
+}
+
+func TestPurgedPageIsNotServedOnOriginError(t *testing.T) {
+	var calls atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Cache-Tags", "entry:withdrawn")
+		_, _ = io.WriteString(w, "withdrawn page")
+	})
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+
+	request(t, app, http.MethodGet, "/withdrawn/", nil)
+	if err := cache.PurgeTags(context.Background(), []string{"entry:withdrawn"}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, body := request(t, app, http.MethodGet, "/withdrawn/", nil)
+	if status == http.StatusOK || strings.Contains(string(body), "withdrawn page") {
+		t.Fatalf("after purge with origin 502 = %d %q, want the withdrawn page not served", status, body)
+	}
+}
+
+func TestOriginNotFoundDeletesCachedPage(t *testing.T) {
+	var calls atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "old page")
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	base := time.Now()
+	now := base
+	cache := NewMemoryStore(1 << 20)
+	app, err := NewApp(Config{Origin: server.URL, Cache: cache, Timeout: time.Second, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	request(t, app, http.MethodGet, "/gone-soon/", nil)
+	now = base.Add(2 * defaultCacheTTL)
+	if status, _, _ := request(t, app, http.MethodGet, "/gone-soon/", nil); status != http.StatusNotFound {
+		t.Fatalf("expired page with origin 404 = %d, want 404", status)
+	}
+	if _, ok, _ := cache.Get(context.Background(), "/gone-soon/"); ok {
+		t.Fatal("the cached copy survived the origin's 404")
 	}
 }
 
@@ -502,5 +560,154 @@ func TestRequestLogsReportCacheStateOnEveryPath(t *testing.T) {
 	}
 	if strings.Join(states, ",") != "bypass,miss,hit" {
 		t.Fatalf("cache states = %v, want bypass, miss, hit", states)
+	}
+}
+
+func TestConcurrentQueryRequestsRenderOnce(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		time.Sleep(200 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "full list "+r.URL.RawQuery)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	const requests = 20
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if status, _, body := request(t, app, http.MethodGet, "/llms-full.txt?a=1", nil); status != http.StatusOK || string(body) != "full list a=1" {
+				t.Errorf("concurrent query response = %d %q", status, body)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renders for %d identical query requests = %d, want 1", requests, got)
+	}
+
+	request(t, app, http.MethodGet, "/llms-full.txt?a=1", nil)
+	if got := renders.Load(); got != 2 {
+		t.Fatalf("renders after a later query request = %d, want 2: query responses must not be cached", got)
+	}
+}
+
+func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, r.URL.RawQuery)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	for _, query := range []string{
+		"href=/media/a.png&w=100&z=1",
+		"w=100",
+		"href=/media/a.png&w=0100",
+		"href=/media/a.png&w=0",
+		"href=/media/a.png&w=99999",
+		"href=/media/a.png&w=24001",
+		"href=/media/a.png&h=-1",
+		"href=/media/a.png&q=101",
+		"href=/media/a.png&f=gif",
+		"href=/media/a.png&w=100&w=200",
+		"href=/media/a.png&fit=cover",
+	} {
+		if status, _, _ := request(t, app, http.MethodGet, "/_image/?"+query, nil); status != http.StatusBadRequest {
+			t.Errorf("/_image/?%s = %d, want 400", query, status)
+		}
+	}
+	if got := renders.Load(); got != 0 {
+		t.Fatalf("renderer calls for refused transforms = %d, want 0", got)
+	}
+
+	status, _, body := request(t, app, http.MethodGet, "/_image/?w=100&href=%2Fmedia%2Fa.png&q=mid&f=avif&h=50", nil)
+	if status != http.StatusOK || string(body) != "f=avif&h=50&href=%2Fmedia%2Fa.png&q=mid&w=100" {
+		t.Fatalf("allowed transform = %d %q, want the canonical query forwarded", status, body)
+	}
+	request(t, app, http.MethodGet, "/_image/?href=/media/a.png&f=avif&h=50&q=mid&w=100", nil)
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renderer calls for one transform in two parameter orders = %d, want 1", got)
+	}
+	// Twice the widest accepted upload, as the constrained layout's srcset asks for.
+	if status, _, _ := request(t, app, http.MethodGet, "/_image/?href=/media/wide.png&w=24000&h=12000", nil); status != http.StatusOK {
+		t.Fatalf("/_image/ at twice the widest upload = %d, want 200", status)
+	}
+}
+
+func TestRendererRedirectNeverPointsOffSite(t *testing.T) {
+	var originURL string
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, originURL+"//evil.example/x", http.StatusFound)
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	originURL = server.URL
+	for _, base := range []string{server.URL, server.URL + "/internal"} {
+		app, err := NewApp(Config{Origin: base, Cache: NewMemoryStore(1 << 20), Timeout: time.Second})
+		if err != nil {
+			t.Fatalf("NewApp: %v", err)
+		}
+		if base != server.URL {
+			originURL = server.URL + "/internal"
+		}
+		_, header, _ := request(t, app, http.MethodGet, "/post", nil)
+		if loc := header.Get("Location"); strings.HasPrefix(loc, "//") || !strings.HasPrefix(loc, "/") {
+			t.Fatalf("origin %s: Location = %q, want a path on this site", base, loc)
+		}
+	}
+}
+
+func TestConcurrentRequestsDoNotShareAVisitorsCookie(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := renders.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Set-Cookie", fmt.Sprintf("session=%d", n))
+		_, _ = io.WriteString(w, "page")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	const requests = 5
+	cookies := make(chan string, requests)
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, header, _ := request(t, app, http.MethodGet, "/cookie-page/", nil)
+			cookies <- header.Get("Set-Cookie")
+		}()
+	}
+	wg.Wait()
+	close(cookies)
+	seen := map[string]bool{}
+	for cookie := range cookies {
+		if seen[cookie] {
+			t.Fatalf("two visitors received the same Set-Cookie %q", cookie)
+		}
+		seen[cookie] = true
+	}
+}
+
+func TestRendererReceivesPathEncodedOnce(t *testing.T) {
+	var got atomic.Value
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.RequestURI)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "page")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	for _, path := range []string{"/%D7%A9%D7%9C/", "/a%2Fb/", "/plain/"} {
+		request(t, app, http.MethodGet, path, nil)
+		if uri, _ := got.Load().(string); uri != path {
+			t.Errorf("renderer received %q for %q", uri, path)
+		}
 	}
 }

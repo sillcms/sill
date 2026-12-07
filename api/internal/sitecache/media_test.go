@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,5 +197,50 @@ func TestMediaNeverServesUncheckedUploads(t *testing.T) {
 	}
 	if status, _, body := request(t, app, http.MethodGet, "/media/pending/2026/05/a.png", nil); status != http.StatusNotFound {
 		t.Fatalf("pending upload = %d %q, want 404", status, body)
+	}
+}
+
+func TestDeletingMediaPurgesImageDerivatives(t *testing.T) {
+	const id = "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10"
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if renders.Add(1) > 1 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, "old image bytes")
+	})
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+	path := "/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100"
+
+	if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusOK || string(body) != "old image bytes" {
+		t.Fatalf("first image response = %d %q", status, body)
+	}
+	if err := cache.PurgeTags(context.Background(), []string{"media:" + id}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, body := request(t, app, http.MethodGet, path, nil)
+	if status == http.StatusOK || string(body) == "old image bytes" {
+		t.Fatalf("after deleting the media = %d %q, want the derivative gone", status, body)
+	}
+	if got := renders.Load(); got != 2 {
+		t.Fatalf("renderer calls = %d, want 2: the purged derivative was served from cache", got)
+	}
+}
+
+func TestMediaTagFromImageHref(t *testing.T) {
+	const id = "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10"
+	for href, want := range map[string]string{
+		"/media/2026/12/" + id + ".png":                    "media:" + id,
+		"https://cdn.example.com/2026/12/" + id + ".webp":  "media:" + id,
+		"http://localhost:8080/media/2026/12/" + id + ".j": "media:" + id,
+		"/media/2026/12/photo.png":                         "",
+		"/_astro/hero.png":                                 "",
+	} {
+		if got := mediaTag(href); got != want {
+			t.Errorf("mediaTag(%q) = %q, want %q", href, got, want)
+		}
 	}
 }

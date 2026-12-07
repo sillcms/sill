@@ -13,11 +13,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	pathpkg "path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/logging"
@@ -26,6 +29,15 @@ import (
 )
 
 const defaultCacheTTL = 60 * time.Second
+
+// Listener limits. The read timeout covers headers and body, so a client that
+// trickles a request cannot hold a connection and its buffer indefinitely.
+const (
+	readTimeout  = 15 * time.Second
+	writeTimeout = 2 * time.Minute
+	idleTimeout  = 60 * time.Second
+	bodyLimit    = 1 << 20
+)
 const imageCacheControl = "public, max-age=31536000"
 const imageCacheTTL = 24 * time.Hour
 
@@ -162,7 +174,15 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		botAuthKey: cfg.BotAuthKey, botVerifier: botVerifier,
 	}
-	app := fiber.New(fiber.Config{Immutable: true})
+	app := fiber.New(fiber.Config{
+		Immutable:    true,
+		ErrorHandler: errorHandler,
+		ReadTimeout:  readTimeout,
+		WriteTimeout: writeTimeout,
+		IdleTimeout:  idleTimeout,
+		BodyLimit:    bodyLimit,
+	})
+	app.Use(recoverMiddleware())
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
@@ -176,7 +196,15 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Get("/media/*", door.serveMedia)
 		app.Head("/media/*", door.serveMedia)
 	}
-	app.Use(func(c fiber.Ctx) error { return door.handle(c) })
+	app.Use(func(c fiber.Ctx) error {
+		// Fiber replays Use handlers for a request the server refused while
+		// reading it, with the error status already set; that request must not
+		// reach the renderer.
+		if c.Response().StatusCode() >= fiber.StatusBadRequest {
+			return nil
+		}
+		return door.handle(c)
+	})
 	return app, nil
 }
 
@@ -336,11 +364,26 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 	}
 
-	// A request with a query string is never cached or shared: it could
-	// otherwise store a query-specific page for everyone.
-	if len(c.Request().URI().QueryString()) > 0 {
-		resp, err := d.fetchNegotiated(c, method, path, upstreamPath)
-		if err != nil {
+	// HEAD has the same representation headers as GET. Render it as GET so a
+	// HEAD miss can fill the page cache, then suppress the body below.
+	upstreamMethod := method
+	if method == http.MethodHead {
+		upstreamMethod = http.MethodGet
+	}
+	// A negotiated request shares renders only with other negotiated requests for
+	// the same page, never with a direct request for the mirror URL.
+	groupKey := http.MethodGet + " " + cacheKey
+	if upstreamPath != path {
+		groupKey = http.MethodGet + " " + path + " as markdown"
+	}
+
+	// A request with a query string is never cached: it could otherwise store a
+	// query-specific page for everyone. Concurrent identical ones still render once.
+	if query := c.Request().URI().QueryString(); len(query) > 0 {
+		resp, err := d.group.Do(groupKey+"?"+string(query), func() (*originResponse, error) {
+			return d.fetchNegotiated(c, upstreamMethod, path, upstreamPath)
+		})
+		if err != nil || resp == nil {
 			return badGateway(c)
 		}
 		return writeOriginResponse(c, resp, method == http.MethodHead)
@@ -357,18 +400,6 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	logging.SetCacheStatus(c, "miss")
 
-	// HEAD has the same representation headers as GET. Render it as GET so a
-	// HEAD miss can fill the page cache, then suppress the body below.
-	upstreamMethod := method
-	if method == http.MethodHead {
-		upstreamMethod = http.MethodGet
-	}
-	// A negotiated request shares renders only with other negotiated requests for
-	// the same page, never with a direct request for the mirror URL.
-	groupKey := http.MethodGet + " " + cacheKey
-	if upstreamPath != path {
-		groupKey = http.MethodGet + " " + path + " as markdown"
-	}
 	resp, err := d.group.Do(groupKey, func() (*originResponse, error) {
 		return d.fetchNegotiated(c, upstreamMethod, path, upstreamPath)
 	})
@@ -378,11 +409,12 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 
 	if err != nil || (resp != nil && resp.status >= 500) {
-		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok {
+		// A purged copy may be content that was withdrawn; it is never revived.
+		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok && !entry.Purged {
 			logging.SetCacheStatus(c, "stale")
 			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
-		if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok {
+		if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok && !entry.Purged {
 			logging.SetCacheStatus(c, "stale")
 			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
@@ -394,6 +426,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		return badGateway(c)
 	}
 
+	if resp.status == http.StatusNotFound || resp.status == http.StatusGone {
+		_ = d.cache.Delete(requestContext(c), cacheKey)
+	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, _ = d.notFound.RecordNotFound(ctx, path)
@@ -409,10 +444,14 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	key := c.Path()
-	if query := string(c.Request().URI().QueryString()); query != "" {
-		key += "?" + query
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()))
+	if !ok {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
 	}
+	// The renderer receives the same canonical query the cache is keyed by.
+	c.Request().URI().SetQueryString(query)
+	key := c.Path() + "?" + query
 	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && fresh(entry, d.now()) {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
@@ -432,10 +471,79 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		entry := d.entryFromResponse(resp)
 		// A resized image never changes for the same URL.
 		entry.ExpiresAt = entry.StoredAt.Add(imageCacheTTL)
+		// The renderer sends no cache tags for images; deleting the media
+		// purges media:<id>, and the id is the source file's name.
+		if tag := mediaTag(c.Query("href")); tag != "" {
+			entry.Tags = append(entry.Tags, tag)
+		}
 		_ = d.cache.Set(requestContext(c), key, entry)
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
+}
+
+// Each transform costs the renderer a decode and resize, so only the
+// parameters Astro's <Image> and <Picture> emit are passed on, with bounded
+// values. Widths are a range, not a fixed list: the constrained layout adds an
+// image's own width and twice it to the srcset, and media uploads may be
+// 12000 px on a side.
+const maxImageDimension = 24000
+
+var imageFormats = map[string]bool{"avif": true, "webp": true, "png": true, "jpeg": true}
+var imageQualities = map[string]bool{"low": true, "mid": true, "high": true, "max": true}
+
+// canonicalImageQuery validates a /_image/ query and returns it re-encoded in
+// sorted order, so the same transform always has one cache key.
+func canonicalImageQuery(raw string) (string, bool) {
+	values, err := url.ParseQuery(raw)
+	if err != nil || len(values.Get("href")) == 0 {
+		return "", false
+	}
+	for name, list := range values {
+		if len(list) != 1 {
+			return "", false
+		}
+		value := list[0]
+		switch name {
+		case "href":
+		case "w", "h":
+			if !imageNumber(value, maxImageDimension) {
+				return "", false
+			}
+		case "q":
+			if !imageQualities[value] && !imageNumber(value, 100) {
+				return "", false
+			}
+		case "f":
+			if !imageFormats[value] {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	return values.Encode(), true
+}
+
+// imageNumber accepts a decimal 1..max written without leading zeros.
+func imageNumber(value string, max int) bool {
+	n, err := strconv.Atoi(value)
+	return err == nil && n >= 1 && n <= max && strconv.Itoa(n) == value
+}
+
+// mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
+// media storage keys are.
+func mediaTag(href string) string {
+	u, err := url.Parse(href)
+	if err != nil {
+		return ""
+	}
+	name := pathpkg.Base(u.Path)
+	id, err := uuid.Parse(strings.TrimSuffix(name, pathpkg.Ext(name)))
+	if err != nil {
+		return ""
+	}
+	return "media:" + id.String()
 }
 
 // requestContext is cancellation-aware when the host supports it. Fiber v3's
@@ -655,7 +763,14 @@ func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*orig
 
 func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string) (*originResponse, error) {
 	target := *origin
-	target.Path = joinPaths(origin.Path, requestPath)
+	// requestPath is still percent-encoded; setting it as Path alone would
+	// encode it a second time (%D7 would reach the renderer as %25D7).
+	target.RawPath = joinPaths(origin.EscapedPath(), requestPath)
+	if unescaped, err := url.PathUnescape(target.RawPath); err == nil {
+		target.Path = unescaped
+	} else {
+		target.Path, target.RawPath = joinPaths(origin.Path, requestPath), ""
+	}
 	target.RawQuery = string(c.Request().URI().QueryString())
 
 	var body io.Reader
@@ -696,7 +811,8 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		// The upstream service is private: point the visitor at the same path on this site.
 		public := *loc
 		public.Scheme, public.Host, public.User = "", "", nil
-		public.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(loc.Path, strings.TrimSuffix(origin.Path, "/")), "/")
+		// All leading slashes go: "//host/x" would send the visitor to another site.
+		public.Path = "/" + strings.TrimLeft(strings.TrimPrefix(loc.Path, strings.TrimSuffix(origin.Path, "/")), "/")
 		public.RawPath = ""
 		header.Set("Location", public.String())
 	}
@@ -729,13 +845,15 @@ type renderCall struct {
 	err  error
 }
 
+var errRenderPanicked = errors.New("render panicked")
+
 type renderGroup struct {
 	mu    sync.Mutex
 	calls map[string]*renderCall
 }
 
 // Do makes concurrent misses for one URL render once; every waiter receives
-// the same origin result.
+// the same origin result when it is shareable, and renders its own otherwise.
 func (g *renderGroup) Do(key string, fn func() (*originResponse, error)) (*originResponse, error) {
 	g.mu.Lock()
 	if g.calls == nil {
@@ -744,17 +862,24 @@ func (g *renderGroup) Do(key string, fn func() (*originResponse, error)) (*origi
 	if call, ok := g.calls[key]; ok {
 		g.mu.Unlock()
 		<-call.done
+		// A response meant for one visitor (a cookie, private) is not handed to others.
+		if call.resp != nil && !shareable(call.resp.header) {
+			return fn()
+		}
 		return call.resp, call.err
 	}
 	call := &renderCall{done: make(chan struct{})}
 	g.calls[key] = call
 	g.mu.Unlock()
 
+	// Deferred so a panic in fn, once recovered, cannot leave waiters blocked.
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(call.done)
+	}()
+	call.err = errRenderPanicked
 	call.resp, call.err = fn()
-
-	close(call.done)
-	g.mu.Lock()
-	delete(g.calls, key)
-	g.mu.Unlock()
 	return call.resp, call.err
 }
