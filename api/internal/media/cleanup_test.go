@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -16,7 +17,10 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-type cleanupMemoryDriver struct{ objects map[string]bool }
+type cleanupMemoryDriver struct {
+	objects map[string]bool
+	failKey string
+}
 
 func (d *cleanupMemoryDriver) Put(context.Context, string, io.Reader, int64, string) error {
 	return nil
@@ -25,6 +29,9 @@ func (d *cleanupMemoryDriver) Open(context.Context, string) (io.ReadCloser, erro
 	return io.NopCloser(bytes.NewReader(nil)), nil
 }
 func (d *cleanupMemoryDriver) Delete(_ context.Context, key string) error {
+	if key == d.failKey {
+		return errors.New("storage unavailable")
+	}
 	delete(d.objects, key)
 	return nil
 }
@@ -67,6 +74,40 @@ func TestCleanupPendingUploadsRemovesOnlyExpiredPendingRows(t *testing.T) {
 	}
 	if !exists(live) || !driver.objects["2026/12/live.png"] {
 		t.Fatal("live media was removed")
+	}
+}
+
+func TestCleanupPendingUploadsContinuesPastFailedDelete(t *testing.T) {
+	pool := testdb.Open(t)
+	user := testdb.User(t, pool, "author")
+	stuckKey, goneKey := "2026/12/stuck-"+uuid.NewString()+".png", "2026/12/gone-"+uuid.NewString()+".png"
+	driver := &cleanupMemoryDriver{objects: map[string]bool{stuckKey: true, goneKey: true}, failKey: stuckKey}
+	insert := func(key string, created time.Time) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status) VALUES ($1,$2,'x.png','image/png',1,'','x',$3,$4,'pending')`, id, key, user, created); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	stuck := insert(stuckKey, time.Now().UTC().Add(-50*time.Hour))
+	gone := insert(goneKey, time.Now().UTC().Add(-49*time.Hour))
+
+	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err == nil {
+		t.Fatal("cleanup reported success, want the failed delete reported")
+	}
+	count := func(id uuid.UUID) int {
+		var n int
+		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM media WHERE id=$1", id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count(gone) != 0 || driver.objects[goneKey] {
+		t.Fatal("one failed delete stopped the rest of the batch")
+	}
+	if count(stuck) != 1 {
+		t.Fatal("row of the object that failed to delete was removed")
 	}
 }
 

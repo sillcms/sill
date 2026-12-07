@@ -216,6 +216,9 @@ func Load() (Config, error) {
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
 			}
+			if c.DeployHookSecret == "" {
+				return c, errors.New("DEPLOY_HOOK_SECRET is required when PUBLISHERS includes webhook")
+			}
 		default:
 			return c, fmt.Errorf("unknown publisher %q", name)
 		}

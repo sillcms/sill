@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -307,5 +308,13 @@ func TestTraceIDsAddedUnderASpan(t *testing.T) {
 	}
 	if _, ok := lines[1]["trace_id"]; ok {
 		t.Fatalf("untraced line has a trace_id: %v", lines[1])
+	}
+}
+
+func TestSecretIsRedactedByFmt(t *testing.T) {
+	s := Secret("s3cr3t")
+	got := fmt.Sprintf("%v %s %q %+v %#v %x", s, s, s, struct{ Key Secret }{s}, s, s) + s.String()
+	if strings.Contains(got, "s3cr3t") || strings.Contains(got, "73336372337") {
+		t.Fatalf("formatted secret = %q, want it redacted", got)
 	}
 }

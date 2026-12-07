@@ -27,11 +27,12 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	ctx := t.Context()
 	dueID, futureID := uuid.New(), uuid.New()
 	dueGroup, futureGroup := uuid.New(), uuid.New()
+	authorID := testdb.User(t, pool, "author")
 	_, err := pool.Exec(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, publish_at)
-		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute'),
-		       ($3, 'post', 'future', 'en', $4, 'scheduled', 'Future', now() + interval '1 hour')`,
-		dueID, dueGroup, futureID, futureGroup)
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $5),
+		       ($3, 'post', 'future', 'en', $4, 'scheduled', 'Future', now() + interval '1 hour', $5)`,
+		dueID, dueGroup, futureID, futureGroup, authorID)
 	if err != nil {
 		t.Fatalf("insert scheduled entries: %v", err)
 	}
@@ -101,5 +102,48 @@ func TestScheduledStatusRequiresPublishAt(t *testing.T) {
 	}
 	if _, err := store.SetStatus(t.Context(), entry.ID, "scheduled"); err == nil {
 		t.Fatal("scheduled status without publish_at succeeded, want validation error")
+	}
+}
+
+func TestWorkerPurgesMenuAndTermPages(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
+		t.Fatalf("clear pending tags: %v", err)
+	}
+	entryID, termID, menuID := uuid.New(), uuid.New(), uuid.New()
+	authorID := testdb.User(t, pool, "editor")
+	if _, err := pool.Exec(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
+		VALUES ($1, 'post', 'menu-term-`+entryID.String()[:8]+`', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute', $3)`,
+		entryID, uuid.New(), authorID); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'tag', 'en', 'sched-`+termID.String()[:8]+`', 'Tag', $1)`, termID); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, entryID, termID); err != nil {
+		t.Fatalf("attach term: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO menus (id, location, lang, name) VALUES ($1, 'sched-`+menuID.String()[:8]+`', 'en', 'Menu')`, menuID); err != nil {
+		t.Fatalf("insert menu: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO menu_items (id, menu_id, position, label, entry_id) VALUES ($1, $2, 0, 'Due', $3)`,
+		uuid.New(), menuID, entryID); err != nil {
+		t.Fatalf("insert menu item: %v", err)
+	}
+
+	if err := scheduler.NewWorker(pool, tagRecorder{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
+		t.Fatalf("work: %v", err)
+	}
+	for _, tag := range []string{"term:" + termID.String(), "site"} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pending_publish_tags WHERE tag = $1)`, tag).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Errorf("pending tag %q missing after scheduled publish", tag)
+		}
 	}
 }

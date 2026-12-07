@@ -43,6 +43,7 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	t.Setenv("PAGE_CACHE_TTL", "2m30s")
 	t.Setenv("PUBLISHERS", "cache, webhook")
 	t.Setenv("DEPLOY_HOOK_URL", "https://example.test/hook")
+	t.Setenv("DEPLOY_HOOK_SECRET", "hook-secret")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -84,6 +85,16 @@ func TestLoadRejectsWebhookWithoutHookURL(t *testing.T) {
 	t.Setenv("PUBLISHERS", "webhook")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with webhook publisher and no DEPLOY_HOOK_URL")
+	}
+}
+
+func TestLoadRejectsWebhookWithoutHookSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("PUBLISHERS", "webhook")
+	t.Setenv("DEPLOY_HOOK_URL", "https://example.test/hook")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with webhook publisher and no DEPLOY_HOOK_SECRET")
 	}
 }
 

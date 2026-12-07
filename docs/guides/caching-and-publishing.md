@@ -41,8 +41,11 @@ carries the same date.
 With `CMS_SIGNING_KEY` set, the front door serves the CMS's public Ed25519 key at
 `/.well-known/http-message-signatures-directory` in both live and static mode. The key id is the
 public JWK's RFC 7638 thumbprint; the private seed is never served. Without the variable the URL is
-a 404 and no outgoing request is signed. Webhook publish requests keep their optional HMAC
-`X-CMS-Signature` and, when the key is configured, also carry RFC 9421 Web Bot Auth headers. Those
+a 404 and no outgoing request is signed. Webhook publish requests carry two HMACs made with
+`DEPLOY_HOOK_SECRET`: `X-CMS-Signature` over the body, and `X-CMS-Timestamp-Signature` over
+`<X-CMS-Timestamp>.<body>`. A receiver should check the second and refuse old timestamps, because the
+body-only signature can be replayed. When the key is configured, requests also carry RFC 9421 Web Bot
+Auth headers. Those
 signatures cover the destination authority and the `Signature-Agent` directory URL and expire five
 minutes after creation.
 

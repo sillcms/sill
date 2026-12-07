@@ -22,7 +22,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`; static mode requires `static` |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
-| `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for `X-CMS-Signature` |
+| `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |

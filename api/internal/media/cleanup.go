@@ -67,9 +67,11 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 		return err
 	}
 	rows.Close()
+	var deleteErrs []error
 	for _, row := range pending {
 		if err := w.driver.Delete(ctx, row.key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			return err
+			deleteErrs = append(deleteErrs, err)
+			continue
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM media WHERE id=$1 AND status='pending'`, row.id); err != nil {
 			return err
@@ -78,7 +80,7 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	return w.sweepPendingObjects(ctx)
+	return errors.Join(append(deleteErrs, w.sweepPendingObjects(ctx))...)
 }
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed

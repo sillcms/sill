@@ -331,3 +331,62 @@ func TestDrainPendingTagsConcurrentlyReturnsEachTagOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerRestoresDrainedTagsWhenJobContextEnds(t *testing.T) {
+	pool := testPool(t)
+	if _, err := pool.Exec(context.Background(), `DELETE FROM pending_publish_tags`); err != nil {
+		t.Fatalf("clear pending tags: %v", err)
+	}
+	tag := "entry:timeout-" + uuid.NewString()[:8]
+	seedTags(t, pool, tag)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(context.Context, PublishEvent) error {
+		cancel()
+		return context.DeadlineExceeded
+	}))
+	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err == nil {
+		t.Fatal("work succeeded, want publisher error")
+	}
+	var pending int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pending_publish_tags WHERE tag = $1`, tag).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 1 {
+		t.Fatalf("drained tag after a cancelled job = %d rows, want it restored", pending)
+	}
+}
+
+func TestWebhookPublisherSignsTimestamp(t *testing.T) {
+	type call struct {
+		body                 []byte
+		timestamp, signature string
+	}
+	calls := make(chan call, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		calls <- call{body: body, timestamp: r.Header.Get("X-CMS-Timestamp"), signature: r.Header.Get("X-CMS-Timestamp-Signature")}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	publisher := NewWebhookPublisher(Settings{HookURL: server.URL, HookSecret: "secret"})
+	if err := publisher.Publish(context.Background(), PublishEvent{Reason: "manual", ChangedAt: time.Now()}); err != nil {
+		t.Fatalf("publish webhook: %v", err)
+	}
+	got := <-calls
+	sent, err := strconv.ParseInt(got.timestamp, 10, 64)
+	if err != nil {
+		t.Fatalf("X-CMS-Timestamp = %q: %v", got.timestamp, err)
+	}
+	if age := time.Since(time.Unix(sent, 0)); age < -time.Minute || age > time.Minute {
+		t.Fatalf("X-CMS-Timestamp is %s away from now", age)
+	}
+	mac := hmac.New(sha256.New, []byte("secret"))
+	mac.Write([]byte(got.timestamp + "."))
+	mac.Write(got.body)
+	if want := "sha256=" + hex.EncodeToString(mac.Sum(nil)); got.signature != want {
+		t.Fatalf("X-CMS-Timestamp-Signature = %q, want %q", got.signature, want)
+	}
+}

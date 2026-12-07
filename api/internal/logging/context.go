@@ -2,6 +2,8 @@ package logging
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
@@ -11,6 +13,11 @@ import (
 type Secret string
 
 func (Secret) LogValue() slog.Value { return slog.StringValue("[redacted]") }
+
+func (Secret) String() string { return "[redacted]" }
+
+// Format covers every verb, including %#v and %x, which bypass String.
+func (Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[redacted]") }
 
 type requestIDCtxKey struct{}
 

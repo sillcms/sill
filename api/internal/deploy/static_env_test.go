@@ -14,3 +14,25 @@ func TestStaticBuildEnvironDropsSecrets(t *testing.T) {
 		t.Fatalf("build env = %v, want %v", got, want)
 	}
 }
+
+func TestStaticBuildEnvironAllowList(t *testing.T) {
+	got := staticBuildEnviron([]string{
+		"PATH=/usr/bin", "OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer dummy", "PGPASSWORD=dummy",
+		"HOME=/home/cms", "NODE_ENV=production", "BUN_INSTALL=/opt/bun", "ASTRO_TELEMETRY_DISABLED=1",
+		"CMS_ADMIN_PASSWORD=x", "AWS_SECRET_ACCESS_KEY=x",
+	})
+	want := []string{"PATH=/usr/bin", "HOME=/home/cms", "NODE_ENV=production", "BUN_INSTALL=/opt/bun", "ASTRO_TELEMETRY_DISABLED=1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("build env = %v, want %v", got, want)
+	}
+}
+
+func TestStaticBuildEnvironDropsPrefixedTokensAndKeepsTimezone(t *testing.T) {
+	got := staticBuildEnviron([]string{
+		"NODE_AUTH_TOKEN=npm", "BUN_AUTH_TOKEN=bun", "ASTRO_STUDIO_APP_TOKEN=astro", "SITE_DEPLOY_KEY=key", "TZ=Asia/Jerusalem", "SITE_NAME=Blog",
+	})
+	want := []string{"TZ=Asia/Jerusalem", "SITE_NAME=Blog"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("build env = %v, want %v", got, want)
+	}
+}

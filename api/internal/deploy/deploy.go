@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -162,6 +163,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 
 	var deployID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status) VALUES ('running') RETURNING id`).Scan(&deployID); err != nil {
+		if len(drained) > 0 {
+			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
+			}
+		}
 		return err
 	}
 
@@ -170,7 +176,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		// River retries this job with backoff, but River job args are immutable, so
 		// put the drained batch back for the next attempt before recording the
 		// failed run. Tags written by newer publishes already exist and are kept.
-		if err := restoreTags(ctx, w.pool, drained); err != nil {
+		// The job context may already have ended with a timed-out build.
+		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained); err != nil {
 			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
 		}
 	}
@@ -308,6 +315,14 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		mac := hmac.New(sha256.New, []byte(p.settings.HookSecret))
 		mac.Write(body)
 		req.Header.Set("X-CMS-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		// The body-only signature can be replayed forever; receivers that check
+		// this one can reject requests whose timestamp is too old.
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		mac = hmac.New(sha256.New, []byte(p.settings.HookSecret))
+		mac.Write([]byte(timestamp + "."))
+		mac.Write(body)
+		req.Header.Set("X-CMS-Timestamp", timestamp)
+		req.Header.Set("X-CMS-Timestamp-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 	if p.settings.Signer != nil {
 		p.settings.Signer.SignRequest(req)

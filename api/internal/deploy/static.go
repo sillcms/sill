@@ -138,18 +138,23 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	return nil
 }
 
-// buildSecrets never reach the build, which runs third-party npm code.
-var buildSecrets = map[string]bool{
-	"DATABASE_URL": true, "TEST_DATABASE_URL": true,
-	"DEPLOY_HOOK_URL": true, "DEPLOY_HOOK_SECRET": true, "CMS_SIGNING_KEY": true,
-	"MEDIA_S3_ACCESS_KEY_ID": true, "MEDIA_S3_SECRET_ACCESS_KEY": true,
+// The build runs third-party npm code, so it gets an allow-list of exact names
+// from the server environment: a denylist or a prefix would leak secrets such
+// as NODE_AUTH_TOKEN that nobody listed.
+var buildEnvNames = map[string]bool{
+	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
+	"NODE_ENV": true, "NODE_EXTRA_CA_CERTS": true, "BUN_INSTALL": true, "ASTRO_TELEMETRY_DISABLED": true,
+	"CMS_PUBLIC_TOKEN": true, "CMS_API_URL": true, "ASTRO_OUT_DIR": true,
+	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true,
+	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
+	"SITE_NOINDEX": true, "SITE_THEME": true,
 }
 
 func staticBuildEnviron(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
-		if !buildSecrets[name] {
+		if buildEnvNames[name] {
 			out = append(out, kv)
 		}
 	}

@@ -50,7 +50,9 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	)
 	UPDATE entries e SET status = 'published', published_at = e.publish_at, updated_at = now()
 	FROM due WHERE e.id = due.id
-	RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title`)
+	RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
+		EXISTS (SELECT 1 FROM menu_items m WHERE m.entry_id = e.id),
+		ARRAY(SELECT 'term:' || t.term_id::text FROM entry_terms t WHERE t.entry_id = e.id ORDER BY t.term_id)`)
 	if err != nil {
 		return err
 	}
@@ -58,13 +60,19 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	var tags []string
 	for rows.Next() {
 		before := content.Entry{Status: "scheduled"}
+		var inMenu bool
+		var termTags []string
 		if err := rows.Scan(&before.ID, &before.Type, &before.Slug, &before.Lang,
-			&before.TranslationGroup, &before.Title); err != nil {
+			&before.TranslationGroup, &before.Title, &inMenu, &termTags); err != nil {
 			return err
 		}
 		after := before
 		after.Status = "published"
 		tags = append(tags, content.TagsForChange(before, after, false)...)
+		tags = append(tags, termTags...)
+		if inMenu {
+			tags = append(tags, "site")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
