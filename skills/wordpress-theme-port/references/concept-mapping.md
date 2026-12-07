@@ -15,7 +15,7 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | `page-{slug}.php` | fixed branch/component or an explicit Astro route | No editor-selected page-template field exists |
 | `404.php` | `web/src/pages/404.astro` and `NotFound.astro` | Return status 404 and `site` cache tag |
 | `header.php`, `footer.php` | `web/src/layouts/Base.astro` or components | Keep shared SEO and theme contracts |
-| category/tag archive | not built | Track terms in **Content features** |
+| category/tag archive | `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
 | search template | not built | Track search in **Content features** |
 | author/date archive | explicit Astro route if fixed data suffices | No public author archive helper exists |
 | `single-{post_type}.php`, custom-type archive | not built | Entry type is restricted to `post` and `page` |
@@ -26,7 +26,7 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | WordPress concept | CMS destination |
 | --- | --- |
 | `register_post_type()` | No current equivalent; track custom types in **Content features** |
-| `register_taxonomy()` | No current equivalent; track terms/taxonomies in **Content features** |
+| `register_taxonomy()` | `category` (nested) and `tag` exist; custom taxonomies are tracked in **Content features** |
 | post/page | Existing `entries` row with fixed type `post` or `page` |
 | translation | Entries sharing `translation_group`, one per language |
 | title/content | `entry.title` and Portable Text `entry.body` |
@@ -50,7 +50,7 @@ Media upload and metadata administration exist, but `web/src/lib/cms.ts` has no 
 | `the_permalink()` | `entryPath(entry, languages)` |
 | `get_the_date()` | `entry.published_at` or `entry.updated_at` |
 | language switcher | detail translations plus `entryPath`; language indexes use `blogPath`/`homePath` |
-| `get_terms()`, `get_the_terms()` | not built |
+| `get_terms()`, `get_the_terms()` | `GET /api/v1/public/terms`, and the `terms` array on each public entry |
 | `get_search_form()` | fixed visual form only; search backend not built |
 
 WordPress conditional tags become route knowledge. Use the resolved route kind for front page, entry, blog index, and 404 state instead of global flags or repeated pathname parsing.
