@@ -1,0 +1,38 @@
+---
+name: building-cms-site
+description: Add or change public-site features in this Go CMS and its Astro frontend, including content queries, routes, cache tags, themes and static export.
+---
+
+# Build the CMS public site
+
+Add public pages in `web/` without bypassing the content, URL, or cache invalidation contracts. This skill covers the shipped `post` and `page` model. It does not describe a general schema builder.
+
+## Read the current contracts
+
+- Read [content and URLs](references/content-and-urls.md) before changing entry rendering, navigation, translations, or SEO.
+- Read [querying and rendering](references/querying-and-rendering.md) before fetching API data or rendering Portable Text.
+- Read [cache, themes and export](references/site-runtime.md) before adding a route, changing theme tokens, or supporting static output.
+
+Check these references against the code when the repository has changed. `web/src/lib/cms.ts`, `web/src/lib/paths.ts`, `web/src/lib/cache-tags.ts`, and the public handlers are authoritative.
+
+## Implement the page
+
+1. Add the route, layout, or component under `web/src/`. The catch-all route currently owns CMS entry and blog-index rendering.
+2. Fetch published content through `web/src/lib/cms.ts`. Add a public handler and typed client method together when a shipped resource needs a new read shape.
+3. Build entry URLs with `entryPath(entry, languages)`. Do not duplicate the language-prefix rules in a template.
+4. Render `body` through `web/src/lib/portabletext.ts`. Add an explicit renderer for a new trusted block shape; do not emit arbitrary block markup.
+5. Set `X-Cache-Tags` on every HTML response. Include every object and list that can change the response.
+6. Keep server and `OUTPUT=static` paths equivalent. Static builds must enumerate every generated route and obtain the same content shape.
+7. Put reusable presentation in components. Keep API reads and response headers in the route that owns them.
+
+## Respect missing product surfaces
+
+The CMS has no shipped custom content types, terms/taxonomies, menus, site-settings API, widgets, comments, or search. Do not invent endpoints, tables, helpers, or seed formats for them. Track these gaps in the **Content features** GitHub epic. The plugin runtime is also not built; track extension work in the **Plugins** epic.
+
+`SITE_THEME` is deployment configuration, not an editor-managed CMS setting. Media uploads and revisions exist, but the public client exposes neither as a general page-building API.
+
+## Verify
+
+Run focused unit tests for changed helpers. Run `scripts/check.sh` before completing repository work when the task's test policy permits it.
+
+For a cache-sensitive change, run the API, renderer, and front door against disposable data. Request the page twice through the front door and confirm the second response is a hit using the front-door logs or test store. Publish or update the dependency, let the publisher drain its tags, then confirm the next request renders fresh content. Also exercise `OUTPUT=static` when the change affects route enumeration or build-time fetching.
