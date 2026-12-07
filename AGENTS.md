@@ -1,6 +1,6 @@
 # AGENTS.md — rules for every agent working in this repo
 
-Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is a static Astro 7 site. See README.md.
+Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site rendered behind the Go front door (static export still available). See README.md and docs/adr/.
 
 ## Always
 - Run `scripts/check.sh` before you say you are done. It needs PostgreSQL on localhost:5442
@@ -14,6 +14,25 @@ Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is a static Astro 
   (see `content.Store.write`).
 - Tests that need the database skip cleanly when `TEST_DATABASE_URL` is unset.
 - Keep changes to the files your task names; add new files rather than reshaping shared ones.
+- Scope discipline: no drive-by refactors or "while I'm here" edits in unrelated files. Report a
+  systemic issue separately instead of widening the change.
+- Protect the visitor hot path: a change that adds a database query to a front-door or public route,
+  including a first-request-only query, needs an explicit reason in your report. Prefer an existing
+  query, a batch, or an in-memory cache refreshed by the purge listener.
+- SQL takes values only as `$n` parameters. Never build SQL from input with `fmt.Sprintf` or string
+  concatenation; a dynamic identifier must come from a fixed allow-list.
+- List endpoints clamp `limit` (default 50, max 100). Redirect targets from input must start with `/`
+  and not `//`, or be an absolute http(s) URL.
+- Queries on content tables (`entries`, `terms`, `menus`) filter by language unless they deliberately
+  span a translation group.
+- Migrations are forward-only and must be able to rerun after a partial failure. Every foreign key
+  column gets an index.
+- A bug fix comes with a test that fails without the fix, when the failure is deterministic.
+- A test must be able to fail on a real regression: no constants asserted back at themselves, no mocks
+  returning the value under test. Never change a test only to make it pass; find out why it fails.
+- Comments are for future readers of the code: only a non-obvious why. No narration, no justification,
+  no references to tasks, issues or reviews.
+- Skills for this repo are in `skills/` (see `skills/README.md`). Load the one that fits the task.
 
 ## Never
 - Commit `.env`, tokens or deploy hook URLs.
