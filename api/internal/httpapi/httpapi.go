@@ -205,7 +205,7 @@ func New(d Deps) *fiber.App {
 		if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		if err := d.Store.Delete(c.Context(), id); err != nil {
+		if err := d.Store.Delete(c.Context(), id, u); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)

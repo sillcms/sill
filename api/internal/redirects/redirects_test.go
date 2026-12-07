@@ -111,6 +111,12 @@ func TestInputValidation(t *testing.T) {
 		{"hostless URL target", Input{SourcePath: "/old/", Target: "https://", Status: 301}, false},
 		{"target with space", Input{SourcePath: "/old/", Target: "/new path/", Status: 301}, false},
 		{"bad status", Input{SourcePath: "/old/", Target: "/new/", Status: 308}, false},
+		{"wildcard source", Input{SourcePath: "/*", Target: "/", Status: 301}, false},
+		{"embedded wildcard source", Input{SourcePath: "/old/*/x", Target: "/", Status: 301}, false},
+		{"placeholder source", Input{SourcePath: "/blog/:slug", Target: "/", Status: 301}, false},
+		{"force-flag source", Input{SourcePath: "/old!", Target: "/", Status: 301}, false},
+		{"colon inside a segment", Input{SourcePath: "/wiki/Special:Random", Target: "/", Status: 301}, true},
+		{"bang inside a path", Input{SourcePath: "/hey!/there", Target: "/", Status: 301}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -357,6 +363,11 @@ func TestEntryMoveBackAndForthNeverLoops(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	a, b, c := "a-"+token(), "b-"+token(), "c-"+token()
+	entryID := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title)
+		VALUES ($1, 'page', $2, 'en', $1, 'Moving')`, entryID, "moving-"+token()); err != nil {
+		t.Fatal(err)
+	}
 	move := func(from, to string) {
 		t.Helper()
 		tx, err := pool.Begin(ctx)
@@ -364,7 +375,7 @@ func TestEntryMoveBackAndForthNeverLoops(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		if err := RecordEntryMoveTx(ctx, tx, EntryRef{Type: "page", Slug: from, Lang: "en"}, EntryRef{Type: "page", Slug: to, Lang: "en"}); err != nil {
+		if err := RecordEntryMoveTx(ctx, tx, entryID, EntryRef{Type: "page", Slug: from, Lang: "en"}, EntryRef{Type: "page", Slug: to, Lang: "en"}, false); err != nil {
 			t.Fatalf("move %s -> %s: %v", from, to, err)
 		}
 		if err := tx.Commit(ctx); err != nil {

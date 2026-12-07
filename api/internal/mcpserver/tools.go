@@ -294,7 +294,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			if !auth.CanDeleteEntry(u, current.AuthorID, current.Status) {
 				return nil, errForbidden
 			}
-			if err := d.Store.Delete(ctx, id); err != nil {
+			if err := d.Store.Delete(ctx, id, u); err != nil {
 				return nil, err
 			}
 			return map[string]bool{"deleted": true}, nil

@@ -100,7 +100,7 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 		t.Fatalf("unpublish called notifier %d times, want 2", notifier.calls)
 	}
 
-	if err := store.Delete(ctx, created.ID); err != nil {
+	if err := store.Delete(ctx, created.ID, nil); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if notifier.calls != 2 {
@@ -334,7 +334,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if notifier.calls != 2 {
 		t.Fatalf("update published calls = %d, want 2", notifier.calls)
 	}
-	if err := store.Delete(ctx, entry.ID); err != nil {
+	if err := store.Delete(ctx, entry.ID, nil); err != nil {
 		t.Fatalf("delete published: %v", err)
 	}
 	if notifier.calls != 3 {
@@ -345,7 +345,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create quiet draft: %v", err)
 	}
-	if err := store.Delete(ctx, draft.ID); err != nil {
+	if err := store.Delete(ctx, draft.ID, nil); err != nil {
 		t.Fatalf("delete draft: %v", err)
 	}
 	if notifier.calls != 3 {

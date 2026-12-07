@@ -160,7 +160,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, e
 	}
 	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
-			updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+			entry_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
 	})
 }
 
@@ -171,26 +171,55 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// RecordEntryMoveTx records a permanent redirect when a published entry moves.
-func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, before, after EntryRef) error {
-	if before == after {
-		return nil
-	}
-	rows, err := tx.Query(ctx, `SELECT code, url_prefix, is_default FROM languages WHERE active`)
+// Querier runs a query; pgx.Tx and *pgxpool.Pool both satisfy it.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// ActiveLanguages returns the languages that shape public URLs.
+func ActiveLanguages(ctx context.Context, q Querier) ([]Language, error) {
+	rows, err := q.Query(ctx, `SELECT code, url_prefix, is_default FROM languages WHERE active`)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer rows.Close()
 	langs := []Language{}
 	for rows.Next() {
 		var lang Language
 		if err := rows.Scan(&lang.Code, &lang.URLPrefix, &lang.IsDefault); err != nil {
-			rows.Close()
-			return err
+			return nil, err
 		}
 		langs = append(langs, lang)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	return langs, rows.Err()
+}
+
+// EntryPathReserved reports whether the entry's path is one the site renders
+// itself (a language home or blog index), so the entry can never be served there.
+func EntryPathReserved(e EntryRef, langs []Language) bool {
+	if e.Type == "page" && e.Slug == "home" {
+		return false
+	}
+	path := EntryPath(e, langs)
+	for _, lang := range langs {
+		home := EntryPath(EntryRef{Type: "page", Slug: "home", Lang: lang.Code}, langs)
+		if path == home || path == home+"blog/" {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordEntryMoveTx records a permanent redirect when a published entry moves.
+// It only changes redirects earlier moves of the same entry created, unless
+// manageRedirects is set; a redirect anyone else owns at the new path fails the
+// move with a ValidationError.
+func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, before, after EntryRef, manageRedirects bool) error {
+	if before == after {
+		return nil
+	}
+	langs, err := ActiveLanguages(ctx, tx)
+	if err != nil {
 		return err
 	}
 
@@ -199,18 +228,35 @@ func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, before, after EntryRef) e
 	if from == to {
 		return nil
 	}
-	// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
-	if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
+	var owner *uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT entry_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
 		return err
+	case !manageRedirects && (owner == nil || *owner != entryID):
+		return ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
+	default:
+		// The page now lives at `to`: a redirect away from it would loop (a -> b, then b -> a).
+		if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
+			return err
+		}
 	}
 	// Collapse chains: anything that pointed at the old path now points at the new one.
-	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, updated_at = now() WHERE target = $1`, from, to); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, updated_at = now()
+		WHERE target = $1 AND ($4 OR entry_id = $3)`, from, to, entryID, manageRedirects); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
-		VALUES ($1, $2, $3, 301)
-		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()`,
-		uuid.New(), from, to)
+	if EntryPathReserved(before, langs) {
+		return nil
+	}
+	// A row owned by anything else at the old path shadowed the entry, so the
+	// entry never served that path and the row is left alone.
+	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, entry_id)
+		VALUES ($1, $2, $3, 301, $4)
+		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
+		WHERE redirects.entry_id = EXCLUDED.entry_id`,
+		uuid.New(), from, to, entryID)
 	return err
 }
 
@@ -297,6 +343,9 @@ func (in Input) validate() error {
 	if !validSitePath(in.SourcePath) {
 		return ValidationError{Msg: "source_path must be a site path starting with /", Field: "source_path"}
 	}
+	if hasStaticRedirectSyntax(in.SourcePath) {
+		return ValidationError{Msg: "source_path must not contain *, a :name segment or a trailing !", Field: "source_path"}
+	}
 	if !ValidTarget(in.Target) {
 		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL", Field: "target"}
 	}
@@ -320,6 +369,13 @@ func ValidTarget(target string) bool {
 
 func validSitePath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.HasPrefix(path, "/\\") && !hasSpaceOrControl(path)
+}
+
+// hasStaticRedirectSyntax reports characters Netlify and Cloudflare _redirects
+// files read as wildcards, placeholders or force flags, while the front door
+// matches the path literally.
+func hasStaticRedirectSyntax(path string) bool {
+	return strings.Contains(path, "*") || strings.Contains(path, "/:") || strings.HasSuffix(path, "!")
 }
 
 func hasSpaceOrControl(s string) bool {

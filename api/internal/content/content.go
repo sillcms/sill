@@ -190,6 +190,9 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	if author == nil {
 		return Entry{}, ErrForbidden
 	}
+	if err := s.checkReservedPath(ctx, in); err != nil {
+		return Entry{}, err
+	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
 		existing, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
@@ -211,12 +214,20 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	return e, mapErr(err)
 }
 
-// Update changes an entry's fields; its status is untouched.
+// Update changes an entry's fields; its status is untouched. A nil editor is an
+// internal caller and skips the permission check.
 func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth.User) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
-	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
+	allowed := func(before Entry) bool {
+		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
+	}
+	if err := s.checkReservedPath(ctx, in); err != nil {
+		return Entry{}, err
+	}
+	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
+	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
 		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
@@ -244,7 +255,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 	if status == "scheduled" && publishAt == nil {
 		return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
 	}
-	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
@@ -252,8 +263,13 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 	})
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, id, true, func(tx pgx.Tx) (Entry, error) {
+// Delete removes an entry. A nil user is an internal caller and skips the
+// permission check.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
+	allowed := func(before Entry) bool {
+		return u == nil || auth.CanDeleteEntry(u, before.AuthorID, before.Status)
+	}
+	_, err := s.write(ctx, id, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+cols, id))
 	})
 	return err
@@ -261,7 +277,11 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
-func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+// allowed, when set, is checked against the locked row: callers authorise on an
+// earlier read that a concurrent publish can make stale. manageRedirects lets a
+// move replace redirects the entry did not create.
+func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Entry{}, err
@@ -271,6 +291,9 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return Entry{}, err
+	}
+	if allowed != nil && !allowed(before) {
+		return Entry{}, ErrForbidden
 	}
 	// Menu items are cascaded away with their entry, so membership must be
 	// checked before the mutation for delete to see it.
@@ -296,7 +319,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	if entryMoved {
 		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
 		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
-		if err := redirects.RecordEntryMoveTx(ctx, tx, oldRef, newRef); err != nil {
+		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
 			return Entry{}, fmt.Errorf("record entry redirect: %w", err)
 		}
 	}
@@ -380,6 +403,19 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
+// checkReservedPath rejects entries whose public path is a blog index or
+// language home, which the site renders itself.
+func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
+	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
+		return ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
+	}
+	return nil
+}
+
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // The renderer only resizes images from the media origin, so other hosts would not render.
@@ -424,6 +460,9 @@ func (in *Input) validate() error {
 			return ValidationError{Msg: "every body block needs a _type", Field: "body"}
 		}
 		if t != "image" {
+			if msg := textBlockProblem(b); msg != "" {
+				return ValidationError{Msg: fmt.Sprintf("body[%d]: %s", i, msg), Field: "body"}
+			}
 			continue
 		}
 		src, ok := b["src"].(string)
@@ -440,14 +479,86 @@ func (in *Input) validate() error {
 			return ValidationError{Msg: fmt.Sprintf("body[%d]: image height must be a positive integer", i), Field: "body"}
 		}
 	}
-	if len(in.SEO) == 0 {
+	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
 	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
+	for _, key := range []string{"title", "description", "robots", "canonical", "og_image"} {
+		v, present := seo[key]
+		if !present {
+			continue
+		}
+		str, ok := v.(string)
+		if !ok {
+			return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+		}
+		if (key == "canonical" || key == "og_image") && !redirects.ValidTarget(str) {
+			return ValidationError{Msg: "seo." + key + " must be a site path or an absolute http(s) URL", Field: "seo"}
+		}
+	}
 	return nil
+}
+
+// textBlockProblem describes the first Portable Text field the renderer could
+// not use as a string or array, or returns "" when the block is usable.
+func textBlockProblem(b map[string]any) string {
+	if raw, present := b["children"]; present {
+		children, ok := raw.([]any)
+		if !ok {
+			return "children must be an array"
+		}
+		for _, c := range children {
+			child, ok := c.(map[string]any)
+			if !ok {
+				return "children must be objects"
+			}
+			if _, ok := child["text"].(string); !ok {
+				return "child text must be a string"
+			}
+			if marks, present := child["marks"]; present && !stringArray(marks) {
+				return "child marks must be an array of strings"
+			}
+		}
+	}
+	if raw, present := b["markDefs"]; present {
+		defs, ok := raw.([]any)
+		if !ok {
+			return "markDefs must be an array"
+		}
+		for _, d := range defs {
+			def, ok := d.(map[string]any)
+			if !ok {
+				return "markDefs must be objects"
+			}
+			_, keyOK := def["_key"].(string)
+			_, typeOK := def["_type"].(string)
+			if !keyOK || !typeOK {
+				return "markDefs need string _key and _type"
+			}
+			if href, present := def["href"]; present {
+				if _, ok := href.(string); !ok {
+					return "markDef href must be a string"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func stringArray(v any) bool {
+	items, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		if _, ok := item.(string); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func mapErr(err error) error {
