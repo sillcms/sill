@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/terms"
 )
 
 var (
@@ -66,6 +67,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
 		Redirects:   redirectStore,
+		Terms:       terms.NewStore(pool, notifier),
 		Auth:        auth.NewStore(pool),
 		PublicToken: "public-token-123456",
 	}), pool

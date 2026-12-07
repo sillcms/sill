@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/terms"
 )
 
 func main() {
@@ -96,6 +97,7 @@ func main() {
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
 		Redirects:   redirectStore,
+		Terms:       terms.NewStore(pool, notifier),
 		Auth:        auth.NewStore(pool),
 		Deploys:     notifier,
 		PublicToken: cfg.PublicToken,

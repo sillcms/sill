@@ -18,12 +18,14 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/terms"
 )
 
 type Deps struct {
 	Pool        *pgxpool.Pool
 	Store       *content.Store
 	Redirects   *redirects.Store
+	Terms       *terms.Store
 	Auth        *auth.Store
 	Deploys     *deploy.Notifier
 	PublicToken string
@@ -58,11 +60,16 @@ func New(d Deps) *fiber.App {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": e, "translations": tr})
+		termList, err := d.Terms.SummariesForEntry(c.Context(), e.ID)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": e, "translations": tr, "terms": termList})
 	})
 
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
 	registerRedirectRoutes(pub, adm, d)
+	registerTermRoutes(pub, adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -318,6 +325,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 	var fe *fiber.Error
 	var ve content.ValidationError
 	var rve redirects.ValidationError
+	var tve terms.ValidationError
 	var ave auth.ValidationError
 	switch {
 	case errors.As(err, &fe):
@@ -326,13 +334,15 @@ func errorHandler(c fiber.Ctx, err error) error {
 		code, msg = fiber.StatusUnprocessableEntity, ve.Msg
 	case errors.As(err, &rve):
 		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
+	case errors.As(err, &tve):
+		code, msg = fiber.StatusUnprocessableEntity, tve.Msg
 	case errors.As(err, &ave):
 		code, msg = fiber.StatusUnprocessableEntity, ave.Msg
 	case errors.Is(err, content.ErrForbidden):
 		code, msg = fiber.StatusForbidden, "forbidden"
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound):
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, terms.ErrNotFound):
 		code, msg = fiber.StatusNotFound, "not found"
-	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict):
+	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict), errors.Is(err, terms.ErrConflict):
 		code, msg = fiber.StatusConflict, err.Error()
 	case errors.Is(err, auth.ErrInvalidToken):
 		code, msg = fiber.StatusUnauthorized, "unauthorized"

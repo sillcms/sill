@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -53,6 +54,7 @@ func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Deploys:     deploys,
 		Auth:        authStore,
 		Redirects:   redirects.NewStore(pool, testNotifier{}),
+		Terms:       terms.NewStore(pool, testNotifier{}),
 		PublicToken: publicToken,
 	})
 	return app, pool

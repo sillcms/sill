@@ -53,18 +53,24 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 |---|---|---|
 | `GET /api/v1/public/languages` | public | Active languages |
 | `GET /api/v1/public/entries?lang=&type=` | public | Published entries |
-| `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |
+| `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations and terms |
+| `GET /api/v1/public/terms?taxonomy=&lang=` | public | Categories/tags with published-entry counts |
+| `GET /api/v1/public/terms/:taxonomy/:lang/:slug` | public | One category or tag |
+| `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | public | Published entries for a term, newest first |
 | `GET /api/v1/public/redirects` | public | Managed redirect rules |
 | `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
 | `POST /api/v1/admin/entries/:id/status` | user | `{"status":"published"}` (or draft, private, trash) when the role may publish it |
+| `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms under the same rules as editing that entry |
 | `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
 | `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |
 | `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
+| `GET/POST /api/v1/admin/terms` | editor | List, create categories and tags |
+| `PUT/DELETE /api/v1/admin/terms/:id` | editor | Update, delete a category or tag |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
@@ -103,7 +109,9 @@ PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies t
 Any write that touches published content records the affected tags in `pending_publish_tags` in the
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
 `group:<translation_group>`; when a slug, type, language or status change affects navigation they
-also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
+also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves). Term
+writes record `term:<id>`; changing a published entry's terms also records every added or removed
+`term:<id>`, and term archives are invalidated when their published entries change.
 Redirect writes record the `site` tag.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in
@@ -182,5 +190,5 @@ PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load bal
 
 ## Not in the scaffold yet
 
-One table per content type, scheduled publishing, taxonomies, menus, media, revisions,
+One table per content type, scheduled publishing, menus, media, revisions,
 the admin app, MCP, plugins, production Astro SSR output and token themes (the next wave-2 web task).
