@@ -1,0 +1,182 @@
+package sitecache
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func markdownOrigin(paths *[]string, mu *sync.Mutex) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		*paths = append(*paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("X-Cache-Tags", "entry:hello, group:hello, lang:en, site")
+		switch r.URL.Path {
+		case "/blog/hello/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<html>hello</html>")
+		case "/blog/hello.md":
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = io.WriteString(w, "---\ntitle: Hello\n---\n\nHello\n")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+func TestMarkdownNegotiationUsesMirrorAndSeparateCacheEntries(t *testing.T) {
+	var mu sync.Mutex
+	paths := []string{}
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, markdownOrigin(&paths, &mu), cache, nil)
+
+	status, _, body := request(t, app, http.MethodGet, "/blog/hello/", nil)
+	if status != http.StatusOK || string(body) != "<html>hello</html>" {
+		t.Fatalf("HTML response = %d %q", status, body)
+	}
+	status, header, body := request(t, app, http.MethodGet, "/blog/hello/", map[string]string{"Accept": "text/markdown"})
+	if status != http.StatusOK || !strings.Contains(string(body), "title: Hello") {
+		t.Fatalf("markdown response = %d %q", status, body)
+	}
+	if got := header.Get("Content-Type"); !strings.HasPrefix(got, "text/markdown") {
+		t.Fatalf("markdown Content-Type = %q", got)
+	}
+
+	_, _, _ = request(t, app, http.MethodGet, "/blog/hello/", nil)
+	_, _, _ = request(t, app, http.MethodGet, "/blog/hello/", map[string]string{"Accept": "text/markdown"})
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(gotPaths) != 2 || gotPaths[0] != "/blog/hello/" || gotPaths[1] != "/blog/hello.md" {
+		t.Fatalf("origin paths = %v, want one HTML and one mirror render", gotPaths)
+	}
+	if _, ok, _ := cache.Get(context.Background(), "/blog/hello/"); !ok {
+		t.Fatal("HTML representation was not cached under the HTML path")
+	}
+	if _, ok, _ := cache.Get(context.Background(), "/blog/hello.md"); !ok {
+		t.Fatal("markdown representation was not cached under the mirror path")
+	}
+}
+
+func TestEntryResponsesCarryMarkdownAlternateAndVaryHeaders(t *testing.T) {
+	var mu sync.Mutex
+	paths := []string{}
+	app, _ := newTestDoor(t, markdownOrigin(&paths, &mu), nil, nil)
+	wantLink := `</blog/hello.md>; rel="alternate"; type="text/markdown"`
+
+	_, htmlHeader, _ := request(t, app, http.MethodGet, "/blog/hello/", nil)
+	if got := htmlHeader.Get("Link"); got != wantLink {
+		t.Fatalf("HTML Link = %q, want %q", got, wantLink)
+	}
+	if got := htmlHeader.Get("Vary"); got != "Accept" {
+		t.Fatalf("HTML Vary = %q, want Accept", got)
+	}
+
+	_, markdownHeader, _ := request(t, app, http.MethodGet, "/blog/hello.md", nil)
+	if got := markdownHeader.Get("Link"); got != wantLink {
+		t.Fatalf("markdown Link = %q, want %q", got, wantLink)
+	}
+	if got := markdownHeader.Get("Vary"); got != "Accept" {
+		t.Fatalf("markdown Vary = %q, want Accept", got)
+	}
+}
+
+func TestMarkdownPreferenceRespectQualityAndWildcardStaysHTML(t *testing.T) {
+	var mu sync.Mutex
+	paths := []string{}
+	app, _ := newTestDoor(t, markdownOrigin(&paths, &mu), nil, nil)
+
+	for _, test := range []struct {
+		accept string
+		want   string
+	}{
+		{"*/*", "<html>hello</html>"},
+		{"text/html;q=0.9, text/markdown;q=0.8", "<html>hello</html>"},
+		{"text/markdown;q=0", "<html>hello</html>"},
+		{"text/html;q=0.7, text/markdown;q=0.8", "title: Hello"},
+		{"text/markdown;q=0.1, */*", "<html>hello</html>"},
+		{"text/markdown, */*;q=0.5", "title: Hello"},
+		{"text/markdown;q=0.5, text/*;q=0.1, */*;q=0.9", "title: Hello"},
+	} {
+		_, _, body := request(t, app, http.MethodGet, "/blog/hello/?representation=test", map[string]string{"Accept": test.accept})
+		if !strings.Contains(string(body), test.want) {
+			t.Fatalf("Accept %q body = %q, want it to contain %q", test.accept, body, test.want)
+		}
+	}
+}
+
+func TestMarkdownPreferenceOnPageWithoutMirrorServesHTML(t *testing.T) {
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/blog/" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-Cache-Tags", "list:post:en, site")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>blog</html>")
+	})
+	app, notFound := newTestDoor(t, origin, nil, nil)
+
+	for range 2 {
+		status, _, body := request(t, app, http.MethodGet, "/blog/", map[string]string{"Accept": "text/markdown, text/html;q=0.9"})
+		if status != http.StatusOK || string(body) != "<html>blog</html>" {
+			t.Fatalf("markdown-preferring GET /blog/ = %d %q, want the HTML page", status, body)
+		}
+	}
+	if notFound.recorded("/blog/") {
+		t.Fatalf("/blog/ was logged as not found")
+	}
+}
+
+func TestMarkdownFallbackIsNotCachedUnderTheMirrorURL(t *testing.T) {
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/blog/" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-Cache-Tags", "list:post:en, site")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>blog</html>")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	request(t, app, http.MethodGet, "/blog/", map[string]string{"Accept": "text/markdown"})
+	if status, _, body := request(t, app, http.MethodGet, "/blog.md", nil); status != http.StatusNotFound {
+		t.Fatalf("GET /blog.md after a negotiated /blog/ = %d %q, want 404", status, body)
+	}
+}
+
+func TestMarkdownPreferenceOnPageWithoutMirrorUsesCachedHTML(t *testing.T) {
+	var mu sync.Mutex
+	renders := 0
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		renders++
+		mu.Unlock()
+		if r.URL.Path != "/blog/" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-Cache-Tags", "list:post:en, site")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<html>blog</html>")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	for range 3 {
+		request(t, app, http.MethodGet, "/blog/", map[string]string{"Accept": "text/markdown"})
+	}
+	if renders != 2 {
+		t.Fatalf("origin renders = %d, want 2 (one missing mirror, one HTML page)", renders)
+	}
+}
+
+func TestIndexSlugHasNoMirror(t *testing.T) {
+	if got := markdownMirrorPath("/index/"); got != "" {
+		t.Fatalf("markdownMirrorPath(/index/) = %q, want none: /index.md is the home page", got)
+	}
+}

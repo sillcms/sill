@@ -1,0 +1,205 @@
+// CommonMark representation of the CMS's Portable Text bodies. The output is
+// deliberately plain enough for agents to parse without depending on HTML.
+import type { Entry, PTBlock, PTSpan } from "./cms";
+
+const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) ? href : "#");
+
+export function markdownMirrorPath(entryPath: string): string {
+  if (entryPath === "/") return "/index.md";
+  // A page with slug "index" would share the home page's mirror.
+  if (entryPath === "/index/" || !entryPath.endsWith("/")) return "";
+  return `${entryPath.slice(0, -1)}.md`;
+}
+
+export function htmlPathForMirror(mirrorPath: string): string {
+  if (mirrorPath === "/index.md") return "/";
+  const base = mirrorPath.endsWith(".md") ? mirrorPath.slice(0, -3) : "";
+  if (base === "" || base.endsWith("/")) return "";
+  return `${base}/`;
+}
+
+// Escapes only what would change the meaning, so agents read plain prose:
+// inline markup anywhere, block markers only where a line starts.
+function escapeLine(line: string): string {
+  return line
+    .replace(/([\\`*_[\]<>])/g, "\\$1")
+    .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
+    .replace(/!(?=\\\[)/g, "\\!")
+    .replace(/^(\s*)([#>+=~-])/, "$1\\$2")
+    .replace(/^(\s*\d+)([.)])/, "$1\\$2");
+}
+
+function escapeText(text: string): string {
+  return text.split("\n").map(escapeLine).join("\\\n");
+}
+
+function codeSpan(text: string): string {
+  const runs = text.match(/`+/g) ?? [];
+  const longest = runs.reduce((max, run) => Math.max(max, run.length), 0);
+  const ticks = "`".repeat(longest + 1);
+  const body = text.replace(/\n/g, " ");
+  const padding = body.startsWith(" ") || body.endsWith(" ") || body.startsWith("`") || body.endsWith("`") ? " " : "";
+  return `${ticks}${padding}${body}${padding}${ticks}`;
+}
+
+function destination(href: string): string {
+  // Only what breaks a destination is encoded; existing %XX escapes stay as they are.
+  const encoded = safeHref(href).replace(/[\s<>\x00-\x1f\x7f]/g, (char) => encodeURIComponent(char));
+  return encoded.includes("(") || encoded.includes(")") ? `<${encoded}>` : encoded;
+}
+
+function inline(block: PTBlock): string {
+  return (block.children ?? [])
+    .map((span: PTSpan) => {
+      const marks = new Set(span.marks ?? []);
+      let text = marks.has("code") ? codeSpan(span.text ?? "") : escapeText(span.text ?? "");
+      const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text) ?? ["", "", text, ""];
+      text = core;
+      if (core && marks.has("strong")) text = `**${text}**`;
+      if (core && marks.has("em")) text = `*${text}*`;
+      if (marks.has("underline")) text = `<u>${text}</u>`;
+      const linkKey = (span.marks ?? []).find((mark) =>
+        block.markDefs?.some((def) => def._key === mark && def._type === "link"),
+      );
+      const link = block.markDefs?.find((def) => def._key === linkKey);
+      if (link) text = `[${text}](${destination(link.href ?? "")})`;
+      return lead + text + trail;
+    })
+    .join("")
+    // Leading indentation would turn a line into a code block.
+    .replace(/^[ \t]+/gm, "");
+}
+
+function textBlock(block: PTBlock): string {
+  const text = inline(block);
+  const headings: Record<string, string> = { h2: "##", h3: "###", h4: "####" };
+  const heading = headings[block.style ?? ""];
+  if (heading) return `${heading} ${text}`;
+  if (block.style === "blockquote") {
+    return text.split("\n").map((line) => `> ${line}`).join("\n");
+  }
+  return text;
+}
+
+type ListNode = { block: PTBlock; children: ListNode[] };
+
+function listForest(blocks: PTBlock[]): ListNode[] {
+  const roots: ListNode[] = [];
+  const stack: ListNode[] = [];
+  for (const block of blocks) {
+    const requested = Number.isFinite(block.level) ? Math.max(1, Math.floor(block.level ?? 1)) : 1;
+    const depth = Math.min(requested, stack.length + 1);
+    const node: ListNode = { block, children: [] };
+    stack.length = Math.max(0, depth - 1);
+    if (depth === 1) {
+      roots.push(node);
+    } else {
+      stack[depth - 2]?.children.push(node);
+    }
+    stack[depth - 1] = node;
+  }
+  return roots;
+}
+
+function renderListNodes(nodes: ListNode[], indent: string): string[] {
+  const lines: string[] = [];
+  let index = 0;
+  while (index < nodes.length) {
+    const first = nodes[index];
+    if (!first) break;
+    const type = first.block.listItem;
+    const group: ListNode[] = [];
+    while (index < nodes.length) {
+      const node = nodes[index];
+      if (!node || node.block.listItem !== type) break;
+      group.push(node);
+      index += 1;
+    }
+    group.forEach((node, itemIndex) => {
+      const marker = type === "number" ? `${itemIndex + 1}.` : "-";
+      const content = inline(node.block).split("\n");
+      lines.push(`${indent}${marker} ${content[0] ?? ""}`);
+      const childIndent = `${indent}${" ".repeat(marker.length + 1)}`;
+      for (const line of content.slice(1)) lines.push(`${childIndent}${line}`);
+      lines.push(...renderListNodes(node.children, childIndent));
+    });
+  }
+  return lines;
+}
+
+function renderList(blocks: PTBlock[]): string {
+  return renderListNodes(listForest(blocks), "").join("\n");
+}
+
+function codeBlock(block: PTBlock): string {
+  const code = typeof block.code === "string"
+    ? block.code
+    : (block.children ?? []).map((span) => span.text ?? "").join("");
+  const language = (block.language ?? "").replace(/[^\w+.#-]/g, "");
+  const runs = code.match(/`+/g) ?? [];
+  const longest = runs.reduce((max, run) => Math.max(max, run.length), 0);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${language}\n${code.replace(/\n+$/u, "")}\n${fence}`;
+}
+
+function imageUrl(block: PTBlock): string {
+  if (typeof block.url === "string") return block.url;
+  if (typeof block.asset === "string") return block.asset;
+  return block.asset?.url ?? "";
+}
+
+function imageBlock(block: PTBlock): string {
+  const url = imageUrl(block);
+  if (!url || safeHref(url) === "#") return "";
+  const alt = escapeText((block.alt ?? "").replace(/\n/g, " "));
+  return `![${alt}](${destination(url)})`;
+}
+
+function isListBlock(block: PTBlock): boolean {
+  return block._type === "block" && (block.listItem === "bullet" || block.listItem === "number");
+}
+
+export function portableTextMarkdown(blocks: PTBlock[]): string {
+  const parts: string[] = [];
+  let index = 0;
+  while (index < blocks.length) {
+    const block = blocks[index];
+    if (!block) break;
+    if (isListBlock(block)) {
+      const list: PTBlock[] = [];
+      while (index < blocks.length) {
+        const item = blocks[index];
+        if (!item || !isListBlock(item)) break;
+        list.push(item);
+        index += 1;
+      }
+      parts.push(renderList(list));
+      continue;
+    }
+    index += 1;
+    if (block._type === "block") {
+      parts.push(textBlock(block));
+    } else if (block._type === "code" || block._type === "codeBlock") {
+      parts.push(codeBlock(block));
+    } else if (block._type === "image") {
+      parts.push(imageBlock(block));
+    }
+  }
+  const body = parts.filter(Boolean).join("\n\n").trimEnd();
+  return body ? `${body}\n` : "";
+}
+
+export function entryMarkdown(entry: Entry, canonical: string): string {
+  const fields: [string, string | undefined][] = [
+    ["title", entry.title],
+    ["description", entry.seo.description],
+    ["lang", entry.lang],
+    ["canonical", canonical],
+    ["date", entry.published_at],
+    ["updated", entry.updated_at],
+  ];
+  const yaml = fields
+    .filter((pair): pair is [string, string] => typeof pair[1] === "string" && pair[1] !== "")
+    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+  return `---\n${yaml.join("\n")}\n---\n\n${portableTextMarkdown(entry.body)}`;
+}

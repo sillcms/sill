@@ -13,15 +13,15 @@ there. For each HTML request the front door:
    `410` and `451` as those statuses),
 2. looks up the path in the page cache,
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
-4. stores only `200 text/html` responses, using the comma-separated `X-Cache-Tags` response header
-   and stripping that header before answering,
+4. stores only `200 text/html` and `200 text/markdown` responses, using the comma-separated
+   `X-Cache-Tags` response header and stripping that header before answering,
 5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
    and `304` for a matching `If-None-Match`,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
 7. never caches error responses, and serves the last purged or expired copy when the renderer
    errors or times out (otherwise a plain `502`).
 
-Non-HTML assets are proxied through without caching in this layer. `PAGE_CACHE=memory` is a bounded
+Other assets are proxied through without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
 the page cache. The store interface is deliberately serializable so a Redis driver can be added later
 without changing publishers or the front door.
@@ -32,6 +32,16 @@ PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies t
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.
+
+## Markdown mirrors
+
+Every published entry has a markdown representation beside its HTML URL: `/about/` is `/about.md`,
+`/blog/hello/` is `/blog/hello.md`, and the home page is `/index.md`; language prefixes stay in the
+path. A `GET` or `HEAD` whose `Accept` header prefers `text/markdown` over `text/html` is rendered
+from that mirror. The front door caches HTML and markdown under their own paths, so one purge by
+entry tag refreshes both. Entry responses carry `Vary: Accept` and a
+`Link: </path.md>; rel="alternate"; type="text/markdown"` header. Static exports write the same
+`.md` files, and in static build mode the front door picks the `.md` file or the HTML page by the same rule.
 
 ## Tag publishing and publishers
 

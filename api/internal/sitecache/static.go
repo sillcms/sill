@@ -106,6 +106,18 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 	root, _ := s.currentRoot()
 	headers := s.siteHeaders(root)
 	if err == nil {
+		if strings.HasSuffix(requestPath, ".md") {
+			c.Append(fiber.HeaderVary, "Accept")
+			c.Append(fiber.HeaderLink, `<`+requestPath+`>; rel="alternate"; type="text/markdown"`)
+		} else if mirror := markdownMirrorPath(requestPath); mirror != "" {
+			if markdownFile := s.resolveOne(strings.TrimPrefix(mirror, "/")); markdownFile != "" {
+				c.Append(fiber.HeaderVary, "Accept")
+				c.Append(fiber.HeaderLink, `<`+mirror+`>; rel="alternate"; type="text/markdown"`)
+				if prefersMarkdown(c.Get(fiber.HeaderAccept)) {
+					file = markdownFile
+				}
+			}
+		}
 		data, readErr := os.ReadFile(file)
 		if readErr == nil {
 			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers)

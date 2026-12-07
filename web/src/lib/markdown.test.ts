@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test";
+import type { Entry, PTBlock } from "./cms";
+import { entryMarkdown, htmlPathForMirror, markdownMirrorPath, portableTextMarkdown } from "./markdown";
+
+const textBlock = (text: string, extra: Partial<PTBlock> = {}): PTBlock => ({
+  _type: "block",
+  children: [{ _type: "span", text }],
+  ...extra,
+});
+
+test("writes YAML frontmatter with strings safely quoted", () => {
+  const entry: Entry = {
+    id: "entry-id",
+    type: "post",
+    slug: "hello",
+    lang: "en",
+    translation_group: "group-id",
+    title: 'A "quoted" title',
+    body: [textBlock("Hello")],
+    seo: { description: "Line one\nLine two" },
+    published_at: "2026-01-02T03:04:05Z",
+    updated_at: "2026-01-03T04:05:06Z",
+  };
+  const markdown = entryMarkdown(entry, "https://example.test/blog/hello/");
+  expect(markdown.startsWith(`---
+title: "A \\"quoted\\" title"
+description: "Line one\\nLine two"
+lang: "en"
+canonical: "https://example.test/blog/hello/"
+date: "2026-01-02T03:04:05Z"
+updated: "2026-01-03T04:05:06Z"
+---
+
+Hello
+`)).toBe(true);
+});
+
+test("escapes markdown-significant characters in ordinary text", () => {
+  expect(portableTextMarkdown([textBlock("# Hello *world* [x] <y> & entities!")])).toBe(
+    "\\# Hello \\*world\\* \\[x\\] \\<y\\> & entities!\n",
+  );
+});
+
+test("leaves ordinary prose punctuation alone", () => {
+  expect(portableTextMarkdown([textBlock("Hello world. See e.g. 3.5 - (fine) | a=b + c")])).toBe(
+    "Hello world. See e.g. 3.5 - (fine) | a=b + c\n",
+  );
+});
+
+test("escapes block markers at a line start, entities and image syntax", () => {
+  expect(portableTextMarkdown([textBlock("1. not a list")])).toBe("1\\. not a list\n");
+  expect(portableTextMarkdown([textBlock("- not a bullet")])).toBe("\\- not a bullet\n");
+  expect(portableTextMarkdown([textBlock("&amp; and ![x]")])).toBe("\\&amp; and \\!\\[x\\]\n");
+});
+
+test("renders headings, emphasis, inline code and safe links", () => {
+  const markdown = portableTextMarkdown([
+    textBlock("Title", { style: "h2" }),
+    {
+      _type: "block",
+      children: [
+        { _type: "span", text: "bold", marks: ["strong"] },
+        { _type: "span", text: " and " },
+        { _type: "span", text: "emphasis", marks: ["em"] },
+        { _type: "span", text: " and " },
+        { _type: "span", text: "code*", marks: ["code"] },
+        { _type: "span", text: " and " },
+        { _type: "span", text: "link", marks: ["link1"] },
+      ],
+      markDefs: [{ _key: "link1", _type: "link", href: "https://example.test/?a=1&b=2" }],
+    },
+  ]);
+  expect(markdown).toBe(
+    "## Title\n\n**bold** and *emphasis* and `code*` and [link](https://example.test/?a=1&b=2)\n",
+  );
+});
+
+test("neutralises unsafe link destinations", () => {
+  const markdown = portableTextMarkdown([
+    textBlock("click", {
+      children: [{ _type: "span", text: "click", marks: ["bad"] }],
+      markDefs: [{ _key: "bad", _type: "link", href: "javascript:alert(1)" }],
+    }),
+  ]);
+  expect(markdown).toBe("[click](#)\n");
+  expect(markdown).not.toContain("javascript:");
+});
+
+test("renders nested bullet and numbered lists with CommonMark indentation", () => {
+  const markdown = portableTextMarkdown([
+    textBlock("parent", { listItem: "bullet", level: 1 }),
+    textBlock("child", { listItem: "bullet", level: 2 }),
+    textBlock("grandchild", { listItem: "number", level: 3 }),
+    textBlock("sibling", { listItem: "bullet", level: 1 }),
+    textBlock("after"),
+  ]);
+  expect(markdown).toBe("- parent\n  - child\n    1. grandchild\n- sibling\n\nafter\n");
+});
+
+test("renders fenced code without escaping its contents", () => {
+  const markdown = portableTextMarkdown([
+    { _type: "code", language: "go", code: "fmt.Println(\"# no escaping\")\n```" },
+  ]);
+  expect(markdown).toBe("````go\nfmt.Println(\"# no escaping\")\n```\n````\n");
+});
+
+test("renders images with alt text and skips unsafe or unknown blocks", () => {
+  const markdown = portableTextMarkdown([
+    { _type: "image", alt: "A [diagram]", asset: { url: "/media/2026/01/diagram.png" } },
+    { _type: "image", alt: "bad", url: "javascript:alert(1)" },
+    { _type: "mystery", children: [{ _type: "span", text: "must not appear" }] },
+  ]);
+  expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n");
+});
+
+test("keeps hard line breaks inside paragraphs", () => {
+  expect(portableTextMarkdown([textBlock("one\ntwo")])).toBe("one\\\ntwo\n");
+});
+
+test("maps entry paths to markdown mirrors and back", () => {
+  expect(markdownMirrorPath("/")).toBe("/index.md");
+  expect(markdownMirrorPath("/about/")).toBe("/about.md");
+  expect(markdownMirrorPath("/blog/hello/")).toBe("/blog/hello.md");
+  expect(markdownMirrorPath("/de/blog/hallo/")).toBe("/de/blog/hallo.md");
+  expect(markdownMirrorPath("/de/")).toBe("/de.md");
+  expect(htmlPathForMirror("/index.md")).toBe("/");
+  expect(htmlPathForMirror("/de/blog/hallo.md")).toBe("/de/blog/hallo/");
+  expect(htmlPathForMirror("/blog/")).toBe("");
+});
+
+test("keeps percent-encoded links and encodes only what breaks a destination", () => {
+  const block: PTBlock = {
+    _type: "block",
+    markDefs: [{ _key: "l", _type: "link", href: "https://de.wikipedia.org/wiki/M%C3%BCnchen a" }],
+    children: [{ _type: "span", text: "Munich", marks: ["l"] }],
+  };
+  expect(portableTextMarkdown([block])).toBe("[Munich](https://de.wikipedia.org/wiki/M%C3%BCnchen%20a)\n");
+});
+
+test("puts spaces outside emphasis and drops leading indentation", () => {
+  const block: PTBlock = {
+    _type: "block",
+    children: [
+      { _type: "span", text: "    bold ", marks: ["strong"] },
+      { _type: "span", text: "and plain" },
+    ],
+  };
+  expect(portableTextMarkdown([block])).toBe("**bold** and plain\n");
+});
+
+test("a page with slug index has no mirror", () => {
+  expect(markdownMirrorPath("/index/")).toBe("");
+  expect(markdownMirrorPath("/de/index/")).toBe("/de/index.md");
+});
+
+test("escapes a tilde fence so it cannot swallow the rest of the page", () => {
+  expect(portableTextMarkdown([textBlock("~~~"), textBlock("after")])).toBe("\\~~~\n\nafter\n");
+});
+
+test("mirror paths map back only for real mirrors", () => {
+  expect(htmlPathForMirror("/.md")).toBe("");
+  expect(htmlPathForMirror("/about/.md")).toBe("");
+  expect(htmlPathForMirror("/about.md")).toBe("/about/");
+});

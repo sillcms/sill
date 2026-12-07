@@ -322,3 +322,30 @@ func TestStaticRedirectsPageWithoutTrailingSlash(t *testing.T) {
 		t.Fatalf("file without slash = %d, want 200", status)
 	}
 }
+
+func TestStaticNegotiatesMarkdownMirror(t *testing.T) {
+	files := staticFixtureFiles()
+	files["blog/hello/index.html"] = "<h1>hello</h1>"
+	outputDir, _ := staticSite(t, files)
+	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
+
+	status, header, body := request(t, app, http.MethodGet, "/blog/hello/", map[string]string{"Accept": "text/markdown"})
+	if status != http.StatusOK || string(body) != "# Hello\n" || !strings.HasPrefix(header.Get("Content-Type"), "text/markdown") {
+		t.Fatalf("markdown request = %d %q %q", status, header.Get("Content-Type"), body)
+	}
+	status, header, body = request(t, app, http.MethodGet, "/blog/hello/", nil)
+	if status != http.StatusOK || string(body) != "<h1>hello</h1>" {
+		t.Fatalf("HTML request = %d %q", status, body)
+	}
+	if header.Get("Vary") != "Accept" || !strings.Contains(header.Get("Link"), "</blog/hello.md>") {
+		t.Fatalf("entry headers Vary %q Link %q", header.Get("Vary"), header.Get("Link"))
+	}
+	_, header, _ = request(t, app, http.MethodGet, "/blog/hello.md", nil)
+	if header.Get("Vary") != "Accept" || !strings.Contains(header.Get("Link"), "</blog/hello.md>") {
+		t.Fatalf("direct mirror headers Vary %q Link %q, want them as in server mode", header.Get("Vary"), header.Get("Link"))
+	}
+	_, header, body = request(t, app, http.MethodGet, "/about/", map[string]string{"Accept": "text/markdown"})
+	if string(body) != "<h1>about</h1>" || header.Get("Vary") != "" {
+		t.Fatalf("page without mirror = %q Vary %q, want HTML and no Vary", body, header.Get("Vary"))
+	}
+}

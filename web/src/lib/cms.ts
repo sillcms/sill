@@ -30,8 +30,14 @@ export type PTBlock = {
   _key?: string;
   style?: string;
   listItem?: "bullet" | "number";
+  level?: number;
   children?: PTSpan[];
   markDefs?: { _key: string; _type: string; href?: string }[];
+  code?: string;
+  language?: string;
+  alt?: string;
+  url?: string;
+  asset?: string | { url?: string };
 };
 
 export { entryPath } from "./paths";

@@ -175,6 +175,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 
 	path := c.Path()
+	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))
 	if d.redirects != nil {
 		redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
 		if err == nil {
@@ -182,17 +183,21 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 	}
 
-	// The cache key is the path alone, so a request with a query string is never
-	// cached or shared: it could otherwise store a query-specific page for everyone.
+	// A request with a query string is never cached or shared: it could
+	// otherwise store a query-specific page for everyone.
 	if len(c.Request().URI().QueryString()) > 0 {
-		resp, err := d.fetch(c, method)
+		resp, err := d.fetchNegotiated(c, method, path, upstreamPath)
 		if err != nil {
 			return badGateway(c)
 		}
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
 
-	if entry, ok, err := d.cache.Get(requestContext(c), path); err == nil && ok && fresh(entry, d.now()) {
+	if entry, ok, err := d.cache.Get(requestContext(c), cacheKey); err == nil && ok && fresh(entry, d.now()) {
+		return d.writeEntry(c, entry, method == http.MethodHead)
+	}
+	// Only entries have a markdown mirror; any other page is served as HTML.
+	if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok && fresh(entry, d.now()) {
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 
@@ -202,12 +207,25 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if method == http.MethodHead {
 		upstreamMethod = http.MethodGet
 	}
-	resp, err := d.group.Do(http.MethodGet+" "+path, func() (*originResponse, error) {
-		return d.fetch(c, upstreamMethod)
+	// A negotiated request shares renders only with other negotiated requests for
+	// the same page, never with a direct request for the mirror URL.
+	groupKey := http.MethodGet + " " + cacheKey
+	if upstreamPath != path {
+		groupKey = http.MethodGet + " " + path + " as markdown"
+	}
+	resp, err := d.group.Do(groupKey, func() (*originResponse, error) {
+		return d.fetchNegotiated(c, upstreamMethod, path, upstreamPath)
 	})
+	if resp != nil && resp.path != "" && resp.path != upstreamPath {
+		// The page has no mirror and HTML was served: it belongs under the HTML path.
+		cacheKey = resp.path
+	}
 
 	if err != nil || (resp != nil && resp.status >= 500) {
-		if entry, ok, lookupErr := d.cache.Get(requestContext(c), path); lookupErr == nil && ok {
+		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok {
+			return d.writeEntry(c, entry, method == http.MethodHead)
+		}
+		if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok {
 			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
 		if err != nil {
@@ -224,9 +242,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		cancel()
 	}
 
-	if resp.status == http.StatusOK && isHTML(resp.header.Get("Content-Type")) && shareable(resp.header) {
+	if resp.status == http.StatusOK && isPageRepresentation(resp.header.Get("Content-Type")) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
-		_ = d.cache.Set(requestContext(c), path, entry)
+		_ = d.cache.Set(requestContext(c), cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
@@ -385,11 +403,51 @@ type originResponse struct {
 	status int
 	header http.Header
 	body   []byte
+	path   string // the origin path that produced it, when it differs by negotiation
 }
 
 func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
+	return d.fetchPath(c, method, c.Path())
+}
+
+// htmlWithoutMirror finds the cached HTML of a page that has no markdown mirror
+// for a request that asked for markdown.
+func (d *frontDoor) htmlWithoutMirror(c fiber.Ctx, path, upstreamPath string) (Entry, bool) {
+	if upstreamPath == path {
+		return Entry{}, false
+	}
+	entry, ok, err := d.cache.Get(requestContext(c), path)
+	if err != nil || !ok {
+		return Entry{}, false
+	}
+	for _, tag := range entry.Tags {
+		if strings.HasPrefix(tag, "entry:") {
+			return Entry{}, false
+		}
+	}
+	return entry, true
+}
+
+// fetchNegotiated asks for the markdown mirror when the visitor prefers it, and
+// falls back to the HTML page when the path has no mirror (only entries do).
+func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath string) (*originResponse, error) {
+	resp, err := d.fetchPath(c, method, upstreamPath)
+	if err == nil && resp.status == http.StatusNotFound && upstreamPath != path {
+		resp, err = d.fetchPath(c, method, path)
+		if resp != nil {
+			resp.path = path
+		}
+		return resp, err
+	}
+	if resp != nil {
+		resp.path = upstreamPath
+	}
+	return resp, err
+}
+
+func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
 	target := *d.origin
-	target.Path = joinPaths(d.origin.Path, c.Path())
+	target.Path = joinPaths(d.origin.Path, requestPath)
 	target.RawQuery = string(c.Request().URI().QueryString())
 
 	var body io.Reader
@@ -434,6 +492,7 @@ func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
 		public.RawPath = ""
 		header.Set("Location", public.String())
 	}
+	addMarkdownHeaders(header, c.Path())
 	return &originResponse{status: resp.StatusCode, header: header, body: data}, nil
 }
 
