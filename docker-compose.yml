@@ -9,5 +9,50 @@ services:
       - "5442:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cms -d cms"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  api:
+    profiles: ["app"]
+    build: ./api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://cms:cms@postgres:5432/cms?sslmode=disable
+      LISTEN_ADDR: :8795
+      SITE_LISTEN_ADDR: :8080
+      RENDER_ORIGIN_URL: http://web:4321
+      PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+      PAGE_CACHE: ${PAGE_CACHE:-memory}
+      PAGE_CACHE_MAX_MB: ${PAGE_CACHE_MAX_MB:-256}
+      PUBLISHERS: ${PUBLISHERS:-cache}
+      DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
+      DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
+      DEPLOY_HOOK_SECRET: ${DEPLOY_HOOK_SECRET:-}
+    ports:
+      - "8795:8795"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8795/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  web:
+    profiles: ["app"]
+    build: ./web
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      CMS_API_URL: http://api:8795
+      CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+    ports:
+      - "4321:4321"
+
 volumes:
   pgdata:

@@ -1,0 +1,145 @@
+package sitecache
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/deploy"
+)
+
+// NotifyChannel carries cache purge broadcasts to every front-door instance.
+const NotifyChannel = "sitecache_purge"
+
+const maxNotifyPayloadBytes = 7000 // PostgreSQL's hard limit is 8000 bytes.
+
+type purgeMessage struct {
+	Tags []string `json:"tags"`
+}
+
+// CachePublisher is the "cache" publisher driver. It only broadcasts; every
+// instance's NotifyListener applies the purge to its own store, including the
+// instance that sent the notification.
+type CachePublisher struct {
+	Pool    *pgxpool.Pool
+	Channel string
+}
+
+func (p CachePublisher) Publish(ctx context.Context, event deploy.PublishEvent) error {
+	channel := p.Channel
+	if channel == "" {
+		channel = NotifyChannel
+	}
+	return NotifyPurge(ctx, p.Pool, channel, event.Tags)
+}
+
+// NotifyPurge broadcasts tag purges. Tags are batched, but every payload stays
+// well below PostgreSQL's NOTIFY payload limit.
+func NotifyPurge(ctx context.Context, pool *pgxpool.Pool, channel string, tags []string) error {
+	if len(tags) == 0 {
+		return nil
+	}
+	tags = uniqueStrings(tags)
+	for _, batch := range tagBatches(tags) {
+		payload, err := json.Marshal(purgeMessage{Tags: batch})
+		if err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, `SELECT pg_notify($1, $2)`, channel, string(payload)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func tagBatches(tags []string) [][]string {
+	var batches [][]string
+	batch := []string{}
+	for _, tag := range tags {
+		candidate := append(append([]string{}, batch...), tag)
+		payload, _ := json.Marshal(purgeMessage{Tags: candidate})
+		if len(batch) > 0 && len(payload) > maxNotifyPayloadBytes {
+			batches = append(batches, batch)
+			batch = []string{tag}
+		} else {
+			batch = candidate
+		}
+	}
+	if len(batch) > 0 {
+		batches = append(batches, batch)
+	}
+	return batches
+}
+
+// NotifyListener listens on the PostgreSQL purge channel and applies every
+// broadcast to this instance's store.
+type NotifyListener struct {
+	Pool    *pgxpool.Pool
+	Store   Store
+	Channel string
+}
+
+func (l *NotifyListener) Run(ctx context.Context) error {
+	for {
+		err := l.runOnce(ctx)
+		if ctx.Err() != nil {
+			return err
+		}
+		// PostgreSQL connections can drop on failovers and deploys. Cache
+		// invalidation is critical, so keep listening instead of silently
+		// turning this instance into a permanently stale cache.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (l *NotifyListener) runOnce(ctx context.Context) error {
+	channel := l.Channel
+	if channel == "" {
+		channel = NotifyChannel
+	}
+	conn, err := l.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `LISTEN `+pgx.Identifier{channel}.Sanitize()); err != nil {
+		return err
+	}
+	for {
+		notification, err := conn.Conn().WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		var message purgeMessage
+		if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
+			continue // a malformed payload is not a reason to stop invalidating content
+		}
+		if err := l.Store.PurgeTags(ctx, message.Tags); err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+	}
+}
+
+func uniqueStrings(values []string) []string {
+	set := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if value != "" {
+			set[value] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for value := range set {
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}

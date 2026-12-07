@@ -84,7 +84,7 @@ func EntryPath(e EntryRef, langs []Language) string {
 
 // PublicChangeNotifier is told, inside the same transaction, that public content changed.
 type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
 }
 
 type Store struct {
@@ -129,6 +129,11 @@ func (s *Store) List(ctx context.Context) ([]Redirect, error) {
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
+}
+
+// GetBySourcePath returns the managed redirect for one exact site path.
+func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
+	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE source_path = $1`, path))
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Redirect, error) {
@@ -244,8 +249,8 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (R
 	if err != nil {
 		return Redirect{}, mapErr(err)
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx); err != nil {
-		return Redirect{}, fmt.Errorf("queue deploy: %w", err)
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		return Redirect{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return r, tx.Commit(ctx)
 }

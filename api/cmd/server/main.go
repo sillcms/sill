@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/sitecache"
 )
 
 func main() {
@@ -44,8 +45,17 @@ func main() {
 	}
 
 	settings := deploy.Settings{HookURL: cfg.DeployHookURL, HookSecret: cfg.DeployHookSecret, Debounce: cfg.DeployDebounce}
+	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers))
+	for _, name := range cfg.Publishers {
+		switch name {
+		case "cache":
+			publishers = append(publishers, sitecache.CachePublisher{Pool: pool})
+		case "webhook":
+			publishers = append(publishers, deploy.NewWebhookPublisher(settings))
+		}
+	}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, deploy.NewWorker(pool, settings))
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		Queues:  map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}},
 		Workers: workers,
@@ -57,8 +67,31 @@ func main() {
 		log.Fatalf("river start: %v", err)
 	}
 
+	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
+	if err != nil {
+		log.Fatalf("page cache: %v", err)
+	}
+	defer func() { _ = cacheStore.Close() }()
+	if cfg.PageCache == "memory" {
+		listener := &sitecache.NotifyListener{Pool: pool, Store: cacheStore}
+		go func() {
+			if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("page cache listener stopped: %v", err)
+			}
+		}()
+	}
+
 	notifier := deploy.NewNotifier(jobs, settings)
 	redirectStore := redirects.NewStore(pool, notifier)
+	siteApp, err := sitecache.NewApp(sitecache.Config{
+		Origin:    cfg.RenderOriginURL,
+		Cache:     cacheStore,
+		Redirects: redirectStore,
+		NotFound:  redirectStore,
+	})
+	if err != nil {
+		log.Fatalf("site front door: %v", err)
+	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       content.NewStore(pool, notifier),
@@ -73,12 +106,15 @@ func main() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = app.ShutdownWithContext(shutdown)
+		_ = siteApp.ShutdownWithContext(shutdown)
 		_ = jobs.Stop(shutdown)
 	}()
 
-	if cfg.DeployHookURL == "" {
-		log.Print("DEPLOY_HOOK_URL not set: publishes will not trigger a static deploy")
-	}
+	go func() {
+		if err := siteApp.Listen(cfg.SiteListenAddr); err != nil && ctx.Err() == nil {
+			log.Printf("site front door stopped: %v", err)
+		}
+	}()
 	if err := app.Listen(cfg.ListenAddr); err != nil {
 		log.Printf("server stopped: %v", err)
 	}

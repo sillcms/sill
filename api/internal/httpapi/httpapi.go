@@ -97,7 +97,7 @@ func New(d Deps) *fiber.App {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
 		u, _ := auth.UserFromContext(c)
-		e, err := d.Store.Create(c.Context(), in, u.ID)
+		e, err := d.Store.Create(c.Context(), in, u)
 		if err != nil {
 			return err
 		}
@@ -325,6 +325,8 @@ func errorHandler(c fiber.Ctx, err error) error {
 		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
 	case errors.As(err, &ave):
 		code, msg = fiber.StatusUnprocessableEntity, ave.Msg
+	case errors.Is(err, content.ErrForbidden):
+		code, msg = fiber.StatusForbidden, "forbidden"
 	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound):
 		code, msg = fiber.StatusNotFound, "not found"
 	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict):

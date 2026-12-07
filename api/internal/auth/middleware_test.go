@@ -211,7 +211,7 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 		Slug:  "second-author-post",
 		Lang:  "en",
 		Title: "Second author's post",
-	}, second.ID)
+	}, &second)
 	if err != nil {
 		t.Fatal(err)
 	}
