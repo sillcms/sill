@@ -257,6 +257,11 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	if err != nil {
 		return Entry{}, mapErr(err)
 	}
+	if before.Lang != e.Lang {
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+			return Entry{}, err
+		}
+	}
 	if before.Status == "published" && e.Status == "published" &&
 		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang) {
 		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}

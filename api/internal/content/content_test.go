@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -273,5 +274,45 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	}
 	if notifier.calls != 3 {
 		t.Fatalf("delete draft calls = %d, want 3", notifier.calls)
+	}
+}
+
+func TestUpdateLanguageDetachesEntryTerms(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("add de language: %v", err)
+	}
+	notifier := &fakeNotifier{}
+	store := content.NewStore(pool, notifier)
+	termStore := terms.NewStore(pool, notifier)
+
+	entry, err := store.Create(ctx, validInput("language-move", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
+	if err != nil {
+		t.Fatalf("create entry: %v", err)
+	}
+	term, err := termStore.Create(ctx, terms.Input{
+		Taxonomy: "tag", Lang: "en", Slug: "language-move-tag", Name: "Language move tag",
+	})
+	if err != nil {
+		t.Fatalf("create term: %v", err)
+	}
+	if err := termStore.SetEntryTerms(ctx, entry.ID, []uuid.UUID{term.ID}); err != nil {
+		t.Fatalf("assign term: %v", err)
+	}
+
+	updated, err := store.Update(ctx, entry.ID, validInput("language-move", "de"))
+	if err != nil {
+		t.Fatalf("change entry language: %v", err)
+	}
+	if updated.Lang != "de" {
+		t.Fatalf("updated lang = %q, want de", updated.Lang)
+	}
+	var links int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entry_terms WHERE entry_id = $1`, entry.ID).Scan(&links); err != nil {
+		t.Fatalf("count entry terms: %v", err)
+	}
+	if links != 0 {
+		t.Fatalf("language change left %d entry term links, want 0", links)
 	}
 }

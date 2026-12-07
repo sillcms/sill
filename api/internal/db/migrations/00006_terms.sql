@@ -14,6 +14,7 @@ CREATE TABLE terms (
 );
 CREATE INDEX terms_translation_group ON terms (translation_group);
 CREATE INDEX terms_parent_id ON terms (parent_id);
+CREATE INDEX terms_lang ON terms (lang);
 
 CREATE TABLE entry_terms (
     entry_id uuid NOT NULL REFERENCES entries (id) ON DELETE CASCADE,

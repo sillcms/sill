@@ -3,6 +3,7 @@ package terms_test
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -59,6 +60,14 @@ func hasTag(tags []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func requireValidationError(t *testing.T, err error) {
+	t.Helper()
+	var validation terms.ValidationError
+	if !errors.As(err, &validation) {
+		t.Fatalf("error = %T %v, want ValidationError", err, err)
+	}
 }
 
 func TestCreateUpdateValidationAndConflict(t *testing.T) {
@@ -254,7 +263,7 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 		t.Fatalf("publish entry: %v", err)
 	}
 
-	list, err := store.ListPublic(ctx, "category", "en")
+	list, err := store.ListPublic(ctx, "category", "en", 0, 0)
 	if err != nil {
 		t.Fatalf("ListPublic: %v", err)
 	}
@@ -271,7 +280,7 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 		t.Fatalf("public count = %d, want only the one published entry", counted.Count)
 	}
 
-	entries, err := store.ListEntries(ctx, term.ID)
+	entries, err := store.ListEntries(ctx, term.ID, 0, 0)
 	if err != nil {
 		t.Fatalf("ListEntries: %v", err)
 	}
@@ -284,5 +293,155 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	}
 	if len(summaries) != 1 || summaries[0].ID != term.ID || summaries[0].Slug != term.Slug || summaries[0].Name != term.Name {
 		t.Fatalf("entry term summaries = %#v, want term %s", summaries, term.ID)
+	}
+}
+
+func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("add de language: %v", err)
+	}
+	notifier := &fakeNotifier{}
+	store := terms.NewStore(pool, notifier)
+	contentStore := content.NewStore(pool, notifier)
+
+	linked, err := store.Create(ctx, validInput(uniqueSlug("linked"), "en"))
+	if err != nil {
+		t.Fatalf("create linked term: %v", err)
+	}
+	entry := createEntry(t, pool, contentStore, uniqueSlug("linked-entry"))
+	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{linked.ID}); err != nil {
+		t.Fatalf("assign linked term: %v", err)
+	}
+	if _, err := store.Update(ctx, linked.ID, validInput(linked.Slug, "de")); err == nil {
+		t.Fatal("language change with linked entries accepted")
+	} else {
+		requireValidationError(t, err)
+	}
+
+	parent, err := store.Create(ctx, validInput(uniqueSlug("parent"), "en"))
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	childInput := validInput(uniqueSlug("child"), "en")
+	childInput.ParentID = &parent.ID
+	if _, err := store.Create(ctx, childInput); err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	parentUpdate := validInput(parent.Slug, "en")
+	parentUpdate.Taxonomy = "tag"
+	if _, err := store.Update(ctx, parent.ID, parentUpdate); err == nil {
+		t.Fatal("taxonomy change with child terms accepted")
+	} else {
+		requireValidationError(t, err)
+	}
+
+	free, err := store.Create(ctx, validInput(uniqueSlug("free"), "en"))
+	if err != nil {
+		t.Fatalf("create unlinked term: %v", err)
+	}
+	if _, err := store.Update(ctx, free.ID, validInput(free.Slug, "de")); err != nil {
+		t.Fatalf("move unlinked term language: %v", err)
+	}
+	if notifier.calls != 1 {
+		t.Fatalf("language move notifier calls = %d, want 1", notifier.calls)
+	}
+	for _, want := range []string{"list:post:de", "list:post:en"} {
+		if !hasTag(notifier.tags[0], want) {
+			t.Fatalf("language move tags %#v missing %q", notifier.tags[0], want)
+		}
+	}
+}
+
+func TestUpdateRejectsParentCycle(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &fakeNotifier{})
+	ctx := t.Context()
+
+	parent, err := store.Create(ctx, validInput(uniqueSlug("cycle-parent"), "en"))
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	childInput := validInput(uniqueSlug("cycle-child"), "en")
+	childInput.ParentID = &parent.ID
+	child, err := store.Create(ctx, childInput)
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+
+	update := validInput(parent.Slug, "en")
+	update.ParentID = &child.ID
+	if _, err := store.Update(ctx, parent.ID, update); err == nil {
+		t.Fatal("parent cycle accepted")
+	} else {
+		requireValidationError(t, err)
+	}
+	unchanged, err := store.Get(ctx, parent.ID)
+	if err != nil {
+		t.Fatalf("get parent: %v", err)
+	}
+	if unchanged.ParentID != nil {
+		t.Fatalf("parent after rejected update = %v, want nil", unchanged.ParentID)
+	}
+}
+
+func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("add de language: %v", err)
+	}
+	store := terms.NewStore(pool, &fakeNotifier{})
+	contentStore := content.NewStore(pool, &fakeNotifier{})
+
+	term, err := store.Create(ctx, validInput(uniqueSlug("guarded"), "en"))
+	if err != nil {
+		t.Fatalf("create term: %v", err)
+	}
+	entry := createEntry(t, pool, contentStore, uniqueSlug("guarded-entry"))
+	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{term.ID}); err != nil {
+		t.Fatalf("assign term: %v", err)
+	}
+	if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+		t.Fatalf("publish entry: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET lang = 'de' WHERE id = $1`, entry.ID); err != nil {
+		t.Fatalf("corrupt entry language fixture: %v", err)
+	}
+
+	list, err := store.ListPublic(ctx, "category", "en", 0, 0)
+	if err != nil {
+		t.Fatalf("ListPublic: %v", err)
+	}
+	for _, counted := range list {
+		if counted.ID == term.ID && counted.Count != 0 {
+			t.Fatalf("mismatched entry counted %d times, want 0", counted.Count)
+		}
+	}
+	entries, err := store.ListEntries(ctx, term.ID, 0, 0)
+	if err != nil {
+		t.Fatalf("ListEntries: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("mismatched entries = %#v, want none", entries)
+	}
+	summaries, err := store.SummariesForEntry(ctx, entry.ID)
+	if err != nil {
+		t.Fatalf("SummariesForEntry: %v", err)
+	}
+	if len(summaries) != 0 {
+		t.Fatalf("mismatched summaries = %#v, want none", summaries)
+	}
+}
+
+func TestTermsLangForeignKeyHasIndexInMigration(t *testing.T) {
+	data, err := os.ReadFile("../db/migrations/00006_terms.sql")
+	if err != nil {
+		t.Fatalf("read terms migration: %v", err)
+	}
+	normalized := strings.Join(strings.Fields(strings.ToLower(string(data))), " ")
+	if !strings.Contains(normalized, "create index terms_lang on terms (lang);") {
+		t.Fatal("00006_terms.sql does not create an index on terms.lang")
 	}
 }

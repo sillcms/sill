@@ -3,12 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -218,4 +220,132 @@ func TestEntryTermsUseEntryEditPermission(t *testing.T) {
 	if status != fiber.StatusForbidden {
 		t.Fatalf("other author read terms status = %d body %s, want 403", status, raw)
 	}
+}
+
+func TestPublicTermUnknownTaxonomyReturns404(t *testing.T) {
+	app, _ := testApp(t)
+	public := "public-token-123456"
+
+	for _, path := range []string{
+		"/api/v1/public/terms/foo/en/missing",
+		"/api/v1/public/terms/foo/en/missing/entries",
+	} {
+		status, raw := apiRequest(t, app, http.MethodGet, path, public, nil)
+		if status != fiber.StatusNotFound {
+			t.Fatalf("%s status = %d body %s, want 404", path, status, raw)
+		}
+	}
+}
+
+func TestTermListRoutesPaginate(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	lang := "l" + suffix
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ($1, $1)`, lang); err != nil {
+		t.Fatalf("create pagination language: %v", err)
+	}
+
+	const total = 105
+	termBatch := &pgx.Batch{}
+	targetTermID := uuid.New()
+	targetSlug := "page-term-" + suffix + "-000"
+	for i := 0; i < total; i++ {
+		id := uuid.New()
+		if i == 0 {
+			id = targetTermID
+		}
+		slug := fmt.Sprintf("page-term-%s-%03d", suffix, i)
+		termBatch.Queue(`INSERT INTO terms (id, taxonomy, lang, slug, name, description, translation_group)
+			VALUES ($1, 'tag', $2, $3, $4, '', $5)`,
+			id, lang, slug, fmt.Sprintf("Page term %03d", i), uuid.New())
+	}
+	termResults := pool.SendBatch(ctx, termBatch)
+	for i := 0; i < total; i++ {
+		if _, err := termResults.Exec(); err != nil {
+			_ = termResults.Close()
+			t.Fatalf("insert pagination term %d: %v", i, err)
+		}
+	}
+	if err := termResults.Close(); err != nil {
+		t.Fatalf("insert pagination terms: %v", err)
+	}
+
+	entryBatch := &pgx.Batch{}
+	for i := 0; i < total; i++ {
+		entryID := uuid.New()
+		entryBatch.Queue(`INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+			VALUES ($1, 'post', $2, $3, $4, 'published', $5, now())`,
+			entryID, fmt.Sprintf("paginated-entry-%s-%03d", suffix, i), lang, uuid.New(), fmt.Sprintf("Paginated entry %03d", i))
+		entryBatch.Queue(`INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, entryID, targetTermID)
+	}
+	entryResults := pool.SendBatch(ctx, entryBatch)
+	for i := 0; i < total*2; i++ {
+		if _, err := entryResults.Exec(); err != nil {
+			_ = entryResults.Close()
+			t.Fatalf("insert pagination entry batch statement %d: %v", i, err)
+		}
+	}
+	if err := entryResults.Close(); err != nil {
+		t.Fatalf("insert pagination entries: %v", err)
+	}
+
+	authStore := auth.NewStore(pool)
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	editorToken, _, err := authStore.CreateToken(ctx, editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+	public := "public-token-123456"
+
+	assertPublicTermsLen := func(path string, want int) {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, public, nil)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s status = %d body %s, want 200", path, status, raw)
+		}
+		list := decodeData[[]terms.CountedTerm](t, raw)
+		if len(list) != want {
+			t.Fatalf("%s len = %d, want %d", path, len(list), want)
+		}
+	}
+	publicTerms := "/api/v1/public/terms?taxonomy=tag&lang=" + lang
+	assertPublicTermsLen(publicTerms, 50)
+	assertPublicTermsLen(publicTerms+"&limit=200", 100)
+	assertPublicTermsLen(publicTerms+"&limit=10&offset=100", 5)
+
+	assertAdminTermsLen := func(path string, want int) {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, editorToken, nil)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s status = %d body %s, want 200", path, status, raw)
+		}
+		list := decodeData[[]terms.Term](t, raw)
+		if len(list) != want {
+			t.Fatalf("%s len = %d, want %d", path, len(list), want)
+		}
+	}
+	adminTerms := "/api/v1/admin/terms?taxonomy=tag&lang=" + lang
+	assertAdminTermsLen(adminTerms, 50)
+	assertAdminTermsLen(adminTerms+"&limit=200", 100)
+	assertAdminTermsLen(adminTerms+"&limit=10&offset=100", 5)
+
+	assertEntriesLen := func(path string, want int) {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, public, nil)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s status = %d body %s, want 200", path, status, raw)
+		}
+		list := decodeData[[]content.Entry](t, raw)
+		if len(list) != want {
+			t.Fatalf("%s len = %d, want %d", path, len(list), want)
+		}
+	}
+	termEntries := "/api/v1/public/terms/tag/" + lang + "/" + targetSlug + "/entries"
+	assertEntriesLen(termEntries, 50)
+	assertEntriesLen(termEntries+"?limit=200", 100)
+	assertEntriesLen(termEntries+"?limit=10&offset=100", 5)
 }

@@ -109,13 +109,15 @@ func collect(rows pgx.Rows, err error) ([]Term, error) {
 }
 
 // List returns admin terms; empty taxonomy or lang means all.
-func (s *Store) List(ctx context.Context, taxonomy, lang string) ([]Term, error) {
+func (s *Store) List(ctx context.Context, taxonomy, lang string, limit, offset int) ([]Term, error) {
 	if err := validateTaxonomyFilter(taxonomy); err != nil {
 		return nil, err
 	}
+	limit, offset = normalizePagination(limit, offset)
 	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM terms
 		WHERE ($1 = '' OR taxonomy = $1) AND ($2 = '' OR lang = $2)
-		ORDER BY taxonomy, lang, name`, taxonomy, lang))
+		ORDER BY taxonomy, lang, name, id
+		LIMIT $3 OFFSET $4`, taxonomy, lang, limit, offset))
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Term, error) {
@@ -123,17 +125,19 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Term, error) {
 }
 
 // ListPublic returns terms with counts of published entries only.
-func (s *Store) ListPublic(ctx context.Context, taxonomy, lang string) ([]CountedTerm, error) {
+func (s *Store) ListPublic(ctx context.Context, taxonomy, lang string, limit, offset int) ([]CountedTerm, error) {
 	if err := validateTaxonomyFilter(taxonomy); err != nil {
 		return nil, err
 	}
+	limit, offset = normalizePagination(limit, offset)
 	rows, err := s.pool.Query(ctx, `SELECT `+tcols+`, count(e.id)::bigint
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
-		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published'
+		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
 		WHERE ($1 = '' OR t.taxonomy = $1) AND ($2 = '' OR t.lang = $2)
 		GROUP BY t.id
-		ORDER BY t.taxonomy, t.lang, t.name`, taxonomy, lang)
+		ORDER BY t.taxonomy, t.lang, t.name, t.id
+		LIMIT $3 OFFSET $4`, taxonomy, lang, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -152,21 +156,24 @@ func (s *Store) ListPublic(ctx context.Context, taxonomy, lang string) ([]Counte
 
 // GetPublic returns one term by its public taxonomy/language/slug identity.
 func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Term, error) {
-	if err := validateTaxonomyFilter(taxonomy); err != nil {
-		return Term{}, err
+	if taxonomy != "category" && taxonomy != "tag" {
+		return Term{}, ErrNotFound
 	}
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms
 		WHERE taxonomy = $1 AND lang = $2 AND slug = $3`, taxonomy, lang, slug))
 }
 
 // ListEntries returns published entries assigned to the term, newest first.
-func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID) ([]content.Entry, error) {
+func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID, limit, offset int) ([]content.Entry, error) {
+	limit, offset = normalizePagination(limit, offset)
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.translation_group, e.author_id,
 		e.status, e.title, e.body, e.seo, e.published_at, e.created_at, e.updated_at
 		FROM entries e
 		JOIN entry_terms et ON et.entry_id = e.id
+		JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
 		WHERE et.term_id = $1 AND e.status = 'published'
-		ORDER BY e.published_at DESC, e.created_at DESC`, termID)
+		ORDER BY e.published_at DESC, e.created_at DESC, e.id
+		LIMIT $2 OFFSET $3`, termID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +200,9 @@ func (s *Store) EntryTerms(ctx context.Context, entryID uuid.UUID) ([]Term, erro
 // SummariesForEntry returns the compact terms embedded in public entry responses.
 func (s *Store) SummariesForEntry(ctx context.Context, entryID uuid.UUID) ([]Summary, error) {
 	rows, err := s.pool.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.name
-		FROM terms t JOIN entry_terms et ON et.term_id = t.id
+		FROM terms t
+		JOIN entry_terms et ON et.term_id = t.id
+		JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang
 		WHERE et.entry_id = $1 ORDER BY t.taxonomy, t.name`, entryID)
 	if err != nil {
 		return nil, err
@@ -249,6 +258,16 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 	before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return Term{}, err
+	}
+	if before.Taxonomy != in.Taxonomy || before.Lang != in.Lang {
+		var linked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_terms WHERE term_id = $1)
+			OR EXISTS (SELECT 1 FROM terms WHERE parent_id = $1)`, id).Scan(&linked); err != nil {
+			return Term{}, err
+		}
+		if linked {
+			return Term{}, ValidationError{"cannot change taxonomy or language while entries or child terms are linked"}
+		}
 	}
 	if err := validateParentTx(ctx, tx, &id, in); err != nil {
 		return Term{}, err
@@ -312,7 +331,7 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 	wanted := uniqueUUIDs(termIDs)
 	for _, termID := range wanted {
 		var termLang string
-		err := tx.QueryRow(ctx, `SELECT lang FROM terms WHERE id = $1`, termID).Scan(&termLang)
+		err := tx.QueryRow(ctx, `SELECT lang FROM terms WHERE id = $1 FOR SHARE`, termID).Scan(&termLang)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ValidationError{"unknown term id"}
 		}
@@ -392,7 +411,7 @@ func tagsForUpdate(before, after Term) []string {
 		return nil
 	}
 	tags := []string{"term:" + after.ID.String()}
-	if before.Name != after.Name {
+	if before.Name != after.Name || before.Lang != after.Lang {
 		tags = append(tags, "list:post:"+after.Lang)
 		if before.Lang != after.Lang {
 			tags = append(tags, "list:post:"+before.Lang)
@@ -426,6 +445,23 @@ func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Inpu
 	if taxonomy != in.Taxonomy || lang != in.Lang {
 		return ValidationError{"parent term must use the same taxonomy and language"}
 	}
+	if selfID != nil {
+		var cycle bool
+		err := tx.QueryRow(ctx, `WITH RECURSIVE ancestors AS (
+			SELECT id, parent_id, ARRAY[id] AS path FROM terms WHERE id = $1
+			UNION ALL
+			SELECT t.id, t.parent_id, array_append(a.path, t.id)
+			FROM terms t
+			JOIN ancestors a ON t.id = a.parent_id
+			WHERE t.id <> ALL (a.path)
+		) SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $2)`, *in.ParentID, *selfID).Scan(&cycle)
+		if err != nil {
+			return err
+		}
+		if cycle {
+			return ValidationError{"parent term would create a cycle"}
+		}
+	}
 	return nil
 }
 
@@ -450,6 +486,24 @@ func validateTaxonomyFilter(taxonomy string) error {
 		return ValidationError{"taxonomy must be category or tag"}
 	}
 	return nil
+}
+
+const (
+	defaultListLimit = 50
+	maxListLimit     = 100
+)
+
+func normalizePagination(limit, offset int) (int, int) {
+	if limit <= 0 {
+		limit = defaultListLimit
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
 }
 
 func uniqueUUIDs(ids []uuid.UUID) []uuid.UUID {

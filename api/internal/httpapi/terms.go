@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"strconv"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 
@@ -8,20 +10,47 @@ import (
 	"gocms/api/internal/terms"
 )
 
+func termListPage(c fiber.Ctx) (int, int, error) {
+	limit, offset := 0, 0
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return 0, 0, terms.ValidationError{Msg: "limit must be a positive integer"}
+		}
+		limit = n
+	}
+	if raw := c.Query("offset"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return 0, 0, terms.ValidationError{Msg: "offset must be a non-negative integer"}
+		}
+		offset = n
+	}
+	return limit, offset, nil
+}
+
 func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 	pub.Get("/terms", func(c fiber.Ctx) error {
-		list, err := d.Terms.ListPublic(c.Context(), c.Query("taxonomy"), c.Query("lang"))
+		limit, offset, err := termListPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Terms.ListPublic(c.Context(), c.Query("taxonomy"), c.Query("lang"), limit, offset)
 		if err != nil {
 			return err
 		}
 		return c.JSON(fiber.Map{"data": list})
 	})
 	pub.Get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
+		limit, offset, err := termListPage(c)
+		if err != nil {
+			return err
+		}
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
 		}
-		list, err := d.Terms.ListEntries(c.Context(), term.ID)
+		list, err := d.Terms.ListEntries(c.Context(), term.ID, limit, offset)
 		if err != nil {
 			return err
 		}
@@ -36,7 +65,11 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 	})
 
 	adm.Get("/terms", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
-		list, err := d.Terms.List(c.Context(), c.Query("taxonomy"), c.Query("lang"))
+		limit, offset, err := termListPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Terms.List(c.Context(), c.Query("taxonomy"), c.Query("lang"), limit, offset)
 		if err != nil {
 			return err
 		}
