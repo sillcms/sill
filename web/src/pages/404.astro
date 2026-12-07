@@ -1,19 +1,10 @@
 ---
-import Base from "../layouts/Base.astro";
+import NotFound from "../components/NotFound.astro";
 import { languages } from "../lib/cms";
-import { homePath } from "../lib/paths";
+import { cacheTagsHeader, siteCacheTags } from "../lib/cache-tags";
 
 const langs = await languages();
-const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code ?? "en";
+Astro.response.status = 404;
+Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));
 ---
-<Base lang={defaultLang} langs={langs}>
-  <title slot="head">404 — Page not found</title>
-  <meta slot="head" name="robots" content="noindex" />
-  <h1>404 — Page not found</h1>
-  <p>The page you are looking for does not exist.</p>
-  <ul>
-    {langs.map((lang) => (
-      <li><a href={homePath(lang.code, langs)} hreflang={lang.code} lang={lang.code}>{lang.code} home</a></li>
-    ))}
-  </ul>
-</Base>
+<NotFound langs={langs} />

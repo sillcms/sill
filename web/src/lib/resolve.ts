@@ -1,0 +1,56 @@
+// Resolve a public request path to the CMS resource it represents. The URL
+// scheme is the one in paths.ts: the default language has no prefix, posts
+// live under blog/, and the home page is the page whose slug is "home".
+import type { Language } from "./cms";
+
+export type EntryResolution = { kind: "entry"; type: "post" | "page"; lang: string; slug: string };
+export type BlogResolution = { kind: "blog"; lang: string };
+export type NotFoundResolution = { kind: "not-found" };
+export type PathResolution = EntryResolution | BlogResolution | NotFoundResolution;
+
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function segmentsFor(pathname: string): string[] {
+  let path = pathname.split(/[?#]/, 1)[0] ?? "";
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return [];
+  }
+  return path.split("/").filter(Boolean);
+}
+
+function defaultLanguage(langs: Language[]): Language | undefined {
+  return langs.find((lang) => lang.is_default) ?? langs[0];
+}
+
+function matchLanguagePrefix(segments: string[], langs: Language[]): { lang?: Language; rest: string[] } {
+  const match = langs
+    .filter((lang) => !lang.is_default && lang.url_prefix)
+    .map((lang) => ({ lang, prefix: lang.url_prefix.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean) }))
+    .filter(({ prefix }) => prefix.length > 0 && prefix.every((part, index) => segments[index] === part))
+    .sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  if (!match) return { rest: segments };
+  return { lang: match.lang, rest: segments.slice(match.prefix.length) };
+}
+
+export function resolveRequestPath(pathname: string, langs: Language[]): PathResolution {
+  const fallback = defaultLanguage(langs);
+  if (!fallback) return { kind: "not-found" };
+  const segments = segmentsFor(pathname);
+  const { lang, rest } = matchLanguagePrefix(segments, langs);
+  const activeLang = lang ?? fallback;
+
+  if (rest.length === 0) return { kind: "entry", type: "page", lang: activeLang.code, slug: "home" };
+  if (rest[0] === "blog") {
+    if (rest.length === 1) return { kind: "blog", lang: activeLang.code };
+    if (rest.length === 2 && slugPattern.test(rest[1])) {
+      return { kind: "entry", type: "post", lang: activeLang.code, slug: rest[1] };
+    }
+    return { kind: "not-found" };
+  }
+  if (rest.length === 1 && slugPattern.test(rest[0])) {
+    return { kind: "entry", type: "page", lang: activeLang.code, slug: rest[0] };
+  }
+  return { kind: "not-found" };
+}
