@@ -180,3 +180,86 @@ func TestIndexSlugHasNoMirror(t *testing.T) {
 		t.Fatalf("markdownMirrorPath(/index/) = %q, want none: /index.md is the home page", got)
 	}
 }
+
+func TestAgentFilesKeepTheirTypeAndAreNotNegotiated(t *testing.T) {
+	var mu sync.Mutex
+	renders := map[string]int{}
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		renders[r.URL.Path]++
+		mu.Unlock()
+		w.Header().Set("X-Cache-Tags", "site, list:post:en, list:page:en")
+		switch r.URL.Path {
+		case "/llms.txt", "/llms-full.txt":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, "# Example\n")
+		case "/sitemap.md":
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = io.WriteString(w, "# Sitemap\n")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+
+	for _, test := range []struct {
+		path        string
+		contentType string
+	}{
+		{"/llms.txt", "text/plain; charset=utf-8"},
+		{"/llms-full.txt", "text/plain; charset=utf-8"},
+		{"/sitemap.md", "text/markdown; charset=utf-8"},
+	} {
+		for range 2 {
+			status, header, body := request(t, app, http.MethodGet, test.path, map[string]string{"Accept": "text/markdown"})
+			if status != http.StatusOK || len(body) == 0 {
+				t.Fatalf("GET %s = %d %q, want a cached agent file", test.path, status, body)
+			}
+			if got := header.Get("Content-Type"); got != test.contentType {
+				t.Fatalf("GET %s Content-Type = %q, want %q", test.path, got, test.contentType)
+			}
+		}
+		mu.Lock()
+		count := renders[test.path]
+		mu.Unlock()
+		if count != 1 {
+			t.Fatalf("GET %s rendered %d times, want 1 cached render", test.path, count)
+		}
+		if err := cache.PurgeTags(context.Background(), []string{"list:post:en"}); err != nil {
+			t.Fatal(err)
+		}
+		request(t, app, http.MethodGet, test.path, nil)
+		mu.Lock()
+		count = renders[test.path]
+		mu.Unlock()
+		if count != 2 {
+			t.Fatalf("GET %s rendered %d times after a tag purge, want 2", test.path, count)
+		}
+	}
+}
+
+func TestUntaggedPlainTextPassesThrough(t *testing.T) {
+	var mu sync.Mutex
+	renders := 0
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		renders++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "User-agent: *\n")
+	})
+	app, _ := newTestDoor(t, origin, NewMemoryStore(1<<20), nil)
+
+	for range 2 {
+		status, _, body := request(t, app, http.MethodGet, "/robots.txt", nil)
+		if status != http.StatusOK || string(body) != "User-agent: *\n" {
+			t.Fatalf("GET /robots.txt = %d %q", status, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if renders != 2 {
+		t.Fatalf("/robots.txt rendered %d times, want 2 because untagged plain text is not cached", renders)
+	}
+}

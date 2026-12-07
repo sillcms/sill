@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -389,5 +390,33 @@ func TestUpdateLanguageDetachesEntryTerms(t *testing.T) {
 	}
 	if links != 0 {
 		t.Fatalf("language change left %d entry term links, want 0", links)
+	}
+}
+
+func TestTagsForChangeIncludesListForBodyAndSEOEdits(t *testing.T) {
+	before := content.Entry{
+		Type:   "post",
+		Slug:   "hello",
+		Lang:   "en",
+		Status: "published",
+		Title:  "Hello",
+		Body:   json.RawMessage(`[{"_type":"block"}]`),
+		SEO:    json.RawMessage(`{"description":"Before"}`),
+	}
+
+	bodyEdit := before
+	bodyEdit.Body = json.RawMessage(`[{"_type":"block","children":[]}]`)
+	if tags := content.TagsForChange(before, bodyEdit, false); !slices.Contains(tags, "list:post:en") {
+		t.Fatalf("body edit tags = %#v, want list:post:en", tags)
+	}
+
+	seoEdit := before
+	seoEdit.SEO = json.RawMessage(`{"description":"After"}`)
+	if tags := content.TagsForChange(before, seoEdit, false); !slices.Contains(tags, "list:post:en") {
+		t.Fatalf("SEO edit tags = %#v, want list:post:en", tags)
+	}
+
+	if tags := content.TagsForChange(before, before, false); slices.Contains(tags, "list:post:en") {
+		t.Fatalf("unchanged entry tags = %#v, do not want list:post:en", tags)
 	}
 }

@@ -33,6 +33,7 @@ services:
       DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
       DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
       DEPLOY_HOOK_SECRET: ${DEPLOY_HOOK_SECRET:-}
+      SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
       # Static builds run in this container and read media from its own front door.
       CMS_MEDIA_URL: http://127.0.0.1:8080
     volumes:
@@ -62,6 +63,7 @@ services:
       SITE_AI_INPUT: ${SITE_AI_INPUT:-}
       SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}
       SITE_NAME: ${SITE_NAME:-Go CMS}
+      SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
       SITE_LOGO_URL: ${SITE_LOGO_URL:-}
     ports:
       - "4321:4321"

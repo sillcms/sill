@@ -1,0 +1,138 @@
+// Agent-facing indexes of the published site. Kept free of Astro APIs so Bun
+// tests can exercise the exact output formats.
+import type { Entry, Language } from "./cms";
+import { entryMarkdown, markdownMirrorPath } from "./markdown";
+import { entryPath } from "./paths";
+
+export const llmsFullByteLimit = 5 * 1024 * 1024;
+
+const encoder = new TextEncoder();
+const byteLength = (value: string) => encoder.encode(value).length;
+
+const displayNames = typeof Intl.DisplayNames === "function"
+  ? new Intl.DisplayNames(["en"], { type: "language" })
+  : undefined;
+
+export function languageName(code: string): string {
+  return displayNames?.of(code) ?? code;
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function escapeInline(value: string): string {
+  return oneLine(value)
+    .replace(/([\\`*_[\]<>])/g, "\\$1")
+    .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
+    .replace(/!(?=\\\[)/g, "\\!");
+}
+
+function absolute(path: string, site: string | URL): string {
+  return new URL(path, site).href;
+}
+
+function mirrorURL(entry: Entry, langs: Language[], site: string | URL): string {
+  const mirror = markdownMirrorPath(entryPath(entry, langs));
+  return mirror ? absolute(mirror, site) : "";
+}
+
+function linkLine(entry: Entry, url: string): string {
+  const description = escapeInline(entry.seo.description ?? "");
+  return `- [${escapeInline(entry.title)}](${url})${description ? `: ${description}` : ""}`;
+}
+
+function entryMirrorLine(entry: Entry, langs: Language[], site: string | URL): string {
+  const url = mirrorURL(entry, langs, site);
+  return url ? linkLine(entry, url) : "";
+}
+
+function languageOrder(langs: Language[]): Map<string, number> {
+  return new Map(langs.map((lang, index) => [lang.code, index]));
+}
+
+function entriesInLanguageOrder(entries: Entry[], langs: Language[]): Entry[] {
+  const order = languageOrder(langs);
+  return entries
+    .filter((entry) => order.has(entry.lang))
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) =>
+      (order.get(a.entry.lang) ?? langs.length) - (order.get(b.entry.lang) ?? langs.length) || a.index - b.index
+    )
+    .map(({ entry }) => entry);
+}
+
+function homeDescription(entries: Entry[], langs: Language[]): string {
+  const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code;
+  const home = entries.find((entry) => entry.type === "page" && entry.slug === "home" && entry.lang === defaultLang)
+    ?? entries.find((entry) => entry.type === "page" && entry.slug === "home");
+  return oneLine(home?.seo.description ?? "");
+}
+
+export function llmsCacheTags(langs: Language[]): string[] {
+  return ["site", ...langs.flatMap((lang) => [`list:post:${lang.code}`, `list:page:${lang.code}`])];
+}
+
+export function llmsText(
+  entries: Entry[],
+  langs: Language[],
+  site: string | URL,
+  siteName: string,
+  configuredDescription = "",
+): string {
+  const lines = [`# ${escapeInline(siteName)}`];
+  const summary = oneLine(configuredDescription) || homeDescription(entries, langs);
+  if (summary) lines.push("", `> ${escapeInline(summary)}`);
+
+  for (const lang of langs) {
+    lines.push("", `## ${escapeInline(languageName(lang.code))}`, "");
+    const pages = entries.filter((entry) => entry.lang === lang.code && entry.type === "page");
+    const posts = entries
+      .filter((entry) => entry.lang === lang.code && entry.type === "post")
+      .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
+      .slice(0, 50);
+    for (const entry of [...pages, ...posts]) {
+      const line = entryMirrorLine(entry, langs, site);
+      if (line) lines.push(line);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function canonicalURL(entry: Entry, langs: Language[], site: string | URL): string {
+  return entry.seo.canonical || absolute(entryPath(entry, langs), site);
+}
+
+const cutLine = "Truncated: remaining entries omitted to stay under the 5 MB limit.\n";
+
+export function llmsFullText(
+  entries: Entry[],
+  langs: Language[],
+  site: string | URL,
+  byteLimit = llmsFullByteLimit,
+): string {
+  const parts = entriesInLanguageOrder(entries, langs).map((entry) => entryMarkdown(entry, canonicalURL(entry, langs, site)));
+  const full = parts.join("\n---\n\n");
+  if (byteLength(full) <= byteLimit) return full;
+
+  const budget = Math.max(0, byteLimit - byteLength(`\n${cutLine}`));
+  let output = "";
+  for (const part of parts) {
+    const candidate = output ? `${output}\n---\n\n${part}` : part;
+    if (byteLength(candidate) > budget) break;
+    output = candidate;
+  }
+  return `${output}${output ? "\n" : ""}${cutLine}`;
+}
+
+export function sitemapMarkdown(entries: Entry[], langs: Language[], site: string | URL): string {
+  const lines = ["# Sitemap"];
+  for (const lang of langs) {
+    lines.push("", `## ${escapeInline(languageName(lang.code))}`, "");
+    for (const entry of entries.filter((candidate) => candidate.lang === lang.code)) {
+      const line = entryMirrorLine(entry, langs, site);
+      if (line) lines.push(line);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}

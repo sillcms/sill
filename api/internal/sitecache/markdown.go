@@ -35,8 +35,24 @@ func isMarkdown(contentType string) bool {
 	return strings.EqualFold(mediaType, "text/markdown")
 }
 
+func isPlainText(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.TrimSpace(strings.Split(contentType, ";")[0])
+	}
+	return strings.EqualFold(mediaType, "text/plain")
+}
+
 func isPageRepresentation(contentType string) bool {
 	return isHTML(contentType) || isMarkdown(contentType)
+}
+
+func isCacheableRepresentation(header http.Header) bool {
+	contentType := header.Get("Content-Type")
+	if isHTML(contentType) || isMarkdown(contentType) {
+		return true
+	}
+	return isPlainText(contentType) && len(parseTags(header.Get("X-Cache-Tags"))) > 0
 }
 
 func prefersMarkdown(header string) bool {

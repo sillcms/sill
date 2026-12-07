@@ -6,6 +6,7 @@ interface ImportMetaEnv {
   readonly SITE_NOINDEX?: string;
   readonly SITE_THEME?: string;
   readonly SITE_NAME?: string;
+  readonly SITE_DESCRIPTION?: string;
   readonly SITE_LOGO_URL?: string;
 }
 

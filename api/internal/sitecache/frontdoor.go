@@ -248,7 +248,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		cancel()
 	}
 
-	if resp.status == http.StatusOK && isPageRepresentation(resp.header.Get("Content-Type")) && shareable(resp.header) {
+	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		_ = d.cache.Set(requestContext(c), cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)

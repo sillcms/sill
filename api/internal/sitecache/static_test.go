@@ -43,6 +43,9 @@ func staticFixtureFiles() map[string]string {
 		"about/index.html":        "<h1>about</h1>",
 		"blog/hello.md":           "# Hello\n",
 		"robots.txt":              "User-agent: *\n",
+		"llms.txt":                "# Example\n",
+		"llms-full.txt":           "# Full\n",
+		"sitemap.md":              "# Sitemap\n",
 		"sitemap-index.xml":       "<?xml version=\"1.0\"?><sitemapindex/>\n",
 		"assets/site.css":         "body{color:black}",
 		".well-known/tdmrep.json": "{\"tdm\":false}",
@@ -81,6 +84,9 @@ func TestStaticServesFilesWithTypesAndValidators(t *testing.T) {
 		{"/about/", "<h1>about</h1>", "text/html; charset=utf-8"},
 		{"/blog/hello.md", "# Hello\n", "text/markdown; charset=utf-8"},
 		{"/robots.txt", "User-agent: *\n", "text/plain; charset=utf-8"},
+		{"/llms.txt", "# Example\n", "text/plain; charset=utf-8"},
+		{"/llms-full.txt", "# Full\n", "text/plain; charset=utf-8"},
+		{"/sitemap.md", "# Sitemap\n", "text/markdown; charset=utf-8"},
 		{"/sitemap-index.xml", "<?xml version=\"1.0\"?><sitemapindex/>\n", "application/xml; charset=utf-8"},
 		{"/assets/site.css", "body{color:black}", "text/css; charset=utf-8"},
 		{"/.well-known/tdmrep.json", "{\"tdm\":false}", "application/json"},
@@ -347,5 +353,9 @@ func TestStaticNegotiatesMarkdownMirror(t *testing.T) {
 	_, header, body = request(t, app, http.MethodGet, "/about/", map[string]string{"Accept": "text/markdown"})
 	if string(body) != "<h1>about</h1>" || header.Get("Vary") != "" {
 		t.Fatalf("page without mirror = %q Vary %q, want HTML and no Vary", body, header.Get("Vary"))
+	}
+	status, header, body = request(t, app, http.MethodGet, "/llms.txt", map[string]string{"Accept": "text/markdown"})
+	if status != http.StatusOK || string(body) != "# Example\n" || !strings.HasPrefix(header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("llms.txt with markdown Accept = %d %q %q, want the plain-text file", status, header.Get("Content-Type"), body)
 	}
 }

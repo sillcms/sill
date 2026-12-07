@@ -13,8 +13,8 @@ there. For each HTML request the front door:
    `410` and `451` as those statuses),
 2. looks up the path in the page cache,
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
-4. stores only `200 text/html` and `200 text/markdown` responses, using the comma-separated
-   `X-Cache-Tags` response header and stripping that header before answering,
+4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain` responses
+   that opt in with `X-Cache-Tags`, using the comma-separated tag header and stripping that header before answering,
 5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
    and `304` for a matching `If-None-Match`,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
@@ -46,12 +46,24 @@ entry tag refreshes both. Entry responses carry `Vary: Accept` and a
 `Link: </path.md>; rel="alternate"; type="text/markdown"` header. Static exports write the same
 `.md` files, and in static build mode the front door picks the `.md` file or the HTML page by the same rule.
 
+## Agent indexes
+
+`/llms.txt` summarizes the site and links each language's published pages and newest 50 posts at
+their markdown mirror URLs; its summary comes from `SITE_DESCRIPTION` or the home page's SEO
+description. `/llms-full.txt` contains every published entry as markdown, default language first, up
+to 5 MB. `/sitemap.md` lists every published entry's mirror URL as a markdown index. All three are
+generated in live and static mode and depend on `site` plus the `list:post:<lang>` and
+`list:page:<lang>` tags of every active language.
+
 ## Tag publishing and publishers
 
 Any write that touches published content records the affected tags in `pending_publish_tags` in the
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
 `group:<translation_group>`; when a slug, type, language or status change affects navigation they
-also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
+also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves). An edit
+to a published entry's title, body or SEO fields also records `list:<type>:<lang>`, because indexes
+display those fields.
+
 Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Term writes record `term:<id>`, and renaming or deleting a term also records `list:post:<lang>`; a write to a published entry also records `term:<id>` for every category and tag it was on, so their archives refresh. Menu writes record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in

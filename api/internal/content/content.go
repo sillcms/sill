@@ -2,6 +2,7 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -335,10 +336,11 @@ func entryTermTagsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) ([]strin
 }
 
 // TagsForChange returns the cache tags a published-entry write can affect. The
-// entry and group cover detail pages and hreflang alternates. List and
-// language tags cover indexes and navigation, so they are included when the
-// entry's slug, type, language or status moves it in or out of navigation (or
-// the entry is deleted). Old and new values are both included for a move.
+// entry and group cover detail pages and hreflang alternates. List tags cover
+// indexes, and language tags cover navigation. Language tags are included when
+// the entry's slug, type, language or status moves it in or out of navigation
+// (or the entry is deleted); list tags also follow edits to fields indexes
+// display. Old and new values are both included for a move.
 func TagsForChange(before, after Entry, deleted bool) []string {
 	tags := []string{
 		"entry:" + after.ID.String(),
@@ -356,8 +358,8 @@ func TagsForChange(before, after Entry, deleted bool) []string {
 			tags = append(tags, "lang:"+before.Lang)
 		}
 	}
-	if !navigationChanged(before, after, deleted) && before.Title != after.Title {
-		// Index pages show titles, so a retitled entry also refreshes its list.
+	if !navigationChanged(before, after, deleted) && listContentChanged(before, after) {
+		// Index pages and agent indexes show titles, excerpts and descriptions.
 		tags = append(tags, "list:"+after.Type+":"+after.Lang)
 	}
 	return tags
@@ -366,6 +368,10 @@ func TagsForChange(before, after Entry, deleted bool) []string {
 func navigationChanged(before, after Entry, deleted bool) bool {
 	return deleted || before.Status != after.Status || before.Slug != after.Slug ||
 		before.Type != after.Type || before.Lang != after.Lang
+}
+
+func listContentChanged(before, after Entry) bool {
+	return before.Title != after.Title || !bytes.Equal(before.Body, after.Body) || !bytes.Equal(before.SEO, after.SEO)
 }
 
 func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, error) {
