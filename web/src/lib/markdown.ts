@@ -2,7 +2,9 @@
 // deliberately plain enough for agents to parse without depending on HTML.
 import type { Entry, PTBlock, PTSpan } from "./cms";
 
-const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) ? href : "#");
+// Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
+// or "/\t/evil" would leave the site.
+const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 export function markdownMirrorPath(entryPath: string): string {
   if (entryPath === "/") return "/index.md";
@@ -20,17 +22,23 @@ export function htmlPathForMirror(mirrorPath: string): string {
 
 // Escapes only what would change the meaning, so agents read plain prose:
 // inline markup anywhere, block markers only where a line starts.
-function escapeLine(line: string): string {
+function escapeInline(line: string): string {
   return line
     .replace(/([\\`*_[\]<>])/g, "\\$1")
     .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&")
-    .replace(/!(?=\\\[)/g, "\\!")
-    .replace(/^(\s*)([#>+=~-])/, "$1\\$2")
-    .replace(/^(\s*\d+)([.)])/, "$1\\$2");
+    .replace(/!(?=\\\[)/g, "\\!");
+}
+
+function escapeLineStart(text: string): string {
+  return text.replace(/^(\s*)([#>+=~-])/gm, "$1\\$2").replace(/^(\s*\d+)([.)])/gm, "$1\\$2");
+}
+
+function escapeInlineText(text: string): string {
+  return text.split("\n").map(escapeInline).join("\\\n");
 }
 
 function escapeText(text: string): string {
-  return text.split("\n").map(escapeLine).join("\\\n");
+  return escapeLineStart(escapeInlineText(text));
 }
 
 function codeSpan(text: string): string {
@@ -49,10 +57,10 @@ function destination(href: string): string {
 }
 
 function inline(block: PTBlock): string {
-  return (block.children ?? [])
+  const spans = (block.children ?? [])
     .map((span: PTSpan) => {
       const marks = new Set(span.marks ?? []);
-      let text = marks.has("code") ? codeSpan(span.text ?? "") : escapeText(span.text ?? "");
+      let text = marks.has("code") ? codeSpan(span.text ?? "") : escapeInlineText(span.text ?? "");
       const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text) ?? ["", "", text, ""];
       text = core;
       if (core && marks.has("strong")) text = `**${text}**`;
@@ -64,16 +72,19 @@ function inline(block: PTBlock): string {
       const link = block.markDefs?.find((def) => def._key === linkKey);
       if (link) text = `[${text}](${destination(link.href ?? "")})`;
       return lead + text + trail;
-    })
+    });
+  // Block markers are escaped on the joined text: spans like "1" and ". x"
+  // only form a list marker together.
+  const joined = spans
     .join("")
     // Leading indentation would turn a line into a code block.
     .replace(/^[ \t]+/gm, "");
+  return escapeLineStart(joined);
 }
 
 function textBlock(block: PTBlock): string {
   const text = inline(block);
-  const headings: Record<string, string> = { h2: "##", h3: "###", h4: "####" };
-  const heading = headings[block.style ?? ""];
+  const heading = new Map([["h2", "##"], ["h3", "###"], ["h4", "####"]]).get(block.style ?? "");
   if (heading) return `${heading} ${text}`;
   if (block.style === "blockquote") {
     return text.split("\n").map((line) => `> ${line}`).join("\n");

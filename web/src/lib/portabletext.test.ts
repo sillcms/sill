@@ -66,3 +66,17 @@ test("skips unsafe or unsized image blocks", () => {
   expect(imageBlock({ _type: "image", src: "/not-media/photo.jpg", width: 10, height: 10 }, "https://cms.test")).toBeNull();
   expect(imageBlock({ _type: "image", src: "/media/photo.jpg", width: 0, height: 10 }, "https://cms.test")).toBeNull();
 });
+
+test("rejects hrefs with backslashes or control characters", () => {
+  for (const href of ["/\\evil.example", "/\t/evil.example", "/\x00/evil.example"]) {
+    const html = toHTML([
+      textBlock("x", { children: [{ _type: "span", text: "x", marks: ["l"] }], markDefs: [{ _key: "l", _type: "link", href }] }),
+    ]);
+    expect(html).toBe('<p><a href="#">x</a></p>');
+  }
+});
+
+test("marks and styles named after Object properties render as plain text", () => {
+  expect(toHTML([textBlock("x", { children: [{ _type: "span", text: "x", marks: ["constructor", "toString"] }] })])).toBe("<p>x</p>");
+  expect(toHTML([textBlock("x", { style: "constructor" })])).toBe("<p>x</p>");
+});

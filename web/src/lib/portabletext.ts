@@ -6,10 +6,12 @@ import type { PTBlock, PTSpan } from "./cms";
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) ? href : "#");
+// Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil"
+// or "/\t/evil" would leave the site.
+const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
-const decorators: Record<string, string> = { strong: "strong", em: "em", code: "code", underline: "u" };
-const styles: Record<string, string> = { normal: "p", h2: "h2", h3: "h3", h4: "h4", blockquote: "blockquote" };
+const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
+const styles = new Map([["normal", "p"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["blockquote", "blockquote"]]);
 
 export type PTImage = { src: string; alt: string; width: number; height: number };
 
@@ -34,7 +36,7 @@ function spans(block: PTBlock): string {
     .map((span: PTSpan) => {
       let html = esc(span.text ?? "").replace(/\n/g, "<br>");
       for (const mark of span.marks ?? []) {
-        const tag = decorators[mark];
+        const tag = decorators.get(mark);
         if (tag) {
           html = `<${tag}>${html}</${tag}>`;
           continue;
@@ -65,7 +67,7 @@ export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = ()
       out += `<li>${spans(b)}</li>`;
       continue;
     }
-    const tag = styles[b.style ?? "normal"] ?? "p";
+    const tag = styles.get(b.style ?? "normal") ?? "p";
     out += `<${tag}>${spans(b)}</${tag}>`;
   }
   if (openList) out += `</${openList}>`;

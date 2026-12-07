@@ -164,3 +164,23 @@ test("mirror paths map back only for real mirrors", () => {
   expect(htmlPathForMirror("/about/.md")).toBe("");
   expect(htmlPathForMirror("/about.md")).toBe("/about/");
 });
+
+test("rejects link destinations with backslashes or control characters", () => {
+  for (const href of ["/\\evil.example", "/\t/evil.example", "/\n/evil.example"]) {
+    const markdown = portableTextMarkdown([
+      textBlock("x", { children: [{ _type: "span", text: "x", marks: ["l"] }], markDefs: [{ _key: "l", _type: "link", href }] }),
+    ]);
+    expect(markdown).toBe("[x](#)\n");
+  }
+});
+
+test("a style named after an Object property is not a heading", () => {
+  expect(portableTextMarkdown([textBlock("Hi", { style: "constructor" })])).toBe("Hi\n");
+});
+
+test("block markers split across spans are still escaped", () => {
+  const split = (...texts: string[]): PTBlock => ({ _type: "block", children: texts.map((text) => ({ _type: "span", text })) });
+  expect(portableTextMarkdown([split("1", ". not a list")])).toBe("1\\. not a list\n");
+  expect(portableTextMarkdown([split("", "- not a bullet")])).toBe("\\- not a bullet\n");
+  expect(portableTextMarkdown([split("a\n2", ") not a list")])).toBe("a\\\n2\\) not a list\n");
+});
