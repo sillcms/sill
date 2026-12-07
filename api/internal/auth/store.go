@@ -129,6 +129,11 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 	if err != nil {
 		return User{}, err
 	}
+	if !u.Has(CapEntriesPublishOwn) {
+		if err := unscheduleEntries(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
 	return u, tx.Commit(ctx)
 }
 
@@ -141,6 +146,10 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	if err := keepAnAdministrator(ctx, tx, id); err != nil {
 		return err
 	}
+	// Before the delete, because it sets entries.author_id to NULL.
+	if err := unscheduleEntries(ctx, tx, id); err != nil {
+		return err
+	}
 	res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 	if err != nil {
 		return err
@@ -149,6 +158,15 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	return tx.Commit(ctx)
+}
+
+// unscheduleEntries moves the user's scheduled entries back to draft. The
+// scheduler does not know who scheduled an entry, so without this it would
+// publish work of a user who can no longer publish.
+func unscheduleEntries(ctx context.Context, tx pgx.Tx, authorID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', updated_at = now()
+		WHERE author_id = $1 AND status = 'scheduled'`, authorID)
+	return err
 }
 
 // keepAnAdministrator refuses a change that would take away the last
