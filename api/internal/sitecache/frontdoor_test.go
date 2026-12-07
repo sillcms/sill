@@ -393,3 +393,50 @@ func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
 		t.Fatalf("plain response = %q; the query variant was cached for everyone", body)
 	}
 }
+
+func TestFrontDoorPassesRendererRedirectsToTheVisitor(t *testing.T) {
+	var originURL string
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/blog/hello" {
+			http.Redirect(w, r, originURL+"/blog/hello/?ref=x", http.StatusMovedPermanently)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<h1>hello</h1>"))
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	originURL = server.URL
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Redirects: fakeRedirects{}, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	status, header, _ := request(t, app, http.MethodGet, "/blog/hello", nil)
+	if status != http.StatusMovedPermanently || header.Get("Location") != "/blog/hello/?ref=x" {
+		t.Fatalf("GET /blog/hello = %d Location %q, want 301 to /blog/hello/?ref=x", status, header.Get("Location"))
+	}
+}
+
+func TestFrontDoorRewritesRendererRedirectUnderOriginPrefix(t *testing.T) {
+	var originURL string
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/post" {
+			http.Redirect(w, r, originURL+"/internal/post/?a=1#comments", http.StatusMovedPermanently)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	originURL = server.URL
+	app, err := NewApp(Config{Origin: server.URL + "/internal", Cache: NewMemoryStore(1 << 20), Redirects: fakeRedirects{}, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	status, header, _ := request(t, app, http.MethodGet, "/post", nil)
+	if status != http.StatusMovedPermanently || header.Get("Location") != "/post/?a=1#comments" {
+		t.Fatalf("GET /post = %d Location %q, want 301 to /post/?a=1#comments", status, header.Get("Location"))
+	}
+}

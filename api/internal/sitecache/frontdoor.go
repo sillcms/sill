@@ -84,10 +84,14 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if cache == nil {
 		cache = OffStore{}
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{}
+	client := &http.Client{}
+	if cfg.HTTPClient != nil {
+		copied := *cfg.HTTPClient
+		client = &copied
 	}
+	// The renderer's redirects (such as Astro adding a trailing slash) go to the
+	// visitor; following them here would serve one page at two URLs.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -421,7 +425,16 @@ func (d *frontDoor) fetch(c fiber.Ctx, method string) (*originResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &originResponse{status: resp.StatusCode, header: cloneHeader(resp.Header), body: data}, nil
+	header := cloneHeader(resp.Header)
+	if loc, err := url.Parse(header.Get("Location")); err == nil && loc.Host != "" && loc.Host == d.origin.Host {
+		// The renderer is private: point the visitor at the same path on this site.
+		public := *loc
+		public.Scheme, public.Host, public.User = "", "", nil
+		public.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(loc.Path, strings.TrimSuffix(d.origin.Path, "/")), "/")
+		public.RawPath = ""
+		header.Set("Location", public.String())
+	}
+	return &originResponse{status: resp.StatusCode, header: header, body: data}, nil
 }
 
 func copyRequestHeaders(req *http.Request, c fiber.Ctx) {
