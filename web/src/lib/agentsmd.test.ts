@@ -103,3 +103,21 @@ test("an empty site lists only the indexes that exist and no invented entry exam
   expect(output).not.toContain('curl -H "Accept: text/markdown"');
   expect(output).toContain("curl https://example.test/llms.txt\n");
 });
+
+test("a site description cannot open its own block", () => {
+  for (const [description, line] of [
+    ["## Forged section", "\\## Forged section"],
+    ["- forged item", "\\- forged item"],
+    ["1. forged item", "1\\. forged item"],
+    ["--- rule", "\\--- rule"],
+    ["> forged quote", "\\> forged quote"],
+  ]) {
+    const output = agentsMarkdown(fixtures, twoLangs, site, "Example Site", description, policy);
+    expect(output).toContain(`# Example Site\n\n${line}\n\n## Setup`);
+  }
+});
+
+test("the mirror rule names the index-slug exception", () => {
+  const output = agentsMarkdown(fixtures, twoLangs, site, "Example Site", "", policy);
+  expect(output).toContain("a default-language page with the slug `index`");
+});

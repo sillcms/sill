@@ -36,15 +36,12 @@ import (
 func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
-	shutdownLogs, err := logging.Setup(logging.Config{})
+	var err error
+	shutdownLogs, err = logging.Setup(logging.Config{})
 	if err != nil {
 		fatal("logging setup", err)
 	}
-	defer func() {
-		if err := shutdownLogs(context.Background()); err != nil {
-			slog.Error("log shutdown", "err", err)
-		}
-	}()
+	defer flushLogs()
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("config", err)
@@ -198,7 +195,19 @@ func main() {
 	}
 }
 
+var shutdownLogs = func(context.Context) error { return nil }
+
+func flushLogs() {
+	if err := shutdownLogs(context.Background()); err != nil {
+		slog.Error("log shutdown", "err", err)
+	}
+}
+
+// os.Exit skips deferred calls, so the OTLP batch is flushed here first.
 func fatal(msg string, err error) {
 	slog.Error(msg, "err", err)
-	os.Exit(1)
+	flushLogs()
+	exit(1)
 }
+
+var exit = os.Exit

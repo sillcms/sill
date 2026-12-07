@@ -28,6 +28,13 @@ export function escapeMarkdownInline(value: string): string {
     .replace(/!(?=\\\[)/g, "\\!");
 }
 
+// Text that starts a line must not open a heading, list, quote, table or rule.
+export function escapeMarkdownLine(value: string): string {
+  return escapeMarkdownInline(value)
+    .replace(/^([#+=|~-])/, "\\$1")
+    .replace(/^(\d+)([.)])/, "$1\\$2");
+}
+
 function absolute(path: string, site: string | URL): string {
   return new URL(path, site).href;
 }
@@ -86,7 +93,7 @@ export function llmsText(
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
   const summary = siteSummary(entries, langs, configuredDescription);
-  if (summary) lines.push("", `> ${escapeMarkdownInline(summary)}`);
+  if (summary) lines.push("", `> ${escapeMarkdownLine(summary)}`);
 
   for (const lang of langs) {
     lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");

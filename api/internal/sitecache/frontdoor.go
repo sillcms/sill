@@ -208,6 +208,7 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 }
 
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
+	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
 	r, err := d.media.Open(requestContext(c), key)
 	if err != nil {
@@ -233,6 +234,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
+	logging.SetCacheStatus(c, "bypass")
 	method := c.Method()
 	if (method == http.MethodGet || method == http.MethodHead) && c.Path() == botauth.DirectoryPath {
 		return d.serveBotDirectory(c, method == http.MethodHead)

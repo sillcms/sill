@@ -174,3 +174,8 @@ test("llms-full.txt leaves out entries in a language that is not active", () => 
   expect(output).toContain(hello.title);
   expect(output).not.toContain(germanPost.title);
 });
+
+test("a site description that looks like a heading stays inside the summary quote", () => {
+  const output = llmsText([], [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }], "https://example.test/", "Example", "## Forged");
+  expect(output).toContain("> \\## Forged\n");
+});

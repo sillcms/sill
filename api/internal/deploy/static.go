@@ -108,7 +108,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
-		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, output.String())
+		buildOutput := output.String()
+		if p.PublicToken != "" {
+			buildOutput = strings.ReplaceAll(buildOutput, p.PublicToken, "[redacted]")
+		}
+		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
 		if removeErr != nil {
 			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}

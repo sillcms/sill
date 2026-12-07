@@ -1,9 +1,12 @@
 package sitecache
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -465,5 +468,39 @@ func TestFrontDoorRewritesRendererRedirectUnderOriginPrefix(t *testing.T) {
 	status, header, _ := request(t, app, http.MethodGet, "/post", nil)
 	if status != http.StatusMovedPermanently || header.Get("Location") != "/post/?a=1#comments" {
 		t.Fatalf("GET /post = %d Location %q, want 301 to /post/?a=1#comments", status, header.Get("Location"))
+	}
+}
+
+func TestRequestLogsReportCacheStateOnEveryPath(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Cache-Tags", "site")
+		_, _ = w.Write([]byte("<h1>ok</h1>"))
+	}))
+	t.Cleanup(server.Close)
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Redirects: fakeRedirects{}, NotFound: &fakeNotFound{}, Timeout: time.Second, LogRequests: true})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	request(t, app, http.MethodPost, "/contact/", nil)
+	request(t, app, http.MethodGet, "/about/", nil)
+	request(t, app, http.MethodGet, "/about/", nil)
+
+	var states []string
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil || rec["msg"] != "request" {
+			continue
+		}
+		state, _ := rec["cache"].(string)
+		states = append(states, state)
+	}
+	if strings.Join(states, ",") != "bypass,miss,hit" {
+		t.Fatalf("cache states = %v, want bypass, miss, hit", states)
 	}
 }

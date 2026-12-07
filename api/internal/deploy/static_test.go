@@ -105,6 +105,7 @@ printf '<h1>old</h1>' > "$ASTRO_OUT_DIR/index.html"
 mkdir -p "$ASTRO_OUT_DIR"
 echo partial > "$ASTRO_OUT_DIR/partial.txt"
 echo broken-build-output
+echo "token=$CMS_PUBLIC_TOKEN" >&2
 exit 1
 `)
 	err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"})
@@ -113,6 +114,9 @@ exit 1
 	}
 	if !strings.Contains(err.Error(), "broken-build-output") {
 		t.Fatalf("Publish error does not include build output: %q", err.Error())
+	}
+	if strings.Contains(err.Error(), "test-public-token") || !strings.Contains(err.Error(), "token=[redacted]") {
+		t.Fatalf("Publish error leaks or drops the public token line: %q", err.Error())
 	}
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Fatalf("current = %q after failure, want unchanged %q", after, before)

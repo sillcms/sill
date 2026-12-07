@@ -1,6 +1,6 @@
 import { contentSignal, type AIPolicy } from "./aipolicy";
 import type { Entry, Language } from "./cms";
-import { escapeMarkdownInline, languageName, siteSummary } from "./llms";
+import { escapeMarkdownInline, escapeMarkdownLine, languageName, siteSummary } from "./llms";
 import { markdownMirrorPath } from "./markdown";
 import { entryPath, homePath } from "./paths";
 
@@ -36,7 +36,7 @@ export function agentsMarkdown(
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
   const summary = siteSummary(entries, langs, configuredDescription);
-  if (summary) lines.push("", escapeMarkdownInline(summary));
+  if (summary) lines.push("", escapeMarkdownLine(summary));
 
   lines.push(
     "",
@@ -59,7 +59,7 @@ export function agentsMarkdown(
     "",
     "### Entry markdown",
     "",
-    "Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path.",
+    "Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path. The one exception is a default-language page with the slug `index`: its `.md` path belongs to the home page, so it has no markdown mirror.",
   );
   const example = mirrorExample(entries, langs);
   if (example) {
