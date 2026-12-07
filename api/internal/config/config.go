@@ -22,6 +22,9 @@ type Config struct {
 	PageCache        string
 	PageCacheMaxMB   int
 	Publishers       []string
+	MediaDriver      string
+	MediaDir         string
+	MediaMaxMB       int
 }
 
 func Load() (Config, error) {
@@ -37,6 +40,9 @@ func Load() (Config, error) {
 		PageCache:        getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:   256,
 		Publishers:       []string{"cache"},
+		MediaDriver:      getenv("MEDIA_DRIVER", "local"),
+		MediaDir:         getenv("MEDIA_DIR", "./data/media"),
+		MediaMaxMB:       10,
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -51,6 +57,13 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("PAGE_CACHE_MAX_MB must be a positive integer")
 		}
 		c.PageCacheMaxMB = n
+	}
+	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return c, errors.New("MEDIA_MAX_MB must be a positive integer")
+		}
+		c.MediaMaxMB = n
 	}
 	if v := os.Getenv("PUBLISHERS"); v != "" {
 		c.Publishers = nil
@@ -68,6 +81,9 @@ func Load() (Config, error) {
 	case "memory", "off":
 	default:
 		return c, errors.New("PAGE_CACHE must be memory or off")
+	}
+	if c.MediaDriver != "local" {
+		return c, fmt.Errorf("unknown MEDIA_DRIVER %q (supported: local)", c.MediaDriver)
 	}
 	for _, name := range c.Publishers {
 		switch name {

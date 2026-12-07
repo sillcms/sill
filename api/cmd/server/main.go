@@ -20,9 +20,11 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 )
 
 func main() {
@@ -86,22 +88,30 @@ func main() {
 	}
 
 	redirectStore := redirects.NewStore(pool, notifier)
+	mediaDriver, err := storage.NewLocal(cfg.MediaDir)
+	if err != nil {
+		log.Fatalf("media storage: %v", err)
+	}
+	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
 		Redirects: redirectStore,
 		NotFound:  redirectStore,
+		Media:     mediaDriver,
 	})
 	if err != nil {
 		log.Fatalf("site front door: %v", err)
 	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:        pool,
-		Store:       content.NewStore(pool, notifier),
-		Redirects:   redirectStore,
-		Auth:        auth.NewStore(pool),
-		Deploys:     notifier,
-		PublicToken: cfg.PublicToken,
+		Pool:          pool,
+		Store:         content.NewStore(pool, notifier),
+		Redirects:     redirectStore,
+		Auth:          auth.NewStore(pool),
+		Deploys:       notifier,
+		PublicToken:   cfg.PublicToken,
+		Media:         mediaStore,
+		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
 	})
 
 	go func() {

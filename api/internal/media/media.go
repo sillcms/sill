@@ -1,0 +1,204 @@
+// Package media manages uploaded media metadata and storage objects.
+package media
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/storage"
+)
+
+var ErrNotFound = errors.New("media not found")
+var ErrForbidden = errors.New("forbidden")
+
+type ValidationError struct{ Msg string }
+
+func (e ValidationError) Error() string { return e.Msg }
+
+type Notifier interface {
+	PublicContentChangedTx(context.Context, pgx.Tx, []string) error
+}
+
+type Item struct {
+	ID         uuid.UUID  `json:"id"`
+	StorageKey string     `json:"-"`
+	Filename   string     `json:"filename"`
+	MIME       string     `json:"mime"`
+	Size       int64      `json:"size"`
+	Width      *int       `json:"width"`
+	Height     *int       `json:"height"`
+	Alt        string     `json:"alt"`
+	SHA256     string     `json:"sha256"`
+	UploadedBy *uuid.UUID `json:"uploaded_by"`
+	CreatedAt  time.Time  `json:"created_at"`
+	URL        string     `json:"url"`
+}
+
+type Store struct {
+	pool   *pgxpool.Pool
+	driver storage.Driver
+	notify Notifier
+}
+
+func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify Notifier) *Store {
+	return &Store{pool: pool, driver: driver, notify: notify}
+}
+
+var allowed = map[string]string{
+	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif",
+	"image/webp": ".webp", "image/avif": ".avif", "application/pdf": ".pdf",
+}
+
+func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, max int64, user *auth.User) (Item, error) {
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return Item{}, err
+	}
+	if int64(len(data)) > max {
+		return Item{}, ValidationError{"file is too large"}
+	}
+	mime := http.DetectContentType(data)
+	ext, ok := allowed[mime]
+	if !ok {
+		return Item{}, ValidationError{"unsupported file type"}
+	}
+	id := uuid.New()
+	now := time.Now().UTC()
+	key := fmt.Sprintf("%04d/%02d/%s%s", now.Year(), now.Month(), id, ext)
+	var width, height *int
+	if cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
+		width, height = &cfg.Width, &cfg.Height
+	}
+	sum := sha256.Sum256(data)
+	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
+		return Item{}, err
+	}
+	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: strings.TrimSpace(alt), SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		_ = s.driver.Delete(ctx, key)
+		return Item{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
+	if err == nil && s.notify != nil {
+		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		_ = s.driver.Delete(ctx, key)
+		return Item{}, err
+	}
+	item.URL = "/media/" + key
+	return item, nil
+}
+
+func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Item{}
+	for rows.Next() {
+		var m Item
+		if err := scan(rows, &m); err != nil {
+			return nil, err
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
+	var m Item
+	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media WHERE id=$1`, id), &m)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, ErrNotFound
+	}
+	return m, err
+}
+
+func (s *Store) UpdateAlt(ctx context.Context, id uuid.UUID, alt string, user *auth.User) (Item, error) {
+	current, err := s.Get(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	if !canManage(user, current.UploadedBy) {
+		return Item{}, ErrForbidden
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	defer tx.Rollback(ctx)
+	current.Alt = strings.TrimSpace(alt)
+	if _, err = tx.Exec(ctx, `UPDATE media SET alt=$2 WHERE id=$1`, id, current.Alt); err == nil && s.notify != nil {
+		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	return current, err
+}
+
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
+	current, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !canManage(user, current.UploadedBy) {
+		return ErrForbidden
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `DELETE FROM media WHERE id=$1`, id); err == nil && s.notify != nil {
+		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	err = s.driver.Delete(ctx, current.StorageKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+func canManage(user *auth.User, owner *uuid.UUID) bool {
+	return user != nil && (user.Has(auth.CapMediaManageAny) || owner != nil && *owner == user.ID)
+}
+
+type scanner interface{ Scan(...any) error }
+
+func scan(row scanner, m *Item) error {
+	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.SHA256, &m.UploadedBy, &m.CreatedAt)
+	m.URL = "/media/" + m.StorageKey
+	return err
+}

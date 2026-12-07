@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/storage"
 )
 
 const (
@@ -42,6 +43,7 @@ type Config struct {
 	HTTPClient *http.Client
 	Timeout    time.Duration
 	Now        func() time.Time
+	Media      storage.Driver
 }
 
 type frontDoor struct {
@@ -52,6 +54,7 @@ type frontDoor struct {
 	client    *http.Client
 	timeout   time.Duration
 	now       func() time.Time
+	media     storage.Driver
 	group     renderGroup
 }
 
@@ -84,11 +87,40 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	door := &frontDoor{
 		origin: origin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
-		client: client, timeout: timeout, now: now,
+		client: client, timeout: timeout, now: now, media: cfg.Media,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
+	if cfg.Media != nil {
+		app.Get("/media/*", door.serveMedia)
+		app.Head("/media/*", door.serveMedia)
+	}
 	app.Use(func(c fiber.Ctx) error { return door.handle(c) })
 	return app, nil
+}
+
+func (d *frontDoor) serveMedia(c fiber.Ctx) error {
+	key := c.Params("*")
+	r, err := d.media.Open(requestContext(c), key)
+	if err != nil {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+	}
+	defer r.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return badGateway(c)
+	}
+	mimeType := http.DetectContentType(data)
+	c.Set(fiber.HeaderContentType, mimeType)
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	if mimeType == "application/pdf" {
+		c.Set(fiber.HeaderContentDisposition, "attachment")
+	}
+	if c.Method() == http.MethodHead {
+		return c.Status(fiber.StatusOK).Send(nil)
+	}
+	return c.Send(data)
 }
 
 func (d *frontDoor) handle(c fiber.Ctx) error {

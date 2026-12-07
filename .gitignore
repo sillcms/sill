@@ -5,3 +5,4 @@ dist/
 api/server
 .osrc/
 .outsourcerer/
+data/
