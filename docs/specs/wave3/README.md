@@ -22,3 +22,13 @@ Six tasks run at the same time in separate checkouts and are merged afterwards. 
 - No new Go dependency unless your spec allows it. Say why in your report if you add one.
 - Finish with `scripts/check.sh` printing `check: ok`, then commit. If you are running out of time, commit what
   passes and say what is missing; a smaller finished piece beats a large unfinished one.
+
+## Final report
+
+When you finish, your final message is EXACTLY these five lines, nothing before them:
+OUTCOME: <done | partial | blocked> - <one sentence on what changed>
+PROOF: <the command(s) you ran and their result, or the file/PR that shows it>
+RISK: <what could still be wrong, or "none known">
+DECISION: <the one question the owner must answer, or "none">
+LINK: <PR, branch, file path or job id>
+Put any longer detail in a file and give its path on LINK. Never claim "done" without PROOF.
