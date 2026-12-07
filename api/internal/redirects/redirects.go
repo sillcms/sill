@@ -249,7 +249,7 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (R
 	if err != nil {
 		return Redirect{}, mapErr(err)
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
 		return Redirect{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return r, tx.Commit(ctx)

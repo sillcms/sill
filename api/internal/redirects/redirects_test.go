@@ -164,8 +164,8 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	if notify.calls != 1 {
 		t.Fatalf("notifier calls after create = %d, want 1", notify.calls)
 	}
-	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "site" {
-		t.Fatalf("redirect create tags = %#v, want exactly site", notify.tags)
+	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "redirects" {
+		t.Fatalf("redirect create tags = %#v, want exactly redirects", notify.tags)
 	}
 	if _, err := store.Create(context.Background(), Input{SourcePath: source, Target: "/elsewhere/", Status: 301}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate create error = %v, want ErrConflict", err)
