@@ -1,0 +1,32 @@
+# Hosting
+
+The CMS needs only containers and PostgreSQL, so it runs on Railway, a Hetzner server or any Docker host. Expose only the front door publicly.
+
+## Docker
+
+The repository includes a multi-stage `api/Dockerfile` (static binary, non-root) and optional
+compose profiles for the whole stack:
+
+```sh
+docker compose --profile app up -d --build
+```
+
+The `app` profile starts PostgreSQL, the API/front door and the Astro renderer. The web image runs
+Astro's production Node server. In a real deployment expose only the front door (`8080`) publicly; keep
+the API (`8795`) and renderer (`4321`) private.
+
+### Railway notes
+
+Railway can run the API image directly from `api/Dockerfile`, plus a separate web service and a
+PostgreSQL database. Set `DATABASE_URL` from Railway PostgreSQL, choose a strong `PUBLIC_TOKEN`, set
+the same value as `CMS_PUBLIC_TOKEN` on the web service, and point `RENDER_ORIGIN_URL` at the web
+service's private Railway address and port. Route the public Railway domain only to the front-door
+port (`8080` or the port configured in `SITE_LISTEN_ADDR`). No Railway build hook or CDN feature is
+required for normal cache invalidation.
+
+### Hetzner notes
+
+On a Hetzner VM or container host, use the compose `app` profile or the two images directly. Put a
+TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795` and `4321` on the private
+interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
+PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load balancer without Redis.

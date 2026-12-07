@@ -1,0 +1,49 @@
+# API reference
+
+The admin and public JSON API listens on `LISTEN_ADDR` (default `:8795`). Public routes take the read-only `PUBLIC_TOKEN`; admin routes take a user token created with `cms user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`.
+
+## Users, roles and tokens
+
+Roles follow WordPress' capability model:
+
+- **contributor**: create and edit own drafts; cannot publish
+- **author**: publish and edit own entries
+- **editor**: edit and publish any entry
+- **administrator**: everything, plus users, tokens and deploys
+
+Authors and contributors only see and change entries whose `author_id` is their user. Editors and
+administrators can work across authors. Every user can list, create and revoke their own API tokens;
+only administrators can manage users and trigger deploys. API tokens are 32 random bytes, hex-encoded
+with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored.
+
+## API
+
+| Route | Token | What |
+|---|---|---|
+| `GET /api/v1/public/languages` | public | Active languages |
+| `GET /api/v1/public/entries?lang=&type=` | public | Published entries |
+| `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |
+| `GET /api/v1/public/redirects` | public | Managed redirect rules |
+| `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
+| `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
+| `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
+| `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
+| `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
+| `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
+| `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
+| `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
+| `GET/POST /api/v1/admin/users` | administrator | List, create users |
+| `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
+| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |
+| `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
+| `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
+| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
+| `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
+| `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
+| `POST/GET /api/v1/admin/media` | author | Upload and list media |
+| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
+| `GET /media/<key>` | none | Public immutable media bytes on the site listener |
+
+Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
+Translations share a `translation_group`. A caller can attach a new entry to an existing group only
+when their role would also let them edit the entry already in that group.

@@ -1,195 +1,129 @@
-# Go CMS scaffold: Fiber API + Astro renderer
+# Go CMS
 
-The "Fiber API with an Astro front end" option from the Go CMS spec.
+A content management system with a Go API and an [Astro](https://astro.build/) front end. It keeps the ideas that made WordPress popular (familiar roles, posts and pages, translations, SEO, redirects) and rebuilds them as one Go binary and a private Astro renderer. A publish refreshes only the pages it changed, so there is no site rebuild and no plugin layer between visitors and the database.
 
-```
-api/   Go 1.26, Fiber v3, pgx/v5, goose, River
-       -> admin/public JSON API on :8795
-       -> host-agnostic public front door + page cache on :8080
-web/   Astro 7 renderer                       -> private render origin on :4321
-```
+## Get started
 
-The Go front door is the only public web surface. It applies managed redirects, serves the
-tagged page cache, reverse-proxies cache misses to Astro, and serves a stale cached page if
-the renderer errors or times out. Astro and the admin API are meant to be reachable only on
-the private network.
-
-## Run it locally
+You need Go 1.26, [Bun](https://bun.sh/) and Docker.
 
 ```sh
-cp .env.example .env            # then set PUBLIC_TOKEN and CMS_PUBLIC_TOKEN to the same random value
+cp .env.example .env            # set PUBLIC_TOKEN and CMS_PUBLIC_TOKEN to the same random value
 docker compose up -d            # PostgreSQL on :5442
-cd api && go run ./cmd/cms user create \
-  --email you@example.com --name "You" --role administrator
-# copy the cms_... token: it is printed once and only its SHA-256 hash is stored
-cd api && go run ./cmd/server   # applies migrations, starts API + jobs + front door
+cd api && go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
+cd api && go run ./cmd/server   # migrations, API, jobs and the public front door
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
 
-Visit the front door on `http://localhost:8080`. Use the user token as
-`Authorization: Bearer cms_...` for `/api/v1/admin/*` on `:8795`. The Astro renderer keeps
-using the separate read-only `PUBLIC_TOKEN`/`CMS_PUBLIC_TOKEN` value for `/api/v1/public/*`.
+`cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`.
 
-`astro build` with static output still works as an export mode for hosts that only serve files;
-use the `webhook` publisher described below to trigger that build.
-
-## Users, roles and tokens
-
-Roles follow WordPress' capability model:
-
-- **contributor**: create and edit own drafts; cannot publish
-- **author**: publish and edit own entries
-- **editor**: edit and publish any entry
-- **administrator**: everything, plus users, tokens and deploys
-
-Authors and contributors only see and change entries whose `author_id` is their user. Editors and
-administrators can work across authors. Every user can list, create and revoke their own API tokens;
-only administrators can manage users and trigger deploys. API tokens are 32 random bytes, hex-encoded
-with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored.
-
-## API
-
-| Route | Token | What |
-|---|---|---|
-| `GET /api/v1/public/languages` | public | Active languages |
-| `GET /api/v1/public/entries?lang=&type=` | public | Published entries |
-| `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |
-| `GET /api/v1/public/redirects` | public | Managed redirect rules |
-| `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
-| `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
-| `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
-| `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
-| `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
-| `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
-| `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
-| `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
-| `GET/POST /api/v1/admin/users` | administrator | List, create users |
-| `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
-| `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |
-| `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
-| `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
-| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
-| `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
-| `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
-| `POST/GET /api/v1/admin/media` | author | Upload and list media |
-| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
-| `GET /media/<key>` | none | Public immutable media bytes on the site listener |
-
-Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
-Translations share a `translation_group`. A caller can attach a new entry to an existing group only
-when their role would also let them edit the entry already in that group.
-
-## Front door and page cache
-
-`SITE_LISTEN_ADDR` serves only public GET/HEAD traffic and asset proxying; no admin API is exposed
-there. For each HTML request the front door:
-
-1. applies an exact managed redirect first (`301`, `302`, `307` as `Location` redirects;
-   `410` and `451` as those statuses),
-2. looks up the path in the page cache,
-3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
-4. stores only `200 text/html` responses, using the comma-separated `X-Cache-Tags` response header
-   and stripping that header before answering,
-5. answers with an `ETag`, `Cache-Control: public, s-maxage=60, stale-while-revalidate=600`,
-   and `304` for a matching `If-None-Match`,
-6. passes origin `404`s through unchanged and records their paths in the not-found log,
-7. never caches error responses, and serves the last purged or expired copy when the renderer
-   errors or times out (otherwise a plain `502`).
-
-Non-HTML assets are proxied through without caching in this layer. `PAGE_CACHE=memory` is a bounded
-per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
-the page cache. The store interface is deliberately serializable so a Redis driver can be added later
-without changing publishers or the front door.
-
-With several API instances, each instance has its own memory cache. Purges are broadcast on the
-PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
-
-## Tag publishing and static-export webhooks
-
-Any write that touches published content records the affected tags in `pending_publish_tags` in the
-same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
-`group:<translation_group>`; when a slug, type, language or status change affects navigation they
-also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
-Redirect writes record the `site` tag.
-
-When the debounce settles, the worker atomically drains all pending tags and runs every driver in
-`PUBLISHERS` (comma-separated, default `cache`):
-
-- `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
-- `webhook`: sends the existing signed static-export POST to `DEPLOY_HOOK_URL`; the JSON body now
-  includes a `"tags"` array in addition to `event`, `reason` and `changed_at`. Add it as
-  `PUBLISHERS=cache,webhook` when a static export or CI build should also run.
-
-Failures retry with backoff, drained tags are restored for the retry, every run is logged in
-`deploys`, and the job runs again when new tags arrive while it is working. Future CDN purgers can
-implement the same small publisher interface.
-
-## Redirects and not-found paths
-
-Redirect sources are site paths such as `/old/`; targets are site paths or absolute `http(s)` URLs,
-with status 301, 302, 307, 410 or 451. The Go front door enforces all five statuses on every host,
-so hard 410/451 responses no longer depend on a CDN. When a published entry's URL changes (for
-example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
-
-At static-export build time `web/src/pages/_redirects.ts` still emits `dist/_redirects` in the
-Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
-451 rows are emitted as comments for hosts that cannot represent them. They remain visible through
-`GET /api/v1/public/redirects`. `POST /api/v1/public/not-found` upserts hit counts, and the admin
-endpoint returns the 100 most-hit paths for editorial review.
-
-## Environment variables
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `DATABASE_URL` | required | PostgreSQL connection string |
-| `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
-| `LISTEN_ADDR` | `:8795` | Admin/public JSON API listener |
-| `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
-| `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin |
-| `PUBLIC_TOKEN` | required, 16+ chars | Read-only public API token used by Astro |
-| `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
-| `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook` |
-| `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
-| `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for `X-CMS-Signature` |
-| `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
-| `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer |
-| `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
-| `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
-| `MEDIA_DIR` | `./data/media` | Local media storage directory |
-| `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
-
-## Docker and hosting
-
-The repository includes a multi-stage `api/Dockerfile` (static binary, non-root) and optional
-compose profiles for the whole stack:
+Or run the whole stack in containers:
 
 ```sh
 docker compose --profile app up -d --build
 ```
 
-The `app` profile starts PostgreSQL, the API/front door and the Astro renderer. The web image uses
-Astro's dev server as a temporary server renderer until the wave-2 Astro SSR task replaces it with
-the production Node adapter. In a real deployment expose only the front door (`8080`) publicly; keep
-the API (`8795`) and renderer (`4321`) private.
+## Themes
 
-### Railway notes
+The site ships with 10 themes, each a set of design tokens with light and dark modes. Choose one with `SITE_THEME`; the default is `modern-minimalist`.
 
-Railway can run the API image directly from `api/Dockerfile`, plus a separate web service and a
-PostgreSQL database. Set `DATABASE_URL` from Railway PostgreSQL, choose a strong `PUBLIC_TOKEN`, set
-the same value as `CMS_PUBLIC_TOKEN` on the web service, and point `RENDER_ORIGIN_URL` at the web
-service's private Railway address and port. Route the public Railway domain only to the front-door
-port (`8080` or the port configured in `SITE_LISTEN_ADDR`). No Railway build hook or CDN feature is
-required for normal cache invalidation.
+| Theme | Theme | Theme |
+| --- | --- | --- |
+| `modern-minimalist` | `ocean-depths` | `sunset-boulevard` |
+| `forest-canopy` | `golden-hour` | `arctic-frost` |
+| `desert-rose` | `tech-innovation` | `botanical-garden` |
+| `midnight-galaxy` | | |
 
-### Hetzner notes
+Every theme passes a WCAG AA contrast test in both modes. Pages use view transitions, speculation rules for faster next-page loads, container queries and a dark-mode toggle that remembers the reader's choice.
 
-On a Hetzner VM or container host, use the compose `app` profile or the two images directly. Put a
-TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795` and `4321` on the private
-interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
-PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load balancer without Redis.
+## Why this CMS?
 
-## Not in the scaffold yet
+**No rebuilds on publish.** Static site generators rebuild every page when one changes; WordPress layers plugins and caches to stay fast. Here the Go binary is the public front door with a built-in page cache. Every page carries cache tags, and a publish purges only the tags it touched, within seconds. Visitors get cached pages in about a millisecond, and cached pages stay up if the renderer is down.
 
-One table per content type, taxonomies, menus, media, revisions,
-the admin app, MCP, plugins, production Astro SSR output and token themes (the next wave-2 web task).
+**A smaller attack surface.** The Astro renderer and the admin API are not reachable from the internet; the front door only serves `GET` and `HEAD`. The renderer holds a read-only token, so a flaw in a theme cannot change content. Roles and capabilities are checked on every admin call.
+
+**Structured content, not serialized HTML.** Entry bodies are [Portable Text](https://www.portabletext.org/), structured JSON that renders to HTML only at the edge of the system. The same content can feed a web page, an email or another API.
+
+**Languages in the core.** Every entry has a language and a translation group. URLs get a language prefix, pages get `hreflang` links, and sitemaps are split per language, without a translation plugin.
+
+**Runs anywhere.** The API needs PostgreSQL and a container host: Railway, a Hetzner server or any Docker host. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
+
+**Built for agents.** The repository carries [agent skills](skills/README.md) for reviewing changes, writing docs and checking the site in a browser, and every feature is built from a written spec by coding agents under the same checks people use.
+
+## How it works
+
+```text
+visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer :4321 (private)
+              │ redirects, page cache,                │ reads the public API
+              │ stale-if-error, media                 ▼
+              │                                  Go API :8795 (private)
+              │◀──── purge by tag (LISTEN/NOTIFY) ────┤ admin and public JSON
+                                                      ▼
+                                                 PostgreSQL + River jobs
+```
+
+1. An editor saves or publishes through the admin API.
+2. In the same database transaction the API records which cache tags the change affects (`entry:<id>`, `list:post:en`, and so on) and queues one debounced job.
+3. The job purges those tags from the page cache on every API instance, and can also call a webhook for a static export or a CDN.
+4. The next visitor to an affected page gets a fresh render; every other page stays cached.
+
+`astro build` with `OUTPUT=static` still produces a plain static site for hosts that only serve files.
+
+## Features
+
+**Content**: posts and pages in many languages, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.
+
+**Users**: administrator, editor, author and contributor roles with WordPress-style capabilities; per-user API tokens, stored hashed.
+
+**SEO**: per-language sitemaps with `hreflang`, `robots.txt`, canonical URLs, breadcrumbs, managed redirects (301, 302, 307, 410, 451), automatic 301s when a published URL changes, and a not-found log.
+
+**Delivery**: a front door with a page cache, purge by tag, ETags, stale-if-error, and pluggable publishers (`cache`, `webhook`).
+
+**Agents**: [agent skills](skills/README.md), task specs in [`docs/specs/`](docs/specs/), and UX acceptance journeys in [`acceptance/`](acceptance/).
+
+Categories and tags, navigation menus, the admin app, an MCP server, plugins and the WordPress importer are on the [roadmap](https://github.com/itaides/go-cms/issues?q=is%3Aissue+label%3Aepic).
+
+## Portable platforms
+
+| Layer | Today | Planned or swappable |
+| --- | --- | --- |
+| Database | PostgreSQL 17 | any managed PostgreSQL |
+| Page cache | in-memory LRU per instance, purged over PostgreSQL LISTEN/NOTIFY | Redis or Valkey for a shared cache |
+| Media storage | local filesystem | S3-compatible storage |
+| Publishing | page-cache purge, signed webhook | CDN purge by tag |
+| Hosting | Docker Compose, Railway, Hetzner | any container host |
+
+## Status
+
+The CMS is **early and not ready for production**. The API, the front door and the site work end to end and are covered by tests, but there is no admin app yet and the API may change without notice. Progress is tracked as [epics and issues](https://github.com/itaides/go-cms/issues).
+
+## Development
+
+```sh
+scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
+```
+
+The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the check script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
+
+Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people and coding agents alike.
+
+| Document | Covers |
+| --- | --- |
+| [API reference](docs/reference/api.md) | Routes, roles and tokens |
+| [Configuration](docs/reference/configuration.md) | Environment variables |
+| [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
+| [Hosting](docs/guides/hosting.md) | Docker, Railway and Hetzner |
+| [ADR 0001](docs/adr/0001-host-agnostic-rendering-and-cache.md) | Why rendering and caching work this way |
+
+## Repository structure
+
+```text
+api/
+  cmd/server/     API, jobs and the public front door in one binary
+  cmd/cms/        CLI (cms user create)
+  internal/       content, auth, redirects, media, scheduler, sitecache, deploy, httpapi
+web/              Astro site: pages, layout, components, themes
+skills/           agent skills, adapted from EmDash
+acceptance/       UX acceptance journeys and tester instructions
+docs/             reference, guides, ADRs and task specs
+scripts/          check script
+```

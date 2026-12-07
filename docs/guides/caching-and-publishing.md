@@ -1,0 +1,61 @@
+# Caching and publishing
+
+How the Go front door serves pages, and how a content change reaches visitors without rebuilding the site. The decision behind this design is [ADR 0001](../adr/0001-host-agnostic-rendering-and-cache.md).
+
+## Front door and page cache
+
+`SITE_LISTEN_ADDR` serves only public GET/HEAD traffic and asset proxying; no admin API is exposed
+there. For each HTML request the front door:
+
+1. applies an exact managed redirect first (`301`, `302`, `307` as `Location` redirects;
+   `410` and `451` as those statuses),
+2. looks up the path in the page cache,
+3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
+4. stores only `200 text/html` responses, using the comma-separated `X-Cache-Tags` response header
+   and stripping that header before answering,
+5. answers with an `ETag`, `Cache-Control: public, s-maxage=60, stale-while-revalidate=600`,
+   and `304` for a matching `If-None-Match`,
+6. passes origin `404`s through unchanged and records their paths in the not-found log,
+7. never caches error responses, and serves the last purged or expired copy when the renderer
+   errors or times out (otherwise a plain `502`).
+
+Non-HTML assets are proxied through without caching in this layer. `PAGE_CACHE=memory` is a bounded
+per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
+the page cache. The store interface is deliberately serializable so a Redis driver can be added later
+without changing publishers or the front door.
+
+With several API instances, each instance has its own memory cache. Purges are broadcast on the
+PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
+
+## Tag publishing and static-export webhooks
+
+Any write that touches published content records the affected tags in `pending_publish_tags` in the
+same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
+`group:<translation_group>`; when a slug, type, language or status change affects navigation they
+also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
+Redirect writes record the `site` tag.
+
+When the debounce settles, the worker atomically drains all pending tags and runs every driver in
+`PUBLISHERS` (comma-separated, default `cache`):
+
+- `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
+- `webhook`: sends the existing signed static-export POST to `DEPLOY_HOOK_URL`; the JSON body now
+  includes a `"tags"` array in addition to `event`, `reason` and `changed_at`. Add it as
+  `PUBLISHERS=cache,webhook` when a static export or CI build should also run.
+
+Failures retry with backoff, drained tags are restored for the retry, every run is logged in
+`deploys`, and the job runs again when new tags arrive while it is working. Future CDN purgers can
+implement the same small publisher interface.
+
+## Redirects and not-found paths
+
+Redirect sources are site paths such as `/old/`; targets are site paths or absolute `http(s)` URLs,
+with status 301, 302, 307, 410 or 451. The Go front door enforces all five statuses on every host,
+so hard 410/451 responses no longer depend on a CDN. When a published entry's URL changes (for
+example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
+
+At static-export build time `web/src/pages/_redirects.ts` still emits `dist/_redirects` in the
+Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
+451 rows are emitted as comments for hosts that cannot represent them. They remain visible through
+`GET /api/v1/public/redirects`. `POST /api/v1/public/not-found` upserts hit counts, and the admin
+endpoint returns the 100 most-hit paths for editorial review.
