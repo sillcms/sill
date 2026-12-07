@@ -19,4 +19,4 @@ The current catch-all route uses `languages()` to resolve a request. It then cal
 
 Pass an entry's `body` to `toHTML()` from `web/src/lib/portabletext.ts`. The returned HTML is suitable for Astro's `set:html` because the renderer escapes content and controls the supported marks and block output. Review that guarantee before adding a block or link attribute.
 
-Do not fetch draft, private, or scheduled content from public pages. Preview is not a shipped public-site workflow. Do not add terms, menus, settings, widgets, comments, or search calls: their public APIs are not built and belong in the **Content features** epic.
+Do not fetch draft, private, or scheduled content from public pages. Preview is not a shipped public-site workflow. Navigation menus come from `GET /api/v1/public/menus/:location/:lang`; pages that render one carry the `site` cache tag. Do not add terms, settings, widgets, comments, or search calls: their public APIs are not built and belong in the **Content features** epic.

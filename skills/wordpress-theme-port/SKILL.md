@@ -22,7 +22,7 @@ Source code establishes behavior; a live page establishes rendered state. Record
 
 ## Plan the port
 
-Inventory the required page types, responsive states, components, interactions, content, and redirects. Map PHP templates to Astro routes, layouts, and components. Map only shipped WordPress concepts to existing CMS features. The current content model has fixed `post` and `page` types; it has no terms, menus, settings, widgets, search, comments, custom content types, or plugin runtime.
+Inventory the required page types, responsive states, components, interactions, content, and redirects. Map PHP templates to Astro routes, layouts, and components. Map only shipped WordPress concepts to existing CMS features. The current content model has fixed `post` and `page` types; navigation menus exist (`GET /api/v1/public/menus/:location/:lang`); it has no terms, settings, widgets, search, comments, custom content types, or plugin runtime.
 
 Use fixed Astro components for presentation that editors do not manage. Track missing editorial features in the **Content features** GitHub epic and runtime extensions in the **Plugins** epic. Do not invent an API to make the port appear complete.
 

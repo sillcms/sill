@@ -28,7 +28,7 @@ Check these references against the code when the repository has changed. `web/sr
 
 ## Respect missing product surfaces
 
-The CMS has no shipped custom content types, terms/taxonomies, menus, site-settings API, widgets, comments, or search. Do not invent endpoints, tables, helpers, or seed formats for them. Track these gaps in the **Content features** GitHub epic. The plugin runtime is also not built; track extension work in the **Plugins** epic.
+The CMS has no shipped custom content types, terms/taxonomies, site-settings API, widgets, comments, or search. Do not invent endpoints, tables, helpers, or seed formats for them. Track these gaps in the **Content features** GitHub epic. Navigation menus are built: read one with `GET /api/v1/public/menus/:location/:lang` (a tree of items with resolved `href`s; an unknown menu is empty) and tag the page `site`, because every menu change purges `site`. The plugin runtime is also not built; track extension work in the **Plugins** epic.
 
 `SITE_THEME` is deployment configuration, not an editor-managed CMS setting. Media uploads and revisions exist, but the public client exposes neither as a general page-building API.
 

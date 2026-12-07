@@ -29,4 +29,4 @@ Use `entryPath`, `homePath`, and `blogPath`; do not concatenate slugs in templat
 
 `seo` may contain `title`, `description`, `canonical`, `robots`, and `og_image`. `web/src/components/Seo.astro` owns canonical, alternate-language, Open Graph, and structured metadata for an entry. Keep that logic centralized so a theme cannot silently omit it.
 
-The model does not accept arbitrary entry types or custom fields. Track custom content types, terms, menus, comments, and search in the **Content features** epic instead of extending documentation beyond shipped code.
+The model does not accept arbitrary entry types or custom fields. Track custom content types, terms, comments, and search in the **Content features** epic instead of extending documentation beyond shipped code.

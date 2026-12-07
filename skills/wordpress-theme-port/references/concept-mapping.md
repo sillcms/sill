@@ -32,7 +32,7 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | title/content | `entry.title` and Portable Text `entry.body` |
 | excerpt/custom fields | No generic fields; derive presentation only when requirements allow it |
 | featured image | No dedicated field; `seo.og_image` is metadata, not a general image model |
-| `register_nav_menu()` / `wp_nav_menu()` | Menus are not built; use fixed Astro navigation or track the feature |
+| `register_nav_menu()` / `wp_nav_menu()` | A menu per location and language from `PUT /api/v1/admin/menus/:location/:lang`, read with `GET /api/v1/public/menus/:location/:lang`; items link to an entry or a URL, up to 3 levels |
 | Customizer value | Theme token or environment configuration when deployment-owned; editor settings are not built |
 | sidebar/widget | Fixed Astro component; editor-managed widgets are not built |
 | shortcode/block | Content migration plus a trusted Portable Text renderer for known shapes; extension API not built |
