@@ -14,6 +14,10 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [writing-comments](writing-comments/SKILL.md) | Write or edit Go doc comments and inline comments. |
 | [triaging-bugs](triaging-bugs/SKILL.md) | Reproduce, diagnose and fix a reported bug with a regression test. |
 | [writing-prs](writing-prs/SKILL.md) | Write a pull request title and description. |
+| [landing-branches](landing-branches/SKILL.md) | Merge a finished task branch onto main after others landed, resolving conflicts in shared files and fixing the check. |
+| [building-alternatives](building-alternatives/SKILL.md) | Build an independent second solution to a task, for comparison. |
+| [judging-alternatives](judging-alternatives/SKILL.md) | Compare two solutions to one task and recommend which to land. |
+| [analyzing-delegate-runs](analyzing-delegate-runs/SKILL.md) | Find wasted time and repeated mistakes across delegate runs, and recommend fixes. |
 | [wordpress-plugin-port](wordpress-plugin-port/SKILL.md) | Map WordPress plugin behavior and data to native CMS boundaries or future extension work. |
 
 ## Origin
@@ -22,4 +26,4 @@ These skills are adapted from the agent skills in [emdash-cms/emdash](https://gi
 
 `building-cms-site`, `wordpress-theme-port` and `wordpress-plugin-port` are rewrites of EmDash's `building-emdash-site`, `wordpress-theme-to-emdash` and `wordpress-plugin-to-emdash` skills for this CMS's shipped Go and Astro boundaries. EmDash skills for its CLI, upgrades and implemented plugin runtime are not copied. Missing CMS extension surfaces remain tracked in the **Plugins** and **Content features** GitHub epics.
 
-`writing-comments`, `triaging-bugs` and `writing-prs` are adapted from the agent skills in [withastro/astro](https://github.com/withastro/astro) (`.agents/skills/`), which are MIT licensed (copyright 2021 Fred K. Schott; license text in [ASTRO-LICENSE.txt](ASTRO-LICENSE.txt)). The finding threshold and failure-handling checks in `reviewing-changes`, the "How to work" rules in `AGENTS.md`, and the server-first rule in `building-cms-site` come from Astro's code review skill, its `AGENTS.md` and its [design principles](https://docs.astro.build/en/concepts/why-astro/). Astro's skills for its own monorepo (developer guide, changesets, merge, CI log analysis) are not copied.
+`writing-comments`, `triaging-bugs`, `writing-prs`, `landing-branches` (from `merge`), `building-alternatives` and `judging-alternatives` (from `astro-adversary-blue` and `astro-adversary-purple`) and `analyzing-delegate-runs` (from `analyze-github-action-logs`) are adapted from the agent skills in [withastro/astro](https://github.com/withastro/astro) (`.agents/skills/`), which are MIT licensed (copyright 2021 Fred K. Schott; license text in [ASTRO-LICENSE.txt](ASTRO-LICENSE.txt)). The finding threshold and failure-handling checks in `reviewing-changes`, the "How to work" rules in `AGENTS.md`, and the server-first rule in `building-cms-site` come from Astro's code review skill, its `AGENTS.md` and its [design principles](https://docs.astro.build/en/concepts/why-astro/). Astro's `astro-developer` (a guide to Astro's own internals) and `changeset` (this repository has no packages or changelog) are not copied, and neither are its per-skill `evals/` files, which need Astro's eval runner.
