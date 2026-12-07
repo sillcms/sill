@@ -223,8 +223,16 @@ func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) erro
 
 // RevokeAllTokens deletes every token the user holds.
 func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, userID)
-	return err
+	var exists bool
+	err := s.pool.QueryRow(ctx, `WITH revoked AS (DELETE FROM api_tokens WHERE user_id = $1)
+		SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ResolveToken authenticates a plaintext cms_ token. The stored and computed

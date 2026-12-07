@@ -75,6 +75,7 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
 | `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |
+| `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |

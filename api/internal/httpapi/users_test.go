@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/auth"
 	"gocms/api/internal/testdb"
 )
@@ -18,8 +20,9 @@ func TestAdminManagesAnotherUsersTokens(t *testing.T) {
 		t.Fatalf("create editor token: %v", err)
 	}
 	path := "/api/v1/admin/users/" + editorID.String() + "/tokens"
+	otherPath := "/api/v1/admin/users/" + testdb.User(t, pool, "author").String() + "/tokens"
 
-	if status, _ := request(t, app, http.MethodGet, path, editorToken, ""); status != http.StatusForbidden {
+	if status, _ := request(t, app, http.MethodGet, otherPath, editorToken, ""); status != http.StatusForbidden {
 		t.Fatalf("editor GET another user's tokens status = %d, want 403", status)
 	}
 	status, body := request(t, app, http.MethodGet, path, adminToken, "")
@@ -29,14 +32,22 @@ func TestAdminManagesAnotherUsersTokens(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(body, &listed) != nil || len(listed.Data) != 1 || listed.Data[0].Name != "laptop" {
 		t.Fatalf("admin GET tokens = %d %s, want the editor's one token", status, body)
 	}
-	if status, _ := request(t, app, http.MethodDelete, path, editorToken, ""); status != http.StatusForbidden {
-		t.Fatalf("editor DELETE tokens status = %d, want 403", status)
+	if status, _ := request(t, app, http.MethodDelete, otherPath, editorToken, ""); status != http.StatusForbidden {
+		t.Fatalf("editor DELETE another user's tokens status = %d, want 403", status)
 	}
 	if status, body := request(t, app, http.MethodDelete, path, adminToken, ""); status != http.StatusNoContent {
 		t.Fatalf("admin DELETE tokens = %d %s, want 204", status, body)
 	}
 	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/entries", editorToken, ""); status != http.StatusUnauthorized {
 		t.Fatalf("revoked editor token status = %d, want 401", status)
+	}
+}
+
+func TestRevokeAllTokensForUnknownUserIsNotFound(t *testing.T) {
+	app, _ := newApp(t)
+	path := "/api/v1/admin/users/" + uuid.NewString() + "/tokens"
+	if status, body := request(t, app, http.MethodDelete, path, adminToken, ""); status != http.StatusNotFound {
+		t.Fatalf("admin DELETE unknown user's tokens = %d %s, want 404", status, body)
 	}
 }
 
