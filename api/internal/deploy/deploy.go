@@ -1,11 +1,12 @@
-// Package deploy rebuilds the static Astro site after published content changes.
+// Package deploy publishes cache-invalidation tags after public content changes.
 //
-// Flow: a write that touches published content bumps site_state.content_changed_at
-// and inserts a StaticDeploy job in the same transaction. The job is scheduled
-// `debounce` ahead and is unique while waiting, so a burst of publishes makes one
-// deploy. The worker calls the deploy hook (for example a Cloudflare Pages or
-// Netlify build hook); if content changed again while it ran, it snoozes and
-// runs once more.
+// Flow: a write that touches published content records its tags in
+// pending_publish_tags and inserts a debounced unique River job in the same
+// transaction. The worker atomically drains the pending tags and runs every
+// configured publisher. The cache publisher broadcasts purges over PostgreSQL
+// NOTIFY; the webhook publisher keeps the old signed deploy-hook POST for
+// static exports and CI. If more tags arrive while a run is in flight, the job
+// snoozes and runs once more.
 package deploy
 
 import (
@@ -20,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,7 +31,8 @@ import (
 )
 
 type StaticDeployArgs struct {
-	Reason string `json:"reason"`
+	Reason string   `json:"reason"`
+	Tags   []string `json:"tags,omitempty"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -39,7 +42,7 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 		Queue:       "deploy",
 		MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{
-			// Reason is excluded on purpose: any pending deploy absorbs new requests.
+			// Reason and tags are excluded on purpose: any pending publish absorbs new requests.
 			ByState: []rivertype.JobState{
 				rivertype.JobStateAvailable,
 				rivertype.JobStatePending,
@@ -57,6 +60,24 @@ type Settings struct {
 	Debounce   time.Duration
 }
 
+// PublishEvent is one settled batch of content changes.
+type PublishEvent struct {
+	Reason    string
+	Tags      []string
+	ChangedAt time.Time
+}
+
+// Publisher is implemented by cache, webhook and future CDN purge drivers.
+type Publisher interface {
+	Publish(ctx context.Context, event PublishEvent) error
+}
+
+// PublisherFunc adapts a function to Publisher.
+type PublisherFunc func(context.Context, PublishEvent) error
+
+func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { return f(ctx, event) }
+
+// ErrHookNotConfigured is safe to show to API callers.
 var ErrHookNotConfigured = errors.New("deploy hook is not configured")
 
 // Notifier implements content.PublicChangeNotifier.
@@ -69,89 +90,204 @@ func NewNotifier(client *river.Client[pgx.Tx], s Settings) *Notifier {
 	return &Notifier{client: client, settings: s}
 }
 
-func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
+// PublicContentChangedTx records exactly the tags affected by the write and
+// queues the debounced publish job in the same transaction.
+func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	if err := RecordTagsTx(ctx, tx, tags); err != nil {
 		return err
-	}
-	if n.settings.HookURL == "" {
-		return nil
 	}
 	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "content_changed"},
 		&river.InsertOpts{ScheduledAt: time.Now().Add(n.settings.Debounce)})
 	return err
 }
 
-// Trigger queues a deploy now (the admin "Deploy" button).
-func (n *Notifier) Trigger(ctx context.Context) error {
-	if n.settings.HookURL == "" {
-		return ErrHookNotConfigured
+// RecordTagsTx upserts pending publish tags. A repeated tag moves forward to
+// the newest write's timestamp.
+func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	for _, tag := range uniqueTags(tags) {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
+			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// Trigger queues a publish now (the admin "Deploy" button).
+func (n *Notifier) Trigger(ctx context.Context) error {
 	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)
 	return err
 }
 
 type Worker struct {
 	river.WorkerDefaults[StaticDeployArgs]
-	pool     *pgxpool.Pool
-	settings Settings
-	http     *http.Client
+	pool       *pgxpool.Pool
+	settings   Settings
+	publishers []Publisher
 }
 
-func NewWorker(pool *pgxpool.Pool, s Settings) *Worker {
-	return &Worker{pool: pool, settings: s, http: &http.Client{Timeout: 30 * time.Second}}
+func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker {
+	return &Worker{pool: pool, settings: s, publishers: publishers}
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	var mark time.Time
-	if err := w.pool.QueryRow(ctx, `SELECT content_changed_at FROM site_state WHERE id = 1`).Scan(&mark); err != nil {
+	drained, changedAt, err := drainPendingTags(ctx, w.pool)
+	if err != nil {
 		return err
 	}
+	tags := uniqueTags(append(append([]string{}, job.Args.Tags...), drained...))
+	if changedAt.IsZero() {
+		changedAt = time.Now()
+	}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
+
 	var deployID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status) VALUES ('running') RETURNING id`).Scan(&deployID); err != nil {
 		return err
 	}
 
-	callErr := w.callHook(ctx, job.Args.Reason, mark)
+	publishErr := w.publish(ctx, event)
+	if publishErr != nil && len(drained) > 0 {
+		// River retries this job with backoff, but River job args are immutable, so
+		// put the drained batch back for the next attempt before recording the
+		// failed run. Tags written by newer publishes already exist and are kept.
+		if err := restoreTags(ctx, w.pool, drained); err != nil {
+			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
+		}
+	}
 	status, detail := "succeeded", ""
-	if callErr != nil {
-		status, detail = "failed", callErr.Error()
+	if publishErr != nil {
+		status, detail = "failed", publishErr.Error()
 	}
 	if _, err := w.pool.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
 		deployID, status, detail); err != nil {
 		return err
 	}
-	if callErr != nil {
-		return callErr // River retries with backoff
+	if publishErr != nil {
+		return publishErr
 	}
 
 	// A publish that landed while this job ran was deduplicated into it; run again for it.
-	var now time.Time
-	if err := w.pool.QueryRow(ctx, `SELECT content_changed_at FROM site_state WHERE id = 1`).Scan(&now); err != nil {
+	var pending int
+	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_tags`).Scan(&pending); err != nil {
 		return err
 	}
-	if now.After(mark) {
+	if pending > 0 {
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
 }
 
-func (w *Worker) callHook(ctx context.Context, reason string, changedAt time.Time) error {
+func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := RecordTagsTx(ctx, tx, tags); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
+	var errs []error
+	for _, publisher := range w.publishers {
+		if err := publisher.Publish(ctx, event); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// drainPendingTags atomically takes every currently pending tag. Each row can
+// be returned by only one transaction, even if workers race.
+func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at`)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer rows.Close()
+	tags := []string{}
+	var latest time.Time
+	for rows.Next() {
+		var tag string
+		var changedAt time.Time
+		if err := rows.Scan(&tag, &changedAt); err != nil {
+			return nil, time.Time{}, err
+		}
+		tags = append(tags, tag)
+		if changedAt.After(latest) {
+			latest = changedAt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	sort.Strings(tags)
+	return tags, latest, nil
+}
+
+func uniqueTags(tags []string) []string {
+	set := make(map[string]struct{}, len(tags))
+	for _, tag := range tags {
+		if tag != "" {
+			set[tag] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for tag := range set {
+		out = append(out, tag)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// WebhookPublisher keeps the static-export/CI deploy hook as one publisher.
+type WebhookPublisher struct {
+	settings Settings
+	http     *http.Client
+}
+
+func NewWebhookPublisher(s Settings) *WebhookPublisher {
+	return &WebhookPublisher{settings: s, http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	if p.settings.HookURL == "" {
+		return ErrHookNotConfigured
+	}
+	tags := uniqueTags(event.Tags)
+	if tags == nil {
+		tags = []string{}
+	}
 	body, _ := json.Marshal(map[string]any{
 		"event":      "site.content_changed",
-		"reason":     reason,
-		"changed_at": changedAt.UTC().Format(time.RFC3339Nano),
+		"reason":     event.Reason,
+		"changed_at": event.ChangedAt.UTC().Format(time.RFC3339Nano),
+		"tags":       tags,
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.settings.HookURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.settings.HookURL, bytes.NewReader(body))
 	if err != nil {
+		// The parse error quotes the URL, which carries a secret.
 		return errors.New("deploy hook: invalid hook URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if w.settings.HookSecret != "" {
-		mac := hmac.New(sha256.New, []byte(w.settings.HookSecret))
+	if p.settings.HookSecret != "" {
+		mac := hmac.New(sha256.New, []byte(p.settings.HookSecret))
 		mac.Write(body)
 		req.Header.Set("X-CMS-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
-	resp, err := w.http.Do(req)
+	resp, err := p.http.Do(req)
 	if err != nil {
 		// Hook URLs carry their secret in the path: never log or store the URL.
 		var uerr *url.Error

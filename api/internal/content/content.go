@@ -13,12 +13,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/redirects"
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("an entry with this type, language and slug already exists")
+	ErrNotFound  = errors.New("not found")
+	ErrConflict  = errors.New("an entry with this type, language and slug already exists")
+	ErrForbidden = errors.New("forbidden")
 )
 
 // ValidationError is safe to show to API callers.
@@ -69,7 +71,7 @@ type Input struct {
 // PublicChangeNotifier is told, inside the same transaction, that published
 // content changed, so the static site can be rebuilt.
 type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
 }
 
 type Store struct {
@@ -172,17 +174,31 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
 }
 
-func (s *Store) Create(ctx context.Context, in Input, authorID uuid.UUID) (Entry, error) {
+func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
+	if author == nil {
+		return Entry{}, ErrForbidden
+	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
+		existing, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
+			WHERE translation_group = $1 ORDER BY created_at LIMIT 1`, *in.TranslationGroup))
+		if errors.Is(err, ErrNotFound) {
+			return Entry{}, ValidationError{"translation_group does not exist"}
+		}
+		if err != nil {
+			return Entry{}, err
+		}
+		if !auth.CanEditEntry(author, existing.AuthorID, existing.Status) {
+			return Entry{}, ErrForbidden
+		}
 		group = *in.TranslationGroup
 	}
 	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO))
+		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO))
 	return e, mapErr(err)
 }
 
@@ -191,7 +207,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Entry, erro
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
-	return s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, updated_at = now() WHERE id = $1 RETURNING `+cols,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
@@ -206,7 +222,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string) (Ent
 	if !statuses[status] {
 		return Entry{}, ValidationError{"status must be draft, published, private or trash"}
 	}
-	return s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			updated_at = now() WHERE id = $1 RETURNING `+cols, id, status))
@@ -214,7 +230,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string) (Ent
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, id, func(tx pgx.Tx) (Entry, error) {
+	_, err := s.write(ctx, id, true, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+cols, id))
 	})
 	return err
@@ -222,7 +238,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 
 // write runs a change in a transaction and, when the entry was or now is
 // public, records the change and queues a deploy in that same transaction.
-func (s *Store) write(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Entry{}, err
@@ -246,11 +262,42 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) (Entry,
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
-		if err := s.notify.PublicContentChangedTx(ctx, tx); err != nil {
-			return Entry{}, fmt.Errorf("queue deploy: %w", err)
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tagsForChange(before, e, deleted)); err != nil {
+			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
 	}
 	return e, tx.Commit(ctx)
+}
+
+// tagsForChange returns the cache tags a published-entry write can affect. The
+// entry and group cover detail pages and hreflang alternates. List and
+// language tags cover indexes and navigation, so they are included when the
+// entry's slug, type, language or status moves it in or out of navigation (or
+// the entry is deleted). Old and new values are both included for a move.
+func tagsForChange(before, after Entry, deleted bool) []string {
+	tags := []string{
+		"entry:" + after.ID.String(),
+		"group:" + after.TranslationGroup.String(),
+	}
+	navigationChanged := deleted || before.Status != after.Status || before.Slug != after.Slug ||
+		before.Type != after.Type || before.Lang != after.Lang
+	if navigationChanged {
+		tags = append(tags,
+			"list:"+after.Type+":"+after.Lang,
+			"lang:"+after.Lang,
+		)
+		if before.Type != after.Type || before.Lang != after.Lang {
+			tags = append(tags, "list:"+before.Type+":"+before.Lang)
+		}
+		if before.Lang != after.Lang {
+			tags = append(tags, "lang:"+before.Lang)
+		}
+	}
+	if !navigationChanged && before.Title != after.Title {
+		// Index pages show titles, so a retitled entry also refreshes its list.
+		tags = append(tags, "list:"+after.Type+":"+after.Lang)
+	}
+	return tags
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)

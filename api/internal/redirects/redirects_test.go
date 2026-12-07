@@ -21,13 +21,20 @@ var (
 	migrateErr  error
 )
 
-type countingNotifier struct{ calls int }
+type countingNotifier struct {
+	calls int
+	tags  [][]string
+}
 
-func (n *countingNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
-		return err
+func (n *countingNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	for _, tag := range tags {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
+			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
+			return err
+		}
 	}
 	n.calls++
+	n.tags = append(n.tags, append([]string{}, tags...))
 	return nil
 }
 
@@ -156,6 +163,9 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	}
 	if notify.calls != 1 {
 		t.Fatalf("notifier calls after create = %d, want 1", notify.calls)
+	}
+	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "site" {
+		t.Fatalf("redirect create tags = %#v, want exactly site", notify.tags)
 	}
 	if _, err := store.Create(context.Background(), Input{SourcePath: source, Target: "/elsewhere/", Status: 301}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate create error = %v, want ErrConflict", err)

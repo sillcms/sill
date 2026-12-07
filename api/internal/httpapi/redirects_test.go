@@ -31,9 +31,14 @@ var (
 
 type testNotifier struct{}
 
-func (testNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`)
-	return err
+func (testNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	for _, tag := range tags {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
+			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {

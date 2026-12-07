@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
@@ -58,7 +55,7 @@ func TestWorkerPostsSignedHook(t *testing.T) {
 	}))
 	defer server.Close()
 
-	worker := deploy.NewWorker(pool, deploy.Settings{HookURL: server.URL, HookSecret: secret, Debounce: time.Second})
+	worker := newHookWorker(pool, deploy.Settings{HookURL: server.URL, HookSecret: secret, Debounce: time.Second})
 	if err := worker.Work(t.Context(), staticJob("manual")); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -107,7 +104,7 @@ func TestWorkerNon2xxRecordsFailedDeploy(t *testing.T) {
 	}))
 	defer server.Close()
 
-	worker := deploy.NewWorker(pool, deploy.Settings{HookURL: server.URL, Debounce: time.Second})
+	worker := newHookWorker(pool, deploy.Settings{HookURL: server.URL, Debounce: time.Second})
 	err := worker.Work(t.Context(), staticJob("content_changed"))
 	if err == nil || !strings.Contains(err.Error(), "deploy hook returned 500") {
 		t.Fatalf("Work error = %v, want deploy hook returned 500", err)
@@ -131,7 +128,7 @@ func TestWorkerHookErrorDoesNotStoreHookURL(t *testing.T) {
 	hookURL := server.URL + "/secret-hook-path?token=secret-token"
 	server.Close()
 
-	worker := deploy.NewWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
+	worker := newHookWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
 	err := worker.Work(t.Context(), staticJob("content_changed"))
 	if err == nil {
 		t.Fatal("Work error = nil, want hook error")
@@ -150,7 +147,7 @@ func TestWorkerMalformedHookErrorDoesNotStoreHookURL(t *testing.T) {
 	pool := testdb.Open(t)
 	hookURL := "http://example.com/%zz/secret-hook-path?token=secret-token"
 
-	worker := deploy.NewWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
+	worker := newHookWorker(pool, deploy.Settings{HookURL: hookURL, Debounce: time.Second})
 	err := worker.Work(t.Context(), staticJob("content_changed"))
 	if err == nil {
 		t.Fatal("Work error = nil, want hook error")
@@ -165,58 +162,7 @@ func TestWorkerMalformedHookErrorDoesNotStoreHookURL(t *testing.T) {
 	}
 }
 
-func TestWorkerSnoozesWhenContentChangesDuringHook(t *testing.T) {
-	pool := testdb.Open(t)
-	debounce := 90 * time.Second
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := pool.Exec(r.Context(), `UPDATE site_state SET content_changed_at = clock_timestamp() + interval '1 second' WHERE id = 1`); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	worker := deploy.NewWorker(pool, deploy.Settings{HookURL: server.URL, Debounce: debounce})
-	err := worker.Work(t.Context(), staticJob("content_changed"))
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
-		t.Fatalf("Work error = %T %v, want JobSnoozeError", err, err)
-	}
-	if snooze.Duration != debounce {
-		t.Fatalf("snooze duration = %s, want %s", snooze.Duration, debounce)
-	}
-	status, _ := onlyDeploy(t, pool)
-	if status != "succeeded" {
-		t.Fatalf("deploy status = %q, want succeeded", status)
-	}
-}
-
-func TestPublicContentChangedTxWithoutHookInsertsNoJob(t *testing.T) {
-	pool := testdb.Open(t)
-	client, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
-	if err != nil {
-		t.Fatalf("river client: %v", err)
-	}
-	notifier := deploy.NewNotifier(client, deploy.Settings{})
-
-	tx, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	if err := notifier.PublicContentChangedTx(t.Context(), tx); err != nil {
-		_ = tx.Rollback(t.Context())
-		t.Fatalf("PublicContentChangedTx: %v", err)
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-
-	var jobs int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job`).Scan(&jobs); err != nil {
-		t.Fatalf("count river jobs: %v", err)
-	}
-	if jobs != 0 {
-		t.Fatalf("river_job count = %d, want 0 without a hook URL", jobs)
-	}
+// newHookWorker is a worker whose only publisher is the signed webhook.
+func newHookWorker(pool *pgxpool.Pool, s deploy.Settings) *deploy.Worker {
+	return deploy.NewWorker(pool, s, deploy.NewWebhookPublisher(s))
 }

@@ -1,0 +1,357 @@
+package sitecache
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/redirects"
+)
+
+type fakeRedirects struct {
+	byPath map[string]redirects.Redirect
+}
+
+func (f fakeRedirects) GetBySourcePath(_ context.Context, path string) (redirects.Redirect, error) {
+	if r, ok := f.byPath[path]; ok {
+		return r, nil
+	}
+	return redirects.Redirect{}, redirects.ErrNotFound
+}
+
+type fakeNotFound struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (f *fakeNotFound) RecordNotFound(_ context.Context, path string) (redirects.NotFound, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.paths = append(f.paths, path)
+	return redirects.NotFound{Path: path, Hits: int64(len(f.paths))}, nil
+}
+
+func (f *fakeNotFound) recorded(path string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, got := range f.paths {
+		if got == path {
+			return true
+		}
+	}
+	return false
+}
+
+func newTestDoor(t *testing.T, origin http.Handler, cache Store, redirectMap map[string]redirects.Redirect) (*fiber.App, *fakeNotFound) {
+	t.Helper()
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	if cache == nil {
+		cache = NewMemoryStore(1 << 20)
+	}
+	notFound := &fakeNotFound{}
+	app, err := NewApp(Config{
+		Origin:    server.URL,
+		Cache:     cache,
+		Redirects: fakeRedirects{byPath: redirectMap},
+		NotFound:  notFound,
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	return app, notFound
+}
+
+func request(t *testing.T, app *fiber.App, method, path string, headers map[string]string) (int, http.Header, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return resp.StatusCode, resp.Header, body
+}
+
+func htmlOrigin(counter *atomic.Int64, tags string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := counter.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Cache-Tags", tags)
+		_, _ = fmt.Fprintf(w, "<html>render %d</html>", n)
+	})
+}
+
+func TestCacheHitMissETagAndConditional(t *testing.T) {
+	var renders atomic.Int64
+	app, _ := newTestDoor(t, htmlOrigin(&renders, "entry:one, list:post:en"), nil, nil)
+
+	status, header, body := request(t, app, http.MethodGet, "/hello/", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "render 1") {
+		t.Fatalf("first response = %d %q", status, body)
+	}
+	if got := header.Get("X-Cache-Tags"); got != "" {
+		t.Fatalf("X-Cache-Tags leaked to visitor: %q", got)
+	}
+	if got := header.Get("Cache-Control"); got != cacheControl {
+		t.Fatalf("Cache-Control = %q, want %q", got, cacheControl)
+	}
+	etag := header.Get("ETag")
+	if etag == "" {
+		t.Fatal("HTML response has no ETag")
+	}
+
+	status, _, body = request(t, app, http.MethodGet, "/hello/", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), "render 1") {
+		t.Fatalf("second response = %d %q", status, body)
+	}
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renders = %d, want 1 cache hit", got)
+	}
+
+	status, _, body = request(t, app, http.MethodGet, "/hello/", map[string]string{"If-None-Match": etag})
+	if status != http.StatusNotModified || len(body) != 0 {
+		t.Fatalf("conditional response = %d body %q, want 304 empty", status, body)
+	}
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renders after conditional = %d, want 1", got)
+	}
+}
+
+func TestTagPurgeRevalidatesAndKeepsStaleCopy(t *testing.T) {
+	var renders atomic.Int64
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, htmlOrigin(&renders, "entry:one"), cache, nil)
+
+	_, _, _ = request(t, app, http.MethodGet, "/purge-me/", nil)
+	if err := cache.PurgeTags(context.Background(), []string{"entry:one"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok, err := cache.Get(context.Background(), "/purge-me/")
+	if err != nil || !ok || !entry.Purged {
+		t.Fatalf("purged entry lookup = %+v, %v, %v", entry, ok, err)
+	}
+
+	_, _, body := request(t, app, http.MethodGet, "/purge-me/", nil)
+	if !strings.Contains(string(body), "render 2") || renders.Load() != 2 {
+		t.Fatalf("after purge body %q renders %d, want render 2 once", body, renders.Load())
+	}
+	entry, ok, _ = cache.Get(context.Background(), "/purge-me/")
+	if !ok || entry.Purged {
+		t.Fatalf("revalidated entry = %+v, %v; want fresh", entry, ok)
+	}
+}
+
+func TestStaleIfOriginError(t *testing.T) {
+	var fail atomic.Bool
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		renders.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Cache-Tags", "entry:stale")
+		_, _ = io.WriteString(w, "cached good copy")
+	})
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+
+	status, _, body := request(t, app, http.MethodGet, "/stable/", nil)
+	if status != http.StatusOK || string(body) != "cached good copy" {
+		t.Fatalf("first response = %d %q", status, body)
+	}
+	if err := cache.PurgeTags(context.Background(), []string{"entry:stale"}); err != nil {
+		t.Fatal(err)
+	}
+	fail.Store(true)
+	status, _, body = request(t, app, http.MethodGet, "/stable/", nil)
+	if status != http.StatusOK || string(body) != "cached good copy" {
+		t.Fatalf("stale response = %d %q, want cached good copy", status, body)
+	}
+}
+
+func TestSingleflightRendersOnce(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "one render")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	const requests = 8
+	var wg sync.WaitGroup
+	statuses := make(chan int, requests)
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, _, _ := request(t, app, http.MethodGet, "/flight/", nil)
+			statuses <- status
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	for status := range statuses {
+		if status != http.StatusOK {
+			t.Fatalf("concurrent status = %d, want 200", status)
+		}
+	}
+	if got := renders.Load(); got != 1 {
+		t.Fatalf("renders = %d, want singleflight exactly 1", got)
+	}
+}
+
+func TestRedirectAppliesBeforeCache(t *testing.T) {
+	var renders atomic.Int64
+	cache := NewMemoryStore(1 << 20)
+	now := time.Now()
+	if err := cache.Set(context.Background(), "/old/", Entry{
+		Body: []byte("cached but redirect wins"), Header: map[string][]string{"Content-Type": {"text/html"}},
+		ETag: `"cached"`, StoredAt: now, ExpiresAt: now.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	redirectMap := map[string]redirects.Redirect{
+		"/old/":  {SourcePath: "/old/", Target: "/new/", Status: 301},
+		"/gone/": {SourcePath: "/gone/", Target: "/", Status: 410},
+	}
+	app, _ := newTestDoor(t, htmlOrigin(&renders, ""), cache, redirectMap)
+
+	status, header, _ := request(t, app, http.MethodGet, "/old/", nil)
+	if status != http.StatusMovedPermanently || header.Get("Location") != "/new/" {
+		t.Fatalf("redirect = %d location %q, want 301 /new/", status, header.Get("Location"))
+	}
+	status, _, _ = request(t, app, http.MethodGet, "/gone/", nil)
+	if status != http.StatusGone {
+		t.Fatalf("gone status = %d, want 410", status)
+	}
+	if got := renders.Load(); got != 0 {
+		t.Fatalf("origin renders = %d, want redirects before cache/origin", got)
+	}
+}
+
+func TestErrorResponsesAreNeverCached(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := renders.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "temporary failure")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "recovered")
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	status, _, body := request(t, app, http.MethodGet, "/flaky/", nil)
+	if status != http.StatusInternalServerError || string(body) != "temporary failure" {
+		t.Fatalf("first response = %d %q", status, body)
+	}
+	status, _, body = request(t, app, http.MethodGet, "/flaky/", nil)
+	if status != http.StatusOK || string(body) != "recovered" {
+		t.Fatalf("second response = %d %q; error appears cached", status, body)
+	}
+	if got := renders.Load(); got != 2 {
+		t.Fatalf("renders = %d, want 2", got)
+	}
+}
+
+func TestNotFoundPassesThroughAndIsRecorded(t *testing.T) {
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "missing page")
+	})
+	app, notFound := newTestDoor(t, origin, nil, nil)
+
+	status, _, body := request(t, app, http.MethodGet, "/missing/", nil)
+	if status != http.StatusNotFound || string(body) != "missing page" {
+		t.Fatalf("404 response = %d %q", status, body)
+	}
+	if !notFound.recorded("/missing/") {
+		t.Fatalf("/missing/ was not recorded: %+v", notFound.paths)
+	}
+}
+
+func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := renders.Add(1)
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = fmt.Fprintf(w, "body{v%d}", n)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	_, header, first := request(t, app, http.MethodGet, "/assets/site.css", nil)
+	_, _, second := request(t, app, http.MethodGet, "/assets/site.css", nil)
+	if string(first) == string(second) || renders.Load() != 2 {
+		t.Fatalf("asset responses %q then %q renders %d; asset was cached", first, second, renders.Load())
+	}
+	if got := header.Get("Cache-Control"); got == cacheControl {
+		t.Fatalf("asset got page-cache Cache-Control %q", got)
+	}
+}
+
+func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
+	var renders atomic.Int64
+	var sawCredentials atomic.Bool
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			sawCredentials.Store(true)
+		}
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/cookie/":
+			w.Header().Set("Set-Cookie", "session=abc")
+		case "/private/":
+			w.Header().Set("Cache-Control", "private, max-age=0")
+		}
+		_, _ = io.WriteString(w, "page "+r.URL.RawQuery)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+	credentials := map[string]string{"Cookie": "session=visitor", "Authorization": "Bearer secret"}
+
+	for _, path := range []string{"/cookie/", "/private/"} {
+		before := renders.Load()
+		request(t, app, http.MethodGet, path, credentials)
+		request(t, app, http.MethodGet, path, nil)
+		if got := renders.Load() - before; got != 2 {
+			t.Fatalf("%s renders = %d, want 2: a per-visitor response was shared", path, got)
+		}
+	}
+	if sawCredentials.Load() {
+		t.Fatal("the renderer received a visitor's cookie or authorization header")
+	}
+
+	// A query string never fills or reads the shared copy of the path.
+	_, _, body := request(t, app, http.MethodGet, "/page/?variant=evil", nil)
+	if string(body) != "page variant=evil" {
+		t.Fatalf("query response = %q", body)
+	}
+	if _, _, body := request(t, app, http.MethodGet, "/page/", nil); string(body) != "page " {
+		t.Fatalf("plain response = %q; the query variant was cached for everyone", body)
+	}
+}

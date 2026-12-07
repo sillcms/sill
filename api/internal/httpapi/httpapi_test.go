@@ -30,7 +30,7 @@ var adminToken string
 
 type testNotifier struct{}
 
-func (testNotifier) PublicContentChangedTx(context.Context, pgx.Tx) error { return nil }
+func (testNotifier) PublicContentChangedTx(context.Context, pgx.Tx, []string) error { return nil }
 
 func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
