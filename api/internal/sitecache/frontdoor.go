@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,36 +46,45 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	Origin      string
-	Cache       Store
-	Redirects   RedirectLookup
-	NotFound    NotFoundRecorder
-	HTTPClient  *http.Client
-	Timeout     time.Duration
-	CacheTTL    time.Duration
-	Now         func() time.Time
-	Media       storage.Driver
-	StaticDir   string
-	LogRequests bool
+	Origin         string
+	APIOrigin      string
+	Cache          Store
+	Redirects      RedirectLookup
+	NotFound       NotFoundRecorder
+	HTTPClient     *http.Client
+	Timeout        time.Duration
+	CacheTTL       time.Duration
+	Now            func() time.Time
+	Media          storage.Driver
+	StaticDir      string
+	PublicAPIRate  int
+	PublicAPIOff   bool
+	TrustedProxies []string
+	LogRequests    bool
 }
 
 type frontDoor struct {
-	origin       *url.URL
-	cache        Store
-	redirects    RedirectLookup
-	notFound     NotFoundRecorder
-	client       *http.Client
-	timeout      time.Duration
-	cacheTTL     time.Duration
-	cacheControl string
-	now          func() time.Time
-	media        storage.Driver
-	static       *staticFiles
-	group        renderGroup
+	origin           *url.URL
+	apiOrigin        *url.URL
+	cache            Store
+	redirects        RedirectLookup
+	notFound         NotFoundRecorder
+	client           *http.Client
+	timeout          time.Duration
+	cacheTTL         time.Duration
+	cacheControl     string
+	now              func() time.Time
+	media            storage.Driver
+	static           *staticFiles
+	group            renderGroup
+	publicAPIRate    int
+	publicAPIOff     bool
+	publicAPILimiter *publicAPIRateLimiter
+	trustedProxies   []*net.IPNet
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
-// API routes; those stay on the API listener.
+// build API routes; those stay on the API listener.
 func NewApp(cfg Config) (*fiber.App, error) {
 	originText := cfg.Origin
 	if originText == "" {
@@ -83,6 +93,25 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	origin, err := url.Parse(originText)
 	if err != nil || origin.Host == "" || (origin.Scheme != "http" && origin.Scheme != "https") {
 		return nil, errors.New("RENDER_ORIGIN_URL must be an absolute http(s) URL")
+	}
+	apiOriginText := cfg.APIOrigin
+	if apiOriginText == "" {
+		apiOriginText = "http://localhost:8795"
+	}
+	apiOrigin, err := url.Parse(apiOriginText)
+	if err != nil || apiOrigin.Host == "" || (apiOrigin.Scheme != "http" && apiOrigin.Scheme != "https") {
+		return nil, errors.New("CMS_API_URL must be an absolute http(s) URL")
+	}
+	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("TRUSTED_PROXIES must contain CIDRs: %w", err)
+	}
+	publicAPIRate := cfg.PublicAPIRate
+	if publicAPIRate == 0 && !cfg.PublicAPIOff {
+		publicAPIRate = 120
+	}
+	if publicAPIRate < 0 {
+		return nil, errors.New("PUBLIC_API_RATE must be non-negative")
 	}
 	cache := cfg.Cache
 	if cache == nil {
@@ -116,14 +145,18 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		}
 	}
 	door := &frontDoor{
-		origin: origin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
+		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
 		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		now: now, media: cfg.Media, static: static,
+		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
+		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
+	app.All(publicAPIPrefix, door.handlePublicAPI)
+	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
 		app.Get("/media/*", door.serveMedia)
 		app.Head("/media/*", door.serveMedia)
@@ -506,8 +539,16 @@ func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath stri
 }
 
 func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
-	target := *d.origin
-	target.Path = joinPaths(d.origin.Path, requestPath)
+	return d.fetchPathFrom(d.origin, c, method, requestPath)
+}
+
+func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
+	return d.fetchPathFrom(d.apiOrigin, c, method, requestPath)
+}
+
+func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string) (*originResponse, error) {
+	target := *origin
+	target.Path = joinPaths(origin.Path, requestPath)
 	target.RawQuery = string(c.Request().URI().QueryString())
 
 	var body io.Reader
@@ -544,11 +585,11 @@ func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originR
 		return nil, err
 	}
 	header := cloneHeader(resp.Header)
-	if loc, err := url.Parse(header.Get("Location")); err == nil && loc.Host != "" && loc.Host == d.origin.Host {
-		// The renderer is private: point the visitor at the same path on this site.
+	if loc, err := url.Parse(header.Get("Location")); err == nil && loc.Host != "" && loc.Host == origin.Host {
+		// The upstream service is private: point the visitor at the same path on this site.
 		public := *loc
 		public.Scheme, public.Host, public.User = "", "", nil
-		public.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(loc.Path, strings.TrimSuffix(d.origin.Path, "/")), "/")
+		public.Path = "/" + strings.TrimPrefix(strings.TrimPrefix(loc.Path, strings.TrimSuffix(origin.Path, "/")), "/")
 		public.RawPath = ""
 		header.Set("Location", public.String())
 	}

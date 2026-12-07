@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -82,6 +83,40 @@ func TestNotifyPurgeReachesEveryStoreInstance(t *testing.T) {
 	firstEntry, firstOK, _ := first.Get(context.Background(), "/shared/")
 	secondEntry, secondOK, _ := second.Get(context.Background(), "/shared/")
 	t.Fatalf("purge did not reach both instances: first %+v/%v second %+v/%v", firstEntry, firstOK, secondEntry, secondOK)
+}
+
+func TestCachePublisherPurgesPublicAPIEntries(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	store := NewMemoryStore(1 << 20)
+	now := time.Now()
+	entry := Entry{
+		Body: []byte(`{"data":[]}`), Header: map[string][]string{"Content-Type": {"application/json"}}, Tags: []string{publicAPITag},
+		ETag: `"api"`, StoredAt: now, ExpiresAt: now.Add(time.Minute),
+	}
+	if err := store.Set(context.Background(), "/api/public/v1/languages", entry); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	listener := &NotifyListener{Pool: pool, Store: store, Channel: channel}
+	go func() { _ = listener.Run(ctx) }()
+	publisher := CachePublisher{Pool: pool, Channel: channel}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := publisher.Publish(ctx, deploy.PublishEvent{Tags: []string{"entry:changed"}}); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		cached, ok, _ := store.Get(context.Background(), "/api/public/v1/languages")
+		if ok && cached.Purged {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cached, ok, _ := store.Get(context.Background(), "/api/public/v1/languages")
+	t.Fatalf("public API cache entry was not purged: %+v/%v", cached, ok)
 }
 
 func TestRedirectCacheReloadsOnPurgeNotification(t *testing.T) {

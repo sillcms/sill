@@ -27,6 +27,9 @@ services:
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
       PUBLIC_TOKEN: ${PUBLIC_TOKEN:-change-me-public}
+      SITE_URL: ${SITE_URL:-http://localhost:8080}
+      PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       PAGE_CACHE: ${PAGE_CACHE:-memory}
       PAGE_CACHE_MAX_MB: ${PAGE_CACHE_MAX_MB:-256}
       PUBLISHERS: ${PUBLISHERS:-cache}

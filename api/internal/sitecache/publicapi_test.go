@@ -1,0 +1,313 @@
+package sitecache
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+func newPublicAPITestDoor(t *testing.T, upstream http.Handler, configure func(*Config)) (*fiber.App, Store) {
+	t.Helper()
+	server := httptest.NewServer(upstream)
+	t.Cleanup(server.Close)
+	cache := NewMemoryStore(1 << 20)
+	cfg := Config{
+		Origin:    server.URL,
+		APIOrigin: server.URL,
+		Cache:     cache,
+		Timeout:   time.Second,
+	}
+	if configure != nil {
+		configure(&cfg)
+	}
+	app, err := NewApp(cfg)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	return app, cache
+}
+
+func publicAPIUpstream(hits *atomic.Int64, sawCredentials *atomic.Bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			sawCredentials.Store(true)
+		}
+		n := hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Link", `</api/public/v1/openapi.json>; rel="service-desc"`)
+		_, _ = fmt.Fprintf(w, `{"data":[],"upstream":%d,"path":%q,"query":%q}`, n, r.URL.Path, r.URL.RawQuery)
+	})
+}
+
+func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	headers := map[string]string{"Cookie": "session=secret", "Authorization": "Bearer secret"}
+	path := "/api/public/v1/entries?lang=en&type=post"
+
+	status, header, body := request(t, app, http.MethodGet, path, headers)
+	if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
+		t.Fatalf("first response = %d %s", status, body)
+	}
+	if got := header.Get("Cache-Control"); got != publicAPICacheControl {
+		t.Fatalf("Cache-Control = %q, want %q", got, publicAPICacheControl)
+	}
+	if got := header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("Access-Control-Allow-Origin = %q", got)
+	}
+	if got := header.Get("Access-Control-Allow-Methods"); got != publicAPICORSMethods {
+		t.Fatalf("Access-Control-Allow-Methods = %q", got)
+	}
+	if got := header.Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("credentials CORS header leaked: %q", got)
+	}
+	if values := header.Values("Link"); len(values) != 1 || values[0] != publicAPIDiscoveryLink {
+		t.Fatalf("Link headers = %v", values)
+	}
+	etag := header.Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+
+	status, _, body = request(t, app, http.MethodGet, path, headers)
+	if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
+		t.Fatalf("cached response = %d %s", status, body)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("upstream hits = %d, want 1", hits.Load())
+	}
+	if sawCredentials.Load() {
+		t.Fatal("visitor Cookie or Authorization reached the API origin")
+	}
+
+	status, _, body = request(t, app, http.MethodGet, path, map[string]string{"If-None-Match": etag})
+	if status != http.StatusNotModified || len(body) != 0 {
+		t.Fatalf("conditional response = %d body %q, want 304 empty", status, body)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("conditional upstream hits = %d, want 1", hits.Load())
+	}
+
+	status, header, _ = request(t, app, http.MethodOptions, path, nil)
+	if status != http.StatusNoContent || header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("OPTIONS = %d CORS %q", status, header.Get("Access-Control-Allow-Origin"))
+	}
+	status, header, _ = request(t, app, http.MethodPost, path, nil)
+	if status != http.StatusMethodNotAllowed || header.Get("Allow") != publicAPICORSMethods || header.Get("Link") != publicAPIDiscoveryLink {
+		t.Fatalf("POST = %d Allow %q Link %q", status, header.Get("Allow"), header.Get("Link"))
+	}
+	status, header, body = request(t, app, http.MethodGet, "/api/public/v1/missing", nil)
+	if status != http.StatusNotFound || !strings.Contains(string(body), "not found") || header.Get("Link") != publicAPIDiscoveryLink {
+		t.Fatalf("unknown public API route = %d %s Link %q", status, body, header.Get("Link"))
+	}
+}
+
+func TestPublicAPIHeadMissFillsCache(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	path := "/api/public/v1/languages"
+
+	status, _, body := request(t, app, http.MethodHead, path, nil)
+	if status != http.StatusOK || len(body) != 0 {
+		t.Fatalf("HEAD response = %d body %q", status, body)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("upstream hits after HEAD = %d, want 1", hits.Load())
+	}
+	status, _, body = request(t, app, http.MethodGet, path, nil)
+	if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
+		t.Fatalf("GET after HEAD = %d %s", status, body)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("upstream hits after cached GET = %d, want 1", hits.Load())
+	}
+}
+
+func TestPublicAPIPurgeAndDisabledModes(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.Cache = cache })
+	path := "/api/public/v1/languages"
+	for i := 1; i <= 2; i++ {
+		status, _, _ := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK {
+			t.Fatalf("response %d", status)
+		}
+		if i == 1 {
+			if err := cache.PurgeTags(context.Background(), []string{publicAPITag}); err != nil {
+				t.Fatalf("purge: %v", err)
+			}
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("upstream hits after purge = %d, want 2", hits.Load())
+	}
+
+	for name, configure := range map[string]func(*Config){
+		"rate disabled":  func(cfg *Config) { cfg.PublicAPIOff = true },
+		"static offline": func(cfg *Config) { cfg.StaticDir = t.TempDir() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var disabledHits atomic.Int64
+			app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&disabledHits, &sawCredentials), configure)
+			status, _, _ := request(t, app, http.MethodGet, path, nil)
+			if status != http.StatusNotFound || disabledHits.Load() != 0 {
+				t.Fatalf("disabled response = %d upstream hits %d", status, disabledHits.Load())
+			}
+		})
+	}
+}
+
+func TestPublicAPIRouteAllowlist(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	for _, path := range []string{
+		"/api/public/v1/languages",
+		"/api/public/v1/entries",
+		"/api/public/v1/entries/post/en/hello",
+		"/api/public/v1/terms",
+		"/api/public/v1/terms/category/en/news",
+		"/api/public/v1/terms/category/en/news/entries",
+		"/api/public/v1/menus/main/en",
+		"/api/public/v1/openapi.json",
+	} {
+		if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+			t.Fatalf("listed route %s status = %d", path, status)
+		}
+	}
+	before := hits.Load()
+	for _, path := range []string{
+		"/api/public/v1",
+		"/api/public/v1/redirects",
+		"/api/public/v1/entries/post/en/hello/extra",
+		"/api/public/v1/terms/category/en/news/entries/extra",
+		"/api/public/v1/menus/main",
+	} {
+		if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusNotFound {
+			t.Fatalf("unlisted route %s status = %d", path, status)
+		}
+	}
+	if hits.Load() != before {
+		t.Fatalf("unlisted routes reached upstream: hits %d -> %d", before, hits.Load())
+	}
+}
+
+func TestPublicAPIRateLimit(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.PublicAPIRate = 2 })
+	path := "/api/public/v1/languages"
+	for i := 0; i < 2; i++ {
+		status, header, _ := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK {
+			t.Fatalf("request %d status = %d", i+1, status)
+		}
+		for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"} {
+			if header.Get(name) == "" {
+				t.Fatalf("missing %s", name)
+			}
+		}
+	}
+	status, header, body := request(t, app, http.MethodGet, path, nil)
+	if status != http.StatusTooManyRequests || header.Get("Retry-After") == "" {
+		t.Fatalf("third response = %d Retry-After %q body %s", status, header.Get("Retry-After"), body)
+	}
+	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"} {
+		if header.Get(name) == "" {
+			t.Fatalf("429 missing %s", name)
+		}
+	}
+}
+
+func TestPublicAPIRateLimitIgnoresUntrustedForwardedFor(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.PublicAPIRate = 1 })
+	path := "/api/public/v1/languages"
+	if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+		t.Fatalf("first status = %d", status)
+	}
+	status, _, _ := request(t, app, http.MethodGet, path, map[string]string{"X-Forwarded-For": "203.0.113.10"})
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("spoofed forwarded status = %d, want 429", status)
+	}
+}
+
+func TestPublicAPIRateLimitUsesTrustedForwardedFor(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.PublicAPIRate = 1
+		cfg.TrustedProxies = []string{"0.0.0.0/32"}
+	})
+	path := "/api/public/v1/languages"
+	forwarded := map[string]string{"X-Forwarded-For": "203.0.113.10"}
+	if status, _, _ := request(t, app, http.MethodGet, path, forwarded); status != http.StatusOK {
+		t.Fatalf("first forwarded status = %d", status)
+	}
+	other := map[string]string{"X-Forwarded-For": "203.0.113.11"}
+	if status, _, _ := request(t, app, http.MethodGet, path, other); status != http.StatusOK {
+		t.Fatalf("distinct forwarded status = %d, want separate bucket", status)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, path, forwarded); status != http.StatusTooManyRequests {
+		t.Fatalf("repeat forwarded status = %d, want 429", status)
+	}
+}
+
+func TestPublicAPIRateLimiterMemoryIsBounded(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	limiter := newPublicAPIRateLimiter(120, func() time.Time { return now })
+	limiter.max = 50
+	for i := range 1000 {
+		limiter.allow(fmt.Sprintf("203.0.113.%d", i))
+		if len(limiter.buckets) > limiter.max {
+			t.Fatalf("after %d keys the limiter holds %d buckets, want at most %d", i+1, len(limiter.buckets), limiter.max)
+		}
+	}
+	for range 120 {
+		limiter.allow("198.51.100.7")
+	}
+	if limiter.allow("198.51.100.7").allowed {
+		t.Fatal("a client over its limit was allowed while the map stayed under the cap")
+	}
+}
+
+func TestPublicAPIRequestLogsReportCacheState(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.LogRequests = true })
+	for range 2 {
+		request(t, app, http.MethodGet, "/api/public/v1/languages", nil)
+	}
+
+	var states []string
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil || rec["msg"] != "request" {
+			continue
+		}
+		state, _ := rec["cache"].(string)
+		states = append(states, state)
+	}
+	if strings.Join(states, ",") != "miss,hit" {
+		t.Fatalf("cache states = %v, want miss, hit", states)
+	}
+}

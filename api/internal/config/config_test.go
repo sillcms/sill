@@ -27,6 +27,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.StaticBuildCmd != "bun run build" || cfg.StaticBuildTimeout != 10*time.Minute || cfg.CMSAPIURL != "http://localhost:8795" {
 		t.Fatalf("static build defaults = %q %s %q", cfg.StaticBuildCmd, cfg.StaticBuildTimeout, cfg.CMSAPIURL)
 	}
+	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
+	}
 }
 
 func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
@@ -105,5 +108,40 @@ func TestLoadRejectsUnknownRenderMode(t *testing.T) {
 	t.Setenv("SITE_RENDER_MODE", "hybrid")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with an unknown SITE_RENDER_MODE")
+	}
+}
+
+func TestLoadParsesPublicAPISettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SITE_URL", "https://www.example.test")
+	t.Setenv("PUBLIC_API_RATE", "12")
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.1/32")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SiteURL != "https://www.example.test" || cfg.PublicAPIRate != 12 {
+		t.Fatalf("public API settings = %q %d", cfg.SiteURL, cfg.PublicAPIRate)
+	}
+	if len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[0] != "10.0.0.0/8" || cfg.TrustedProxies[1] != "192.168.1.1/32" {
+		t.Fatalf("trusted proxies = %#v", cfg.TrustedProxies)
+	}
+}
+
+func TestLoadRejectsInvalidPublicAPISettings(t *testing.T) {
+	for name, env := range map[string]string{
+		"SITE_URL":        "not-a-url",
+		"PUBLIC_API_RATE": "-1",
+		"TRUSTED_PROXIES": "10.0.0.1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+			t.Setenv(name, env)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with %s=%q", name, env)
+			}
+		})
 	}
 }

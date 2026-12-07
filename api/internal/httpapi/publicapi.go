@@ -1,0 +1,367 @@
+package httpapi
+
+import (
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/redirects"
+	"gocms/api/internal/terms"
+)
+
+//go:embed openapi.json
+var publicAPIOpenAPI []byte
+
+const (
+	publicAPIBasePath = "/api/public/v1"
+	publicAPILink     = `</api/public/v1/openapi.json>; rel="service-desc"`
+)
+
+type publicTranslation struct {
+	Lang string `json:"lang"`
+	URL  string `json:"url"`
+}
+
+type publicEntry struct {
+	ID           uuid.UUID           `json:"id"`
+	Type         string              `json:"type"`
+	Lang         string              `json:"lang"`
+	Slug         string              `json:"slug"`
+	URL          string              `json:"url"`
+	Title        string              `json:"title"`
+	Body         json.RawMessage     `json:"body"`
+	SEO          json.RawMessage     `json:"seo"`
+	PublishedAt  *time.Time          `json:"published_at"`
+	UpdatedAt    time.Time           `json:"updated_at"`
+	Translations []publicTranslation `json:"translations"`
+	Terms        []terms.Summary     `json:"terms"`
+}
+
+func registerPublicAPIRoutes(app *fiber.App, d Deps) {
+	site := publicAPISiteURL(d.SiteURL)
+	api := app.Group(publicAPIBasePath)
+	api.Use(func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderLink, publicAPILink)
+		return c.Next()
+	})
+	get := func(path string, handler fiber.Handler) {
+		api.Get(path, handler)
+		api.Head(path, handler)
+	}
+
+	get("/languages", func(c fiber.Ctx) error {
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": langs})
+	})
+	get("/entries", func(c fiber.Ctx) error {
+		lang := c.Query("lang")
+		if lang == "" {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
+		}
+		limit, err := publicAPILimit(c)
+		if err != nil {
+			return err
+		}
+		cursor, err := publicAPICursor(c.Query("cursor"))
+		if err != nil {
+			return err
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, lang) {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
+		}
+		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, c.Query("type"), limit, cursor)
+		if err != nil {
+			return err
+		}
+		data, err := publicEntries(c.Context(), d, entries, langs, site)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
+	})
+	get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
+		entry, translations, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
+		if err != nil {
+			return err
+		}
+		termList, err := d.Terms.SummariesForEntry(c.Context(), entry.ID)
+		if err != nil {
+			return err
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		data := makePublicEntry(entry, translations, termList, langs, site)
+		return c.JSON(fiber.Map{"data": data})
+	})
+	get("/terms", func(c fiber.Ctx) error {
+		lang := c.Query("lang")
+		if lang == "" {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, lang) {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
+		}
+		limit, offset, err := termListPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Terms.ListPublic(c.Context(), c.Query("taxonomy"), lang, limit, offset)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list})
+	})
+	get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
+		limit, err := publicAPILimit(c)
+		if err != nil {
+			return err
+		}
+		cursor, err := publicAPICursor(c.Query("cursor"))
+		if err != nil {
+			return err
+		}
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
+		if err != nil {
+			return err
+		}
+		entries, more, err := d.Terms.ListEntriesKeyset(c.Context(), term.ID, limit, cursor)
+		if err != nil {
+			return err
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		data, err := publicEntries(c.Context(), d, entries, langs, site)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
+	})
+	get("/terms/:taxonomy/:lang/:slug", func(c fiber.Ctx) error {
+		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": term})
+	})
+	get("/menus/:location/:lang", func(c fiber.Ctx) error {
+		menu, err := d.Menus.Public(c.Context(), c.Params("location"), c.Params("lang"))
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": menu})
+	})
+	get("/openapi.json", func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
+		return c.Send(publicAPIOpenAPI)
+	})
+	api.Use(func(c fiber.Ctx) error {
+		return fiber.NewError(fiber.StatusNotFound, "not found")
+	})
+}
+
+func publicAPISiteURL(raw string) *url.URL {
+	if raw == "" {
+		raw = "http://localhost:8080"
+	}
+	site, err := url.Parse(raw)
+	if err != nil || site.Scheme == "" || site.Host == "" {
+		site, _ = url.Parse("http://localhost:8080")
+	}
+	if site.Path == "" {
+		site.Path = "/"
+	}
+	return site
+}
+
+func publicAPILimit(c fiber.Ctx) (int, error) {
+	raw := c.Query("limit")
+	if raw == "" {
+		return 50, nil
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 {
+		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	return limit, nil
+}
+
+func publicAPICursor(raw string) (*content.PublishedCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	published, idText, ok := strings.Cut(string(decoded), "|")
+	if !ok {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	publishedAt, err := time.Parse(time.RFC3339Nano, published)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	id, err := uuid.Parse(idText)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	return &content.PublishedCursor{PublishedAt: publishedAt, ID: id}, nil
+}
+
+func nextCursor(entries []content.Entry, more bool) *string {
+	if !more || len(entries) == 0 {
+		return nil
+	}
+	last := entries[len(entries)-1]
+	if last.PublishedAt == nil {
+		return nil
+	}
+	raw := last.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID.String()
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	return &encoded
+}
+
+func activeLanguage(langs []content.Language, code string) bool {
+	for _, lang := range langs {
+		if lang.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs []content.Language, site *url.URL) ([]publicEntry, error) {
+	translations, err := d.Store.PublishedTranslations(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	termLists, err := d.Terms.SummariesForEntries(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]publicEntry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site))
+	}
+	return out, nil
+}
+
+func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL) publicEntry {
+	pathLangs := make([]redirects.Language, 0, len(langs))
+	for _, lang := range langs {
+		pathLangs = append(pathLangs, redirects.Language{Code: lang.Code, URLPrefix: lang.URLPrefix, IsDefault: lang.IsDefault})
+	}
+	entryURL := absolutePublicURL(site, redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, pathLangs))
+	publicTranslations := make([]publicTranslation, 0, len(translations))
+	for _, translation := range translations {
+		path := redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: translation.Slug, Lang: translation.Lang}, pathLangs)
+		publicTranslations = append(publicTranslations, publicTranslation{Lang: translation.Lang, URL: absolutePublicURL(site, path)})
+	}
+	if termList == nil {
+		termList = []terms.Summary{}
+	}
+	return publicEntry{
+		ID:           entry.ID,
+		Type:         entry.Type,
+		Lang:         entry.Lang,
+		Slug:         entry.Slug,
+		URL:          entryURL,
+		Title:        entry.Title,
+		Body:         absoluteImageURLs(entry.Body, site),
+		SEO:          absoluteSEOImage(entry.SEO, site),
+		PublishedAt:  entry.PublishedAt,
+		UpdatedAt:    entry.UpdatedAt,
+		Translations: publicTranslations,
+		Terms:        termList,
+	}
+}
+
+func absolutePublicURL(site *url.URL, value string) string {
+	if value == "" {
+		return value
+	}
+	ref, err := url.Parse(value)
+	if err != nil {
+		return value
+	}
+	return site.ResolveReference(ref).String()
+}
+
+func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
+	var blocks []map[string]any
+	if err := json.Unmarshal(body, &blocks); err != nil {
+		return body
+	}
+	changed := false
+	for _, block := range blocks {
+		if block["_type"] != "image" {
+			continue
+		}
+		src, ok := block["src"].(string)
+		if !ok || src == "" {
+			continue
+		}
+		if absolute := absolutePublicURL(site, src); absolute != src {
+			block["src"] = absolute
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	out, err := json.Marshal(blocks)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func absoluteSEOImage(raw json.RawMessage, site *url.URL) json.RawMessage {
+	var seo map[string]any
+	if err := json.Unmarshal(raw, &seo); err != nil {
+		return raw
+	}
+	image, ok := seo["og_image"].(string)
+	if !ok || image == "" {
+		return raw
+	}
+	if absolute := absolutePublicURL(site, image); absolute != image {
+		seo["og_image"] = absolute
+		out, err := json.Marshal(seo)
+		if err == nil {
+			return out
+		}
+	}
+	return raw
+}

@@ -33,6 +33,7 @@ type Deps struct {
 	Auth          *auth.Store
 	Deploys       *deploy.Notifier
 	PublicToken   string
+	SiteURL       string
 	Media         *media.Store
 	MediaMaxBytes int64
 	LogRequests   bool
@@ -66,6 +67,8 @@ func New(d Deps) *fiber.App {
 		Terms:        d.Terms,
 		MaxBodyBytes: int64(bodyLimit),
 	})))
+
+	registerPublicAPIRoutes(app, d)
 
 	pub := app.Group("/api/v1/public", bearer(d.PublicToken))
 	pub.Get("/languages", func(c fiber.Ctx) error {

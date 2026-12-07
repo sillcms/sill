@@ -72,6 +72,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Terms:       terms.NewStore(pool, notifier),
 		Auth:        auth.NewStore(pool),
 		PublicToken: "public-token-123456",
+		SiteURL:     "https://example.test",
 	}), pool
 }
 

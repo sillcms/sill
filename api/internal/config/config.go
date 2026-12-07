@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"gocms/api/internal/logging"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -35,6 +37,9 @@ type Config struct {
 	StaticBuildCmd     string
 	StaticBuildTimeout time.Duration
 	CMSAPIURL          string
+	SiteURL            string
+	PublicAPIRate      int
+	TrustedProxies     []string
 }
 
 func Load() (Config, error) {
@@ -62,6 +67,8 @@ func Load() (Config, error) {
 		StaticBuildCmd:     getenv("STATIC_BUILD_CMD", "bun run build"),
 		StaticBuildTimeout: 10 * time.Minute,
 		CMSAPIURL:          getenv("CMS_API_URL", "http://localhost:8795"),
+		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
+		PublicAPIRate:      120,
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -111,6 +118,25 @@ func Load() (Config, error) {
 		}
 		c.LogRequests = enabled
 	}
+	if v := os.Getenv("PUBLIC_API_RATE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return c, errors.New("PUBLIC_API_RATE must be a non-negative integer")
+		}
+		c.PublicAPIRate = n
+	}
+	if v := os.Getenv("TRUSTED_PROXIES"); v != "" {
+		for _, proxy := range strings.Split(v, ",") {
+			proxy = strings.TrimSpace(proxy)
+			if proxy == "" {
+				continue
+			}
+			if _, _, err := net.ParseCIDR(proxy); err != nil {
+				return c, fmt.Errorf("TRUSTED_PROXIES entry %q must be a CIDR", proxy)
+			}
+			c.TrustedProxies = append(c.TrustedProxies, proxy)
+		}
+	}
 	if v := os.Getenv("PUBLISHERS"); v != "" {
 		c.Publishers = nil
 		for _, name := range strings.Split(v, ",") {
@@ -157,6 +183,10 @@ func Load() (Config, error) {
 		}
 	default:
 		return c, errors.New("SITE_RENDER_MODE must be live or static")
+	}
+	siteURL, err := url.Parse(c.SiteURL)
+	if err != nil || siteURL.Host == "" || (siteURL.Scheme != "http" && siteURL.Scheme != "https") {
+		return c, errors.New("SITE_URL must be an absolute http(s) URL")
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

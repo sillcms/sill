@@ -119,13 +119,17 @@ func main() {
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{
-		Origin:      cfg.RenderOriginURL,
-		Cache:       cacheStore,
-		Redirects:   redirectLookup,
-		NotFound:    redirectStore,
-		CacheTTL:    cfg.PageCacheTTL,
-		Media:       mediaDriver,
-		LogRequests: cfg.LogRequests,
+		Origin:         cfg.RenderOriginURL,
+		APIOrigin:      cfg.CMSAPIURL,
+		Cache:          cacheStore,
+		Redirects:      redirectLookup,
+		NotFound:       redirectStore,
+		CacheTTL:       cfg.PageCacheTTL,
+		Media:          mediaDriver,
+		PublicAPIRate:  cfg.PublicAPIRate,
+		PublicAPIOff:   cfg.PublicAPIRate == 0,
+		TrustedProxies: cfg.TrustedProxies,
+		LogRequests:    cfg.LogRequests,
 	}
 	if cfg.SiteRenderMode == "static" {
 		siteConfig.StaticDir = cfg.StaticOutputDir
@@ -141,6 +145,7 @@ func main() {
 		Auth:          auth.NewStore(pool),
 		Deploys:       notifier,
 		PublicToken:   string(cfg.PublicToken),
+		SiteURL:       cfg.SiteURL,
 		Media:         mediaStore,
 		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
 		LogRequests:   cfg.LogRequests,

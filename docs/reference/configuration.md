@@ -12,7 +12,10 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
-| `PUBLIC_TOKEN` | required, 16+ chars | Read-only public API token used by Astro |
+| `PUBLIC_TOKEN` | required, 16+ chars | Read-only token used by Astro for the private `/api/v1/public` build API |
+| `SITE_URL` | `http://localhost:8080` | Absolute public site origin used for absolute URLs in content and the untokened public API |
+| `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
@@ -24,7 +27,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |
 | `STATIC_BUILD_CMD` | `bun run build` | Command the static publisher runs in `WEB_DIR` |
 | `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
-| `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer and static publisher |
+| `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
 | `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |

@@ -1,0 +1,331 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func publicAPILanguage(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	code := "x" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	if _, err := pool.Exec(context.Background(), `INSERT INTO languages (code, url_prefix, is_default) VALUES ($1, $1, false)`, code); err != nil {
+		t.Fatalf("insert language: %v", err)
+	}
+	return code
+}
+
+func insertPublicAPIEntry(t *testing.T, pool *pgxpool.Pool, lang, slug, status string, publishedAt, publishAt *time.Time, body, seo string) (uuid.UUID, uuid.UUID) {
+	t.Helper()
+	id, group := uuid.New(), uuid.New()
+	if body == "" {
+		body = `[]`
+	}
+	if seo == "" {
+		seo = `{}`
+	}
+	_, err := pool.Exec(context.Background(), `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at)
+		VALUES ($1, 'post', $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)`,
+		id, slug, lang, group, status, "Title "+slug, body, seo, publishedAt, publishAt)
+	if err != nil {
+		t.Fatalf("insert entry %s: %v", slug, err)
+	}
+	return id, group
+}
+
+func decodePublicAPIBody(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode response %s: %v", raw, err)
+	}
+	return out
+}
+
+func TestPublicAPIEntryDetailShape(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	otherLang := publicAPILanguage(t, pool)
+	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	body := `[{"_type":"image","src":"/media/pic.jpg","alt":"pic","width":1200,"height":800}]`
+	seo := `{"title":"SEO","og_image":"/media/og.jpg"}`
+	id, group := insertPublicAPIEntry(t, pool, lang, "detail-entry", "published", &published, nil, body, seo)
+	insertPublicAPIEntry(t, pool, otherLang, "detail-entry", "published", &published, nil, "", "")
+	var translatedGroup uuid.UUID
+	if err := pool.QueryRow(context.Background(), `SELECT translation_group FROM entries WHERE lang = $1 AND slug = 'detail-entry'`, otherLang).Scan(&translatedGroup); err != nil {
+		t.Fatalf("read translation group: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE entries SET translation_group = $1 WHERE lang = $2 AND slug = 'detail-entry'`, group, otherLang); err != nil {
+		t.Fatalf("join translation group: %v", err)
+	}
+	termID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'category', $2, 'news', 'News', $3)`, termID, lang, uuid.New()); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, id, termID); err != nil {
+		t.Fatalf("link term: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/post/"+lang+"/detail-entry", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body %s", status, raw)
+	}
+	payload := decodePublicAPIBody(t, raw)
+	entry, ok := payload["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("entry data = %v", payload["data"])
+	}
+	allowed := []string{"body", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translations", "type", "updated_at", "url"}
+	keys := make([]string, 0, len(entry))
+	for key := range entry {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if fmt.Sprint(keys) != fmt.Sprint(allowed) {
+		t.Fatalf("entry keys = %v, want %v", keys, allowed)
+	}
+	if entry["url"] != "https://example.test/"+lang+"/blog/detail-entry/" {
+		t.Fatalf("url = %v", entry["url"])
+	}
+	bodyJSON, err := json.Marshal(entry["body"])
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	if !strings.Contains(string(bodyJSON), `"src":"https://example.test/media/pic.jpg"`) {
+		t.Fatalf("body image was not made absolute: %v", entry["body"])
+	}
+	if entry["seo"].(map[string]any)["og_image"] != "https://example.test/media/og.jpg" {
+		t.Fatalf("seo og_image = %v", entry["seo"])
+	}
+	translations := entry["translations"].([]any)
+	if len(translations) != 1 {
+		t.Fatalf("translations = %v", translations)
+	}
+	translation := translations[0].(map[string]any)
+	if translation["lang"] != otherLang || translation["url"] != "https://example.test/"+otherLang+"/blog/detail-entry/" {
+		t.Fatalf("translation = %v", translation)
+	}
+	termsOut := entry["terms"].([]any)
+	if len(termsOut) != 1 || termsOut[0].(map[string]any)["slug"] != "news" || termsOut[0].(map[string]any)["taxonomy"] != "category" {
+		t.Fatalf("terms = %v", termsOut)
+	}
+	for _, forbidden := range []string{"author_id", "status", "publish_at", "created_at", "translation_group"} {
+		if _, ok := entry[forbidden]; ok {
+			t.Fatalf("internal field %s leaked", forbidden)
+		}
+	}
+}
+
+func TestPublicAPIEntriesPaginateAndFilter(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 120 {
+		published := base.Add(time.Duration(120-i) * time.Second)
+		insertPublicAPIEntry(t, pool, lang, fmt.Sprintf("page-%03d", i), "published", &published, nil, "", "")
+	}
+	newest := base.Add(24 * time.Hour)
+	insertPublicAPIEntry(t, pool, lang, "draft-hidden", "draft", &newest, nil, "", "")
+	insertPublicAPIEntry(t, pool, lang, "scheduled-hidden", "scheduled", &newest, &newest, "", "")
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang="+lang+"&type=post&limit=200", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body %s", status, raw)
+	}
+	first := decodePublicAPIBody(t, raw)
+	data := first["data"].([]any)
+	if len(data) != 100 {
+		t.Fatalf("first page len = %d, want 100", len(data))
+	}
+	cursor, _ := first["next_cursor"].(string)
+	if cursor == "" {
+		t.Fatalf("missing next_cursor in %v", first)
+	}
+	seen := map[string]bool{}
+	previous := time.Now().Add(365 * 24 * time.Hour)
+	for _, item := range data {
+		entry := item.(map[string]any)
+		if slug := entry["slug"].(string); slug == "draft-hidden" || slug == "scheduled-hidden" || seen[slug] {
+			t.Fatalf("unexpected or duplicate slug %s", slug)
+		} else {
+			seen[slug] = true
+		}
+		publishedAt, err := time.Parse(time.RFC3339, entry["published_at"].(string))
+		if err != nil {
+			t.Fatalf("published_at: %v", err)
+		}
+		if publishedAt.After(previous) {
+			t.Fatalf("entries are not newest-first")
+		}
+		previous = publishedAt
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang="+lang+"&type=post&limit=200&cursor="+cursor, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("second page status = %d, body %s", status, raw)
+	}
+	second := decodePublicAPIBody(t, raw)
+	data = second["data"].([]any)
+	if len(data) != 20 {
+		t.Fatalf("second page len = %d, want 20", len(data))
+	}
+	if second["next_cursor"] != nil {
+		t.Fatalf("second next_cursor = %v", second["next_cursor"])
+	}
+	for _, item := range data {
+		slug := item.(map[string]any)["slug"].(string)
+		if seen[slug] {
+			t.Fatalf("duplicate slug across pages: %s", slug)
+		}
+	}
+}
+
+func TestPublicAPITermEntriesPaginate(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	termID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'tag', $2, 'archive', 'Archive', $3)`, termID, lang, uuid.New()); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 120 {
+		published := base.Add(time.Duration(120-i) * time.Second)
+		id, _ := insertPublicAPIEntry(t, pool, lang, fmt.Sprintf("archive-%03d", i), "published", &published, nil, "", "")
+		if _, err := pool.Exec(context.Background(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, id, termID); err != nil {
+			t.Fatalf("link term: %v", err)
+		}
+	}
+
+	path := "/api/public/v1/terms/tag/" + lang + "/archive/entries?limit=100"
+	status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("first page status = %d, body %s", status, raw)
+	}
+	first := decodePublicAPIBody(t, raw)
+	if got := len(first["data"].([]any)); got != 100 {
+		t.Fatalf("first page len = %d, want 100", got)
+	}
+	cursor, _ := first["next_cursor"].(string)
+	if cursor == "" {
+		t.Fatalf("missing next_cursor in %v", first)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, path+"&cursor="+cursor, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("second page status = %d, body %s", status, raw)
+	}
+	second := decodePublicAPIBody(t, raw)
+	if got := len(second["data"].([]any)); got != 20 {
+		t.Fatalf("second page len = %d, want 20", got)
+	}
+	if second["next_cursor"] != nil {
+		t.Fatalf("second next_cursor = %v", second["next_cursor"])
+	}
+}
+
+func TestPublicAPIRequiresKnownLanguage(t *testing.T) {
+	app, _ := testApp(t)
+	for _, path := range []string{
+		"/api/public/v1/entries",
+		"/api/public/v1/entries?lang=missing-language",
+		"/api/public/v1/terms",
+		"/api/public/v1/terms?lang=missing-language",
+		"/api/public/v1/entries?lang=en&cursor=not-a-cursor",
+	} {
+		status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("GET %s status = %d, want 422, body %s", path, status, raw)
+		}
+	}
+}
+
+func TestPublicAPIHeadHasNoBody(t *testing.T) {
+	app, _ := testApp(t)
+	status, raw := apiRequest(t, app, http.MethodHead, "/api/public/v1/languages", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("HEAD status = %d, body %s", status, raw)
+	}
+	if len(raw) != 0 {
+		t.Fatalf("HEAD body = %q, want empty", raw)
+	}
+}
+
+func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	termID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+		VALUES ($1, 'tag', $2, 'go', 'Go', $3)`, termID, lang, uuid.New()); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+	menuID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO menus (id, location, lang, name) VALUES ($1, 'main', $2, 'Main')`, menuID, lang); err != nil {
+		t.Fatalf("insert menu: %v", err)
+	}
+
+	type wantShape struct {
+		keys   []string
+		inData bool
+	}
+	for path, want := range map[string]wantShape{
+		"/api/public/v1/languages":                         {keys: []string{"data"}},
+		"/api/public/v1/terms?lang=" + lang:                {keys: []string{"data"}},
+		"/api/public/v1/terms/tag/" + lang + "/go":         {keys: []string{"id", "taxonomy", "lang", "slug", "name", "description"}, inData: true},
+		"/api/public/v1/menus/main/" + lang:                {keys: []string{"location", "lang", "items"}, inData: true},
+		"/api/public/v1/terms/tag/" + lang + "/go/entries": {keys: []string{"data", "next_cursor"}},
+	} {
+		status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s status = %d, body %s", path, status, raw)
+		}
+		out := decodePublicAPIBody(t, raw)
+		subject := out
+		if want.inData {
+			data, ok := out["data"].(map[string]any)
+			if !ok {
+				t.Fatalf("GET %s data = %v", path, out["data"])
+			}
+			subject = data
+		}
+		for _, key := range want.keys {
+			if _, ok := subject[key]; !ok {
+				t.Fatalf("GET %s lacks key %s in %v", path, key, subject)
+			}
+		}
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/openapi.json", "", nil)
+	if status != http.StatusOK || !json.Valid(raw) {
+		t.Fatalf("openapi status = %d valid = %v", status, json.Valid(raw))
+	}
+	document := decodePublicAPIBody(t, raw)
+	if document["openapi"] != "3.1.0" {
+		t.Fatalf("openapi version = %v", document["openapi"])
+	}
+	paths, ok := document["paths"].(map[string]any)
+	if !ok {
+		t.Fatalf("openapi paths = %v", document["paths"])
+	}
+	gotPaths := make([]string, 0, len(paths))
+	for path := range paths {
+		gotPaths = append(gotPaths, path)
+	}
+	sort.Strings(gotPaths)
+	wantPaths := []string{
+		"/entries", "/entries/{type}/{lang}/{slug}", "/languages", "/menus/{location}/{lang}",
+		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
+	}
+	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {
+		t.Fatalf("openapi paths = %v, want %v", gotPaths, wantPaths)
+	}
+}
