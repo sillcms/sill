@@ -275,8 +275,9 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 	if err != nil {
 		return Entry{}, mapErr(err)
 	}
-	if before.Status == "published" && e.Status == "published" &&
-		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang) {
+	entryMoved := before.Status == "published" && e.Status == "published" &&
+		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
+	if entryMoved {
 		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
 		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
 		if err := redirects.RecordEntryMoveTx(ctx, tx, oldRef, newRef); err != nil {
@@ -287,6 +288,9 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 		tags := TagsForChange(before, e, deleted)
 		if inMenu && navigationChanged(before, e, deleted) {
 			tags = append(tags, "site")
+		}
+		if entryMoved {
+			tags = append(tags, "redirects")
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)

@@ -13,7 +13,7 @@ there. For each HTML request the front door:
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
 4. stores only `200 text/html` responses, using the comma-separated `X-Cache-Tags` response header
    and stripping that header before answering,
-5. answers with an `ETag`, `Cache-Control: public, s-maxage=60, stale-while-revalidate=600`,
+5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
    and `304` for a matching `If-None-Match`,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
 7. never caches error responses, and serves the last purged or expired copy when the renderer
@@ -33,7 +33,7 @@ Any write that touches published content records the affected tags in `pending_p
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
 `group:<translation_group>`; when a slug, type, language or status change affects navigation they
 also record `list:<type>:<lang>` and `lang:<lang>` (old and new values when an entry moves).
-Redirect writes record the `site` tag. Menu writes also record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
+Redirect writes, including the automatic redirect for a moved published entry, record the `redirects` tag: the front door checks redirects before the page cache, so no cached page has to be purged. Menu writes also record `site`, because navigation can appear on every page; publishing, unpublishing, moving or deleting an entry that a menu links to adds the same tag.
 
 When the debounce settles, the worker atomically drains all pending tags and runs every driver in
 `PUBLISHERS` (comma-separated, default `cache`):
@@ -59,3 +59,13 @@ Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that 
 451 rows are emitted as comments for hosts that cannot represent them. They remain visible through
 `GET /api/v1/public/redirects`. `POST /api/v1/public/not-found` upserts hit counts, and the admin
 endpoint returns the 100 most-hit paths for editorial review.
+
+## Cache lifetime and redirects in memory
+
+`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds, and stale-if-error copies are not limited by it.
+
+With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory. It loads the table at startup, reloads it when a purge carrying `site` or `redirects` arrives, and reloads it every minute as a backstop, so a redirect change takes effect after the publish debounce (`DEPLOY_DEBOUNCE`) or within a minute. With `PAGE_CACHE=off` every request checks the database.
+
+## Not-found log limits
+
+The not-found log skips paths over 200 characters and common scanner probes (dotfiles such as `/.env` and `/.git/`, and server-script extensions). It keeps at most 5,000 rows: every 100th write prunes the rows with the fewest hits and the oldest last hit.

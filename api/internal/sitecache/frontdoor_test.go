@@ -110,8 +110,8 @@ func TestCacheHitMissETagAndConditional(t *testing.T) {
 	if got := header.Get("X-Cache-Tags"); got != "" {
 		t.Fatalf("X-Cache-Tags leaked to visitor: %q", got)
 	}
-	if got := header.Get("Cache-Control"); got != cacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, cacheControl)
+	if got, want := header.Get("Cache-Control"), cacheControlValue(defaultCacheTTL); got != want {
+		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 	etag := header.Get("ETag")
 	if etag == "" {
@@ -132,6 +132,44 @@ func TestCacheHitMissETagAndConditional(t *testing.T) {
 	}
 	if got := renders.Load(); got != 1 {
 		t.Fatalf("renders after conditional = %d, want 1", got)
+	}
+}
+
+func TestConfiguredCacheTTLControlsFreshnessAndHeader(t *testing.T) {
+	var renders atomic.Int64
+	server := httptest.NewServer(htmlOrigin(&renders, "entry:ttl"))
+	t.Cleanup(server.Close)
+	base := time.Now()
+	now := base
+	app, err := NewApp(Config{
+		Origin:   server.URL,
+		Cache:    NewMemoryStore(1 << 20),
+		Timeout:  time.Second,
+		CacheTTL: 2 * time.Second,
+		Now:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	_, header, body := request(t, app, http.MethodGet, "/ttl/", nil)
+	if !strings.Contains(string(body), "render 1") {
+		t.Fatalf("first body = %q", body)
+	}
+	if got, want := header.Get("Cache-Control"), "public, s-maxage=2, stale-while-revalidate=600"; got != want {
+		t.Fatalf("Cache-Control = %q, want %q", got, want)
+	}
+
+	now = base.Add(1500 * time.Millisecond)
+	_, _, body = request(t, app, http.MethodGet, "/ttl/", nil)
+	if !strings.Contains(string(body), "render 1") || renders.Load() != 1 {
+		t.Fatalf("fresh cache body %q renders %d, want first copy", body, renders.Load())
+	}
+
+	now = base.Add(2500 * time.Millisecond)
+	_, _, body = request(t, app, http.MethodGet, "/ttl/", nil)
+	if !strings.Contains(string(body), "render 2") || renders.Load() != 2 {
+		t.Fatalf("expired cache body %q renders %d, want re-render", body, renders.Load())
 	}
 }
 
@@ -309,7 +347,7 @@ func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
 	if string(first) == string(second) || renders.Load() != 2 {
 		t.Fatalf("asset responses %q then %q renders %d; asset was cached", first, second, renders.Load())
 	}
-	if got := header.Get("Cache-Control"); got == cacheControl {
+	if got := header.Get("Cache-Control"); got == cacheControlValue(defaultCacheTTL) {
 		t.Fatalf("asset got page-cache Cache-Control %q", got)
 	}
 }

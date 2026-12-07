@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	pathpkg "path"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -88,8 +91,9 @@ type PublicChangeNotifier interface {
 }
 
 type Store struct {
-	pool   *pgxpool.Pool
-	notify PublicChangeNotifier
+	pool           *pgxpool.Pool
+	notify         PublicChangeNotifier
+	notFoundWrites atomic.Uint64
 }
 
 func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
@@ -206,9 +210,17 @@ func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, before, after EntryRef) e
 	return err
 }
 
+const (
+	notFoundLogCap     = 5000
+	notFoundPruneEvery = 100
+)
+
 func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, error) {
 	if err := ValidateNotFoundPath(path); err != nil {
 		return NotFound{}, err
+	}
+	if !ShouldRecordNotFound(path) {
+		return NotFound{Path: path}, nil
 	}
 	var nf NotFound
 	err := s.pool.QueryRow(ctx, `INSERT INTO not_found_log (path, hits)
@@ -216,7 +228,27 @@ func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, erro
 		ON CONFLICT (path) DO UPDATE SET hits = not_found_log.hits + 1, last_seen = now()
 		RETURNING path, hits, first_seen, last_seen`, path).
 		Scan(&nf.Path, &nf.Hits, &nf.FirstSeen, &nf.LastSeen)
-	return nf, err
+	if err != nil {
+		return NotFound{}, err
+	}
+	if s.notFoundWrites.Add(1)%notFoundPruneEvery == 0 {
+		// The hit is already saved; a failed prune is retried on a later write.
+		if err := s.pruneNotFoundLog(ctx); err != nil {
+			slog.Warn("prune not-found log", "err", err)
+		}
+	}
+	return nf, nil
+}
+
+// pruneNotFoundLog keeps the best rows: most hits, then most recently seen.
+func (s *Store) pruneNotFoundLog(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `WITH ranked AS (
+		SELECT path, row_number() OVER (ORDER BY hits DESC, last_seen DESC, path) AS keep_rank
+		FROM not_found_log
+	)
+	DELETE FROM not_found_log USING ranked
+	WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap)
+	return err
 }
 
 func (s *Store) ListNotFound(ctx context.Context) ([]NotFound, error) {
@@ -249,7 +281,7 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (R
 	if err != nil {
 		return Redirect{}, mapErr(err)
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
 		return Redirect{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return r, tx.Commit(ctx)
@@ -295,13 +327,43 @@ func hasSpaceOrControl(s string) bool {
 	return false
 }
 
+var notFoundProbeExtensions = map[string]bool{
+	".php":  true,
+	".env":  true,
+	".asp":  true,
+	".aspx": true,
+	".cgi":  true,
+	".sql":  true,
+	".bak":  true,
+	".git":  true,
+}
+
+// ShouldRecordNotFound filters scanner probes that would otherwise drown out
+// real missing pages. It is case-insensitive because scanners use both forms.
+func ShouldRecordNotFound(path string) bool {
+	lower := strings.ToLower(path)
+	if strings.Contains(lower, "/.") {
+		return false
+	}
+	for _, prefix := range []string{"/wp-admin", "/wp-content", "/wp-includes"} {
+		if lower == prefix || strings.HasPrefix(lower, prefix+"/") {
+			return false
+		}
+	}
+	file := lower
+	if i := strings.IndexAny(file, "?#"); i >= 0 {
+		file = file[:i]
+	}
+	return !notFoundProbeExtensions[pathpkg.Ext(file)]
+}
+
 // ValidateNotFoundPath applies the public hit endpoint's size and character limits.
 func ValidateNotFoundPath(path string) error {
 	switch {
 	case !strings.HasPrefix(path, "/"):
 		return ValidationError{Msg: "path must start with /"}
-	case utf8.RuneCountInString(path) > 500:
-		return ValidationError{Msg: "path must be at most 500 characters"}
+	case utf8.RuneCountInString(path) > 200:
+		return ValidationError{Msg: "path must be at most 200 characters"}
 	}
 	for _, r := range path {
 		if unicode.IsControl(r) {

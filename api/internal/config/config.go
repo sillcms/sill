@@ -21,6 +21,7 @@ type Config struct {
 	DeployDebounce   time.Duration
 	PageCache        string
 	PageCacheMaxMB   int
+	PageCacheTTL     time.Duration
 	Publishers       []string
 	MediaDriver      string
 	MediaDir         string
@@ -39,6 +40,7 @@ func Load() (Config, error) {
 		DeployDebounce:   30 * time.Second,
 		PageCache:        getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:   256,
+		PageCacheTTL:     time.Minute,
 		Publishers:       []string{"cache"},
 		MediaDriver:      getenv("MEDIA_DRIVER", "local"),
 		MediaDir:         getenv("MEDIA_DIR", "./data/media"),
@@ -57,6 +59,16 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("PAGE_CACHE_MAX_MB must be a positive integer")
 		}
 		c.PageCacheMaxMB = n
+	}
+	if v := os.Getenv("PAGE_CACHE_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("PAGE_CACHE_TTL: " + err.Error())
+		}
+		if d < time.Second {
+			return c, errors.New("PAGE_CACHE_TTL must be at least 1s")
+		}
+		c.PageCacheTTL = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)

@@ -76,12 +76,19 @@ func tagBatches(tags []string) [][]string {
 	return batches
 }
 
+// RedirectReloader is implemented by RedirectCache.
+type RedirectReloader interface {
+	Reload(ctx context.Context) error
+}
+
 // NotifyListener listens on the PostgreSQL purge channel and applies every
 // broadcast to this instance's store.
 type NotifyListener struct {
-	Pool    *pgxpool.Pool
-	Store   Store
-	Channel string
+	Pool      *pgxpool.Pool
+	Store     Store
+	Channel   string
+	Redirects RedirectReloader
+	OnError   func(error)
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
@@ -126,7 +133,21 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 		if err := l.Store.PurgeTags(ctx, message.Tags); err != nil && !errors.Is(err, context.Canceled) {
 			return err
 		}
+		if l.Redirects != nil && reloadsRedirects(message.Tags) {
+			if err := l.Redirects.Reload(ctx); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+				l.OnError(err)
+			}
+		}
 	}
+}
+
+func reloadsRedirects(tags []string) bool {
+	for _, tag := range tags {
+		if tag == "site" || tag == "redirects" {
+			return true
+		}
+	}
+	return false
 }
 
 func uniqueStrings(values []string) []string {

@@ -2,6 +2,9 @@ package sitecache
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -12,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 var (
@@ -78,4 +82,58 @@ func TestNotifyPurgeReachesEveryStoreInstance(t *testing.T) {
 	firstEntry, firstOK, _ := first.Get(context.Background(), "/shared/")
 	secondEntry, secondOK, _ := second.Get(context.Background(), "/shared/")
 	t.Fatalf("purge did not reach both instances: first %+v/%v second %+v/%v", firstEntry, firstOK, secondEntry, secondOK)
+}
+
+func TestRedirectCacheReloadsOnPurgeNotification(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	token := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	source := "/redirect-source-" + token + "/"
+	target := "/redirect-target-" + token + "/"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	redirectStore := redirects.NewStore(pool, nil)
+	redirectCache, err := NewRedirectCache(ctx, redirectStore)
+	if err != nil {
+		t.Fatalf("NewRedirectCache: %v", err)
+	}
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "origin page")
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin:    origin.URL,
+		Cache:     NewMemoryStore(1 << 20),
+		Redirects: redirectCache,
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, source, nil); status != http.StatusOK {
+		t.Fatalf("initial status = %d, want origin 200 before the redirect exists", status)
+	}
+
+	listener := &NotifyListener{Pool: pool, Store: NewMemoryStore(1 << 20), Channel: channel, Redirects: redirectCache}
+	go func() { _ = listener.Run(ctx) }()
+	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status) VALUES ($1, $2, $3, 301)`,
+		uuid.New(), source, target); err != nil {
+		t.Fatalf("insert redirect: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := NotifyPurge(ctx, pool, channel, []string{"redirects"}); err != nil {
+			t.Fatalf("notify purge: %v", err)
+		}
+		status, header, _ := request(t, app, http.MethodGet, source, nil)
+		if status == http.StatusMovedPermanently && header.Get("Location") == target {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("new redirect did not take effect after the purge notification")
 }

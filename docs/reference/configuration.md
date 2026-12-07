@@ -14,6 +14,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `PUBLIC_TOKEN` | required, 16+ chars | Read-only public API token used by Astro |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
+| `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook` |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for `X-CMS-Signature` |
@@ -23,3 +24,4 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
+| `SITE_THEME` | `modern-minimalist` | Theme key from `web/src/themes/themes.json`, read by the Astro renderer; unknown values use the default |

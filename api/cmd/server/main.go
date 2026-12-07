@@ -74,13 +74,30 @@ func main() {
 		log.Fatalf("river start: %v", err)
 	}
 
+	redirectStore := redirects.NewStore(pool, notifier)
+	var redirectLookup sitecache.RedirectLookup = redirectStore
+	var redirectCache *sitecache.RedirectCache
+	if cfg.PageCache == "memory" {
+		redirectCache, err = sitecache.NewRedirectCache(ctx, redirectStore)
+		if err != nil {
+			log.Fatalf("redirect cache: %v", err)
+		}
+		redirectLookup = redirectCache
+		go redirectCache.Run(ctx, func(err error) {
+			log.Printf("redirect cache reload: %v", err)
+		})
+	}
+
 	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
 	if err != nil {
 		log.Fatalf("page cache: %v", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
 	if cfg.PageCache == "memory" {
-		listener := &sitecache.NotifyListener{Pool: pool, Store: cacheStore}
+		listener := &sitecache.NotifyListener{
+			Pool: pool, Store: cacheStore, Redirects: redirectCache,
+			OnError: func(err error) { log.Printf("redirect cache reload after purge: %v", err) },
+		}
 		go func() {
 			if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("page cache listener stopped: %v", err)
@@ -88,7 +105,6 @@ func main() {
 		}()
 	}
 
-	redirectStore := redirects.NewStore(pool, notifier)
 	mediaDriver, err := storage.NewLocal(cfg.MediaDir)
 	if err != nil {
 		log.Fatalf("media storage: %v", err)
@@ -98,8 +114,9 @@ func main() {
 	siteApp, err := sitecache.NewApp(sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
-		Redirects: redirectStore,
+		Redirects: redirectLookup,
 		NotFound:  redirectStore,
+		CacheTTL:  cfg.PageCacheTTL,
 		Media:     mediaDriver,
 	})
 	if err != nil {

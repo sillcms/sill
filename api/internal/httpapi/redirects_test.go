@@ -208,7 +208,7 @@ func TestRedirectAPI(t *testing.T) {
 
 func TestNotFoundAPIValidation(t *testing.T) {
 	app, _ := testApp(t)
-	for _, path := range []string{"missing", "/" + strings.Repeat("a", 500), "/bad\npath"} {
+	for _, path := range []string{"missing", "/" + strings.Repeat("a", 200), "/bad\npath"} {
 		status, _ := apiRequest(t, app, http.MethodPost, "/api/v1/public/not-found", "public-token-123456",
 			map[string]any{"path": path})
 		if status != fiber.StatusUnprocessableEntity {

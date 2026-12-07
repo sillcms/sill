@@ -115,6 +115,12 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 			t.Fatalf("update tags %#v missing %q", notify.tags[1], want)
 		}
 	}
+	if hasTag(notify.tags[0], "redirects") {
+		t.Fatalf("publish tags %#v include redirects before the entry moved", notify.tags[0])
+	}
+	if !hasTag(notify.tags[1], "redirects") {
+		t.Fatalf("update tags %#v missing redirects after the entry moved", notify.tags[1])
+	}
 }
 
 func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
