@@ -1,0 +1,110 @@
+# Logging
+
+The API writes structured logs to stdout. Every record carries `service` (from
+`OTEL_SERVICE_NAME`, default `go-cms`) and, when the binary has one, `version`.
+The standard `log` package writes through the same handler, so even third-party
+or leftover `log.Printf` output arrives as structured records.
+
+## Format
+
+`LOG_FORMAT` is `json` (the default) or `text`. JSON is for production, where a
+collector parses stdout; text is for reading locally (`LOG_FORMAT=text` in
+`.env.example`). A JSON line looks like:
+
+```json
+{"time":"2026-12-07T10:15:30.123456789+02:00","level":"INFO","msg":"request","service":"go-cms","method":"GET","path":"/about","route":"","status":200,"duration_ms":1.42,"bytes":9031,"request_id":"3f8a2c0e-...","cache":"hit","client_ip":"203.0.113.9","user_agent":"Mozilla/5.0"}
+```
+
+`LOG_LEVEL` sets the minimum level: `debug`, `info` (default), `warn` or `error`.
+
+## Request logs
+
+With `LOG_REQUESTS=true` (the default) the API listener and the public front
+door each write one record per request, skipping `/healthz`. Fields:
+
+| Field | Meaning |
+|---|---|
+| `method` | HTTP method |
+| `path` | Request path, never the query string |
+| `route` | The matched Fiber route pattern (such as `/api/v1/admin/entries/:id`), when Fiber knows it |
+| `status` | Response status code |
+| `duration_ms` | Handler time in milliseconds |
+| `bytes` | Response body size in bytes |
+| `request_id` | Correlation id, also returned in the `X-Request-Id` response header |
+| `cache` | Front door only: `hit`, `miss` or `stale` |
+| `client_ip` | Client IP |
+| `user_agent` | User-Agent header |
+
+The level follows the status: `info` below 400, `warn` for 4xx, `error` for
+5xx. Request logs never contain `Authorization` headers, cookies, query
+strings, bodies or tokens. When the error handler hides an internal error from
+the client, the cause is logged once with the same `request_id`, so the two
+lines join up.
+
+## Events, correlation and secrets
+
+Records that dashboards and alerts should key on carry a stable `event` field. Match on it, not on the message text:
+
+| `event` | Level | When |
+| --- | --- | --- |
+| `request.failed` | error | A request ended in an internal error; the cause is logged, never sent to the client |
+| `deploy.succeeded` / `deploy.failed` | info / error | A publish run finished; a failed webhook or static build shows here |
+| `deploy.queue_failed` | error | The initial static build could not be queued |
+| `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
+| `cache.redirect_reload_failed` | warn | The redirect cache could not reload |
+| `server.stopped` | error | An HTTP server stopped unexpectedly |
+
+Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
+
+The database URL, the public token and the deploy hook URL and secret are typed `logging.Secret` and print as `[redacted]` in any log record.
+
+## OpenTelemetry export
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) and
+every record goes to stdout *and* to the OTLP/HTTP endpoint, batched. The
+exporter reads the standard `OTEL_EXPORTER_OTLP_*` variables itself, so vendor
+tokens go in `OTEL_EXPORTER_OTLP_HEADERS` — the CMS adds no settings of its own
+for them. The OTel resource carries `service.name` and `service.version`. On
+shutdown the exporter flushes within 5 seconds. Without the variable nothing
+OpenTelemetry-related starts.
+
+## Recipes
+
+### Groundcover
+
+Groundcover's sensor collects container stdout and parses JSON, so JSON logging
+needs no change. Alternatively point `OTEL_EXPORTER_OTLP_ENDPOINT` at the
+Groundcover OTLP ingestion endpoint.
+
+### Splunk
+
+Three options:
+
+1. Run an OpenTelemetry Collector with the `splunk_hec` exporter and set
+   `OTEL_EXPORTER_OTLP_ENDPOINT` to the collector.
+2. Use Docker's `splunk` logging driver, which ships container stdout straight
+   to Splunk HEC.
+3. For Splunk Observability Cloud, set `OTEL_EXPORTER_OTLP_ENDPOINT` to its
+   OTLP endpoint and the access token in `OTEL_EXPORTER_OTLP_HEADERS`.
+
+### Datadog, Grafana Loki, Honeycomb
+
+All three accept OTLP: set `OTEL_EXPORTER_OTLP_ENDPOINT` to the vendor or
+collector endpoint and put the API key in `OTEL_EXPORTER_OTLP_HEADERS`. Datadog
+and Loki can equally well scrape stdout with their agents (the Datadog agent
+and Promtail both parse JSON container logs).
+
+### docker compose
+
+Stdout collection only works when Docker keeps the logs. Bound the container
+log files in `docker-compose.yaml`:
+
+```yaml
+services:
+  api:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+```

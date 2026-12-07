@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"gocms/api/internal/logging"
 	"os"
 	"strconv"
 	"strings"
@@ -11,13 +12,13 @@ import (
 )
 
 type Config struct {
-	DatabaseURL      string
+	DatabaseURL      logging.Secret
 	ListenAddr       string
 	SiteListenAddr   string
 	RenderOriginURL  string
-	PublicToken      string
-	DeployHookURL    string
-	DeployHookSecret string
+	PublicToken      logging.Secret
+	DeployHookURL    logging.Secret
+	DeployHookSecret logging.Secret
 	DeployDebounce   time.Duration
 	PageCache        string
 	PageCacheMaxMB   int
@@ -26,6 +27,7 @@ type Config struct {
 	MediaDriver      string
 	MediaDir         string
 	MediaMaxMB       int
+	LogRequests      bool
 
 	SiteRenderMode     string
 	StaticOutputDir    string
@@ -37,13 +39,13 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{
-		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		DatabaseURL:      logging.Secret(os.Getenv("DATABASE_URL")),
 		ListenAddr:       getenv("LISTEN_ADDR", ":8795"),
 		SiteListenAddr:   getenv("SITE_LISTEN_ADDR", ":8080"),
 		RenderOriginURL:  getenv("RENDER_ORIGIN_URL", "http://localhost:4321"),
-		PublicToken:      os.Getenv("PUBLIC_TOKEN"),
-		DeployHookURL:    os.Getenv("DEPLOY_HOOK_URL"),
-		DeployHookSecret: os.Getenv("DEPLOY_HOOK_SECRET"),
+		PublicToken:      logging.Secret(os.Getenv("PUBLIC_TOKEN")),
+		DeployHookURL:    logging.Secret(os.Getenv("DEPLOY_HOOK_URL")),
+		DeployHookSecret: logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
 		DeployDebounce:   30 * time.Second,
 		PageCache:        getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:   256,
@@ -52,6 +54,7 @@ func Load() (Config, error) {
 		MediaDriver:      getenv("MEDIA_DRIVER", "local"),
 		MediaDir:         getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:       10,
+		LogRequests:      true,
 
 		SiteRenderMode:     getenv("SITE_RENDER_MODE", "live"),
 		StaticOutputDir:    getenv("STATIC_OUTPUT_DIR", "./data/site"),
@@ -100,6 +103,13 @@ func Load() (Config, error) {
 			return c, errors.New("MEDIA_MAX_MB must be a positive integer")
 		}
 		c.MediaMaxMB = n
+	}
+	if v := os.Getenv("LOG_REQUESTS"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("LOG_REQUESTS must be a boolean")
+		}
+		c.LogRequests = enabled
 	}
 	if v := os.Getenv("PUBLISHERS"); v != "" {
 		c.Publishers = nil

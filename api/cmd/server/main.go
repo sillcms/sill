@@ -3,7 +3,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -34,24 +35,33 @@ import (
 func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
+	shutdownLogs, err := logging.Setup(logging.Config{})
+	if err != nil {
+		fatal("logging setup", err)
+	}
+	defer func() {
+		if err := shutdownLogs(context.Background()); err != nil {
+			slog.Error("log shutdown", "err", err)
+		}
+	}()
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		fatal("config", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.Open(ctx, string(cfg.DatabaseURL))
 	if err != nil {
-		log.Fatalf("database: %v", err)
+		fatal("database", err)
 	}
 	defer pool.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
-		log.Fatalf("migrate: %v", err)
+		fatal("migrate", err)
 	}
 
-	settings := deploy.Settings{HookURL: cfg.DeployHookURL, HookSecret: cfg.DeployHookSecret, Debounce: cfg.DeployDebounce}
+	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce}
 	publishers := newPublishers(cfg, pool, settings)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
@@ -61,12 +71,12 @@ func main() {
 		Workers:      workers,
 	})
 	if err != nil {
-		log.Fatalf("river: %v", err)
+		fatal("river", err)
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier))
 	if err := jobs.Start(ctx); err != nil {
-		log.Fatalf("river start: %v", err)
+		fatal("river start", err)
 	}
 
 	redirectStore := redirects.NewStore(pool, notifier)
@@ -75,51 +85,54 @@ func main() {
 	if cfg.PageCache == "memory" {
 		redirectCache, err = sitecache.NewRedirectCache(ctx, redirectStore)
 		if err != nil {
-			log.Fatalf("redirect cache: %v", err)
+			fatal("redirect cache", err)
 		}
 		redirectLookup = redirectCache
 		go redirectCache.Run(ctx, func(err error) {
-			log.Printf("redirect cache reload: %v", err)
+			slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
 		})
 	}
 
 	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
 	if err != nil {
-		log.Fatalf("page cache: %v", err)
+		fatal("page cache", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
 	if cfg.PageCache == "memory" {
 		listener := &sitecache.NotifyListener{
 			Pool: pool, Store: cacheStore, Redirects: redirectCache,
-			OnError: func(err error) { log.Printf("redirect cache reload after purge: %v", err) },
+			OnError: func(err error) {
+				slog.Warn("redirect cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
+			},
 		}
 		go func() {
 			if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("page cache listener stopped: %v", err)
+				slog.Error("page cache listener stopped", "event", "cache.purge_listener_stopped", "err", err)
 			}
 		}()
 	}
 
 	mediaDriver, err := storage.NewLocal(cfg.MediaDir)
 	if err != nil {
-		log.Fatalf("media storage: %v", err)
+		fatal("media storage", err)
 	}
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{
-		Origin:    cfg.RenderOriginURL,
-		Cache:     cacheStore,
-		Redirects: redirectLookup,
-		NotFound:  redirectStore,
-		CacheTTL:  cfg.PageCacheTTL,
-		Media:     mediaDriver,
+		Origin:      cfg.RenderOriginURL,
+		Cache:       cacheStore,
+		Redirects:   redirectLookup,
+		NotFound:    redirectStore,
+		CacheTTL:    cfg.PageCacheTTL,
+		Media:       mediaDriver,
+		LogRequests: cfg.LogRequests,
 	}
 	if cfg.SiteRenderMode == "static" {
 		siteConfig.StaticDir = cfg.StaticOutputDir
 	}
 	siteApp, err := sitecache.NewApp(siteConfig)
 	if err != nil {
-		log.Fatalf("site front door: %v", err)
+		fatal("site front door", err)
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:          pool,
@@ -127,9 +140,10 @@ func main() {
 		Redirects:     redirectStore,
 		Auth:          auth.NewStore(pool),
 		Deploys:       notifier,
-		PublicToken:   cfg.PublicToken,
+		PublicToken:   string(cfg.PublicToken),
 		Media:         mediaStore,
 		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
+		LogRequests:   cfg.LogRequests,
 		Menus:         menuStore,
 		Terms:         terms.NewStore(pool, notifier),
 	})
@@ -137,7 +151,7 @@ func main() {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {
 				if err := notifier.Trigger(ctx); err != nil {
-					log.Printf("queue initial static build: %v", err)
+					slog.Error("queue initial static build", "event", "deploy.queue_failed", "err", err)
 				}
 			}
 			return nil
@@ -155,10 +169,15 @@ func main() {
 
 	go func() {
 		if err := siteApp.Listen(cfg.SiteListenAddr); err != nil && ctx.Err() == nil {
-			log.Printf("site front door stopped: %v", err)
+			slog.Error("site front door stopped", "event", "server.stopped", "err", err)
 		}
 	}()
 	if err := app.Listen(cfg.ListenAddr); err != nil {
-		log.Printf("server stopped: %v", err)
+		slog.Error("server stopped", "event", "server.stopped", "err", err)
 	}
+}
+
+func fatal(msg string, err error) {
+	slog.Error(msg, "err", err)
+	os.Exit(1)
 }

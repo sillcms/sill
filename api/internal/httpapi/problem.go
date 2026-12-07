@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
@@ -45,7 +46,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 	requestID := ensureRequestID(c)
 	if mapping.logCause {
 		// Log the cause server-side; never send it to the client.
-		c.App().Server().Logger.Printf("request %s %s request_id=%s: %v", c.Method(), c.Path(), requestID, err)
+		slog.ErrorContext(c.Context(), "request failed", "event", "request.failed", "method", c.Method(), "path", c.Path(), "request_id", requestID, "err", err)
 	}
 	problem := problemDetails{
 		Type:      "about:blank",

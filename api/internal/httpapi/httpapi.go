@@ -17,6 +17,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -32,6 +33,7 @@ type Deps struct {
 	PublicToken   string
 	Media         *media.Store
 	MediaMaxBytes int64
+	LogRequests   bool
 	Menus         *menus.Store
 	Terms         *terms.Store
 }
@@ -47,6 +49,10 @@ func New(d Deps) *fiber.App {
 		ErrorHandler: errorHandler,
 	})
 	app.Use(requestIDMiddleware)
+
+	if d.LogRequests {
+		app.Use(logging.RequestLogger())
+	}
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 

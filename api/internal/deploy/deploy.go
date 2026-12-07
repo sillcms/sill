@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -180,8 +181,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return err
 	}
 	if publishErr != nil {
+		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", deployID, "err", publishErr)
 		return publishErr
 	}
+	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", deployID)
 
 	// A publish that landed while this job ran was deduplicated into it; run again for it.
 	var pending int

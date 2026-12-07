@@ -1,0 +1,174 @@
+// Package logging configures structured logs for the CMS server.
+package logging
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/contrib/bridges/otelslog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
+	otellog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+)
+
+// Config configures the server's log output. Empty fields use their
+// environment or default values.
+type Config struct {
+	Format      string
+	Level       string
+	ServiceName string
+	Version     string
+}
+
+// Setup installs the default structured logger. When an OTLP endpoint is
+// configured, the returned shutdown function flushes and stops its exporter.
+func Setup(cfg Config) (shutdown func(context.Context) error, err error) {
+	return setup(cfg, os.Stdout)
+}
+
+func setup(cfg Config, stdout io.Writer) (func(context.Context) error, error) {
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == "" {
+		format = getenv("LOG_FORMAT", "json")
+	}
+	levelText := strings.ToLower(strings.TrimSpace(cfg.Level))
+	if levelText == "" {
+		levelText = getenv("LOG_LEVEL", "info")
+	}
+	service := strings.TrimSpace(cfg.ServiceName)
+	if service == "" {
+		service = getenv("OTEL_SERVICE_NAME", "go-cms")
+	}
+	version := cfg.Version
+	if version == "" {
+		version = buildVersion()
+	}
+
+	level, err := parseLevel(levelText)
+	if err != nil {
+		return nil, err
+	}
+	handlerOptions := &slog.HandlerOptions{Level: slog.LevelDebug}
+	var stdoutHandler slog.Handler
+	switch format {
+	case "json":
+		stdoutHandler = slog.NewJSONHandler(stdout, handlerOptions)
+	case "text":
+		stdoutHandler = slog.NewTextHandler(stdout, handlerOptions)
+	default:
+		return nil, fmt.Errorf("LOG_FORMAT must be json or text")
+	}
+
+	handlers := []slog.Handler{contextHandler{next: stdoutHandler}}
+	var provider *otellog.LoggerProvider
+	if otlpEndpointConfigured() {
+		exporter, err := otlploghttp.New(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("OTLP logs exporter: %w", err)
+		}
+		resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service)}
+		if version != "" {
+			resourceAttrs = append(resourceAttrs, semconv.ServiceVersion(version))
+		}
+		provider = otellog.NewLoggerProvider(
+			otellog.WithProcessor(otellog.NewBatchProcessor(exporter)),
+			otellog.WithResource(resource.NewWithAttributes(semconv.SchemaURL, resourceAttrs...)),
+		)
+		handlers = append(handlers, otelslog.NewHandler("gocms/api", otelslog.WithLoggerProvider(provider)))
+	}
+
+	var handler slog.Handler
+	if len(handlers) == 1 {
+		handler = handlers[0]
+	} else {
+		handler = slog.NewMultiHandler(handlers...)
+	}
+	attrs := []slog.Attr{slog.String("service", service)}
+	if version != "" {
+		attrs = append(attrs, slog.String("version", version))
+	}
+	handler = levelHandler{min: level, next: handler}.WithAttrs(attrs)
+	slog.SetDefault(slog.New(handler))
+
+	if provider == nil {
+		return func(context.Context) error { return nil }, nil
+	}
+	return func(ctx context.Context) error {
+		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return provider.Shutdown(shutdownCtx)
+	}, nil
+}
+
+func getenv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func parseLevel(value string) (slog.Level, error) {
+	switch value {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return slog.LevelInfo, fmt.Errorf("LOG_LEVEL must be debug, info, warn or error")
+}
+
+func otlpEndpointConfigured() bool {
+	return os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
+}
+
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" {
+			return setting.Value
+		}
+	}
+	return ""
+}
+
+type levelHandler struct {
+	min  slog.Level
+	next slog.Handler
+}
+
+func (h levelHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= h.min && h.next.Enabled(ctx, level)
+}
+
+func (h levelHandler) Handle(ctx context.Context, record slog.Record) error {
+	if !h.Enabled(ctx, record.Level) {
+		return nil
+	}
+	return h.next.Handle(ctx, record)
+}
+
+func (h levelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return levelHandler{min: h.min, next: h.next.WithAttrs(attrs)}
+}
+
+func (h levelHandler) WithGroup(name string) slog.Handler {
+	return levelHandler{min: h.min, next: h.next.WithGroup(name)}
+}

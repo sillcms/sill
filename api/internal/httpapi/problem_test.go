@@ -1,10 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -220,18 +222,9 @@ func TestProblemEchoesSafeRequestID(t *testing.T) {
 	}
 }
 
-type captureLogger struct {
-	strings.Builder
-}
-
-func (l *captureLogger) Printf(format string, args ...any) {
-	_, _ = fmt.Fprintf(&l.Builder, format+"\n", args...)
-}
-
 func TestInternalErrorLogIncludesRequestID(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
-	logger := &captureLogger{}
-	app.Server().Logger = logger
+	logger := captureSlog(t)
 	app.Use(requestIDMiddleware)
 	app.Get("/fail", func(c fiber.Ctx) error { return errors.New("secret failure") })
 	req := httptest.NewRequest(http.MethodGet, "/fail", nil)
@@ -253,5 +246,39 @@ func TestCodeForStatusKeepsClientErrorsOutOfInternal(t *testing.T) {
 		if got := codeForStatus(status); got != want {
 			t.Errorf("codeForStatus(%d) = %q, want %q", status, got, want)
 		}
+	}
+}
+
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+func TestRequestLogAndProblemShareGeneratedRequestID(t *testing.T) {
+	logs := captureSlog(t)
+	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
+	app.Use(requestIDMiddleware)
+	app.Use(logging.RequestLogger())
+	app.Get("/missing", func(c fiber.Ctx) error { return fiber.ErrNotFound })
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/missing", nil))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+	var problem problemDetails
+	if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	id := resp.Header.Get(fiber.HeaderXRequestID)
+	if id == "" || problem.RequestID != id {
+		t.Fatalf("problem request_id = %q, header = %q", problem.RequestID, id)
+	}
+	if !strings.Contains(logs.String(), `"request_id":"`+id+`"`) {
+		t.Fatalf("request log %q does not carry request_id %q", logs.String(), id)
 	}
 }

@@ -1,0 +1,311 @@
+package logging
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// Tests are sequential: they replace the process-wide default logger and
+// environment.
+
+func setupTestLogger(t *testing.T, stdout *bytes.Buffer, format string) func(context.Context) error {
+	t.Helper()
+	t.Setenv("LOG_FORMAT", format)
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	shutdown, err := setup(Config{}, stdout)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	return shutdown
+}
+
+func jsonLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var lines []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line is not JSON: %q: %v", line, err)
+		}
+		lines = append(lines, record)
+	}
+	return lines
+}
+
+func TestSetupJSONKeys(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+
+	slog.Info("hello", "key", "value")
+
+	lines := jsonLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 line, got %d", len(lines))
+	}
+	record := lines[0]
+	if record["msg"] != "hello" {
+		t.Errorf("msg = %v", record["msg"])
+	}
+	if record["level"] != "INFO" {
+		t.Errorf("level = %v", record["level"])
+	}
+	if record["service"] != "go-cms" {
+		t.Errorf("service = %v", record["service"])
+	}
+	if record["key"] != "value" {
+		t.Errorf("key = %v", record["key"])
+	}
+	if _, ok := record["time"]; !ok {
+		t.Error("time key missing")
+	}
+}
+
+func TestSetupTextFormat(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "text")
+
+	slog.Info("hello", "key", "value")
+
+	out := buf.String()
+	if !strings.Contains(out, "msg=hello") || !strings.Contains(out, "key=value") || !strings.Contains(out, "service=go-cms") {
+		t.Errorf("text output missing parts: %q", out)
+	}
+	if json.Valid(buf.Bytes()) {
+		t.Error("text output parses as JSON")
+	}
+}
+
+func TestStdlibLogStructuredAfterSetup(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+
+	log.Printf("stdlib %d", 42)
+
+	lines := jsonLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 line, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0]["msg"].(string), "stdlib 42") {
+		t.Errorf("msg = %v", lines[0]["msg"])
+	}
+	if lines[0]["service"] != "go-cms" {
+		t.Errorf("service = %v", lines[0]["service"])
+	}
+}
+
+func testApp() *fiber.App {
+	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+	app.Use(RequestLogger())
+	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/ok/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/bad", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusBadRequest) })
+	app.Get("/broken", func(c fiber.Ctx) error { return fiber.NewError(fiber.StatusInternalServerError, "boom") })
+	return app
+}
+
+func request(t *testing.T, app *fiber.App, path string, headers map[string]string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	resp.Body.Close()
+}
+
+func TestRequestLogNoSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+
+	request(t, testApp(), "/ok/42?token=supersecretquery", map[string]string{
+		"Authorization": "Bearer supersecretauth",
+		"Cookie":        "session=supersecretcookie",
+		"User-Agent":    "test-agent",
+	})
+
+	lines := jsonLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 line, got %d", len(lines))
+	}
+	record := lines[0]
+	if record["path"] != "/ok/42" {
+		t.Errorf("path = %v", record["path"])
+	}
+	if record["route"] != "/ok/:id" {
+		t.Errorf("route = %v", record["route"])
+	}
+	if record["status"].(float64) != 200 {
+		t.Errorf("status = %v", record["status"])
+	}
+	if record["user_agent"] != "test-agent" {
+		t.Errorf("user_agent = %v", record["user_agent"])
+	}
+	for _, key := range []string{"method", "duration_ms", "bytes", "request_id", "client_ip"} {
+		if _, ok := record[key]; !ok {
+			t.Errorf("%s key missing", key)
+		}
+	}
+	if strings.Contains(buf.String(), "supersecret") {
+		t.Error("log line leaks a secret")
+	}
+}
+
+func TestRequestLogLevelsAndHealthz(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	app := testApp()
+
+	request(t, app, "/healthz", nil)
+	request(t, app, "/ok/1", nil)
+	request(t, app, "/bad", nil)
+	request(t, app, "/broken", nil)
+
+	lines := jsonLines(t, &buf)
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines (/healthz skipped), got %d: %q", len(lines), buf.String())
+	}
+	levels := []string{"INFO", "WARN", "ERROR"}
+	for i, want := range levels {
+		if lines[i]["level"] != want {
+			t.Errorf("line %d level = %v, want %s", i, lines[i]["level"], want)
+		}
+	}
+	if lines[2]["status"].(float64) != 500 {
+		t.Errorf("error line status = %v", lines[2]["status"])
+	}
+}
+
+func TestOTLPEndpointFansOut(t *testing.T) {
+	received := make(chan []byte, 1)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- body
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+
+	var buf bytes.Buffer
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	shutdown, err := setup(Config{}, &buf)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	slog.Info("otlp-test-message")
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	select {
+	case body := <-received:
+		if !bytes.Contains(body, []byte("otlp-test-message")) {
+			t.Errorf("OTLP payload does not contain the message: %q", body)
+		}
+	default:
+		t.Fatal("collector received nothing after flush")
+	}
+	if !strings.Contains(buf.String(), "otlp-test-message") {
+		t.Error("stdout did not get the record")
+	}
+}
+
+func TestNoExporterWithoutEndpoint(t *testing.T) {
+	var buf bytes.Buffer
+	shutdown := setupTestLogger(t, &buf, "json")
+
+	slog.Info("stdout only")
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if !strings.Contains(buf.String(), "stdout only") {
+		t.Error("stdout did not get the record")
+	}
+}
+
+func TestSetupInvalidValues(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	if _, err := setup(Config{Format: "xml"}, &bytes.Buffer{}); err == nil {
+		t.Error("expected error for unknown format")
+	}
+	if _, err := setup(Config{Format: "json", Level: "shout"}, &bytes.Buffer{}); err == nil {
+		t.Error("expected error for unknown level")
+	}
+}
+
+func TestSecretIsRedacted(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	slog.Info("config", "hook", Secret("https://hooks.example.test/s3cr3t"))
+	if strings.Contains(buf.String(), "s3cr3t") || !strings.Contains(buf.String(), `"hook":"[redacted]"`) {
+		t.Fatalf("log = %q, want the secret redacted", buf.String())
+	}
+}
+
+func TestFromContextCarriesRequestID(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	app := fiber.New()
+	app.Use(RequestLogger())
+	app.Get("/work", func(c fiber.Ctx) error {
+		FromContext(c.Context()).Info("inside handler")
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/work", nil)
+	req.Header.Set(requestIDHeader, "ctx-request-1")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp.Body.Close()
+	for _, line := range jsonLines(t, &buf) {
+		if line["msg"] == "inside handler" {
+			if line["request_id"] != "ctx-request-1" {
+				t.Fatalf("handler log request_id = %v", line["request_id"])
+			}
+			return
+		}
+	}
+	t.Fatalf("no handler log line in %q", buf.String())
+}
+
+func TestTraceIDsAddedUnderASpan(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled}))
+	slog.InfoContext(ctx, "traced")
+	slog.Info("untraced")
+	lines := jsonLines(t, &buf)
+	if len(lines) != 2 || lines[0]["trace_id"] != traceID.String() || lines[0]["span_id"] != spanID.String() {
+		t.Fatalf("traced line = %v", lines)
+	}
+	if _, ok := lines[1]["trace_id"]; ok {
+		t.Fatalf("untraced line has a trace_id: %v", lines[1])
+	}
+}

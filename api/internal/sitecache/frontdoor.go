@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/logging"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -44,16 +45,17 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	Origin     string
-	Cache      Store
-	Redirects  RedirectLookup
-	NotFound   NotFoundRecorder
-	HTTPClient *http.Client
-	Timeout    time.Duration
-	CacheTTL   time.Duration
-	Now        func() time.Time
-	Media      storage.Driver
-	StaticDir  string
+	Origin      string
+	Cache       Store
+	Redirects   RedirectLookup
+	NotFound    NotFoundRecorder
+	HTTPClient  *http.Client
+	Timeout     time.Duration
+	CacheTTL    time.Duration
+	Now         func() time.Time
+	Media       storage.Driver
+	StaticDir   string
+	LogRequests bool
 }
 
 type frontDoor struct {
@@ -119,6 +121,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		now: now, media: cfg.Media, static: static,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
+	if cfg.LogRequests {
+		app.Use(logging.RequestLogger())
+	}
 	if cfg.Media != nil {
 		app.Get("/media/*", door.serveMedia)
 		app.Head("/media/*", door.serveMedia)
@@ -200,12 +205,15 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 
 	if entry, ok, err := d.cache.Get(requestContext(c), cacheKey); err == nil && ok && fresh(entry, d.now()) {
+		logging.SetCacheStatus(c, "hit")
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// Only entries have a markdown mirror; any other page is served as HTML.
 	if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok && fresh(entry, d.now()) {
+		logging.SetCacheStatus(c, "hit")
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
+	logging.SetCacheStatus(c, "miss")
 
 	// HEAD has the same representation headers as GET. Render it as GET so a
 	// HEAD miss can fill the page cache, then suppress the body below.
@@ -229,9 +237,11 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if err != nil || (resp != nil && resp.status >= 500) {
 		if entry, ok, lookupErr := d.cache.Get(requestContext(c), cacheKey); lookupErr == nil && ok {
+			logging.SetCacheStatus(c, "stale")
 			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
 		if entry, ok := d.htmlWithoutMirror(c, path, upstreamPath); ok {
+			logging.SetCacheStatus(c, "stale")
 			return d.writeEntry(c, entry, method == http.MethodHead)
 		}
 		if err != nil {
@@ -262,8 +272,10 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		key += "?" + query
 	}
 	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && fresh(entry, d.now()) {
+		logging.SetCacheStatus(c, "hit")
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
 	}
+	logging.SetCacheStatus(c, "miss")
 	upstreamMethod := method
 	if method == http.MethodHead {
 		upstreamMethod = http.MethodGet

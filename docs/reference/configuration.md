@@ -30,6 +30,11 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
+| `LOG_FORMAT` | `json` | Log output format: `json` or `text` |
+| `LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn` or `error` |
+| `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |
+| `OTEL_SERVICE_NAME` | `go-cms` | Service name on every log record and the OTel resource's `service.name` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP/HTTP endpoint logs are also exported to; standard `OTEL_EXPORTER_OTLP_*` variables (including `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`) are read by the exporter itself |
 | `SITE_THEME` | `modern-minimalist` | Theme key from `web/src/themes/themes.json`, read by the Astro renderer; unknown values use the default |
 | `SITE_AI_SEARCH` | `yes` | Allow (`yes`) or block (`no`) AI search and answer crawlers; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
