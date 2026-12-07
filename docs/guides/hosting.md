@@ -2,6 +2,26 @@
 
 The CMS needs only containers and PostgreSQL, so it runs on Railway, a Hetzner server or any Docker host. Expose only the front door publicly.
 
+## Static mode
+
+Static mode serves the public site as files instead of proxying page requests to a running Astro renderer. The API still runs for editors and for builds; visitors reach only the Go front door, which applies managed redirects, serves `/media/*`, and then serves files from `STATIC_OUTPUT_DIR/current`.
+
+To enable it, make the `web/` checkout, its installed dependencies and the build tool available to the API process, then configure the API:
+
+```sh
+SITE_RENDER_MODE=static
+PUBLISHERS=static
+STATIC_OUTPUT_DIR=/var/lib/cms/site
+WEB_DIR=/srv/cms/web
+CMS_API_URL=http://127.0.0.1:8795
+```
+
+The default `STATIC_BUILD_CMD` is `bun run build`. Change it when the host needs a different build entrypoint. The publisher runs the command in `WEB_DIR` with `OUTPUT=static`, the public API settings, and a per-build `ASTRO_OUT_DIR`. The build also reads `SITE_URL`, `SITE_NOINDEX`, `SITE_THEME` and the `SITE_AI_*` settings from the API's environment, so set them on the API as you would on the renderer; database URLs and deploy hook settings are not passed to it.
+
+With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replica mounts: one replica runs each build, and the others serve it from the shared folder. One build runs at a time across replicas. On separate local disks, run static mode as a single instance. When no `current` build exists, the server queues one as soon as its API listener is ready.
+
+Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/builds/`, then `current` switches to it atomically. The newest three builds are kept. A failed or timed-out build removes its partial output, leaves the previous `current` untouched, and is recorded as failed in the deploys list.
+
 ## Docker
 
 The repository includes a multi-stage `api/Dockerfile` (static binary, non-root) and optional

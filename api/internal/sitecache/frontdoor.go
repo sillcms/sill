@@ -51,6 +51,7 @@ type Config struct {
 	CacheTTL   time.Duration
 	Now        func() time.Time
 	Media      storage.Driver
+	StaticDir  string
 }
 
 type frontDoor struct {
@@ -64,6 +65,7 @@ type frontDoor struct {
 	cacheControl string
 	now          func() time.Time
 	media        storage.Driver
+	static       *staticFiles
 	group        renderGroup
 }
 
@@ -98,10 +100,17 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if now == nil {
 		now = time.Now
 	}
+	var static *staticFiles
+	if cfg.StaticDir != "" {
+		static, err = newStaticFiles(cfg.StaticDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	door := &frontDoor{
 		origin: origin, cache: cache, redirects: cfg.Redirects, notFound: cfg.NotFound,
 		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
-		now: now, media: cfg.Media,
+		now: now, media: cfg.Media, static: static,
 	}
 	app := fiber.New(fiber.Config{Immutable: true})
 	if cfg.Media != nil {
@@ -139,6 +148,20 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
 	method := c.Method()
+	if d.static != nil {
+		path := c.Path()
+		if d.redirects != nil {
+			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
+			if err == nil {
+				return writeRedirect(c, redirect)
+			}
+		}
+		if method != http.MethodGet && method != http.MethodHead {
+			c.Set(fiber.HeaderAllow, "GET, HEAD")
+			return c.SendStatus(fiber.StatusMethodNotAllowed)
+		}
+		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
+	}
 	if method != http.MethodGet && method != http.MethodHead {
 		resp, err := d.fetch(c, method)
 		if err != nil {

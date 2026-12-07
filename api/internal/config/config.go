@@ -26,6 +26,13 @@ type Config struct {
 	MediaDriver      string
 	MediaDir         string
 	MediaMaxMB       int
+
+	SiteRenderMode     string
+	StaticOutputDir    string
+	WebDir             string
+	StaticBuildCmd     string
+	StaticBuildTimeout time.Duration
+	CMSAPIURL          string
 }
 
 func Load() (Config, error) {
@@ -45,6 +52,13 @@ func Load() (Config, error) {
 		MediaDriver:      getenv("MEDIA_DRIVER", "local"),
 		MediaDir:         getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:       10,
+
+		SiteRenderMode:     getenv("SITE_RENDER_MODE", "live"),
+		StaticOutputDir:    getenv("STATIC_OUTPUT_DIR", "./data/site"),
+		WebDir:             getenv("WEB_DIR", "../web"),
+		StaticBuildCmd:     getenv("STATIC_BUILD_CMD", "bun run build"),
+		StaticBuildTimeout: 10 * time.Minute,
+		CMSAPIURL:          getenv("CMS_API_URL", "http://localhost:8795"),
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -69,6 +83,16 @@ func Load() (Config, error) {
 			return c, errors.New("PAGE_CACHE_TTL must be at least 1s")
 		}
 		c.PageCacheTTL = d
+	}
+	if v := os.Getenv("STATIC_BUILD_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("STATIC_BUILD_TIMEOUT: " + err.Error())
+		}
+		if d <= 0 {
+			return c, errors.New("STATIC_BUILD_TIMEOUT must be positive")
+		}
+		c.StaticBuildTimeout = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -100,6 +124,7 @@ func Load() (Config, error) {
 	for _, name := range c.Publishers {
 		switch name {
 		case "cache":
+		case "static":
 		case "webhook":
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
@@ -107,6 +132,21 @@ func Load() (Config, error) {
 		default:
 			return c, fmt.Errorf("unknown publisher %q", name)
 		}
+	}
+	switch c.SiteRenderMode {
+	case "live":
+	case "static":
+		found := false
+		for _, name := range c.Publishers {
+			if name == "static" {
+				found = true
+			}
+		}
+		if !found {
+			return c, errors.New("PUBLISHERS must include static when SITE_RENDER_MODE=static")
+		}
+	default:
+		return c, errors.New("SITE_RENDER_MODE must be live or static")
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

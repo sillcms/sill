@@ -51,6 +51,8 @@ Every theme passes a WCAG AA contrast test in both modes. Pages use view transit
 
 ## How it works
 
+In live mode:
+
 ```text
 visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer :4321 (private)
               │ redirects, page cache,                │ reads the public API
@@ -63,10 +65,10 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 1. An editor saves or publishes through the admin API.
 2. In the same database transaction the API records which cache tags the change affects (`entry:<id>`, `list:post:en`, and so on) and queues one debounced job.
-3. The job purges those tags from the page cache on every API instance, and can also call a webhook for a static export or a CDN.
-4. The next visitor to an affected page gets a fresh render; every other page stays cached.
+3. In live mode the job purges those tags from the page cache on every API instance; in static mode it rebuilds the site. Either mode can also call a webhook for an external export or a CDN.
+4. In live mode the next visitor to an affected page gets a fresh render and every other page stays cached; in static mode the front door serves the new build after `current` switches.
 
-`astro build` with `OUTPUT=static` still produces a plain static site for hosts that only serve files.
+`SITE_RENDER_MODE=static` builds the same Astro site with `OUTPUT=static` and serves it as plain files for hosts that only serve files.
 
 ## Features
 
@@ -76,7 +78,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 **SEO**: per-language sitemaps with `hreflang`, `robots.txt`, canonical URLs, breadcrumbs, managed redirects (301, 302, 307, 410, 451), automatic 301s when a published URL changes, and a not-found log.
 
-**Delivery**: a front door with a page cache, purge by tag, ETags, stale-if-error, and pluggable publishers (`cache`, `webhook`).
+**Delivery**: a front door with a page cache, purge by tag, ETags, stale-if-error, and pluggable publishers (`cache`, `webhook`, `static`).
 
 **Agents**: [agent skills](skills/README.md), task specs in [`docs/specs/`](docs/specs/), and UX acceptance journeys in [`acceptance/`](acceptance/).
 
@@ -89,7 +91,7 @@ The admin app, an MCP server, plugins and the WordPress importer are on the [roa
 | Database | PostgreSQL 17 | any managed PostgreSQL |
 | Page cache | in-memory LRU per instance, purged over PostgreSQL LISTEN/NOTIFY | Redis or Valkey for a shared cache |
 | Media storage | local filesystem | S3-compatible storage |
-| Publishing | page-cache purge, signed webhook | CDN purge by tag |
+| Publishing | page-cache purge, static build, signed webhook | CDN purge by tag |
 | Hosting | Docker Compose, Railway, Hetzner | any container host |
 
 ## Status

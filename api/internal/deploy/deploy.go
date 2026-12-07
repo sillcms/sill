@@ -1,12 +1,12 @@
-// Package deploy publishes cache-invalidation tags after public content changes.
+// Package deploy publishes public content changes through the configured drivers.
 //
 // Flow: a write that touches published content records its tags in
 // pending_publish_tags and inserts a debounced unique River job in the same
 // transaction. The worker atomically drains the pending tags and runs every
 // configured publisher. The cache publisher broadcasts purges over PostgreSQL
-// NOTIFY; the webhook publisher keeps the old signed deploy-hook POST for
-// static exports and CI. If more tags arrive while a run is in flight, the job
-// snoozes and runs once more.
+// NOTIFY, the static publisher rebuilds the static site, and the webhook
+// publisher keeps the old signed deploy-hook POST for external exports and CI.
+// If more tags arrive while a run is in flight, the job snoozes and runs once more.
 package deploy
 
 import (
@@ -130,6 +130,21 @@ func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker 
 	return &Worker{pool: pool, settings: s, publishers: publishers}
 }
 
+// Timeout overrides River's one-minute job default when a static build runs:
+// the job may wait for another instance's build to release the lock, then run its own.
+func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
+	var build time.Duration
+	for _, p := range w.publishers {
+		if sp, ok := p.(*StaticPublisher); ok {
+			build = max(build, sp.buildTimeout())
+		}
+	}
+	if build == 0 {
+		return 0
+	}
+	return 2*build + time.Minute
+}
+
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
 	drained, changedAt, err := drainPendingTags(ctx, w.pool)
 	if err != nil {
@@ -159,7 +174,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if publishErr != nil {
 		status, detail = "failed", publishErr.Error()
 	}
-	if _, err := w.pool.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
+	// The job context may have expired with the build; the outcome is still recorded.
+	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
 		deployID, status, detail); err != nil {
 		return err
 	}

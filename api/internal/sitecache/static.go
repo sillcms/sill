@@ -1,0 +1,314 @@
+package sitecache
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	pathpkg "path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+var (
+	errStaticUnavailable = errors.New("static site is not built")
+	// errStaticNeedsSlash: the path names a page directory; live mode (Astro,
+	// trailingSlash "always") redirects it to the path with a slash.
+	errStaticNeedsSlash = errors.New("static page path needs a trailing slash")
+)
+
+type staticFiles struct {
+	root string
+
+	mu          sync.Mutex
+	headersRoot string
+	headers     [][2]string
+}
+
+// siteHeaders returns the build's site-wide headers: the "/*" block of its
+// _headers file, which carries the AI usage policy and noindex. Parsed once per
+// build, so serving a file costs no extra read.
+func (s *staticFiles) siteHeaders(root string) [][2]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if root == s.headersRoot {
+		return s.headers
+	}
+	s.headersRoot, s.headers = root, parseSiteHeaders(filepath.Join(root, "_headers"))
+	return s.headers
+}
+
+func parseSiteHeaders(file string) [][2]string {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	var out [][2]string
+	inSite := false
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			inSite = strings.TrimSpace(line) == "/*"
+			continue
+		}
+		if !inSite {
+			continue
+		}
+		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && name != "" {
+			out = append(out, [2]string{strings.TrimSpace(name), strings.TrimSpace(value)})
+		}
+	}
+	return out
+}
+
+// applySiteHeaders matches web/src/middleware.ts in server mode: Content-Signal
+// on HTML and Markdown only, every other site-wide header on every response.
+func applySiteHeaders(c fiber.Ctx, headers [][2]string, contentType string) {
+	page := strings.HasPrefix(contentType, "text/html") || strings.HasPrefix(contentType, "text/markdown")
+	for _, h := range headers {
+		if strings.EqualFold(h[0], "Content-Signal") && !page {
+			continue
+		}
+		c.Set(h[0], h[1])
+	}
+}
+
+func newStaticFiles(dir string) (*staticFiles, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &staticFiles{root: abs}, nil
+}
+
+func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound NotFoundRecorder) error {
+	file, err := s.resolve(c.OriginalURL())
+	if errors.Is(err, errStaticNeedsSlash) {
+		target := requestPath + "/"
+		if q := string(c.Request().URI().QueryString()); q != "" {
+			target += "?" + q
+		}
+		c.Set(fiber.HeaderLocation, target)
+		return c.SendStatus(fiber.StatusMovedPermanently)
+	}
+	if errors.Is(err, errStaticUnavailable) {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusServiceUnavailable).SendString("Static site is not built yet\n")
+	}
+	root, _ := s.currentRoot()
+	headers := s.siteHeaders(root)
+	if err == nil {
+		data, readErr := os.ReadFile(file)
+		if readErr == nil {
+			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers)
+		}
+	}
+	recordStaticNotFound(notFound, requestPath)
+	if file := s.resolveOne("404.html"); file != "" {
+		if data, readErr := os.ReadFile(file); readErr == nil {
+			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers)
+		}
+	}
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	if head {
+		return c.Status(fiber.StatusNotFound).Send(nil)
+	}
+	return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+}
+
+func recordStaticNotFound(notFound NotFoundRecorder, requestPath string) {
+	if notFound == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_, _ = notFound.RecordNotFound(ctx, requestPath)
+	cancel()
+}
+
+func writeStaticFile(c fiber.Ctx, status int, file string, data []byte, head bool, headers [][2]string) error {
+	sum := sha256.Sum256(data)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	contentType := staticContentType(file, data)
+	c.Set(fiber.HeaderContentType, contentType)
+	c.Set(fiber.HeaderCacheControl, "public, max-age=60")
+	c.Set(fiber.HeaderETag, etag)
+	applySiteHeaders(c, headers, contentType)
+	if status == fiber.StatusOK && matchesETag(c.Get(fiber.HeaderIfNoneMatch), etag) {
+		c.Response().Header.Del(fiber.HeaderContentLength)
+		return c.SendStatus(fiber.StatusNotModified)
+	}
+	if head {
+		return c.Status(status).Send(nil)
+	}
+	return c.Status(status).Send(data)
+}
+
+func staticContentType(file string, data []byte) string {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8"
+	case ".json":
+		return "application/json"
+	case ".xml":
+		return "application/xml; charset=utf-8"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".md":
+		return "text/markdown; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".avif":
+		return "image/avif"
+	case ".ico":
+		return "image/x-icon"
+	case ".pdf":
+		return "application/pdf"
+	case ".woff":
+		return "font/woff"
+	case ".woff2":
+		return "font/woff2"
+	}
+	if detected := mime.TypeByExtension(filepath.Ext(file)); detected != "" {
+		return detected
+	}
+	if len(data) > 512 {
+		data = data[:512]
+	}
+	return http.DetectContentType(data)
+}
+
+func (s *staticFiles) resolve(originalURL string) (string, error) {
+	root, err := s.currentRoot()
+	if err != nil {
+		return "", err
+	}
+
+	urlPath, ok := staticRequestPath(originalURL)
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	rel := strings.Trim(urlPath, "/")
+	if buildOnlyFiles[rel] {
+		return "", os.ErrNotExist
+	}
+	if rel == "" || strings.HasSuffix(urlPath, "/") {
+		if file := s.resolveCandidate(root, pathpkg.Join(rel, "index.html")); file != "" {
+			return file, nil
+		}
+		return "", os.ErrNotExist
+	}
+	if file := s.resolveCandidate(root, rel); file != "" {
+		return file, nil
+	}
+	if s.resolveCandidate(root, pathpkg.Join(rel, "index.html")) != "" {
+		return "", errStaticNeedsSlash
+	}
+	return "", os.ErrNotExist
+}
+
+// buildOnlyFiles are read by the front door itself; live mode does not serve them.
+var buildOnlyFiles = map[string]bool{"_headers": true, "_redirects": true, "404.html": true}
+
+func (s *staticFiles) resolveOne(rel string) string {
+	root, err := s.currentRoot()
+	if err != nil {
+		return ""
+	}
+	return s.resolveCandidate(root, rel)
+}
+
+func (s *staticFiles) currentRoot() (string, error) {
+	root, err := filepath.EvalSymlinks(filepath.Join(s.root, "current"))
+	if err != nil {
+		return "", errStaticUnavailable
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return "", errStaticUnavailable
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", errStaticUnavailable
+	}
+	return root, nil
+}
+
+func (s *staticFiles) resolveCandidate(root, rel string) string {
+	if rel == "" || !staticSegmentsAllowed(rel) {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return ""
+	}
+	inside, err := filepath.Rel(root, resolved)
+	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	if !staticSegmentsAllowed(filepath.ToSlash(inside)) {
+		return ""
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return resolved
+}
+
+func staticRequestPath(originalURL string) (string, bool) {
+	raw := strings.SplitN(originalURL, "?", 2)[0]
+	if !strings.HasPrefix(raw, "/") {
+		return "", false
+	}
+	decoded, err := url.PathUnescape(raw)
+	if err != nil || strings.ContainsRune(decoded, '\x00') || strings.ContainsRune(decoded, '\\') {
+		return "", false
+	}
+	for i, segment := range strings.Split(decoded, "/") {
+		if segment == ".." {
+			return "", false
+		}
+		if strings.HasPrefix(segment, ".") && segment != "" && !(i == 1 && segment == ".well-known") {
+			return "", false
+		}
+	}
+	return decoded, true
+}
+
+// staticSegmentsAllowed rejects hidden path segments except the public
+// .well-known prefix.
+func staticSegmentsAllowed(rel string) bool {
+	for i, segment := range strings.Split(rel, "/") {
+		if segment == ".." {
+			return false
+		}
+		if strings.HasPrefix(segment, ".") && segment != "" && !(i == 0 && segment == ".well-known") {
+			return false
+		}
+	}
+	return true
+}

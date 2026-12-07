@@ -6,9 +6,11 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 	"github.com/joho/godotenv"
 	"github.com/riverqueue/river"
@@ -50,15 +52,7 @@ func main() {
 	}
 
 	settings := deploy.Settings{HookURL: cfg.DeployHookURL, HookSecret: cfg.DeployHookSecret, Debounce: cfg.DeployDebounce}
-	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers))
-	for _, name := range cfg.Publishers {
-		switch name {
-		case "cache":
-			publishers = append(publishers, sitecache.CachePublisher{Pool: pool})
-		case "webhook":
-			publishers = append(publishers, deploy.NewWebhookPublisher(settings))
-		}
-	}
+	publishers := newPublishers(cfg, pool, settings)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
@@ -112,14 +106,18 @@ func main() {
 	}
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)
-	siteApp, err := sitecache.NewApp(sitecache.Config{
+	siteConfig := sitecache.Config{
 		Origin:    cfg.RenderOriginURL,
 		Cache:     cacheStore,
 		Redirects: redirectLookup,
 		NotFound:  redirectStore,
 		CacheTTL:  cfg.PageCacheTTL,
 		Media:     mediaDriver,
-	})
+	}
+	if cfg.SiteRenderMode == "static" {
+		siteConfig.StaticDir = cfg.StaticOutputDir
+	}
+	siteApp, err := sitecache.NewApp(siteConfig)
 	if err != nil {
 		log.Fatalf("site front door: %v", err)
 	}
@@ -135,6 +133,16 @@ func main() {
 		Menus:         menuStore,
 		Terms:         terms.NewStore(pool, notifier),
 	})
+	if cfg.SiteRenderMode == "static" {
+		app.Hooks().OnListen(func(fiber.ListenData) error {
+			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {
+				if err := notifier.Trigger(ctx); err != nil {
+					log.Printf("queue initial static build: %v", err)
+				}
+			}
+			return nil
+		})
+	}
 
 	go func() {
 		<-ctx.Done()

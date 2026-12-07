@@ -10,16 +10,21 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
 | `LISTEN_ADDR` | `:8795` | Admin/public JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
-| `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin |
+| `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
+| `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
 | `PUBLIC_TOKEN` | required, 16+ chars | Read-only public API token used by Astro |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook` |
+| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`; static mode requires `static` |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | Optional HMAC secret for `X-CMS-Signature` |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
-| `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer |
+| `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
+| `WEB_DIR` | `../web` | Astro project directory used by the static publisher |
+| `STATIC_BUILD_CMD` | `bun run build` | Command the static publisher runs in `WEB_DIR` |
+| `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
+| `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer and static publisher |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
 | `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
@@ -28,3 +33,4 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `SITE_AI_SEARCH` | `yes` | Allow (`yes`) or block (`no`) AI search and answer crawlers; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
+| `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |

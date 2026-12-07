@@ -21,6 +21,12 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.Publishers) != 1 || cfg.Publishers[0] != "cache" {
 		t.Fatalf("publisher defaults = %#v", cfg.Publishers)
 	}
+	if cfg.SiteRenderMode != "live" || cfg.StaticOutputDir != "./data/site" || cfg.WebDir != "../web" {
+		t.Fatalf("static mode defaults = %q %q %q", cfg.SiteRenderMode, cfg.StaticOutputDir, cfg.WebDir)
+	}
+	if cfg.StaticBuildCmd != "bun run build" || cfg.StaticBuildTimeout != 10*time.Minute || cfg.CMSAPIURL != "http://localhost:8795" {
+		t.Fatalf("static build defaults = %q %s %q", cfg.StaticBuildCmd, cfg.StaticBuildTimeout, cfg.CMSAPIURL)
+	}
 }
 
 func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
@@ -58,5 +64,46 @@ func TestLoadRejectsWebhookWithoutHookURL(t *testing.T) {
 	t.Setenv("PUBLISHERS", "webhook")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with webhook publisher and no DEPLOY_HOOK_URL")
+	}
+}
+
+func TestLoadStaticModeSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SITE_RENDER_MODE", "static")
+	t.Setenv("PUBLISHERS", "static,cache")
+	t.Setenv("STATIC_OUTPUT_DIR", "/tmp/site-output")
+	t.Setenv("WEB_DIR", "/srv/web")
+	t.Setenv("STATIC_BUILD_CMD", "./build-site.sh")
+	t.Setenv("STATIC_BUILD_TIMEOUT", "2m30s")
+	t.Setenv("CMS_API_URL", "http://localhost:9999")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SiteRenderMode != "static" || cfg.StaticOutputDir != "/tmp/site-output" || cfg.WebDir != "/srv/web" {
+		t.Fatalf("static mode settings = %q %q %q", cfg.SiteRenderMode, cfg.StaticOutputDir, cfg.WebDir)
+	}
+	if cfg.StaticBuildCmd != "./build-site.sh" || cfg.StaticBuildTimeout != 150*time.Second || cfg.CMSAPIURL != "http://localhost:9999" {
+		t.Fatalf("static build settings = %q %s %q", cfg.StaticBuildCmd, cfg.StaticBuildTimeout, cfg.CMSAPIURL)
+	}
+}
+
+func TestLoadRejectsStaticModeWithoutStaticPublisher(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SITE_RENDER_MODE", "static")
+	t.Setenv("PUBLISHERS", "cache")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded in static mode without the static publisher")
+	}
+}
+
+func TestLoadRejectsUnknownRenderMode(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SITE_RENDER_MODE", "hybrid")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with an unknown SITE_RENDER_MODE")
 	}
 }

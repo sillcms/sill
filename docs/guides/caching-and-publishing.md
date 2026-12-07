@@ -1,6 +1,6 @@
 # Caching and publishing
 
-How the Go front door serves pages, and how a content change reaches visitors without rebuilding the site. The decision behind this design is [ADR 0001](../adr/0001-host-agnostic-rendering-and-cache.md).
+How the Go front door serves pages in live mode, and how a content change reaches visitors without rebuilding the site. The decision behind this design is [ADR 0001](../adr/0001-host-agnostic-rendering-and-cache.md); static build mode is covered in [Hosting](hosting.md#static-mode).
 
 AI crawler access and training reservations are configured separately in [Control AI use of public content](ai-policy.md).
 
@@ -29,7 +29,7 @@ without changing publishers or the front door.
 With several API instances, each instance has its own memory cache. Purges are broadcast on the
 PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
 
-## Tag publishing and static-export webhooks
+## Tag publishing and publishers
 
 Any write that touches published content records the affected tags in `pending_publish_tags` in the
 same transaction and queues one debounced unique River job. Entry writes record `entry:<id>` and
@@ -43,7 +43,10 @@ When the debounce settles, the worker atomically drains all pending tags and run
 - `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
 - `webhook`: sends the existing signed static-export POST to `DEPLOY_HOOK_URL`; the JSON body now
   includes a `"tags"` array in addition to `event`, `reason` and `changed_at`. Add it as
-  `PUBLISHERS=cache,webhook` when a static export or CI build should also run.
+  `PUBLISHERS=cache,webhook` when an external static export or CI build should also run.
+- `static`: rebuilds the whole Astro site with `OUTPUT=static` and atomically switches
+  `STATIC_OUTPUT_DIR/current` after a successful build. It ignores individual tags because every
+  publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
 
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
 `deploys`, and the job runs again when new tags arrive while it is working. Future CDN purgers can
@@ -56,7 +59,7 @@ with status 301, 302, 307, 410 or 451. The Go front door enforces all five statu
 so hard 410/451 responses no longer depend on a CDN. When a published entry's URL changes (for
 example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
 
-At static-export build time `web/src/pages/_redirects.ts` still emits `dist/_redirects` in the
+At static build time `web/src/pages/_redirects.ts` still emits `_redirects` in the
 Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
 451 rows are emitted as comments for hosts that cannot represent them. They remain visible through
 `GET /api/v1/public/redirects`. `POST /api/v1/public/not-found` upserts hit counts, and the admin
