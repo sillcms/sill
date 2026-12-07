@@ -40,6 +40,7 @@ type Entry struct {
 	Body             json.RawMessage `json:"body"`
 	SEO              json.RawMessage `json:"seo"`
 	PublishedAt      *time.Time      `json:"published_at,omitempty"`
+	PublishAt        *time.Time      `json:"publish_at,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
 }
@@ -66,6 +67,7 @@ type Input struct {
 	Title            string          `json:"title"`
 	Body             json.RawMessage `json:"body"`
 	SEO              json.RawMessage `json:"seo"`
+	PublishAt        *time.Time      `json:"publish_at,omitempty"`
 }
 
 // PublicChangeNotifier is told, inside the same transaction, that published
@@ -83,12 +85,12 @@ func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: notify}
 }
 
-const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, created_at, updated_at`
+const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at`
 
 func scan(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
-		&e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt)
+		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -196,9 +198,9 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO))
+	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+cols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt))
 	return e, mapErr(err)
 }
 
@@ -209,23 +211,30 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Entry, erro
 	}
 	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-			body = $6, seo = $7, updated_at = now() WHERE id = $1 RETURNING `+cols,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
+			body = $6, seo = $7, publish_at = coalesce($8, publish_at), updated_at = now() WHERE id = $1 RETURNING `+cols,
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt))
 	})
 }
 
-var statuses = map[string]bool{"draft": true, "published": true, "private": true, "trash": true}
+var statuses = map[string]bool{"draft": true, "scheduled": true, "published": true, "private": true, "trash": true}
 
-// SetStatus publishes, unpublishes or trashes an entry. Scheduling comes later
-// as a River job at the publish time.
-func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string) (Entry, error) {
+// SetStatus publishes, schedules, unpublishes or trashes an entry.
+func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requestedPublishAt ...*time.Time) (Entry, error) {
+	var publishAt *time.Time
+	if len(requestedPublishAt) > 0 {
+		publishAt = requestedPublishAt[0]
+	}
 	if !statuses[status] {
-		return Entry{}, ValidationError{"status must be draft, published, private or trash"}
+		return Entry{}, ValidationError{"status must be draft, scheduled, published, private or trash"}
+	}
+	if status == "scheduled" && publishAt == nil {
+		return Entry{}, ValidationError{"publish_at is required when status is scheduled"}
 	}
 	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
-			updated_at = now() WHERE id = $1 RETURNING `+cols, id, status))
+			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
+			updated_at = now() WHERE id = $1 RETURNING `+cols, id, status, publishAt))
 	})
 }
 
@@ -262,19 +271,19 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, fn func(p
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tagsForChange(before, e, deleted)); err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, TagsForChange(before, e, deleted)); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
 	}
 	return e, tx.Commit(ctx)
 }
 
-// tagsForChange returns the cache tags a published-entry write can affect. The
+// TagsForChange returns the cache tags a published-entry write can affect. The
 // entry and group cover detail pages and hreflang alternates. List and
 // language tags cover indexes and navigation, so they are included when the
 // entry's slug, type, language or status moves it in or out of navigation (or
 // the entry is deleted). Old and new values are both included for a move.
-func tagsForChange(before, after Entry, deleted bool) []string {
+func TagsForChange(before, after Entry, deleted bool) []string {
 	tags := []string{
 		"entry:" + after.ID.String(),
 		"group:" + after.TranslationGroup.String(),

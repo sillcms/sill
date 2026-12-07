@@ -58,7 +58,7 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
-| `POST /api/v1/admin/entries/:id/status` | user | `{"status":"published"}` (or draft, private, trash) when the role may publish it |
+| `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
 | `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
@@ -182,5 +182,5 @@ PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load bal
 
 ## Not in the scaffold yet
 
-One table per content type, scheduled publishing, taxonomies, menus, media, revisions,
+One table per content type, taxonomies, menus, media, revisions,
 the admin app, MCP, plugins, production Astro SSR output and token themes (the next wave-2 web task).

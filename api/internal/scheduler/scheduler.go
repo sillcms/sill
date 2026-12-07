@@ -1,0 +1,85 @@
+// Package scheduler publishes entries whose scheduled publication time has arrived.
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/content"
+)
+
+type PublishDueArgs struct{}
+
+func (PublishDueArgs) Kind() string { return "publish_due_entries" }
+
+func (PublishDueArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue: "deploy", MaxAttempts: 5,
+		UniqueOpts: river.UniqueOpts{ByState: []rivertype.JobState{
+			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
+			rivertype.JobStateRunning, rivertype.JobStateScheduled,
+		}},
+	}
+}
+
+type Worker struct {
+	river.WorkerDefaults[PublishDueArgs]
+	pool   *pgxpool.Pool
+	notify content.PublicChangeNotifier
+}
+
+func NewWorker(pool *pgxpool.Pool, notify content.PublicChangeNotifier) *Worker {
+	return &Worker{pool: pool, notify: notify}
+}
+
+func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
+	tx, err := w.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `WITH due AS (
+		SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
+		ORDER BY publish_at FOR UPDATE SKIP LOCKED
+	)
+	UPDATE entries e SET status = 'published', published_at = e.publish_at, updated_at = now()
+	FROM due WHERE e.id = due.id
+	RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var tags []string
+	for rows.Next() {
+		before := content.Entry{Status: "scheduled"}
+		if err := rows.Scan(&before.ID, &before.Type, &before.Slug, &before.Lang,
+			&before.TranslationGroup, &before.Title); err != nil {
+			return err
+		}
+		after := before
+		after.Status = "published"
+		tags = append(tags, content.TagsForChange(before, after, false)...)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if len(tags) > 0 {
+		if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func PeriodicJob() *river.PeriodicJob {
+	return river.NewPeriodicJob(river.PeriodicInterval(time.Minute), func() (river.JobArgs, *river.InsertOpts) {
+		return PublishDueArgs{}, nil
+	}, &river.PeriodicJobOpts{RunOnStart: true})
+}
