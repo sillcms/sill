@@ -1,29 +1,127 @@
 ---
-// One static page per published entry and language, built from the CMS API.
+// Static mode builds one page per published entry and per-language blog index.
+// Server mode uses the same route as a per-request renderer: the path is
+// resolved locally, then the exact published entry (or post list) is fetched
+// through the CMS public API.
 import type { GetStaticPaths } from "astro";
 import Base from "../layouts/Base.astro";
 import Seo from "../components/Seo.astro";
-import { entries, languages } from "../lib/cms";
-import { entryPath } from "../lib/paths";
-import type { Entry } from "../lib/cms";
+import BlogIndex from "../components/BlogIndex.astro";
+import NotFound from "../components/NotFound.astro";
+import { entries, languages, publishedEntry, type Entry, type Language, type TranslationRef } from "../lib/cms";
+import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags } from "../lib/cache-tags";
+import { isStaticOutput } from "../lib/mode";
+import { blogPath, entryPath, homePath, type PathEntry } from "../lib/paths";
+import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution } from "../lib/resolve";
 import { toHTML } from "../lib/portabletext";
+
+type StaticProps = { langs: Language[]; all: Entry[]; resolution: PathResolution };
 
 export const getStaticPaths = (async () => {
   const [langs, all] = await Promise.all([languages(), entries()]);
-  return all.map((entry) => {
-    const translations = all.filter((e) => e.translation_group === entry.translation_group && e.id !== entry.id);
-    const path = entryPath(entry, langs).replace(/^\/|\/$/g, "");
-    return { params: { path: path || undefined }, props: { entry, langs, translations } };
-  });
+  const strip = (path: string) => path.replace(/^\/+|\/+$/g, "");
+  const entryRoutes = all.map((entry) => ({
+    params: { path: strip(entryPath(entry, langs)) || undefined },
+    props: { langs, all, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
+  }));
+  const blogRoutes = langs.map((lang) => ({
+    params: { path: strip(blogPath(lang.code, langs)) },
+    props: { langs, all, resolution: { kind: "blog", lang: lang.code } },
+  }));
+  return [...entryRoutes, ...blogRoutes];
 }) satisfies GetStaticPaths;
 
-const { entry, langs, translations } = Astro.props;
-const html = toHTML(entry.body, (type) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`));
+const staticProps = Astro.props as Partial<StaticProps>;
+let langs: Language[];
+let all: Entry[] = [];
+let resolution: PathResolution;
+if (isStaticOutput) {
+  langs = staticProps.langs ?? [];
+  all = staticProps.all ?? [];
+  resolution = staticProps.resolution ?? { kind: "not-found" };
+} else {
+  langs = await languages();
+  resolution = resolveRequestPath(Astro.url.pathname, langs);
+}
+
+let entry: Entry | undefined;
+let translations: TranslationRef[] = [];
+let posts: Entry[] = [];
+let missing = resolution.kind === "not-found";
+
+if (resolution.kind === "entry") {
+  const wanted = resolution as EntryResolution;
+  if (isStaticOutput) {
+    entry = all.find((candidate) => candidate.type === wanted.type && candidate.lang === wanted.lang && candidate.slug === wanted.slug);
+    translations = entry
+      ? all
+          .filter((candidate) => candidate.translation_group === entry!.translation_group && candidate.id !== entry!.id)
+          .map((candidate) => ({ lang: candidate.lang, slug: candidate.slug }))
+      : [];
+  } else {
+    const result = await publishedEntry(wanted.type, wanted.lang, wanted.slug);
+    entry = result?.entry;
+    translations = result?.translations ?? [];
+  }
+  if (!entry) missing = true;
+} else if (resolution.kind === "blog") {
+  const blog = resolution as BlogResolution;
+  posts = isStaticOutput
+    ? all.filter((candidate) => candidate.type === "post" && candidate.lang === blog.lang)
+    : await entries(blog.lang, "post");
+}
+
+if (entry) {
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry)));
+} else if (resolution.kind === "blog" && !missing) {
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(listCacheTags("post", resolution.lang)));
+} else {
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));
+}
+if (missing) Astro.response.status = 404;
+
+const languageOrder = new Map(langs.map((lang, index) => [lang.code, index]));
+const byLanguageOrder = (a: PathEntry, b: PathEntry) =>
+  (languageOrder.get(a.lang) ?? langs.length) - (languageOrder.get(b.lang) ?? langs.length) || a.lang.localeCompare(b.lang);
+const entryVersions: PathEntry[] = entry
+  ? [
+      { type: entry.type, lang: entry.lang, slug: entry.slug },
+      ...translations.map((translation) => ({ type: entry!.type, lang: translation.lang, slug: translation.slug })),
+    ].sort(byLanguageOrder)
+  : [];
+const languageLinks = entry
+  ? entryVersions.map((version) => ({
+      lang: version.lang,
+      href: entryPath(version, langs),
+      current: version.lang === entry!.lang,
+    }))
+  : resolution.kind === "blog" && !missing
+    ? langs.map((lang) => ({ lang: lang.code, href: blogPath(lang.code, langs), current: lang.code === resolution.lang }))
+    : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
+
+const html = entry ? toHTML(entry.body, (type) => console.warn(`[cms] no renderer for block "${type}" on ${entry!.slug}`)) : "";
+const heroSrc = entry?.seo.og_image || (entry?.type === "page" && entry.slug === "home" ? "/hero.svg" : "");
+const blogUrl = resolution.kind === "blog" ? new URL(blogPath(resolution.lang, langs), Astro.site ?? Astro.url).href : "";
 ---
-<Base lang={entry.lang} langs={langs} entry={entry} translations={translations as Entry[]}>
-  <Seo slot="head" entry={entry} langs={langs} translations={translations as Entry[]} />
-  <article>
-    <h1>{entry.title}</h1>
-    <Fragment set:html={html} />
-  </article>
-</Base>
+{missing ? (
+  <NotFound langs={langs} />
+) : entry ? (
+  <Base lang={entry.lang} langs={langs} languageLinks={languageLinks}>
+    <Seo slot="head" entry={entry} langs={langs} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
+    <article>
+      {heroSrc && (
+        <img class="hero-image" src={heroSrc} alt="" width="1200" height="630" fetchpriority="high" decoding="async" />
+      )}
+      <h1>{entry.title}</h1>
+      <Fragment set:html={html} />
+    </article>
+  </Base>
+) : resolution.kind === "blog" ? (
+  <Base lang={resolution.lang} langs={langs} languageLinks={languageLinks}>
+    <title slot="head">Blog</title>
+    <link slot="head" rel="canonical" href={blogUrl} />
+    <BlogIndex posts={posts} langs={langs} lang={resolution.lang} />
+  </Base>
+) : (
+  <NotFound langs={langs} />
+)}

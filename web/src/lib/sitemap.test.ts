@@ -45,6 +45,8 @@ test("languageSitemapXml includes lastmod, translation hreflang links, and x-def
   expect(xml).toContain('hreflang="en" href="https://example.test/blog/hello/"');
   expect(xml).toContain('hreflang="de" href="https://example.test/de/blog/hallo/"');
   expect(xml).toContain('hreflang="x-default" href="https://example.test/blog/hello/"');
+  expect(xml).toContain("<loc>https://example.test/blog/</loc>");
+  expect(xml).toContain('hreflang="de" href="https://example.test/de/blog/"');
 });
 
 test("languageSitemapXml skips entries whose robots rule contains noindex", () => {

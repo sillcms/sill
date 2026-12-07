@@ -1,12 +1,12 @@
 ---
 // Head output for every page: built here once so themes cannot get it wrong.
 import type { Entry, Language } from "../lib/cms";
-import { blogPath, entryPath, homePath } from "../lib/paths";
+import { blogPath, entryPath, homePath, type PathEntry } from "../lib/paths";
 
 interface Props {
   entry: Entry;
   langs: Language[];
-  translations: Entry[];
+  translations: PathEntry[];
 }
 const { entry, langs, translations } = Astro.props;
 const site = Astro.site!;

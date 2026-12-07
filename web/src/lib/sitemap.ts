@@ -1,6 +1,6 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
 import type { Entry, Language } from "./cms";
-import { entryPath } from "./paths";
+import { blogPath, entryPath } from "./paths";
 
 export type SitemapAlternate = { hreflang: string; href: string };
 export type SitemapUrl = { loc: string; lastmod?: string; alternates: SitemapAlternate[] };
@@ -39,14 +39,28 @@ export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[],
   return links;
 }
 
+function blogIndexUrl(langs: Language[], site: string | URL, lang: string): SitemapUrl {
+  const alternates = langs.map((candidate) => ({
+    hreflang: candidate.code,
+    href: absolute(blogPath(candidate.code, langs), site),
+  }));
+  const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
+  const defaultHref = alternates.find((candidate) => candidate.hreflang === defaultLang)?.href;
+  if (defaultHref) alternates.push({ hreflang: "x-default", href: defaultHref });
+  return { loc: absolute(blogPath(lang, langs), site), alternates };
+}
+
 export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
-  return entries
-    .filter((entry) => entry.lang === lang && !hasNoindex(entry))
-    .map((entry) => ({
-      loc: absolute(entryPath(entry, langs), site),
-      lastmod: entry.updated_at,
-      alternates: alternatesFor(entry, entries, langs, site),
-    }));
+  return [
+    blogIndexUrl(langs, site, lang),
+    ...entries
+      .filter((entry) => entry.lang === lang && !hasNoindex(entry))
+      .map((entry) => ({
+        loc: absolute(entryPath(entry, langs), site),
+        lastmod: entry.updated_at,
+        alternates: alternatesFor(entry, entries, langs, site),
+      })),
+  ];
 }
 
 export function urlSetXml(urls: SitemapUrl[]): string {

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="">
+  <style>
+    .bg { fill: #eef1f4; }
+    .a { fill: #778392; }
+    .b { fill: #a7b0bc; }
+    .c { fill: #d3d8df; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #252a31; }
+      .a { fill: #8d98a7; }
+      .b { fill: #687382; }
+      .c { fill: #454f5c; }
+    }
+  </style>
+  <rect class="bg" width="1200" height="630" rx="0" />
+  <circle class="c" cx="980" cy="110" r="260" />
+  <circle class="b" cx="1060" cy="500" r="210" />
+  <path class="a" d="M0 430 260 230l150 120 190-170 220 250H0Z" opacity=".78" />
+  <path class="b" d="M120 630 420 350l150 130 230-210 400 360H120Z" opacity=".86" />
+  <circle class="a" cx="420" cy="165" r="58" opacity=".9" />
+</svg>

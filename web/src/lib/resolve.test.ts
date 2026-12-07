@@ -1,0 +1,33 @@
+import { expect, test } from "bun:test";
+import type { Language } from "./cms";
+import { resolveRequestPath } from "./resolve";
+
+const langs: Language[] = [
+  { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
+  { code: "de", url_prefix: "de", is_default: false, direction: "ltr" },
+  { code: "he", url_prefix: "he", is_default: false, direction: "rtl" },
+];
+
+test("resolves default and prefixed home pages", () => {
+  expect(resolveRequestPath("/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "home" });
+  expect(resolveRequestPath("/de/", langs)).toEqual({ kind: "entry", type: "page", lang: "de", slug: "home" });
+  expect(resolveRequestPath("/he", langs)).toEqual({ kind: "entry", type: "page", lang: "he", slug: "home" });
+});
+
+test("resolves language blog indexes", () => {
+  expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "blog", lang: "en" });
+  expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de" });
+});
+
+test("resolves posts and pages to exact public API lookups", () => {
+  expect(resolveRequestPath("/blog/hello-world/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "hello-world" });
+  expect(resolveRequestPath("/he/blog/shalom/", langs)).toEqual({ kind: "entry", type: "post", lang: "he", slug: "shalom" });
+  expect(resolveRequestPath("/about/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "about" });
+  expect(resolveRequestPath("/de/ueber-uns/", langs)).toEqual({ kind: "entry", type: "page", lang: "de", slug: "ueber-uns" });
+});
+
+test("rejects paths that cannot be entries", () => {
+  expect(resolveRequestPath("/blog/a/b/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/unknown/deep/path/", langs)).toEqual({ kind: "not-found" });
+});

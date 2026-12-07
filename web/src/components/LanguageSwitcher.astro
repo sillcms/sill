@@ -1,31 +1,178 @@
 ---
-import type { Entry, Language } from "../lib/cms";
-import { entryPath } from "../lib/paths";
-
+import type { Language } from "../lib/cms";
+import type { LanguageLink } from "../lib/language-links";
 interface Props {
-  entry: Entry;
-  translations: Entry[];
+  links: LanguageLink[];
   langs: Language[];
 }
-const { entry, translations, langs } = Astro.props;
-const byLang = new Map([entry, ...translations].map((item) => [item.lang, item]));
-const items = langs
-  .map((lang) => byLang.get(lang.code))
-  .filter((item): item is Entry => item !== undefined);
+const { links } = Astro.props;
 ---
-{items.length > 1 && (
-  <nav aria-label="Language">
-    <ul>
-      {items.map((item) => (
-        <li>
-          <a
-            href={entryPath(item, langs)}
-            hreflang={item.lang}
-            lang={item.lang}
-            aria-current={item.id === entry.id ? "page" : undefined}
-          >{item.lang}</a>
-        </li>
-      ))}
-    </ul>
+{links.length > 1 && (
+  <nav class="language-menu" aria-label="Language">
+    <button
+      id="language-menu-trigger"
+      class="menu-trigger"
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded="false"
+      commandfor="language-menu"
+      command="toggle-popover"
+    >
+      <span>Language</span>
+      <span class="menu-caret" aria-hidden="true">▾</span>
+    </button>
+    <div id="language-menu" class="menu-popover" popover="auto">
+      <div class="menu-items" focusgroup="menu nomemory" aria-labelledby="language-menu-trigger">
+        {links.map((link) => (
+          <a href={link.href} hreflang={link.lang} lang={link.lang} aria-current={link.current ? "page" : undefined}>
+            {link.lang}
+          </a>
+        ))}
+      </div>
+    </div>
   </nav>
 )}
+<script is:inline>
+(() => {
+  const trigger = document.getElementById("language-menu-trigger");
+  const menu = document.getElementById("language-menu");
+  if (!(trigger instanceof HTMLButtonElement) || !(menu instanceof HTMLElement)) return;
+  const group = menu.querySelector("[focusgroup]");
+  if (!(group instanceof HTMLElement)) return;
+
+  const enterOnOpen = new WeakSet();
+  const supportsPopover = Object.hasOwn(HTMLElement.prototype, "popover");
+  const supportsInvokers = "commandForElement" in HTMLButtonElement.prototype || "command" in HTMLButtonElement.prototype;
+  const supportsAnchorPositioning = CSS.supports("position-area: block-end");
+  const items = () => [...group.querySelectorAll("a, button")].filter((item) =>
+    item instanceof HTMLElement && !item.hidden && item.getAttribute("aria-disabled") !== "true"
+  );
+  const isOpen = () => menu.classList.contains("manual-open") || menu.matches(":popover-open");
+  const firstItem = () => items()[0];
+
+  if (!supportsInvokers && supportsPopover) trigger.setAttribute("popovertarget", menu.id);
+  if (!supportsPopover) menu.classList.add("manual-popover");
+
+  function positionMenuFallback() {
+    if (!supportsPopover || supportsAnchorPositioning || !isOpen()) return;
+    const rect = trigger.getBoundingClientRect();
+    menu.style.position = "fixed";
+    menu.style.inset = "auto";
+    menu.style.margin = "0";
+    menu.style.maxInlineSize = "calc(100vw - 1rem)";
+    menu.style.top = "0px";
+    menu.style.left = "0px";
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const flipUp = rect.bottom + 8 + height > innerHeight && rect.top - height - 8 > 0;
+    const top = flipUp ? rect.top - height - 8 : rect.bottom + 8;
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - width - 8));
+    menu.style.top = `${top}px`;
+    menu.style.left = `${left}px`;
+  }
+
+  function openMenu(enter) {
+    if (enter) enterOnOpen.add(menu);
+    if (supportsPopover) {
+      if (!isOpen()) trigger.click();
+      else if (enter) firstItem()?.focus({ preventScroll: true });
+      return;
+    }
+    menu.classList.add("manual-open");
+    trigger.setAttribute("aria-expanded", "true");
+    positionMenuFallback();
+    if (enter) firstItem()?.focus({ preventScroll: true });
+    enterOnOpen.delete(menu);
+  }
+
+  function closeMenu() {
+    if (supportsPopover) {
+      if (isOpen()) menu.hidePopover();
+    } else if (isOpen()) {
+      menu.classList.remove("manual-open");
+      trigger.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      openMenu(true);
+    } else if ((event.key === "Enter" || event.key === " ") && !isOpen()) {
+      enterOnOpen.add(menu);
+    }
+  });
+
+  if (!supportsPopover) {
+    trigger.addEventListener("click", () => (isOpen() ? closeMenu() : openMenu(enterOnOpen.has(menu))));
+  }
+
+  menu.addEventListener("toggle", (event) => {
+    const open = "newState" in event ? event.newState === "open" : isOpen();
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) {
+      positionMenuFallback();
+      if (enterOnOpen.has(menu)) firstItem()?.focus({ preventScroll: true });
+    } else if (menu.contains(document.activeElement)) {
+      trigger.focus({ preventScroll: true });
+    }
+    enterOnOpen.delete(menu);
+  });
+
+  // focusgroup is new. Until it is native, provide the menu roles and the
+  // arrow/Home/End movement it specifies. Never install both implementations.
+  if (!("focusGroup" in HTMLElement.prototype)) {
+    group.setAttribute("role", "menu");
+    for (const item of items()) if (!item.hasAttribute("role")) item.setAttribute("role", "menuitem");
+    group.addEventListener("keydown", (event) => {
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const list = items();
+      const current = list.indexOf(document.activeElement);
+      if (current < 0) return;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 :
+        (current + (event.key === "ArrowUp" ? -1 : 1) + list.length) % list.length;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      list[next].focus({ preventScroll: true });
+    }, true);
+  }
+
+  function focusAfterMenu(reverse) {
+    const focusables = [...document.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((element) => element instanceof HTMLElement && !menu.contains(element) && element.getClientRects().length > 0);
+    const index = focusables.indexOf(trigger);
+    const target = focusables[index + (reverse ? -1 : 1)];
+    if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+  }
+
+  group.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      trigger.focus({ preventScroll: true });
+      closeMenu();
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      closeMenu();
+      focusAfterMenu(event.shiftKey);
+    }
+  });
+
+  group.addEventListener("pointermove", (event) => {
+    const item = event.target instanceof Element ? event.target.closest("a, button") : null;
+    if (!(item instanceof HTMLElement) || !group.contains(item)) return;
+    const underPointer = document.elementFromPoint(event.clientX, event.clientY);
+    if (underPointer && item.contains(underPointer)) item.focus({ preventScroll: true });
+  });
+
+  document.addEventListener("focusin", (event) => {
+    if (!(event.target instanceof Node)) return;
+    if (!trigger.contains(event.target) && !menu.contains(event.target)) closeMenu();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!(event.target instanceof Node)) return;
+    if (!trigger.contains(event.target) && !menu.contains(event.target)) closeMenu();
+  });
+  addEventListener("resize", positionMenuFallback, { passive: true });
+})();
+</script>
