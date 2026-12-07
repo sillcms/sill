@@ -3,7 +3,6 @@ package terms_test
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -435,13 +434,37 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 	}
 }
 
-func TestTermsLangForeignKeyHasIndexInMigration(t *testing.T) {
-	data, err := os.ReadFile("../db/migrations/00006_terms.sql")
+func TestTermsLangForeignKeyHasIndex(t *testing.T) {
+	pool := testdb.Open(t)
+	var indexed bool
+	err := pool.QueryRow(context.Background(), `SELECT EXISTS (
+		SELECT 1 FROM pg_index i
+		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		WHERE i.indrelid = 'terms'::regclass AND a.attname = 'lang')`).Scan(&indexed)
 	if err != nil {
-		t.Fatalf("read terms migration: %v", err)
+		t.Fatalf("query indexes: %v", err)
 	}
-	normalized := strings.Join(strings.Fields(strings.ToLower(string(data))), " ")
-	if !strings.Contains(normalized, "create index terms_lang on terms (lang);") {
-		t.Fatal("00006_terms.sql does not create an index on terms.lang")
+	if !indexed {
+		t.Fatal("terms.lang has no index that starts with it")
+	}
+}
+
+func TestSetEntryTermsRejectsTooManyAndUnknownIDs(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &fakeNotifier{})
+	contentStore := content.NewStore(pool, &fakeNotifier{})
+	ctx := t.Context()
+	entry := createEntry(t, pool, contentStore, uniqueSlug("entry"))
+
+	many := make([]uuid.UUID, 101)
+	for i := range many {
+		many[i] = uuid.New()
+	}
+	for name, ids := range map[string][]uuid.UUID{"101 ids": many, "unknown id": {uuid.New()}} {
+		err := store.SetEntryTerms(ctx, entry.ID, ids)
+		var validation terms.ValidationError
+		if !errors.As(err, &validation) {
+			t.Fatalf("%s: error = %T %v, want ValidationError", name, err, err)
+		}
 	}
 }

@@ -245,6 +245,13 @@ func TestTermListRoutesPaginate(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ($1, $1)`, lang); err != nil {
 		t.Fatalf("create pagination language: %v", err)
 	}
+	t.Cleanup(func() {
+		for _, q := range []string{`DELETE FROM entries WHERE lang = $1`, `DELETE FROM terms WHERE lang = $1`, `DELETE FROM languages WHERE code = $1`} {
+			if _, err := pool.Exec(context.Background(), q, lang); err != nil {
+				t.Errorf("remove pagination language: %v", err)
+			}
+		}
+	})
 
 	const total = 105
 	termBatch := &pgx.Batch{}

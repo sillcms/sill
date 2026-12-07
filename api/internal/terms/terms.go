@@ -329,18 +329,19 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 	}
 
 	wanted := uniqueUUIDs(termIDs)
-	for _, termID := range wanted {
-		var termLang string
-		err := tx.QueryRow(ctx, `SELECT lang FROM terms WHERE id = $1 FOR SHARE`, termID).Scan(&termLang)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ValidationError{"unknown term id"}
-		}
-		if err != nil {
-			return err
-		}
-		if termLang != entryLang {
-			return ValidationError{"terms must use the entry's language"}
-		}
+	if len(wanted) > maxEntryTerms {
+		return ValidationError{fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms)}
+	}
+	var found, sameLang int
+	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2)
+		FROM (SELECT lang FROM terms WHERE id = ANY($1) FOR SHARE) t`, wanted, entryLang).Scan(&found, &sameLang); err != nil {
+		return err
+	}
+	if found != len(wanted) {
+		return ValidationError{"unknown term id"}
+	}
+	if sameLang != found {
+		return ValidationError{"terms must use the entry's language"}
 	}
 
 	rows, err := tx.Query(ctx, `SELECT term_id FROM entry_terms WHERE entry_id = $1`, entryID)
@@ -489,6 +490,7 @@ func validateTaxonomyFilter(taxonomy string) error {
 }
 
 const (
+	maxEntryTerms    = 100
 	defaultListLimit = 50
 	maxListLimit     = 100
 )
