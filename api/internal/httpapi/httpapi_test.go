@@ -15,16 +15,18 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/redirects"
 	"gocms/api/internal/testdb"
 )
 
-const (
-	adminToken  = "admin-token-for-tests"
-	publicToken = "public-token-for-tests"
-)
+const publicToken = "public-token-for-tests"
+
+// adminToken is an administrator's API token, created per app in newApp.
+var adminToken string
 
 type testNotifier struct{}
 
@@ -39,11 +41,18 @@ func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 	}
 	deploys := deploy.NewNotifier(jobs, deploy.Settings{HookURL: "http://example.invalid/deploy-hook"})
 	store := content.NewStore(pool, testNotifier{})
+	authStore := auth.NewStore(pool)
+	plaintext, _, err := authStore.CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "test", nil)
+	if err != nil {
+		t.Fatalf("create admin token: %v", err)
+	}
+	adminToken = plaintext
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       store,
 		Deploys:     deploys,
-		AdminToken:  adminToken,
+		Auth:        authStore,
+		Redirects:   redirects.NewStore(pool, testNotifier{}),
 		PublicToken: publicToken,
 	})
 	return app, pool

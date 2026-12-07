@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
@@ -43,10 +44,21 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `TRUNCATE entries, deploys, river_job RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE entries, deploys, river_job, users, redirects, not_found_log RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate test tables: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
 		t.Fatalf("reset site_state: %v", err)
 	}
+}
+
+// User inserts a user with the given role and returns its id.
+func User(t *testing.T, pool *pgxpool.Pool, role string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (id, email, name, role) VALUES ($1, $2, 'Test', $3)`,
+		id, id.String()+"@example.test", role); err != nil {
+		t.Fatalf("create test user: %v", err)
+	}
+	return id
 }

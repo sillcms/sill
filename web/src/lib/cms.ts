@@ -14,6 +14,14 @@ export type Entry = {
   published_at?: string;
   updated_at: string;
 };
+export type Redirect = {
+  id: string;
+  source_path: string;
+  target: string;
+  status: 301 | 302 | 307 | 410 | 451;
+  created_at: string;
+  updated_at: string;
+};
 export type PTSpan = { _type: "span"; text: string; marks?: string[] };
 export type PTBlock = {
   _type: string;
@@ -37,3 +45,4 @@ async function get<T>(path: string): Promise<T> {
 
 export const languages = async () => (await get<{ data: Language[] }>("/api/v1/public/languages")).data;
 export const entries = async () => (await get<{ data: Entry[] }>("/api/v1/public/entries")).data;
+export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;

@@ -10,7 +10,6 @@ import (
 type Config struct {
 	DatabaseURL      string
 	ListenAddr       string
-	AdminToken       string
 	PublicToken      string
 	DeployHookURL    string
 	DeployHookSecret string
@@ -21,7 +20,6 @@ func Load() (Config, error) {
 	c := Config{
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
 		ListenAddr:       getenv("LISTEN_ADDR", ":8795"),
-		AdminToken:       os.Getenv("ADMIN_TOKEN"),
 		PublicToken:      os.Getenv("PUBLIC_TOKEN"),
 		DeployHookURL:    os.Getenv("DEPLOY_HOOK_URL"),
 		DeployHookSecret: os.Getenv("DEPLOY_HOOK_SECRET"),
@@ -37,11 +35,8 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
-	if len(c.AdminToken) < 16 || len(c.PublicToken) < 16 {
-		return c, errors.New("ADMIN_TOKEN and PUBLIC_TOKEN must each be at least 16 characters")
-	}
-	if c.AdminToken == c.PublicToken {
-		return c, errors.New("ADMIN_TOKEN and PUBLIC_TOKEN must differ")
+	if len(c.PublicToken) < 16 {
+		return c, errors.New("PUBLIC_TOKEN must be at least 16 characters")
 	}
 	return c, nil
 }

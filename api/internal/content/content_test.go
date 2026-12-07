@@ -37,7 +37,7 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 	store := content.NewStore(pool, notifier)
 	ctx := t.Context()
 
-	created, err := store.Create(ctx, validInput("hello-world", "en"))
+	created, err := store.Create(ctx, validInput("hello-world", "en"), testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestSlugValidation(t *testing.T) {
 
 	badSlugs := []string{"", "Bad", "-bad", "bad-", "bad--slug", "bad_slug", "bad slug", "bad/slug"}
 	for _, slug := range badSlugs {
-		_, err := store.Create(t.Context(), validInput(slug, "en"))
+		_, err := store.Create(t.Context(), validInput(slug, "en"), testdb.User(t, pool, "editor"))
 		var ve content.ValidationError
 		if !errors.As(err, &ve) {
 			t.Errorf("slug %q error = %T %v, want ValidationError", slug, err, err)
@@ -122,14 +122,14 @@ func TestDuplicateAndUnknownLanguage(t *testing.T) {
 	store := content.NewStore(pool, &fakeNotifier{})
 	ctx := t.Context()
 
-	if _, err := store.Create(ctx, validInput("same-slug", "en")); err != nil {
+	if _, err := store.Create(ctx, validInput("same-slug", "en"), testdb.User(t, pool, "editor")); err != nil {
 		t.Fatalf("create first entry: %v", err)
 	}
-	if _, err := store.Create(ctx, validInput("same-slug", "en")); !errors.Is(err, content.ErrConflict) {
+	if _, err := store.Create(ctx, validInput("same-slug", "en"), testdb.User(t, pool, "editor")); !errors.Is(err, content.ErrConflict) {
 		t.Fatalf("duplicate error = %v, want ErrConflict", err)
 	}
 
-	_, err := store.Create(ctx, validInput("unknown-language", "xx"))
+	_, err := store.Create(ctx, validInput("unknown-language", "xx"), testdb.User(t, pool, "editor"))
 	var ve content.ValidationError
 	if !errors.As(err, &ve) {
 		t.Fatalf("unknown language error = %T %v, want ValidationError", err, err)
@@ -144,7 +144,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	store := content.NewStore(pool, &fakeNotifier{})
 	ctx := t.Context()
 
-	entry, err := store.Create(ctx, validInput("publish-me", "en"))
+	entry, err := store.Create(ctx, validInput("publish-me", "en"), testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -191,19 +191,19 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 	group := uuid.New()
 	inEN := validInput("hello", "en")
 	inEN.TranslationGroup = &group
-	en, err := store.Create(ctx, inEN)
+	en, err := store.Create(ctx, inEN, testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create en: %v", err)
 	}
 	inDE := validInput("hallo", "de")
 	inDE.TranslationGroup = &group
-	de, err := store.Create(ctx, inDE)
+	de, err := store.Create(ctx, inDE, testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create de: %v", err)
 	}
 	inFR := validInput("bonjour", "fr")
 	inFR.TranslationGroup = &group
-	if _, err := store.Create(ctx, inFR); err != nil {
+	if _, err := store.Create(ctx, inFR, testdb.User(t, pool, "editor")); err != nil {
 		t.Fatalf("create fr: %v", err)
 	}
 
@@ -231,7 +231,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	store := content.NewStore(pool, notifier)
 	ctx := t.Context()
 
-	entry, err := store.Create(ctx, validInput("notify-me", "en"))
+	entry, err := store.Create(ctx, validInput("notify-me", "en"), testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 		t.Fatalf("delete published calls = %d, want 3", notifier.calls)
 	}
 
-	draft, err := store.Create(ctx, validInput("quiet-draft", "en"))
+	draft, err := store.Create(ctx, validInput("quiet-draft", "en"), testdb.User(t, pool, "editor"))
 	if err != nil {
 		t.Fatalf("create quiet draft: %v", err)
 	}
