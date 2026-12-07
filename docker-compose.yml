@@ -33,6 +33,8 @@ services:
       DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
       DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
       DEPLOY_HOOK_SECRET: ${DEPLOY_HOOK_SECRET:-}
+      # Static builds run in this container and read media from its own front door.
+      CMS_MEDIA_URL: http://127.0.0.1:8080
     volumes:
       - media:/data/media
     ports:
@@ -46,7 +48,10 @@ services:
 
   web:
     profiles: ["app"]
-    build: ./web
+    build:
+      context: ./web
+      args:
+        CMS_MEDIA_URL: http://api:8080
     depends_on:
       api:
         condition: service_healthy

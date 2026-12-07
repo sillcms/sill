@@ -22,6 +22,8 @@ import (
 )
 
 const defaultCacheTTL = 60 * time.Second
+const imageCacheControl = "public, max-age=31536000"
+const imageCacheTTL = 24 * time.Hour
 
 func cacheControlValue(ttl time.Duration) string {
 	seconds := int64(ttl / time.Second)
@@ -173,6 +175,10 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		}
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
+	// With trailingSlash "always", Astro serves resized images at /_image/.
+	if c.Path() == "/_image/" {
+		return d.handleImage(c, method)
+	}
 
 	path := c.Path()
 	upstreamPath, cacheKey := markdownPaths(path, c.Get(fiber.HeaderAccept))
@@ -250,6 +256,34 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
+func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
+	key := c.Path()
+	if query := string(c.Request().URI().QueryString()); query != "" {
+		key += "?" + query
+	}
+	if entry, ok, err := d.cache.Get(requestContext(c), key); err == nil && ok && fresh(entry, d.now()) {
+		return d.writeImageEntry(c, entry, method == http.MethodHead)
+	}
+	upstreamMethod := method
+	if method == http.MethodHead {
+		upstreamMethod = http.MethodGet
+	}
+	resp, err := d.group.Do(http.MethodGet+" "+key, func() (*originResponse, error) {
+		return d.fetch(c, upstreamMethod)
+	})
+	if err != nil || resp == nil {
+		return badGateway(c)
+	}
+	if resp.status == http.StatusOK && shareable(resp.header) {
+		entry := d.entryFromResponse(resp)
+		// A resized image never changes for the same URL.
+		entry.ExpiresAt = entry.StoredAt.Add(imageCacheTTL)
+		_ = d.cache.Set(requestContext(c), key, entry)
+		return d.writeImageEntry(c, entry, method == http.MethodHead)
+	}
+	return writeOriginResponse(c, resp, method == http.MethodHead)
+}
+
 // requestContext is cancellation-aware when the host supports it. Fiber v3's
 // default context does not cancel, but using it keeps this correct for custom
 // contexts and tests.
@@ -295,6 +329,20 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	c.Set(fiber.HeaderETag, entry.ETag)
+	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
+		c.Response().Header.Del(fiber.HeaderContentLength)
+		return c.SendStatus(fiber.StatusNotModified)
+	}
+	if head {
+		return c.Status(fiber.StatusOK).Send(nil)
+	}
+	return c.Status(fiber.StatusOK).Send(entry.Body)
+}
+
+func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
+	copyHeaders(c, entry.Header)
+	c.Set(fiber.HeaderCacheControl, imageCacheControl)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)

@@ -11,6 +11,24 @@ const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) ? hre
 const decorators: Record<string, string> = { strong: "strong", em: "em", code: "code", underline: "u" };
 const styles: Record<string, string> = { normal: "p", h2: "h2", h3: "h3", h4: "h4", blockquote: "blockquote" };
 
+export type PTImage = { src: string; alt: string; width: number; height: number };
+
+export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | null {
+  if (block._type !== "image" || !block.src || !Number.isInteger(block.width) || !Number.isInteger(block.height)) return null;
+  if ((block.width ?? 0) <= 0 || (block.height ?? 0) <= 0) return null;
+  let safe = block.src.startsWith("/media/");
+  if (!safe) {
+    try {
+      const src = new URL(block.src);
+      const origin = new URL(allowedOrigin);
+      safe = src.origin === origin.origin && src.pathname.startsWith("/media/");
+    } catch {
+      safe = false;
+    }
+  }
+  return safe ? { src: block.src, alt: block.alt ?? "", width: block.width!, height: block.height! } : null;
+}
+
 function spans(block: PTBlock): string {
   return (block.children ?? [])
     .map((span: PTSpan) => {

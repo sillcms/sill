@@ -28,6 +28,10 @@ export type PTSpan = { _type: "span"; text: string; marks?: string[] };
 export type PTBlock = {
   _type: string;
   _key?: string;
+  src?: string;
+  alt?: string;
+  width?: number;
+  height?: number;
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
@@ -35,7 +39,6 @@ export type PTBlock = {
   markDefs?: { _key: string; _type: string; href?: string }[];
   code?: string;
   language?: string;
-  alt?: string;
   url?: string;
   asset?: string | { url?: string };
 };

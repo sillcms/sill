@@ -107,10 +107,11 @@ test("renders fenced code without escaping its contents", () => {
 test("renders images with alt text and skips unsafe or unknown blocks", () => {
   const markdown = portableTextMarkdown([
     { _type: "image", alt: "A [diagram]", asset: { url: "/media/2026/01/diagram.png" } },
+    { _type: "image", alt: "Lake", src: "/media/2026/01/lake.png", width: 1200, height: 800 },
     { _type: "image", alt: "bad", url: "javascript:alert(1)" },
     { _type: "mystery", children: [{ _type: "span", text: "must not appear" }] },
   ]);
-  expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n");
+  expect(markdown).toBe("![A \\[diagram\\]](/media/2026/01/diagram.png)\n\n![Lake](/media/2026/01/lake.png)\n");
 });
 
 test("keeps hard line breaks inside paragraphs", () => {

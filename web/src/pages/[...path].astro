@@ -4,16 +4,18 @@
 // resolved locally, then the exact published entry (or post list) is fetched
 // through the CMS public API.
 import type { GetStaticPaths } from "astro";
+import { Image } from "astro:assets";
 import Base from "../layouts/Base.astro";
 import Seo from "../components/Seo.astro";
 import BlogIndex from "../components/BlogIndex.astro";
 import NotFound from "../components/NotFound.astro";
+import PortableText from "../components/PortableText.astro";
+import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import { entries, languages, publishedEntry, type Entry, type Language, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution } from "../lib/resolve";
-import { toHTML } from "../lib/portabletext";
 
 type StaticProps = { langs: Language[]; all: Entry[]; resolution: PathResolution };
 
@@ -100,8 +102,8 @@ const languageLinks = entry
     ? langs.map((lang) => ({ lang: lang.code, href: blogPath(lang.code, langs), current: lang.code === resolution.lang }))
     : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
 
-const html = entry ? toHTML(entry.body, (type) => console.warn(`[cms] no renderer for block "${type}" on ${entry!.slug}`)) : "";
-const heroSrc = entry?.seo.og_image || (entry?.type === "page" && entry.slug === "home" ? "/hero.svg" : "");
+const heroCandidate = mediaSrc(entry?.seo.og_image || (entry?.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
+const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const blogUrl = resolution.kind === "blog" ? new URL(blogPath(resolution.lang, langs), Astro.site ?? Astro.url).href : "";
 ---
 {missing ? (
@@ -111,10 +113,10 @@ const blogUrl = resolution.kind === "blog" ? new URL(blogPath(resolution.lang, l
     <Seo slot="head" entry={entry} langs={langs} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
     <article>
       {heroSrc && (
-        <img class="hero-image" src={heroSrc} alt="" width="1200" height="630" fetchpriority="high" decoding="async" />
+        <Image class="hero-image" src={heroSrc} alt={entry.seo.og_image ? entry.title : ""} width={1200} height={630} priority />
       )}
       <h1>{entry.title}</h1>
-      <Fragment set:html={html} />
+      <PortableText blocks={entry.body} onUnknown={(type) => console.warn(`[cms] no renderer for block "${type}" on ${entry!.slug}`)} />
     </article>
   </Base>
 ) : resolution.kind === "blog" ? (

@@ -1,0 +1,31 @@
+---
+import { Picture } from "astro:assets";
+import type { PTBlock } from "../lib/cms";
+import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
+import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
+import { isStaticOutput } from "../lib/mode";
+
+type Item = { html: string } | { image: PTImage };
+const { blocks, onUnknown = () => {} } = Astro.props as { blocks: PTBlock[]; onUnknown?: (type: string) => void };
+const origin = mediaOrigin;
+const items: Item[] = [];
+let text: PTBlock[] = [];
+const flush = () => {
+  if (text.length) items.push({ html: toHTML(text, onUnknown) });
+  text = [];
+};
+for (const block of blocks) {
+  if (block._type !== "image") {
+    text.push(block);
+    continue;
+  }
+  flush();
+  const src = block.src ? mediaSrc(block.src, origin, Astro.site?.origin) : "";
+  const image = src ? imageBlock({ ...block, src }, origin) : null;
+  if (image && (!isStaticOutput || (await mediaAvailable(image.src)))) items.push({ image });
+}
+flush();
+---
+{items.map((item) => "html" in item
+  ? <Fragment set:html={item.html} />
+  : <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />)}

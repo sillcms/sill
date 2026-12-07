@@ -352,6 +352,33 @@ func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
 	}
 }
 
+func TestImageEndpointCachesByFullURL(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, r.URL.RawQuery)
+	})
+	app, _ := newTestDoor(t, origin, nil, nil)
+
+	_, firstHeader, first := request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2Fphoto.jpg&w=400", nil)
+	_, _, second := request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2Fphoto.jpg&w=400", nil)
+	_, _, differentWidth := request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2Fphoto.jpg&w=800", nil)
+	if string(first) != string(second) || string(first) == string(differentWidth) {
+		t.Fatalf("image bodies = %q, %q, %q", first, second, differentWidth)
+	}
+	if renders.Load() != 2 {
+		t.Fatalf("renderer calls = %d, want 2", renders.Load())
+	}
+	if got := firstHeader.Get("Cache-Control"); got != imageCacheControl {
+		t.Fatalf("Cache-Control = %q, want %q", got, imageCacheControl)
+	}
+	status, _, _ := request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2Fphoto.jpg&w=400", map[string]string{"If-None-Match": firstHeader.Get("ETag")})
+	if status != http.StatusNotModified {
+		t.Fatalf("conditional image request = %d, want 304", status)
+	}
+}
+
 func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
 	var renders atomic.Int64
 	var sawCredentials atomic.Bool

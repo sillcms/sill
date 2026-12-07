@@ -143,6 +143,7 @@ function codeBlock(block: PTBlock): string {
 }
 
 function imageUrl(block: PTBlock): string {
+  if (typeof block.src === "string") return block.src;
   if (typeof block.url === "string") return block.url;
   if (typeof block.asset === "string") return block.asset;
   return block.asset?.url ?? "";

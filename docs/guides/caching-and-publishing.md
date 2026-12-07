@@ -21,7 +21,10 @@ there. For each HTML request the front door:
 7. never caches error responses, and serves the last purged or expired copy when the renderer
    errors or times out (otherwise a plain `502`).
 
-Other assets are proxied through without caching in this layer. `PAGE_CACHE=memory` is a bounded
+Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
+the page store by their full URL, including the query string that identifies the transformation, and
+serves them with `Cache-Control: public, max-age=31536000`. Other assets are proxied through
+without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
 the page cache. The store interface is deliberately serializable so a Redis driver can be added later
 without changing publishers or the front door.

@@ -3,6 +3,9 @@ import node from "@astrojs/node";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
+const siteURL = new URL(process.env.SITE_URL ?? "http://localhost:4321");
+// Where the renderer reads uploaded media from: the front door, which serves /media/.
+const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
 
 // Astro excludes underscore-prefixed files in src/pages. Inject compatibility
 // files explicitly so their output keeps the required URL and filename.
@@ -23,10 +26,17 @@ function policyFiles() {
 }
 
 export default defineConfig({
-  site: process.env.SITE_URL ?? "http://localhost:4321",
+  site: siteURL.href,
   output,
   outDir,
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
   integrations: [policyFiles()],
+  // Resizing is only allowed for the media host baked in here, so pages must use the same one.
+  vite: { define: { __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin) } },
+  image: {
+    layout: "constrained",
+    responsiveStyles: true,
+    remotePatterns: [{ protocol: mediaURL.protocol.slice(0, -1), hostname: mediaURL.hostname, port: mediaURL.port, pathname: "/media/**" }],
+  },
 });

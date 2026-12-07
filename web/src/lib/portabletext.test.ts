@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PTBlock } from "./cms";
-import { toHTML } from "./portabletext";
+import { imageBlock, toHTML } from "./portabletext";
 
 const textBlock = (text: string, extra: Partial<PTBlock> = {}): PTBlock => ({
   _type: "block",
@@ -52,4 +52,17 @@ test("reports unknown blocks without rendering them", () => {
   ], (type) => unknown.push(type));
   expect(html).toBe("<p>before</p><p>after</p>");
   expect(unknown).toEqual(["image"]);
+});
+
+test("accepts sized media image blocks with alt text", () => {
+  expect(imageBlock({ _type: "image", src: "/media/photo.jpg", alt: "A lake", width: 1200, height: 800 }, "https://cms.test"))
+    .toEqual({ src: "/media/photo.jpg", alt: "A lake", width: 1200, height: 800 });
+  expect(imageBlock({ _type: "image", src: "https://cms.test/media/photo.jpg", alt: "Remote", width: 600, height: 400 }, "https://cms.test"))
+    .toEqual({ src: "https://cms.test/media/photo.jpg", alt: "Remote", width: 600, height: 400 });
+});
+
+test("skips unsafe or unsized image blocks", () => {
+  expect(imageBlock({ _type: "image", src: "https://other.test/media/photo.jpg", width: 10, height: 10 }, "https://cms.test")).toBeNull();
+  expect(imageBlock({ _type: "image", src: "/not-media/photo.jpg", width: 10, height: 10 }, "https://cms.test")).toBeNull();
+  expect(imageBlock({ _type: "image", src: "/media/photo.jpg", width: 0, height: 10 }, "https://cms.test")).toBeNull();
 });
