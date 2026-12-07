@@ -205,11 +205,18 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 }
 
 // Update changes an entry's fields; its status is untouched.
-func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Entry, error) {
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth.User) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
 	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
+		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if err := s.saveRevisionTx(ctx, tx, before, in, editor); err != nil {
+			return Entry{}, err
+		}
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at), updated_at = now() WHERE id = $1 RETURNING `+cols,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt))
