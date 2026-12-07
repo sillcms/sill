@@ -130,9 +130,9 @@ func TestValidateNotFoundPath(t *testing.T) {
 	}{
 		{"/", true},
 		{"/missing?x=1", true},
-		{"/" + strings.Repeat("a", 499), true},
+		{"/" + strings.Repeat("a", 199), true},
 		{"missing", false},
-		{"/" + strings.Repeat("a", 500), false},
+		{"/" + strings.Repeat("a", 200), false},
 		{"/bad\npath", false},
 		{"/bad\x00path", false},
 	}
@@ -143,6 +143,24 @@ func TestValidateNotFoundPath(t *testing.T) {
 		}
 		if !tt.ok && err == nil {
 			t.Errorf("ValidateNotFoundPath(%q) expected an error", tt.path)
+		}
+	}
+}
+
+func TestShouldRecordNotFoundFiltersScannerProbes(t *testing.T) {
+	probes := []string{
+		"/wp-admin", "/wp-admin/setup-config.php", "/WP-CONTENT/plugins/x", "/wp-includes/js/x",
+		"/.env", "/.git/config", "/probe.php", "/probe.env", "/probe.asp", "/probe.aspx",
+		"/probe.cgi", "/probe.sql", "/probe.bak", "/probe.git", "/PROBE.PHP?x=1",
+	}
+	for _, path := range probes {
+		if ShouldRecordNotFound(path) {
+			t.Errorf("ShouldRecordNotFound(%q) = true, want scanner probe filtered", path)
+		}
+	}
+	for _, path := range []string{"/", "/missing/", "/blog/missing/", "/wp-administrivia/", "/file.html"} {
+		if !ShouldRecordNotFound(path) {
+			t.Errorf("ShouldRecordNotFound(%q) = false, want real 404 recorded", path)
 		}
 	}
 }
@@ -248,6 +266,88 @@ func TestNotFoundLogUpsert(t *testing.T) {
 	}
 	if _, err := store.RecordNotFound(context.Background(), "missing"); err == nil {
 		t.Fatal("invalid path accepted")
+	}
+}
+
+func TestNotFoundScannerProbesAreNotRecorded(t *testing.T) {
+	pool := testPool(t)
+	store := NewStore(pool, &countingNotifier{})
+	token := token()
+	probes := []string{
+		"/wp-admin/setup-config.php?u=" + token,
+		"/.env?u=" + token,
+		"/probe-" + token + ".php",
+		"/probe-" + token + ".bak",
+	}
+	for _, path := range probes {
+		nf, err := store.RecordNotFound(context.Background(), path)
+		if err != nil {
+			t.Fatalf("RecordNotFound(%q): %v", path, err)
+		}
+		if nf.Hits != 0 {
+			t.Fatalf("RecordNotFound(%q) hits = %d, want filtered zero-value hit", path, nf.Hits)
+		}
+		var count int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM not_found_log WHERE path = $1`, path).Scan(&count); err != nil {
+			t.Fatalf("count probe %q: %v", path, err)
+		}
+		if count != 0 {
+			t.Fatalf("scanner probe %q was recorded", path)
+		}
+	}
+}
+
+func TestNotFoundLogCap(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM not_found_log`); err != nil {
+		t.Fatalf("clear not-found log: %v", err)
+	}
+	seedToken := token()
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits, last_seen)
+		SELECT '/bulk-'||$1||'-'||gs||'/', 1, now() + gs * interval '1 second'
+		FROM generate_series(1, $2) gs`, seedToken, notFoundLogCap+50); err != nil {
+		t.Fatalf("seed not-found log: %v", err)
+	}
+	zeroPath := "/bulk-zero-" + seedToken + "/"
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits, last_seen) VALUES ($1, 0, now() + interval '1 day')`, zeroPath); err != nil {
+		t.Fatalf("seed zero-hit row: %v", err)
+	}
+
+	store := NewStore(pool, &countingNotifier{})
+	hitPath := "/cap-hit-" + token() + "/"
+	for i := 0; i < notFoundPruneEvery; i++ {
+		if _, err := store.RecordNotFound(ctx, hitPath); err != nil {
+			t.Fatalf("hit %d: %v", i+1, err)
+		}
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM not_found_log`).Scan(&count); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if count != notFoundLogCap {
+		t.Fatalf("not-found rows = %d, want cap %d", count, notFoundLogCap)
+	}
+	exists := func(path string) bool {
+		t.Helper()
+		var found bool
+		if err := pool.QueryRow(ctx, `SELECT exists(SELECT 1 FROM not_found_log WHERE path = $1)`, path).Scan(&found); err != nil {
+			t.Fatalf("check %s: %v", path, err)
+		}
+		return found
+	}
+	if exists(zeroPath) {
+		t.Fatal("zero-hit row survived the cap although it had the fewest hits")
+	}
+	if exists("/bulk-" + seedToken + "-1/") {
+		t.Fatal("oldest one-hit row survived the cap")
+	}
+	if !exists("/bulk-" + seedToken + "-52/") {
+		t.Fatal("newer one-hit row was pruned before older rows")
+	}
+	if !exists(hitPath) {
+		t.Fatal("high-hit row was pruned")
 	}
 }
 
