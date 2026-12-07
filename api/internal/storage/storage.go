@@ -32,6 +32,7 @@ type ObjectReader interface {
 
 // ObjectInfo describes one stored object without opening it.
 type ObjectInfo struct {
+	Key          string
 	Size         int64
 	ETag         string
 	ContentType  string
@@ -52,9 +53,17 @@ type SignedPut struct {
 	ExpiresAt time.Time
 }
 
-// UploadSigner is implemented by drivers that can sign browser uploads.
+// UploadSigner is implemented by drivers that can sign browser uploads. The
+// signature binds the body to exactly size bytes.
 type UploadSigner interface {
-	PresignPut(ctx context.Context, key, mime string, expires time.Duration) (SignedPut, error)
+	PresignPut(ctx context.Context, key, mime string, size int64, expires time.Duration) (SignedPut, error)
+}
+
+// Lister is implemented by drivers that can list objects under a key prefix.
+// Key in each result is relative to the driver, like the keys Put takes.
+// Results are in key order and start after startAfter when it is not empty.
+type Lister interface {
+	List(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error)
 }
 
 type Local struct{ root string }

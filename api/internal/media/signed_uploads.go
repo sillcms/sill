@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"image"
 	"io"
 	"path/filepath"
 	"strings"
@@ -34,6 +33,8 @@ type SignedUpload struct {
 // the checked bytes to their final key.
 const pendingKeyPrefix = "pending/"
 
+const signedUploadTTL = 15 * time.Minute
+
 // CreateSignedUpload creates a pending row and signs one direct browser upload.
 func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, size, max int64, user *auth.User) (SignedUpload, error) {
 	signer, ok := s.driver.(storage.UploadSigner)
@@ -53,7 +54,7 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	id := uuid.New()
 	now := time.Now().UTC()
 	key := pendingKeyPrefix + storageKey(id, now, ext)
-	grant, err := signer.PresignPut(ctx, key, contentType, 15*time.Minute)
+	grant, err := signer.PresignPut(ctx, key, contentType, size, signedUploadTTL)
 	if err != nil {
 		return SignedUpload{}, err
 	}
@@ -105,6 +106,10 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		_ = s.driver.Delete(ctx, item.StorageKey)
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
+	if stat.Size != item.Size {
+		_ = s.driver.Delete(ctx, item.StorageKey)
+		return Item{}, ValidationError{Msg: "uploaded file size does not match the declared size", Field: "file"}
+	}
 	r, err := s.driver.Open(ctx, item.StorageKey)
 	if errors.Is(err, storage.ErrNotFound) {
 		return Item{}, ErrNotFound
@@ -129,9 +134,14 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		_ = s.driver.Delete(ctx, item.StorageKey)
 		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
+	data, widthValue, heightValue, err := sanitizeUpload(data, mime)
+	if err != nil {
+		_ = s.driver.Delete(ctx, item.StorageKey)
+		return Item{}, err
+	}
 	var width, height *int
-	if cfg, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
-		width, height = &cfg.Width, &cfg.Height
+	if widthValue > 0 {
+		width, height = &widthValue, &heightValue
 	}
 	sum := sha256.Sum256(data)
 	item.Size = int64(len(data))

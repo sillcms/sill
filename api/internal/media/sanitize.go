@@ -27,6 +27,11 @@ func sanitizeUpload(data []byte, mime string) ([]byte, int, int, error) {
 		cfg, _, err = image.DecodeConfig(bytes.NewReader(data))
 	case "image/webp":
 		cfg, err = webp.DecodeConfig(bytes.NewReader(data))
+	case "image/avif":
+		if err := checkAVIF(data); err != nil {
+			return nil, 0, 0, err
+		}
+		return data, 0, 0, nil
 	default:
 		return data, 0, 0, nil
 	}

@@ -171,19 +171,26 @@ func (s *Store) UpdateAlt(ctx context.Context, id uuid.UUID, alt string, user *a
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	current, err := s.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !canManage(user, current.UploadedBy) {
-		return ErrForbidden
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `DELETE FROM media WHERE id=$1`, id); err == nil && s.notify != nil {
+	// The key comes from the deleted row itself: a signed-upload completion can
+	// move it to its final key until the row lock is ours.
+	var key string
+	var owner *uuid.UUID
+	err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !canManage(user, owner) {
+		return ErrForbidden
+	}
+	if s.notify != nil {
 		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	}
 	if err == nil {
@@ -192,7 +199,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	if err != nil {
 		return err
 	}
-	err = s.driver.Delete(ctx, current.StorageKey)
+	err = s.driver.Delete(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}

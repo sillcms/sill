@@ -59,9 +59,9 @@ Use a custom domain such as `media.example.com` for public delivery. Do not use 
 MEDIA_PUBLIC_URL=https://media.example.com
 ```
 
-The endpoint and public URL are deliberately separate: the endpoint is the private S3 API used for writes, stats and signed uploads; the public URL is only the visitor-facing CDN origin. Without `MEDIA_PUBLIC_URL`, the front door streams objects from the bucket. With it, `/media/<key>` returns a 301 redirect to `<MEDIA_PUBLIC_URL>/<prefix>/<key>`.
+The endpoint and public URL are deliberately separate: the endpoint is the private S3 API used for writes, stats and signed uploads; the public URL is only the visitor-facing CDN origin. Without `MEDIA_PUBLIC_URL`, the front door streams objects from the bucket. With it, `/media/<key>` returns a 301 redirect to `<MEDIA_PUBLIC_URL>/<prefix>/<key>`. PDFs are stored with `Content-Disposition: attachment`, so a public bucket host downloads them instead of rendering them on its origin; objects uploaded before this change keep their old headers.
 
-Browser uploads land under `pending/` and are copied to their final key only after the server checks their size and type; `/media/pending/...` is never served. When a CDN or public bucket serves objects directly, do not expose the `pending/` prefix (for R2, a custom-domain WAF rule or a bucket path restriction), and consider a lifecycle rule that deletes `pending/` objects after a day.
+Browser uploads land under `pending/` and are copied to their final key only after the server checks their size and type; `/media/pending/...` is never served. Each signed URL is valid for 15 minutes and signs `Content-Length`, so the bucket refuses a body of any size other than the one declared when the grant was created. The hourly cleanup job deletes `pending/` objects older than 15 minutes that no pending upload owns, including a body written to a grant URL again after its upload completed. When a CDN or public bucket serves objects directly, do not expose the `pending/` prefix (for R2, a custom-domain WAF rule or a bucket path restriction), and consider a lifecycle rule that deletes `pending/` objects after a day.
 
 ## Least-privilege bucket policy
 

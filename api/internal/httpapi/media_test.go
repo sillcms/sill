@@ -189,7 +189,7 @@ func (d *memoryUploadDriver) Stat(_ context.Context, key string) (storage.Object
 	return storage.ObjectInfo{Size: int64(len(data))}, nil
 }
 
-func (d *memoryUploadDriver) PresignPut(_ context.Context, key, mime string, expires time.Duration) (storage.SignedPut, error) {
+func (d *memoryUploadDriver) PresignPut(_ context.Context, key, mime string, _ int64, expires time.Duration) (storage.SignedPut, error) {
 	return storage.SignedPut{
 		URL: "https://uploads.example.test/" + key, Method: http.MethodPut,
 		Headers: map[string]string{"Content-Type": mime}, ExpiresAt: time.Now().UTC().Add(expires),

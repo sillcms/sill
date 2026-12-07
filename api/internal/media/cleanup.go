@@ -3,9 +3,11 @@ package media
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -73,7 +75,66 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return w.sweepPendingObjects(ctx)
+}
+
+// sweepPendingObjects removes pending/ objects that no pending row owns. A signed
+// URL stays writable until it expires, so a completed upload's pending key can
+// be written again after completion deleted it.
+func (w *CleanupWorker) sweepPendingObjects(ctx context.Context) error {
+	lister, ok := w.driver.(storage.Lister)
+	if !ok {
+		return nil
+	}
+	cutoff := time.Now().Add(-signedUploadTTL)
+	after := ""
+	for {
+		objects, err := lister.List(ctx, pendingKeyPrefix, after, sweepPageSize)
+		if err != nil {
+			return err
+		}
+		if err := w.sweepPage(ctx, objects, cutoff); err != nil {
+			return err
+		}
+		if len(objects) < sweepPageSize {
+			return nil
+		}
+		after = objects[len(objects)-1].Key
+	}
+}
+
+const sweepPageSize = 1000
+
+func (w *CleanupWorker) sweepPage(ctx context.Context, objects []storage.ObjectInfo, cutoff time.Time) error {
+	var keys []string
+	for _, object := range objects {
+		if object.LastModified.Before(cutoff) {
+			keys = append(keys, object.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	rows, err := w.pool.Query(ctx, `SELECT storage_key FROM media WHERE status='pending' AND storage_key = ANY($1)`, keys)
+	if err != nil {
+		return err
+	}
+	owned, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if slices.Contains(owned, key) {
+			continue
+		}
+		if err := w.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 func CleanupPeriodicJob() *river.PeriodicJob {

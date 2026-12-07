@@ -67,12 +67,12 @@ func TestS3RejectsInvalidConfiguration(t *testing.T) {
 	}
 }
 
-func TestS3PresignsContentType(t *testing.T) {
+func TestS3PresignsContentTypeAndLength(t *testing.T) {
 	d, err := NewS3(testS3Config())
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant, err := d.PresignPut(context.Background(), "2026/12/a.png", "image/png", 15*time.Minute)
+	grant, err := d.PresignPut(context.Background(), "2026/12/a.png", "image/png", 1234, 15*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestS3PresignsContentType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if signed := u.Query().Get("X-Amz-SignedHeaders"); signed != "content-type;host" && signed != "host;content-type" {
+	if signed := u.Query().Get("X-Amz-SignedHeaders"); signed != "content-length;content-type;host" {
 		t.Fatalf("signed headers = %q", signed)
 	}
 	if time.Until(grant.ExpiresAt) <= 14*time.Minute || time.Until(grant.ExpiresAt) > 15*time.Minute {
@@ -182,7 +182,7 @@ func TestS3MissingObjectIsErrNotFound(t *testing.T) {
 func TestS3PresignedPutUploadsWithItsContentTypeOnly(t *testing.T) {
 	d := testS3IntegrationDriver(t)
 	ctx := context.Background()
-	grant, err := d.PresignPut(ctx, "2026/12/upload.png", "image/png", time.Minute)
+	grant, err := d.PresignPut(ctx, "2026/12/upload.png", "image/png", int64(len("png-bytes")), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,5 +208,77 @@ func TestS3PresignedPutUploadsWithItsContentTypeOnly(t *testing.T) {
 	info, err := d.Stat(ctx, "2026/12/upload.png")
 	if err != nil || info.Size != int64(len("png-bytes")) {
 		t.Fatalf("Stat after upload = %+v, %v", info, err)
+	}
+}
+
+func TestS3PresignedPutRefusesOtherSizes(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := context.Background()
+	grant, err := d.PresignPut(ctx, "pending/2026/12/upload.png", "image/png", 10, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(size int) int {
+		req, err := http.NewRequestWithContext(ctx, grant.Method, grant.URL, bytes.NewReader(make([]byte, size)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "image/png")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := put(20 << 20); status < 400 {
+		t.Fatalf("20 MiB upload to a 10-byte grant = %d, want it refused", status)
+	}
+	if _, err := d.Stat(ctx, "pending/2026/12/upload.png"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Stat after refused upload error = %v, want ErrNotFound", err)
+	}
+	if status := put(10); status != http.StatusOK {
+		t.Fatalf("upload of the signed size = %d, want 200", status)
+	}
+}
+
+func TestS3ListReturnsDriverKeysUnderPrefix(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := context.Background()
+	for _, key := range []string{"pending/2026/12/a.png", "pending/2026/12/b.png", "2026/12/c.png"} {
+		if err := d.Put(ctx, key, strings.NewReader("x"), 1, "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := d.List(ctx, "pending/", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Key != "pending/2026/12/a.png" || got[1].Key != "pending/2026/12/b.png" || got[0].LastModified.IsZero() {
+		t.Fatalf("List = %+v", got)
+	}
+	if got, err := d.List(ctx, "pending/", "", 1); err != nil || len(got) != 1 {
+		t.Fatalf("List with max 1 = %+v, %v", got, err)
+	}
+}
+
+func TestS3PutStoresPDFAsAttachment(t *testing.T) {
+	d := testS3IntegrationDriver(t)
+	ctx := context.Background()
+	for key, want := range map[string]string{"2026/12/file.pdf": "attachment", "2026/12/file.png": ""} {
+		mime := "image/png"
+		if strings.HasSuffix(key, ".pdf") {
+			mime = "application/pdf"
+		}
+		if err := d.Put(ctx, key, strings.NewReader("x"), 1, mime); err != nil {
+			t.Fatal(err)
+		}
+		object, err := d.client.StatObject(ctx, d.bucket, "site/media/"+key, minio.StatObjectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := object.Metadata.Get("Content-Disposition"); got != want {
+			t.Fatalf("%s Content-Disposition = %q, want %q", key, got, want)
+		}
 	}
 }

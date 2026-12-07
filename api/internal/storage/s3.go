@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,11 +157,16 @@ func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64, mime 
 	if err != nil {
 		return err
 	}
-	_, err = s.client.PutObject(ctx, s.bucket, object, r, size, minio.PutObjectOptions{
+	opts := minio.PutObjectOptions{
 		ContentType:  mime,
 		CacheControl: s3CacheControl,
 		PartSize:     s3PartSize,
-	})
+	}
+	// A public bucket host would otherwise render PDFs inline on its own origin.
+	if mime == "application/pdf" {
+		opts.ContentDisposition = "attachment"
+	}
+	_, err = s.client.PutObject(ctx, s.bucket, object, r, size, opts)
 	return err
 }
 
@@ -204,14 +210,19 @@ func (s *S3) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	}, nil
 }
 
-// PresignPut signs one PUT upload with Content-Type included in the signature.
-func (s *S3) PresignPut(ctx context.Context, key, mime string, expires time.Duration) (SignedPut, error) {
+// PresignPut signs one PUT upload with Content-Type and Content-Length included
+// in the signature, so the bucket refuses a body of any other size.
+func (s *S3) PresignPut(ctx context.Context, key, mime string, size int64, expires time.Duration) (SignedPut, error) {
 	object, err := s.ObjectKey(key)
 	if err != nil {
 		return SignedPut{}, err
 	}
+	if size <= 0 {
+		return SignedPut{}, errors.New("signed upload size must be positive")
+	}
 	header := http.Header{}
 	header.Set("Content-Type", mime)
+	header.Set("Content-Length", strconv.FormatInt(size, 10))
 	u, err := s.client.PresignHeader(ctx, http.MethodPut, s.bucket, object, expires, nil, header)
 	if err != nil {
 		return SignedPut{}, err
@@ -220,6 +231,34 @@ func (s *S3) PresignPut(ctx context.Context, key, mime string, expires time.Dura
 		URL: u.String(), Method: http.MethodPut,
 		Headers: map[string]string{"Content-Type": mime}, ExpiresAt: time.Now().UTC().Add(expires),
 	}, nil
+}
+
+// List returns up to max objects whose keys start with prefix, after startAfter.
+func (s *S3) List(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error) {
+	objectPrefix := prefix
+	if s.prefix != "" {
+		objectPrefix = s.prefix + "/" + prefix
+		if startAfter != "" {
+			startAfter = s.prefix + "/" + startAfter
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var out []ObjectInfo
+	for object := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: objectPrefix, StartAfter: startAfter, Recursive: true}) {
+		if object.Err != nil {
+			return nil, object.Err
+		}
+		key := object.Key
+		if s.prefix != "" {
+			key = strings.TrimPrefix(key, s.prefix+"/")
+		}
+		out = append(out, ObjectInfo{Key: key, Size: object.Size, ETag: object.ETag, LastModified: object.LastModified})
+		if len(out) >= max {
+			break
+		}
+	}
+	return out, nil
 }
 
 // BucketExists checks the bucket at startup. Scoped R2 tokens may not allow it.

@@ -3,12 +3,16 @@ package media
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
 
@@ -63,5 +67,93 @@ func TestCleanupPendingUploadsRemovesOnlyExpiredPendingRows(t *testing.T) {
 	}
 	if !exists(live) || !driver.objects["2026/12/live.png"] {
 		t.Fatal("live media was removed")
+	}
+}
+
+type listingCleanupDriver struct {
+	cleanupMemoryDriver
+	modified map[string]time.Time
+}
+
+func (d *listingCleanupDriver) List(_ context.Context, prefix, startAfter string, max int) ([]storage.ObjectInfo, error) {
+	var keys []string
+	for key := range d.objects {
+		if strings.HasPrefix(key, prefix) && key > startAfter {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	var out []storage.ObjectInfo
+	for _, key := range keys[:min(len(keys), max)] {
+		out = append(out, storage.ObjectInfo{Key: key, LastModified: d.modified[key]})
+	}
+	return out, nil
+}
+
+func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
+	pool := testdb.Open(t)
+	user := testdb.User(t, pool, "author")
+	old := time.Now().Add(-time.Hour)
+	driver := &listingCleanupDriver{
+		cleanupMemoryDriver: cleanupMemoryDriver{objects: map[string]bool{
+			"pending/2026/12/reput.png": true, "pending/2026/12/orphan.png": true,
+			"pending/2026/12/fresh.png": true, "pending/2026/12/waiting.png": true,
+			"2026/12/reput.png": true,
+		}},
+		modified: map[string]time.Time{
+			"pending/2026/12/reput.png": old, "pending/2026/12/orphan.png": old,
+			"pending/2026/12/fresh.png": time.Now(), "pending/2026/12/waiting.png": old,
+		},
+	}
+	insert := func(key, status string) {
+		t.Helper()
+		_, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status) VALUES ($1,$2,'x.png','image/png',1,'','x',$3,$4,$5)`, uuid.New(), key, user, old, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("2026/12/reput.png", "live")
+	insert("pending/2026/12/waiting.png", "pending")
+
+	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{
+		"pending/2026/12/reput.png":   false, // written again after completion
+		"pending/2026/12/orphan.png":  false,
+		"pending/2026/12/fresh.png":   true, // its grant may still be in use
+		"pending/2026/12/waiting.png": true, // its pending row has not expired
+		"2026/12/reput.png":           true,
+	} {
+		if driver.objects[key] != want {
+			t.Errorf("object %s exists = %v, want %v", key, driver.objects[key], want)
+		}
+	}
+}
+
+func TestCleanupSweepsPendingObjectsPastTheFirstPage(t *testing.T) {
+	pool := testdb.Open(t)
+	old := time.Now().Add(-time.Hour)
+	driver := &listingCleanupDriver{
+		cleanupMemoryDriver: cleanupMemoryDriver{objects: map[string]bool{}},
+		modified:            map[string]time.Time{},
+	}
+	total := sweepPageSize*2 + 5
+	for i := range total {
+		key := fmt.Sprintf("pending/2026/12/orphan-%05d.png", i)
+		driver.objects[key] = true
+		driver.modified[key] = old
+	}
+	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	left := 0
+	for _, exists := range driver.objects {
+		if exists {
+			left++
+		}
+	}
+	if left != 0 {
+		t.Fatalf("%d of %d orphaned pending objects survived the sweep", left, total)
 	}
 }
