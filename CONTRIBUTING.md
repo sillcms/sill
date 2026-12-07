@@ -32,7 +32,8 @@ prefixes. Add a body when the why is not obvious.
 - **Body:** `Closes #N` for each issue, what changed and why, how it was checked, and any review
   suggestion left for later.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
-  `main`.
+  `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
+  that issue's number.
 - **Review:** a model or person other than the author reviews the change, and the review is posted
   on the pull request. Fix each finding, or answer it with the reason it is not a bug.
 

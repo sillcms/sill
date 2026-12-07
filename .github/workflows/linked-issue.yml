@@ -1,0 +1,48 @@
+name: linked-issue
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: linked-issue-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  pull-requests: read
+  issues: read
+
+jobs:
+  linked-issue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: The pull request closes an issue and its title names it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          linked=$(gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR" -f query='
+            query($owner: String!, $name: String!, $pr: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $pr) { closingIssuesReferences(first: 20) { nodes { number } } }
+              }
+            }' -q '.data.repository.pullRequest.closingIssuesReferences.nodes[].number' | sort -n)
+          if [ -z "$linked" ]; then
+            echo "::error::Link an issue: add 'Closes #N' to the description, one line per issue. Open an issue first if there is none (CONTRIBUTING.md)."
+            exit 1
+          fi
+          titled=$(printf '%s' "$TITLE" | grep -oE '\(#[0-9]+(, #[0-9]+)*\)$' | grep -oE '[0-9]+' | sort -n || true)
+          if [ -z "$titled" ]; then
+            echo "::error::End the title with the issue it closes, e.g. '(#$(echo "$linked" | head -1))'."
+            exit 1
+          fi
+          for n in $titled; do
+            if ! printf '%s\n' "$linked" | grep -qx "$n"; then
+              echo "::error::The title names #$n, but the description does not close it. Add 'Closes #$n'."
+              exit 1
+            fi
+          done
+          echo "Closes: $(echo $linked)"
