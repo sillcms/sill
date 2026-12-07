@@ -68,6 +68,9 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
+| `POST/GET /api/v1/admin/media` | author | Upload and list media |
+| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
+| `GET /media/<key>` | none | Public immutable media bytes on the site listener |
 
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
@@ -149,6 +152,9 @@ endpoint returns the 100 most-hit paths for editorial review.
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the Astro renderer |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
+| `MEDIA_DRIVER` | `local` | Media storage driver (`local` only) |
+| `MEDIA_DIR` | `./data/media` | Local media storage directory |
+| `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
 
 ## Docker and hosting
 
