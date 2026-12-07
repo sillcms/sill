@@ -9,7 +9,9 @@ Describe the change, how it works and why it matters. Do not use the description
 
 ## Title
 
-A plain sentence a person would write in a review queue: "Categories and tags for posts", "Reject /\\host redirect targets". No `feat:` or `fix(api):` prefixes; they belong in commit messages, if anywhere.
+A plain sentence a person would write in a review queue: "Categories and tags for posts", "Reject /\\host redirect targets". No `feat:` or `fix(api):` prefixes, here or in commit messages.
+
+End the title with the issue it closes: "Categories and tags for posts (#12)"; several issues: "(#90, #91)". The squash merge adds the pull request number after it, so the commit on `main` reads "Categories and tags for posts (#12) (#130)".
 
 ## Body
 
@@ -28,6 +30,7 @@ A plain sentence a person would write in a review queue: "Categories and tags fo
 - <Docs updated, or why none are needed>
 
 Closes #<issue>
+(one `Closes #N` line per issue)
 ```
 
 **Changes** covers behavior, approach and impact: what works that did not, new routes or migrations, cache tags a write now purges, anything a deployer must set. Leave out "added tests" (that goes under Testing) and process notes.
@@ -42,9 +45,9 @@ One or two bullets per section is normal. A reviewer should read a typical body 
 
 ## Before posting
 
-- The title is a sentence, not a commit prefix.
+- The title is a sentence, not a commit prefix, and ends with the issue number.
 - Changes describes behavior, not activity.
 - Testing lists test code, not test runs.
 - Docs is explicit.
-- The linked issue is named with `Closes #N` when the pull request finishes it.
-- Never merge, approve or enable auto-merge; the owner merges.
+- Each issue the pull request finishes has its own `Closes #N` line.
+- Merge only what [CONTRIBUTING.md](../../CONTRIBUTING.md) lets the author's agent merge; never approve or enable auto-merge.

@@ -28,9 +28,10 @@ prefixes. Add a body when the why is not obvious.
 
 - **Title:** what the change does, ending with the issue number it closes:
   `Page quality for agents: JSON-LD graph, lastmod and a real 404 (#99)`. Several issues:
-  `(#90, #91)`.
-- **Body:** `Closes #N` for each issue, what changed and why, how it was checked, and any review
-  suggestion left for later.
+  `(#90, #91)`. The squash merge adds the pull request number, so the commit on `main` ends with
+  both: `... (#99) (#115)`.
+- **Body:** the Changes, Testing and Docs sections and one `Closes #N` line per issue it finishes, as the
+  [writing-prs skill](skills/writing-prs/SKILL.md) describes; the pull request template starts it.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
   `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
   that issue's number.
