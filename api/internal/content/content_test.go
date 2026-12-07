@@ -57,7 +57,7 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 
 	in := validInput("updated-slug", "en")
 	in.Title = "Updated title"
-	updated, err := store.Update(ctx, created.ID, in)
+	updated, err := store.Update(ctx, created.ID, in, nil)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if notifier.calls != 0 {
 		t.Fatalf("create draft calls = %d, want 0", notifier.calls)
 	}
-	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en")); err != nil {
+	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en"), nil); err != nil {
 		t.Fatalf("update draft: %v", err)
 	}
 	if notifier.calls != 0 {
@@ -251,7 +251,7 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if notifier.calls != 1 {
 		t.Fatalf("publish calls = %d, want 1", notifier.calls)
 	}
-	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en")); err != nil {
+	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en"), nil); err != nil {
 		t.Fatalf("update published: %v", err)
 	}
 	if notifier.calls != 2 {

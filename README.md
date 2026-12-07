@@ -59,6 +59,9 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 | `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
 | `POST /api/v1/admin/entries/:id/status` | user | `{"status":"published"}` (or draft, private, trash) when the role may publish it |
+| `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
+| `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
+| `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
 | `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |

@@ -63,6 +63,7 @@ func New(d Deps) *fiber.App {
 
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
 	registerRedirectRoutes(pub, adm, d)
+	registerRevisionRoutes(pub, adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -120,7 +121,7 @@ func New(d Deps) *fiber.App {
 		if !auth.CanEditEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.Update(c.Context(), id, in)
+		e, err := d.Store.Update(c.Context(), id, in, u)
 		if err != nil {
 			return err
 		}
