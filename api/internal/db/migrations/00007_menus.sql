@@ -21,6 +21,9 @@ CREATE TABLE menu_items (
     CHECK ((entry_id IS NULL) <> (url IS NULL))
 );
 CREATE INDEX menu_items_menu_order ON menu_items (menu_id, parent_id, position);
+CREATE INDEX menu_items_entry_id ON menu_items (entry_id) WHERE entry_id IS NOT NULL;
+CREATE INDEX menu_items_parent_id ON menu_items (parent_id);
+CREATE INDEX menus_lang ON menus (lang);
 
 -- +goose Down
 DROP TABLE menu_items;

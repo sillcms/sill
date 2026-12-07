@@ -261,7 +261,7 @@ func (in Input) validate() error {
 	if !validSitePath(in.SourcePath) {
 		return ValidationError{Msg: "source_path must be a site path starting with /"}
 	}
-	if !validTarget(in.Target) {
+	if !ValidTarget(in.Target) {
 		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL"}
 	}
 	if !validStatus[in.Status] {
@@ -270,7 +270,8 @@ func (in Input) validate() error {
 	return nil
 }
 
-func validTarget(target string) bool {
+// ValidTarget reports whether target is a site path or an absolute http(s) URL.
+func ValidTarget(target string) bool {
 	if validSitePath(target) {
 		return true
 	}
@@ -282,7 +283,7 @@ func validTarget(target string) bool {
 }
 
 func validSitePath(path string) bool {
-	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !hasSpaceOrControl(path)
+	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.HasPrefix(path, "/\\") && !hasSpaceOrControl(path)
 }
 
 func hasSpaceOrControl(s string) bool {

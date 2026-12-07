@@ -5,11 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -422,6 +420,9 @@ func (in Input) validate() error {
 	if strings.TrimSpace(in.Name) == "" {
 		return ValidationError{Msg: "name is required"}
 	}
+	if len(in.Name) > 200 {
+		return ValidationError{Msg: "name must be at most 200 characters"}
+	}
 	count := 0
 	return validateItems(in.Items, 1, &count)
 }
@@ -438,10 +439,16 @@ func validateItems(items []Item, depth int, count *int) error {
 		if strings.TrimSpace(item.Label) == "" {
 			return ValidationError{Msg: "every item label is required"}
 		}
+		if len(item.Label) > 200 {
+			return ValidationError{Msg: "item labels must be at most 200 characters"}
+		}
 		if (item.EntryID == nil) == (item.URL == nil) {
 			return ValidationError{Msg: "exactly one of entry_id and url must be set"}
 		}
-		if item.URL != nil && !validTarget(*item.URL) {
+		if item.URL != nil && len(*item.URL) > 2000 {
+			return ValidationError{Msg: "url must be at most 2000 characters"}
+		}
+		if item.URL != nil && !redirects.ValidTarget(*item.URL) {
 			return ValidationError{Msg: "url must be a site path or an absolute http(s) URL"}
 		}
 		if err := validateItems(item.Children, depth+1, count); err != nil {
@@ -449,30 +456,6 @@ func validateItems(items []Item, depth int, count *int) error {
 		}
 	}
 	return nil
-}
-
-func validTarget(target string) bool {
-	if validSitePath(target) {
-		return true
-	}
-	if hasSpaceOrControl(target) {
-		return false
-	}
-	u, err := url.Parse(target)
-	return err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"))
-}
-
-func validSitePath(path string) bool {
-	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !hasSpaceOrControl(path)
-}
-
-func hasSpaceOrControl(s string) bool {
-	for _, r := range s {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return true
-		}
-	}
-	return false
 }
 
 func mapErr(err error) error {

@@ -103,6 +103,8 @@ func TestInputValidation(t *testing.T) {
 		{"source without slash", Input{SourcePath: "old", Target: "/new/", Status: 301}, false},
 		{"source with control", Input{SourcePath: "/old\n", Target: "/new/", Status: 301}, false},
 		{"protocol relative source", Input{SourcePath: "//example.com/x", Target: "/new/", Status: 301}, false},
+		{"backslash source", Input{SourcePath: "/\\evil.com", Target: "/new/", Status: 301}, false},
+		{"backslash target", Input{SourcePath: "/old/", Target: "/\\evil.com", Status: 301}, false},
 		{"bare target", Input{SourcePath: "/old/", Target: "new", Status: 301}, false},
 		{"ftp target", Input{SourcePath: "/old/", Target: "ftp://example.com/new", Status: 301}, false},
 		{"schemeless URL target", Input{SourcePath: "/old/", Target: "//example.com/new", Status: 301}, false},

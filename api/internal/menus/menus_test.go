@@ -3,6 +3,7 @@ package menus
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -66,8 +67,15 @@ func TestInputValidation(t *testing.T) {
 		{"neither target", Input{Name: "Main", Items: []Item{{Label: "Broken"}}}, false},
 		{"both targets", Input{Name: "Main", Items: []Item{{Label: "Broken", EntryID: both, URL: &url}}}, false},
 		{"bad url", Input{Name: "Main", Items: []Item{{Label: "Broken", URL: urlPtr("not-a-path-or-url")}}}, false},
+		{"backslash url", Input{Name: "Main", Items: []Item{{Label: "Broken", URL: urlPtr("/\\evil.com")}}}, false},
 		{"empty label", Input{Name: "Main", Items: []Item{{Label: " ", URL: urlPtr("/x/")}}}, false},
 		{"empty name", Input{Name: "", Items: []Item{validItem("x")}}, false},
+		{"200 character name", Input{Name: strings.Repeat("n", 200)}, true},
+		{"long name", Input{Name: strings.Repeat("n", 201)}, false},
+		{"200 character label", Input{Name: "Main", Items: []Item{{Label: strings.Repeat("l", 200), URL: urlPtr("/x/")}}}, true},
+		{"long label", Input{Name: "Main", Items: []Item{{Label: strings.Repeat("l", 201), URL: urlPtr("/x/")}}}, false},
+		{"2000 character url", Input{Name: "Main", Items: []Item{{Label: "x", URL: urlPtr("/" + strings.Repeat("u", 1999))}}}, true},
+		{"long url", Input{Name: "Main", Items: []Item{{Label: "x", URL: urlPtr("/" + strings.Repeat("u", 2000))}}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
