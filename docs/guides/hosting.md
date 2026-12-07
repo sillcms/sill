@@ -33,7 +33,11 @@ docker compose --profile app up -d --build
 
 The `app` profile starts PostgreSQL, the API/front door and the Astro renderer. The web image runs
 Astro's production Node server. In a real deployment expose only the front door (`8080`) publicly; keep
-the API (`8795`) and renderer (`4321`) private.
+the API (`8795`), renderer (`4321`) and PostgreSQL (`5442`) private. Compose binds those three to
+`127.0.0.1`, so they are reachable from the host but not from other machines; the containers reach each
+other on the compose network. Compose refuses to start until `POSTGRES_PASSWORD` is set (in `.env` next to
+`docker-compose.yml`); choose a long random URL-safe value, because it is also placed in the API's
+`DATABASE_URL`. The password only applies when the PostgreSQL volume is first created.
 
 ### Railway notes
 
@@ -47,6 +51,6 @@ required for normal cache invalidation.
 ### Hetzner notes
 
 On a Hetzner VM or container host, use the compose `app` profile or the two images directly. Put a
-TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795` and `4321` on the private
-interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
+TLS terminator (for example Caddy or nginx) in front of `8080`, keep `8795`, `4321` and `5442` on the
+private interface/firewall, persist the PostgreSQL volume, and back up PostgreSQL. Because purges use
 PostgreSQL LISTEN/NOTIFY, multiple API replicas can run behind the same load balancer without Redis.

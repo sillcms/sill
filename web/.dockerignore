@@ -2,3 +2,8 @@ node_modules
 dist
 .astro
 .env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example

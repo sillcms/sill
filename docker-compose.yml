@@ -3,10 +3,10 @@ services:
     image: postgres:17
     environment:
       POSTGRES_USER: cms
-      POSTGRES_PASSWORD: cms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: cms
     ports:
-      - "5442:5432"
+      - "127.0.0.1:5442:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +24,7 @@ services:
       RUSTFS_ACCESS_KEY: minioadmin
       RUSTFS_SECRET_KEY: minioadmin
     ports:
-      - "9490:9000"
+      - "127.0.0.1:9490:9000"
     volumes:
       - s3-test:/data
     healthcheck:
@@ -40,7 +40,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://cms:cms@postgres:5432/cms?sslmode=disable
+      DATABASE_URL: postgres://cms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/cms?sslmode=disable
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
@@ -70,7 +70,7 @@ services:
     volumes:
       - media:/data/media
     ports:
-      - "8795:8795"
+      - "127.0.0.1:8795:8795"
       - "8080:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8795/healthz"]
@@ -98,7 +98,7 @@ services:
       SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
       SITE_LOGO_URL: ${SITE_LOGO_URL:-}
     ports:
-      - "4321:4321"
+      - "127.0.0.1:4321:4321"
 
 volumes:
   pgdata:
