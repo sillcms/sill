@@ -17,8 +17,12 @@ var (
 	ErrConflict     = errors.New("already exists")
 )
 
-// ValidationError is safe to show to API callers.
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -126,7 +130,7 @@ func (r Role) Valid() bool {
 func ParseRole(s string) (Role, error) {
 	r := Role(strings.ToLower(strings.TrimSpace(s)))
 	if !r.Valid() {
-		return "", ValidationError{"role must be administrator, editor, author or contributor"}
+		return "", ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
 	return r, nil
 }

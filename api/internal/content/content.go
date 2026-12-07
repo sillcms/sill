@@ -25,8 +25,12 @@ var (
 	ErrForbidden = errors.New("forbidden")
 )
 
-// ValidationError is safe to show to API callers.
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -190,7 +194,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		existing, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
 			WHERE translation_group = $1 ORDER BY created_at LIMIT 1`, *in.TranslationGroup))
 		if errors.Is(err, ErrNotFound) {
-			return Entry{}, ValidationError{"translation_group does not exist"}
+			return Entry{}, ValidationError{Msg: "translation_group does not exist", Field: "translation_group"}
 		}
 		if err != nil {
 			return Entry{}, err
@@ -234,10 +238,10 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 		publishAt = requestedPublishAt[0]
 	}
 	if !statuses[status] {
-		return Entry{}, ValidationError{"status must be draft, scheduled, published, private or trash"}
+		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
 	if status == "scheduled" && publishAt == nil {
-		return Entry{}, ValidationError{"publish_at is required when status is scheduled"}
+		return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
 	}
 	return s.write(ctx, id, false, func(tx pgx.Tx) (Entry, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
@@ -393,41 +397,41 @@ func positiveJSONInt(value any) bool {
 func (in *Input) validate() error {
 	switch {
 	case in.Type != "post" && in.Type != "page":
-		return ValidationError{"type must be post or page"}
+		return ValidationError{Msg: "type must be post or page", Field: "type"}
 	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
-		return ValidationError{"slug must be lowercase letters, digits and single dashes"}
+		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
 	case in.Lang == "":
-		return ValidationError{"lang is required"}
+		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Title == "" || len(in.Title) > 500:
-		return ValidationError{"title is required (at most 500 characters)"}
+		return ValidationError{Msg: "title is required (at most 500 characters)", Field: "title"}
 	}
 	if len(in.Body) == 0 {
 		in.Body = json.RawMessage(`[]`)
 	}
 	var blocks []map[string]any
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
-		return ValidationError{"body must be an array of Portable Text blocks"}
+		return ValidationError{Msg: "body must be an array of Portable Text blocks", Field: "body"}
 	}
 	for i, b := range blocks {
 		t, _ := b["_type"].(string)
 		if t == "" {
-			return ValidationError{"every body block needs a _type"}
+			return ValidationError{Msg: "every body block needs a _type", Field: "body"}
 		}
 		if t != "image" {
 			continue
 		}
 		src, ok := b["src"].(string)
 		if !ok || !validImageSrc(src) {
-			return ValidationError{fmt.Sprintf("body[%d]: image src must be a /media/ path", i)}
+			return ValidationError{Msg: fmt.Sprintf("body[%d]: image src must be a /media/ path", i), Field: "body"}
 		}
 		if _, ok := b["alt"].(string); !ok {
-			return ValidationError{fmt.Sprintf("body[%d]: image alt must be a string", i)}
+			return ValidationError{Msg: fmt.Sprintf("body[%d]: image alt must be a string", i), Field: "body"}
 		}
 		if !positiveJSONInt(b["width"]) {
-			return ValidationError{fmt.Sprintf("body[%d]: image width must be a positive integer", i)}
+			return ValidationError{Msg: fmt.Sprintf("body[%d]: image width must be a positive integer", i), Field: "body"}
 		}
 		if !positiveJSONInt(b["height"]) {
-			return ValidationError{fmt.Sprintf("body[%d]: image height must be a positive integer", i)}
+			return ValidationError{Msg: fmt.Sprintf("body[%d]: image height must be a positive integer", i), Field: "body"}
 		}
 	}
 	if len(in.SEO) == 0 {
@@ -435,7 +439,7 @@ func (in *Input) validate() error {
 	}
 	var seo map[string]any
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
-		return ValidationError{"seo must be an object"}
+		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
 	return nil
 }
@@ -450,7 +454,7 @@ func mapErr(err error) error {
 		case "23505":
 			return ErrConflict
 		case "23503":
-			return ValidationError{"unknown language"}
+			return ValidationError{Msg: "unknown language", Field: "lang"}
 		}
 	}
 	return err

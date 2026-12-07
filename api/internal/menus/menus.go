@@ -21,8 +21,12 @@ var (
 	ErrConflict = errors.New("a menu with this location and language already exists")
 )
 
-// ValidationError is safe to show to API callers.
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -150,7 +154,7 @@ func (s *Store) Put(ctx context.Context, location, lang string, in Input) (Menu,
 		return Menu{}, err
 	}
 	if strings.TrimSpace(lang) == "" {
-		return Menu{}, ValidationError{Msg: "lang is required"}
+		return Menu{}, ValidationError{Msg: "lang is required", Field: "lang"}
 	}
 	if err := in.validate(); err != nil {
 		return Menu{}, err
@@ -411,17 +415,17 @@ var locationRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 func validateLocation(location string) error {
 	if !locationRe.MatchString(location) || len(location) > 100 {
-		return ValidationError{Msg: "location must be a short lowercase slug"}
+		return ValidationError{Msg: "location must be a short lowercase slug", Field: "location"}
 	}
 	return nil
 }
 
 func (in Input) validate() error {
 	if strings.TrimSpace(in.Name) == "" {
-		return ValidationError{Msg: "name is required"}
+		return ValidationError{Msg: "name is required", Field: "name"}
 	}
 	if len(in.Name) > 200 {
-		return ValidationError{Msg: "name must be at most 200 characters"}
+		return ValidationError{Msg: "name must be at most 200 characters", Field: "name"}
 	}
 	count := 0
 	return validateItems(in.Items, 1, &count)
@@ -429,27 +433,27 @@ func (in Input) validate() error {
 
 func validateItems(items []Item, depth int, count *int) error {
 	if len(items) > 0 && depth > MaxDepth {
-		return ValidationError{Msg: "items may be nested at most 3 levels"}
+		return ValidationError{Msg: "items may be nested at most 3 levels", Field: "items"}
 	}
 	for _, item := range items {
 		*count++
 		if *count > MaxItems {
-			return ValidationError{Msg: "menus may contain at most 200 items"}
+			return ValidationError{Msg: "menus may contain at most 200 items", Field: "items"}
 		}
 		if strings.TrimSpace(item.Label) == "" {
-			return ValidationError{Msg: "every item label is required"}
+			return ValidationError{Msg: "every item label is required", Field: "items"}
 		}
 		if len(item.Label) > 200 {
-			return ValidationError{Msg: "item labels must be at most 200 characters"}
+			return ValidationError{Msg: "item labels must be at most 200 characters", Field: "items"}
 		}
 		if (item.EntryID == nil) == (item.URL == nil) {
 			return ValidationError{Msg: "exactly one of entry_id and url must be set"}
 		}
 		if item.URL != nil && len(*item.URL) > 2000 {
-			return ValidationError{Msg: "url must be at most 2000 characters"}
+			return ValidationError{Msg: "url must be at most 2000 characters", Field: "items"}
 		}
 		if item.URL != nil && !redirects.ValidTarget(*item.URL) {
-			return ValidationError{Msg: "url must be a site path or an absolute http(s) URL"}
+			return ValidationError{Msg: "url must be a site path or an absolute http(s) URL", Field: "items"}
 		}
 		if err := validateItems(item.Children, depth+1, count); err != nil {
 			return err

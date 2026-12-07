@@ -28,7 +28,12 @@ import (
 var ErrNotFound = errors.New("media not found")
 var ErrForbidden = errors.New("forbidden")
 
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -72,12 +77,12 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 		return Item{}, err
 	}
 	if int64(len(data)) > max {
-		return Item{}, ValidationError{"file is too large"}
+		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
 	}
 	mime := storage.Sniff(data)
 	ext, ok := allowed[mime]
 	if !ok {
-		return Item{}, ValidationError{"unsupported file type"}
+		return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
 	}
 	id := uuid.New()
 	now := time.Now().UTC()

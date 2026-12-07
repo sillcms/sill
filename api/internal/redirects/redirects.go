@@ -24,8 +24,12 @@ var (
 	ErrConflict = errors.New("a redirect with this source path already exists")
 )
 
-// ValidationError is safe to show to API callers.
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -291,13 +295,13 @@ var validStatus = map[int]bool{301: true, 302: true, 307: true, 410: true, 451: 
 
 func (in Input) validate() error {
 	if !validSitePath(in.SourcePath) {
-		return ValidationError{Msg: "source_path must be a site path starting with /"}
+		return ValidationError{Msg: "source_path must be a site path starting with /", Field: "source_path"}
 	}
 	if !ValidTarget(in.Target) {
-		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL"}
+		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL", Field: "target"}
 	}
 	if !validStatus[in.Status] {
-		return ValidationError{Msg: "status must be one of 301, 302, 307, 410 or 451"}
+		return ValidationError{Msg: "status must be one of 301, 302, 307, 410 or 451", Field: "status"}
 	}
 	return nil
 }
@@ -361,13 +365,13 @@ func ShouldRecordNotFound(path string) bool {
 func ValidateNotFoundPath(path string) error {
 	switch {
 	case !strings.HasPrefix(path, "/"):
-		return ValidationError{Msg: "path must start with /"}
+		return ValidationError{Msg: "path must start with /", Field: "path"}
 	case utf8.RuneCountInString(path) > 200:
-		return ValidationError{Msg: "path must be at most 200 characters"}
+		return ValidationError{Msg: "path must be at most 200 characters", Field: "path"}
 	}
 	for _, r := range path {
 		if unicode.IsControl(r) {
-			return ValidationError{Msg: "path must not contain control characters"}
+			return ValidationError{Msg: "path must not contain control characters", Field: "path"}
 		}
 	}
 	return nil

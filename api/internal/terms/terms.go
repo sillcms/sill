@@ -21,8 +21,12 @@ var (
 	ErrConflict = errors.New("a term with this taxonomy, language and slug already exists")
 )
 
-// ValidationError is safe to show to API callers.
-type ValidationError struct{ Msg string }
+// ValidationError is safe to show to API callers. Field names the input field
+// the message belongs to, or is empty when no single field is known.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
 
 func (e ValidationError) Error() string { return e.Msg }
 
@@ -266,7 +270,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 			return Term{}, err
 		}
 		if linked {
-			return Term{}, ValidationError{"cannot change taxonomy or language while entries or child terms are linked"}
+			return Term{}, ValidationError{Msg: "cannot change taxonomy or language while entries or child terms are linked"}
 		}
 	}
 	if err := validateParentTx(ctx, tx, &id, in); err != nil {
@@ -330,7 +334,7 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 
 	wanted := uniqueUUIDs(termIDs)
 	if len(wanted) > maxEntryTerms {
-		return ValidationError{fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms)}
+		return ValidationError{Msg: fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms), Field: "term_ids"}
 	}
 	var found, sameLang int
 	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2)
@@ -338,10 +342,10 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 		return err
 	}
 	if found != len(wanted) {
-		return ValidationError{"unknown term id"}
+		return ValidationError{Msg: "unknown term id", Field: "term_ids"}
 	}
 	if sameLang != found {
-		return ValidationError{"terms must use the entry's language"}
+		return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
 	}
 
 	rows, err := tx.Query(ctx, `SELECT term_id FROM entry_terms WHERE entry_id = $1`, entryID)
@@ -433,18 +437,18 @@ func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Inpu
 		return nil
 	}
 	if selfID != nil && *selfID == *in.ParentID {
-		return ValidationError{"a term cannot be its own parent"}
+		return ValidationError{Msg: "a term cannot be its own parent", Field: "parent_id"}
 	}
 	var taxonomy, lang string
 	err := tx.QueryRow(ctx, `SELECT taxonomy, lang FROM terms WHERE id = $1`, *in.ParentID).Scan(&taxonomy, &lang)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ValidationError{"parent_id does not exist"}
+		return ValidationError{Msg: "parent_id does not exist", Field: "parent_id"}
 	}
 	if err != nil {
 		return err
 	}
 	if taxonomy != in.Taxonomy || lang != in.Lang {
-		return ValidationError{"parent term must use the same taxonomy and language"}
+		return ValidationError{Msg: "parent term must use the same taxonomy and language", Field: "parent_id"}
 	}
 	if selfID != nil {
 		var cycle bool
@@ -460,7 +464,7 @@ func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Inpu
 			return err
 		}
 		if cycle {
-			return ValidationError{"parent term would create a cycle"}
+			return ValidationError{Msg: "parent term would create a cycle", Field: "parent_id"}
 		}
 	}
 	return nil
@@ -471,20 +475,20 @@ var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 func (in *Input) validate() error {
 	switch {
 	case in.Taxonomy != "category" && in.Taxonomy != "tag":
-		return ValidationError{"taxonomy must be category or tag"}
+		return ValidationError{Msg: "taxonomy must be category or tag", Field: "taxonomy"}
 	case !slugRe.MatchString(in.Slug) || len(in.Slug) > 200:
-		return ValidationError{"slug must be lowercase letters, digits and single dashes"}
+		return ValidationError{Msg: "slug must be lowercase letters, digits and single dashes", Field: "slug"}
 	case in.Lang == "":
-		return ValidationError{"lang is required"}
+		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Name == "" || len(in.Name) > 200:
-		return ValidationError{"name is required (at most 200 characters)"}
+		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
 	}
 	return nil
 }
 
 func validateTaxonomyFilter(taxonomy string) error {
 	if taxonomy != "" && taxonomy != "category" && taxonomy != "tag" {
-		return ValidationError{"taxonomy must be category or tag"}
+		return ValidationError{Msg: "taxonomy must be category or tag", Field: "taxonomy"}
 	}
 	return nil
 }
@@ -534,9 +538,9 @@ func mapErr(err error) error {
 		case "23505":
 			return ErrConflict
 		case "23503":
-			return ValidationError{"unknown language"}
+			return ValidationError{Msg: "unknown language", Field: "lang"}
 		case "23514":
-			return ValidationError{"invalid term"}
+			return ValidationError{Msg: "invalid term"}
 		}
 	}
 	return err

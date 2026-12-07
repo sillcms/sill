@@ -2,6 +2,46 @@
 
 The admin and public JSON API listens on `LISTEN_ADDR` (default `:8795`). Public routes take the read-only `PUBLIC_TOKEN`; admin routes take a user token created with `cms user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`.
 
+## Versioning
+
+The API version is the `/api/v1` path segment. Additive changes — new fields, endpoints and optional parameters — happen within v1. Removing or renaming a field, changing a field's type or meaning, or tightening validation needs `/api/v2`. A v2 release is announced in the release notes, and v1 remains available for at least six months after v2 ships. Deprecated fields are marked in this reference.
+
+The `error` member of an error response is deprecated. It remains for one release with the same text as `detail` so existing clients keep working; read `detail` instead.
+
+## Errors and request IDs
+
+Error responses are RFC 9457 problem details with the `application/problem+json` content type:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "title is required (at most 500 characters)",
+  "error": "title is required (at most 500 characters)",
+  "instance": "/api/v1/admin/entries",
+  "code": "validation",
+  "request_id": "9f1c2f66-b89f-44b0-a7f7-c8f142f7e2e8",
+  "errors": [
+    {"field": "title", "message": "title is required (at most 500 characters)"}
+  ]
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `type` | `about:blank`; the CMS does not publish problem-type pages |
+| `title` | The HTTP status text |
+| `status` | The HTTP status code |
+| `detail` | The safe error message; internal errors use `internal error` |
+| `error` | Deprecated duplicate of `detail` |
+| `instance` | The request path |
+| `code` | One of `validation`, `not_found`, `forbidden`, `conflict`, `unauthorized`, `too_large`, `rate_limited`, `bad_request` (any other client error, such as 405), `internal` |
+| `request_id` | The response's request id |
+| `errors` | For a validation error that names a field, one object with `field` and `message` |
+
+Every API response carries `X-Request-Id`. The server reuses the request's header value when it is an RFC 9110 token of at most 64 characters and otherwise generates a UUID. Problem responses carry the same value in `request_id`, and the log line for a 500 response includes it.
+
 ## Users, roles and tokens
 
 Roles follow WordPress' capability model:

@@ -46,6 +46,7 @@ func New(d Deps) *fiber.App {
 		BodyLimit:    bodyLimit,
 		ErrorHandler: errorHandler,
 	})
+	app.Use(requestIDMiddleware)
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
@@ -330,49 +331,4 @@ func idParam(c fiber.Ctx) (uuid.UUID, error) {
 		return id, fiber.NewError(fiber.StatusBadRequest, "invalid id")
 	}
 	return id, nil
-}
-
-// errorHandler maps known errors to status codes and hides everything else.
-func errorHandler(c fiber.Ctx, err error) error {
-	code, msg := fiber.StatusInternalServerError, "internal error"
-	var fe *fiber.Error
-	var ve content.ValidationError
-	var rve redirects.ValidationError
-	var nve menus.ValidationError
-	var tve terms.ValidationError
-	var ave auth.ValidationError
-	var mve media.ValidationError
-	switch {
-	case errors.As(err, &fe):
-		code, msg = fe.Code, fe.Message
-	case errors.As(err, &ve):
-		code, msg = fiber.StatusUnprocessableEntity, ve.Msg
-	case errors.As(err, &rve):
-		code, msg = fiber.StatusUnprocessableEntity, rve.Msg
-	case errors.As(err, &nve):
-		code, msg = fiber.StatusUnprocessableEntity, nve.Msg
-	case errors.As(err, &tve):
-		code, msg = fiber.StatusUnprocessableEntity, tve.Msg
-	case errors.As(err, &ave):
-		code, msg = fiber.StatusUnprocessableEntity, ave.Msg
-	case errors.As(err, &mve):
-		code, msg = fiber.StatusUnprocessableEntity, mve.Msg
-	case errors.Is(err, content.ErrForbidden):
-		code, msg = fiber.StatusForbidden, "forbidden"
-	case errors.Is(err, media.ErrForbidden):
-		code, msg = fiber.StatusForbidden, "forbidden"
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, media.ErrNotFound), errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound):
-		code, msg = fiber.StatusNotFound, "not found"
-	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict), errors.Is(err, menus.ErrConflict), errors.Is(err, terms.ErrConflict):
-		code, msg = fiber.StatusConflict, err.Error()
-	case errors.Is(err, auth.ErrInvalidToken):
-		code, msg = fiber.StatusUnauthorized, "unauthorized"
-	default:
-		// Log the cause server-side; never send it to the client.
-		c.App().Server().Logger.Printf("request %s %s: %v", c.Method(), c.Path(), err)
-	}
-	if code == fiber.StatusRequestEntityTooLarge {
-		return c.Status(code).SendString(msg)
-	}
-	return c.Status(code).JSON(fiber.Map{"error": msg})
 }

@@ -15,14 +15,14 @@ func termListPage(c fiber.Ctx) (int, int, error) {
 	if raw := c.Query("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
-			return 0, 0, terms.ValidationError{Msg: "limit must be a positive integer"}
+			return 0, 0, terms.ValidationError{Msg: "limit must be a positive integer", Field: "limit"}
 		}
 		limit = n
 	}
 	if raw := c.Query("offset"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
-			return 0, 0, terms.ValidationError{Msg: "offset must be a non-negative integer"}
+			return 0, 0, terms.ValidationError{Msg: "offset must be a non-negative integer", Field: "offset"}
 		}
 		offset = n
 	}
@@ -143,7 +143,7 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
 		if in.TermIDs == nil {
-			return terms.ValidationError{Msg: "term_ids is required"}
+			return terms.ValidationError{Msg: "term_ids is required", Field: "term_ids"}
 		}
 		entry, err := d.Store.Get(c.Context(), id)
 		if err != nil {

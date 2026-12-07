@@ -111,7 +111,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
 	if !role.Valid() {
-		return User{}, ValidationError{"role must be administrator, editor, author or contributor"}
+		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
 	return scanUser(s.pool.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
 		WHERE id = $1 RETURNING `+userCols, id, string(role)))
@@ -133,10 +133,10 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, expiresAt *time.Time) (string, Token, error) {
 	name = strings.TrimSpace(name)
 	if len(name) > 100 {
-		return "", Token{}, ValidationError{"token name must be at most 100 characters"}
+		return "", Token{}, ValidationError{Msg: "token name must be at most 100 characters", Field: "name"}
 	}
 	if expiresAt != nil && !expiresAt.After(time.Now()) {
-		return "", Token{}, ValidationError{"expires_at must be in the future"}
+		return "", Token{}, ValidationError{Msg: "expires_at must be in the future", Field: "expires_at"}
 	}
 	plaintext, err := GenerateToken()
 	if err != nil {
@@ -218,11 +218,11 @@ func validateUserInput(email, name string, role Role) error {
 	addr, err := mail.ParseAddress(email)
 	switch {
 	case err != nil || addr.Address != email || len(email) > 320:
-		return ValidationError{"email must be a valid email address"}
+		return ValidationError{Msg: "email must be a valid email address", Field: "email"}
 	case name == "" || len(name) > 200:
-		return ValidationError{"name is required (at most 200 characters)"}
+		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
 	case !role.Valid():
-		return ValidationError{"role must be administrator, editor, author or contributor"}
+		return ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
 	return nil
 }
