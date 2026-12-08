@@ -1,0 +1,300 @@
+// Portable Text (the stored body) to and from the editor's ProseMirror JSON.
+// Pure functions with no editor or DOM, so they run in tests as they run in
+// the browser. Each block type has one converter pair; a block no converter
+// accepts becomes a raw node that hands back the stored object untouched.
+//
+// An unchanged body must come back byte-identical: every node remembers the
+// key order of its source object and any fields the editor does not edit, and
+// the way back writes them in that order.
+
+import { safeHref } from './href';
+
+export type PTObject = { _type: string; [key: string]: unknown };
+export type PMMark = { type: string; attrs?: Record<string, unknown> };
+export type PMNode = {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: PMNode[];
+  marks?: PMMark[];
+  text?: string;
+};
+
+type Json = Record<string, unknown>;
+
+export const NODE = { text: 'ptText', image: 'ptImage', raw: 'ptRaw' } as const;
+export const MARK = { span: 'ptSpan', link: 'ptLink', annotation: 'ptAnnotation', decorator: 'ptDecorator' } as const;
+
+// Portable Text decorator name to the editor mark that shows it.
+const DECORATORS: Record<string, string> = { strong: 'bold', em: 'italic', code: 'code', underline: 'underline' };
+const DECORATOR_OF: Record<string, string> = Object.fromEntries(Object.entries(DECORATORS).map(([k, v]) => [v, k]));
+
+let keySource = () => Math.random().toString(36).slice(2, 10);
+// Tests pin generated keys.
+export function setKeySource(next: () => string) {
+  keySource = next;
+}
+
+const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+function split(source: Json, managed: readonly string[]) {
+  const rest: Json = {};
+  for (const [k, v] of Object.entries(source)) if (!managed.includes(k)) rest[k] = v;
+  return { rest, order: Object.keys(source) };
+}
+
+// Writes fields in the source's key order, then any new ones in the order
+// given. Undefined fields are left out.
+function assemble(order: unknown, fields: Json): Json {
+  const out: Json = {};
+  for (const k of Array.isArray(order) ? (order as string[]) : []) {
+    if (fields[k] !== undefined) out[k] = fields[k];
+  }
+  for (const [k, v] of Object.entries(fields)) if (!(k in out) && v !== undefined) out[k] = v;
+  return out;
+}
+
+type Converter = {
+  toEditor(block: PTObject): PMNode | null;
+  fromEditor(node: PMNode): PTObject;
+};
+
+// ---- text blocks: paragraphs, headings, quotes and list items --------------
+
+const TEXT_MANAGED = ['_type', '_key', 'style', 'listItem', 'level', 'markDefs', 'children'] as const;
+const SPAN_MANAGED = ['_type', '_key', 'text', 'marks'] as const;
+
+function textBlockUsable(b: PTObject): boolean {
+  if (b.style !== undefined && typeof b.style !== 'string') return false;
+  if (b.listItem !== undefined && typeof b.listItem !== 'string') return false;
+  if (b.level !== undefined && !Number.isInteger(b.level)) return false;
+  if (b._key !== undefined && typeof b._key !== 'string') return false;
+  if (b.markDefs !== undefined) {
+    if (!Array.isArray(b.markDefs)) return false;
+    if (!b.markDefs.every((d) => isObject(d) && typeof d._key === 'string' && typeof d._type === 'string')) return false;
+  }
+  if (b.children !== undefined) {
+    if (!Array.isArray(b.children)) return false;
+    for (const c of b.children) {
+      if (!isObject(c) || c._type !== 'span' || typeof c.text !== 'string') return false;
+      if (c.marks !== undefined && !isStringArray(c.marks)) return false;
+      if (c._key !== undefined && typeof c._key !== 'string') return false;
+    }
+    // ProseMirror has no empty text nodes, so an empty span survives only as
+    // the single child of an empty block.
+    if (b.children.length > 1 && b.children.some((c) => (c as Json).text === '')) return false;
+  }
+  return true;
+}
+
+const textBlock: Converter = {
+  toEditor(b) {
+    if (!textBlockUsable(b)) return null;
+    const { rest, order } = split(b, TEXT_MANAGED);
+    const defs = (b.markDefs as Json[] | undefined) ?? [];
+    const children = (b.children as Json[] | undefined) ?? [];
+    const content: PMNode[] = [];
+    for (const span of children) {
+      const text = span.text as string;
+      if (text === '') continue;
+      const spanRest = split(span, SPAN_MANAGED);
+      const marks: PMMark[] = [
+        {
+          type: MARK.span,
+          attrs: { key: span._key ?? null, marks: span.marks ?? null, rest: spanRest.rest, order: spanRest.order },
+        },
+      ];
+      for (const name of (span.marks as string[] | undefined) ?? []) {
+        const def = defs.find((d) => d._key === name);
+        if (DECORATORS[name] && !def) marks.push({ type: DECORATORS[name] });
+        else if (def?._type === 'link' && typeof def.href === 'string' && safeHref(def.href) === null) {
+          // An unsafe address is dropped: the text stays, and the definition
+          // goes on the next save as a link the editor removed.
+        } else if (def?._type === 'link' && (def.href === undefined || typeof def.href === 'string'))
+          marks.push({ type: MARK.link, attrs: { key: name, href: def.href ?? null } });
+        else if (def) marks.push({ type: MARK.annotation, attrs: { key: name, type: def._type } });
+        else marks.push({ type: MARK.decorator, attrs: { name } });
+      }
+      text.split('\n').forEach((part, i) => {
+        if (i > 0) content.push({ type: 'hardBreak', marks });
+        if (part !== '') content.push({ type: 'text', text: part, marks });
+      });
+    }
+    const emptySpan = children.length === 1 && children[0].text === '' ? children[0] : null;
+    return {
+      type: NODE.text,
+      attrs: {
+        key: b._key ?? null,
+        style: b.style ?? null,
+        listItem: b.listItem ?? null,
+        level: b.level ?? null,
+        markDefs: b.markDefs ?? null,
+        referenced: [...new Set(children.flatMap((c) => (c.marks as string[] | undefined) ?? []))],
+        hasChildren: b.children !== undefined,
+        emptySpan,
+        rest,
+        order,
+      },
+      ...(content.length ? { content } : {}),
+    };
+  },
+
+  fromEditor(node) {
+    const a = node.attrs ?? {};
+    const created = !Array.isArray(a.order);
+    const origDefs = (a.markDefs as Json[] | null) ?? null;
+    const links = new Map<string, string | null>();
+    const newDefs: Json[] = [];
+
+    type Group = { id: string; span: PMMark | undefined; names: string[]; text: string };
+    const groups: Group[] = [];
+    for (const child of node.content ?? []) {
+      const marks = child.marks ?? [];
+      const span = marks.find((m) => m.type === MARK.span);
+      const names: string[] = [];
+      for (const m of marks) {
+        if (m.type === MARK.span) continue;
+        if (DECORATOR_OF[m.type]) names.push(DECORATOR_OF[m.type]);
+        else if (m.type === MARK.link) {
+          let key = (m.attrs?.key as string | null) ?? null;
+          const href = (m.attrs?.href as string | null) ?? null;
+          if (!key) {
+            // A link added in the editor: one definition per distinct href.
+            const existing = newDefs.find((d) => d.href === (href ?? undefined));
+            key = existing ? (existing._key as string) : keySource();
+            if (!existing) newDefs.push({ _type: 'link', _key: key, href: href ?? undefined });
+          }
+          links.set(key, href);
+          names.push(key);
+        } else if (m.type === MARK.annotation) names.push(m.attrs?.key as string);
+        else if (m.type === MARK.decorator) names.push(m.attrs?.name as string);
+      }
+      // ProseMirror splits one span into several nodes (around a hard break,
+      // or by mark order); nodes with the same span and marks join again.
+      const id = JSON.stringify([span?.attrs ?? null, [...names].sort()]);
+      const text = child.type === 'hardBreak' ? '\n' : (child.text ?? '');
+      const last = groups[groups.length - 1];
+      if (last && last.id === id) last.text += text;
+      else groups.push({ id, span, names, text });
+    }
+
+    const seenKeys = new Set<string>();
+    const children: Json[] = groups.map((g) => {
+      const sa = g.span?.attrs;
+      const origMarks = (sa?.marks as string[] | null | undefined) ?? null;
+      let marks: string[] | undefined;
+      if (g.span && origMarks === null && g.names.length === 0) marks = undefined;
+      else {
+        const kept = (origMarks ?? []).filter((m) => g.names.includes(m));
+        marks = [...kept, ...g.names.filter((m) => !kept.includes(m))];
+      }
+      let key = g.span ? ((sa?.key as string | null) ?? undefined) : keySource();
+      // Splitting a span in the editor copies its key to both halves.
+      if (key !== undefined) {
+        if (seenKeys.has(key)) key = keySource();
+        seenKeys.add(key);
+      }
+      return assemble(sa?.order, { _type: 'span', _key: key, text: g.text, marks, ...((sa?.rest as Json) ?? {}) });
+    });
+    if (children.length === 0) {
+      if (a.emptySpan) children.push(a.emptySpan as Json);
+      else if (created) children.push({ _type: 'span', _key: keySource(), text: '', marks: [] });
+    }
+
+    const used = new Set(children.flatMap((c) => (c.marks as string[] | undefined) ?? []));
+    let markDefs: Json[] | undefined;
+    if (origDefs !== null || newDefs.length > 0 || created) {
+      markDefs = [];
+      for (const def of origDefs ?? []) {
+        const key = def._key as string;
+        // A link the editor removed goes; a definition nothing used stays.
+        if (def._type !== 'link' || !(a.referenced as string[] | undefined)?.includes(key)) markDefs.push(def);
+        else if (used.has(key)) {
+          const href = links.get(key);
+          markDefs.push(href === undefined || href === def.href ? def : assemble(Object.keys(def), { ...def, href }));
+        }
+      }
+      for (const def of newDefs) if (used.has(def._key as string)) markDefs.push(assemble(null, def));
+    }
+
+    return assemble(a.order, {
+      _type: 'block',
+      _key: created ? ((a.key as string | null) ?? keySource()) : ((a.key as string | null) ?? undefined),
+      style: (a.style as string | null) ?? (created ? 'normal' : undefined),
+      listItem: (a.listItem as string | null) ?? undefined,
+      level: (a.level as number | null) ?? undefined,
+      markDefs,
+      children: a.hasChildren === false && children.length === 0 ? undefined : children,
+      ...((a.rest as Json) ?? {}),
+    }) as PTObject;
+  },
+};
+
+// ---- images -----------------------------------------------------------------
+
+const IMAGE_MANAGED = ['_type', '_key', 'src', 'alt', 'width', 'height'] as const;
+
+const image: Converter = {
+  toEditor(b) {
+    const ok =
+      typeof b.src === 'string' &&
+      (b.alt === undefined || typeof b.alt === 'string') &&
+      Number.isInteger(b.width) &&
+      Number.isInteger(b.height) &&
+      (b._key === undefined || typeof b._key === 'string');
+    if (!ok) return null;
+    const { rest, order } = split(b, IMAGE_MANAGED);
+    return {
+      type: NODE.image,
+      attrs: { key: b._key ?? null, src: b.src, alt: b.alt ?? null, width: b.width, height: b.height, rest, order },
+    };
+  },
+  fromEditor(node) {
+    const a = node.attrs ?? {};
+    const created = !Array.isArray(a.order);
+    return assemble(a.order, {
+      _type: 'image',
+      _key: (a.key as string | null) ?? (created ? keySource() : undefined),
+      src: a.src,
+      alt: (a.alt as string | null) ?? (created ? '' : undefined),
+      width: a.width,
+      height: a.height,
+      ...((a.rest as Json) ?? {}),
+    }) as PTObject;
+  },
+};
+
+// ---- the registry of converters ------------------------------------------------
+
+export const converters: Record<string, Converter> = { block: textBlock, image };
+const byNode: Record<string, Converter> = { [NODE.text]: textBlock, [NODE.image]: image };
+
+export function blockToEditor(block: unknown): PMNode {
+  if (isObject(block) && typeof block._type === 'string') {
+    const node = converters[block._type]?.toEditor(block as PTObject);
+    if (node) return node;
+  }
+  return { type: NODE.raw, attrs: { block } };
+}
+
+export function blockFromEditor(node: PMNode): PTObject {
+  if (node.type === NODE.raw) return node.attrs?.block as PTObject;
+  const converter = byNode[node.type];
+  if (!converter) throw new Error(`no converter for editor node ${node.type}`);
+  return converter.fromEditor(node);
+}
+
+// The editor needs at least one block, so an empty body opens as one new empty
+// paragraph and saves back as an empty body while nothing was typed in it.
+export function toEditor(body: readonly unknown[]): PMNode {
+  const content = body.length ? body.map(blockToEditor) : [{ type: NODE.text, attrs: {} }];
+  return { type: 'doc', content };
+}
+
+export function fromEditor(doc: PMNode): PTObject[] {
+  const nodes = doc.content ?? [];
+  if (nodes.length === 1 && nodes[0].type === NODE.text && !Array.isArray(nodes[0].attrs?.order) && !nodes[0].content?.length) {
+    return [];
+  }
+  return nodes.map(blockFromEditor);
+}

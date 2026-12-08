@@ -1,0 +1,97 @@
+/// <reference types="bun" />
+import { getSchema } from '@tiptap/core';
+import { describe, expect, test } from 'bun:test';
+import { fromEditor, MARK, NODE, type PMNode, setKeySource, toEditor } from './convert';
+import { ptExtensions } from './extensions';
+import bodies from './fixtures/bodies.json';
+
+const schema = getSchema(ptExtensions());
+
+// The document as the editor holds it: parsed by the real schema and written
+// back, the way TipTap's getJSON() returns it.
+const throughEditor = (body: unknown[]) => schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode;
+
+let n = 0;
+setKeySource(() => `k${++n}`);
+
+describe('round trip', () => {
+  for (const [name, body] of Object.entries(bodies)) {
+    test(`${name} comes back byte-identical`, () => {
+      expect(JSON.stringify(fromEditor(throughEditor(body)))).toBe(JSON.stringify(body));
+    });
+  }
+
+  test('an empty body stays empty', () => {
+    expect(fromEditor(throughEditor([]))).toEqual([]);
+  });
+});
+
+describe('blocks the editor cannot edit', () => {
+  test('become raw nodes holding the stored object', () => {
+    const body = bodies['blocks of types the editor does not edit'];
+    const doc = throughEditor(body);
+    expect(doc.content?.map((c) => c.type)).toEqual([NODE.raw, NODE.raw, NODE.image]);
+    expect(doc.content?.[0].attrs?.block).toEqual(body[0]);
+  });
+});
+
+describe('edits', () => {
+  test('text typed into an existing span stays in it', () => {
+    const body = bodies['seed home (scripts/link-check-seed.ts)'];
+    const doc = throughEditor(body);
+    const text = doc.content![0].content![0];
+    text.text = 'About our team';
+    const out = fromEditor(doc);
+    expect(out[0]).toEqual({ ...body[0], children: [{ ...body[0].children[0], text: 'About our team' }] });
+  });
+
+  test('a new paragraph gets keys, a normal style and an empty markDefs', () => {
+    n = 0;
+    const doc = throughEditor(bodies['api content_test: span without keys']);
+    doc.content!.push({ type: NODE.text, content: [{ type: 'text', text: 'New', marks: [{ type: 'bold' }] }] });
+    expect(fromEditor(schema.nodeFromJSON(doc).toJSON())[1]).toEqual({
+      _type: 'block',
+      _key: 'k2',
+      style: 'normal',
+      markDefs: [],
+      children: [{ _type: 'span', _key: 'k1', text: 'New', marks: ['strong'] }],
+    });
+  });
+
+  test('a link added in the editor gets a definition; a removed one loses it', () => {
+    n = 0;
+    const body = bodies['seed home (scripts/link-check-seed.ts)'];
+    const doc = throughEditor(body);
+    const first = doc.content![0].content![0];
+    first.marks = first.marks!.filter((m) => m.type !== MARK.link);
+    const second = doc.content![1].content![0];
+    second.marks = [...second.marks!.filter((m) => m.type !== MARK.link), { type: MARK.link, attrs: { key: null, href: '/news/' } }];
+    const out = fromEditor(schema.nodeFromJSON(doc).toJSON());
+    expect(out[0].markDefs).toEqual([]);
+    expect(out[0].children).toEqual([{ _type: 'span', _key: 's1', text: 'About us', marks: [] }]);
+    expect(out[1].markDefs).toEqual([{ _type: 'link', _key: 'k1', href: '/news/' }]);
+    expect(out[1].children).toEqual([{ _type: 'span', _key: 's1', text: 'Blog', marks: ['k1'] }]);
+  });
+
+  test('a span split by a new mark keeps unique keys', () => {
+    n = 0;
+    const doc = throughEditor(bodies['seed contact, as stored by jsonb (keys by length)']);
+    const span = doc.content![0].content![0];
+    doc.content![0].content = [
+      { ...span, text: 'Write ' },
+      { ...span, text: 'to', marks: [...span.marks!, { type: 'italic' }] },
+      { ...span, text: ' us.' },
+    ];
+    const children = fromEditor(schema.nodeFromJSON(doc).toJSON())[0].children as { _key: string; marks: string[] }[];
+    expect(children.map((c) => c._key)).toEqual(['s1', 'k1', 'k2']);
+    expect(children.map((c) => c.marks)).toEqual([[], ['em'], []]);
+  });
+
+  test('changing a block style keeps its key and position', () => {
+    const body = bodies['decorators, nested list levels, line breaks and headings'];
+    const doc = throughEditor(body);
+    doc.content![4].attrs = { ...doc.content![4].attrs, style: 'h3' };
+    const out = fromEditor(schema.nodeFromJSON(doc).toJSON());
+    expect(out[4]).toEqual({ ...body[4], style: 'h3' });
+  });
+});

@@ -1,0 +1,38 @@
+import { api, ApiError } from './api';
+import type { Entry, EntryInput } from './entries';
+
+// The entry version contract (#22): every entry response carries `version`,
+// PUT sends it back as If-Match, and ?autosave=1 saves without a revision.
+// An entry without `version` comes from an API that predates #22; it is saved
+// the old way, with neither the header nor the parameter.
+
+export class StaleVersionError extends Error {
+  constructor(readonly currentVersion: number | undefined) {
+    super('This entry was changed elsewhere after you opened it.');
+  }
+}
+
+export type SaveOptions = { version: number | undefined; autosave: boolean };
+
+export function supportsVersions(entry: Entry): boolean {
+  return typeof entry.version === 'number';
+}
+
+export async function saveEntry(id: string, input: EntryInput, { version, autosave }: SaveOptions): Promise<Entry> {
+  const versioned = typeof version === 'number';
+  const path = versioned && autosave ? `/entries/${id}?autosave=1` : `/entries/${id}`;
+  try {
+    const { data } = await api<{ data: Entry }>(path, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+      headers: versioned ? { 'If-Match': `"${version}"` } : {},
+    });
+    return data;
+  } catch (err) {
+    if (versioned && err instanceof ApiError && err.status === 409 && err.problem.code === 'stale_version') {
+      const current = err.problem.current_version;
+      throw new StaleVersionError(typeof current === 'number' ? current : undefined);
+    }
+    throw err;
+  }
+}

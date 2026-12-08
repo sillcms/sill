@@ -30,6 +30,7 @@ function LoginPage() {
   });
   const signIn = useMutation({
     mutationFn: (values: LoginForm) => login(values.email, values.password),
+    meta: { errorToast: false },
     onSuccess: (user) => {
       queryClient.setQueryData(sessionQuery.queryKey, user);
       void navigate({ to: '/' });

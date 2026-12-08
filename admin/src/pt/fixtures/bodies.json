@@ -1,0 +1,62 @@
+{
+  "seed home (scripts/link-check-seed.ts)": [
+    {"_type":"block","_key":"a1b2c3d4","style":"normal","markDefs":[{"_type":"link","_key":"l1","href":"/about/"}],"children":[{"_type":"span","_key":"s1","text":"About us","marks":["l1"]}]},
+    {"_type":"block","_key":"e5f6a7b8","style":"normal","markDefs":[{"_type":"link","_key":"l1","href":"/blog/"}],"children":[{"_type":"span","_key":"s1","text":"Blog","marks":["l1"]}]}
+  ],
+  "seed contact, as stored by jsonb (keys by length)": [
+    {"_key":"0c9d8e7f","_type":"block","style":"normal","children":[{"_key":"s1","text":"Write to us.","_type":"span","marks":[]}],"markDefs":[]}
+  ],
+  "seed German page": [
+    {"_type":"block","_key":"9f8e7d6c","style":"normal","markDefs":[{"_type":"link","_key":"l1","href":"/de/blog/hallo/"}],"children":[{"_type":"span","_key":"s1","text":"Zum Beitrag","marks":["l1"]}]}
+  ],
+  "api content_test: span without keys": [
+    {"_type":"block","children":[{"_type":"span","text":"Hello"}]}
+  ],
+  "api content_test: bare and empty blocks with an image": [
+    {"_type":"block"},
+    {"_type":"block","children":[]},
+    {"_type":"image","src":"/media/chart.png","alt":"Chart","width":1200,"height":100}
+  ],
+  "api revisions_test: unknown field on a block": [
+    {"_type":"block","changed":true}
+  ],
+  "web portabletext.test: link marks and lists": [
+    {"_type":"block","children":[{"_type":"span","text":"<b>&\"'","marks":["link1"]}],"markDefs":[{"_key":"link1","_type":"link","href":"https://example.test/?a=1&b=2"}]},
+    {"_type":"block","children":[{"_type":"span","text":"one"}],"listItem":"bullet"},
+    {"_type":"block","children":[{"_type":"span","text":"two"}],"listItem":"bullet"},
+    {"_type":"block","children":[{"_type":"span","text":"three"}],"listItem":"number"},
+    {"_type":"block","children":[{"_type":"span","text":"after"}]}
+  ],
+  "web portabletext.test: unknown block between text": [
+    {"_type":"block","children":[{"_type":"span","text":"before"}]},
+    {"_type":"image","children":[{"_type":"span","text":"not rendered"}]},
+    {"_type":"block","children":[{"_type":"span","text":"after"}]}
+  ],
+  "decorators, nested list levels, line breaks and headings": [
+    {"_type":"block","_key":"h","style":"h2","markDefs":[],"children":[{"_type":"span","_key":"a","text":"Release notes","marks":[]}]},
+    {"_type":"block","_key":"p","style":"normal","markDefs":[{"_type":"link","_key":"lk","href":"https://example.test/"}],"children":[
+      {"_type":"span","_key":"a","text":"Plain, ","marks":[]},
+      {"_type":"span","_key":"b","text":"bold and linked","marks":["lk","strong"]},
+      {"_type":"span","_key":"c","text":" and ","marks":[]},
+      {"_type":"span","_key":"d","text":"emphasis","marks":["em","underline"]},
+      {"_type":"span","_key":"e","text":" with code","marks":["code"]},
+      {"_type":"span","_key":"f","text":"line one\nline two","marks":[]}
+    ]},
+    {"_type":"block","_key":"l1","style":"normal","listItem":"bullet","level":1,"markDefs":[],"children":[{"_type":"span","_key":"a","text":"first","marks":[]}]},
+    {"_type":"block","_key":"l2","style":"normal","listItem":"bullet","level":2,"markDefs":[],"children":[{"_type":"span","_key":"a","text":"nested","marks":[]}]},
+    {"_type":"block","_key":"q","style":"blockquote","markDefs":[],"children":[{"_type":"span","_key":"a","text":"Quoted","marks":[]}]},
+    {"_type":"block","_key":"em","style":"normal","markDefs":[],"children":[{"_type":"span","_key":"a","text":"","marks":[]}]}
+  ],
+  "annotations and decorators the editor does not know": [
+    {"_type":"block","_key":"x","style":"normal","markDefs":[{"_type":"internalLink","_key":"ref1","reference":{"_ref":"abc"}},{"_type":"link","_key":"unused","href":"/gone/"}],"children":[
+      {"_type":"span","_key":"a","text":"see this","marks":["ref1"]},
+      {"_type":"span","_key":"b","text":" struck","marks":["strike-through"]},
+      {"_type":"span","_key":"c","text":" custom","marks":[],"extra":1}
+    ]}
+  ],
+  "blocks of types the editor does not edit": [
+    {"_type":"code","_key":"c1","code":"fmt.Println(\"hi\")","language":"go"},
+    {"_type":"block","_key":"bad","children":[{"_type":"span","text":"a"},{"_type":"span","text":""}]},
+    {"_type":"image","_key":"i1","src":"/media/a.png","alt":"A","width":10,"height":20,"caption":"kept"}
+  ]
+}

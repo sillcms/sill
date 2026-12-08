@@ -1,0 +1,77 @@
+/// <reference types="bun" />
+import { afterEach, describe, expect, test } from 'bun:test';
+import { ApiError } from './api';
+import type { EntryInput } from './entries';
+import { saveEntry, StaleVersionError } from './entry-save';
+
+type Call = { url: string; method?: string; headers: Record<string, string>; body: unknown };
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+function fakeFetch(status: number, body: unknown) {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({
+      url,
+      method: init.method,
+      headers: init.headers as Record<string, string>,
+      body: JSON.parse(String(init.body)),
+    });
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  return calls;
+}
+
+const input: EntryInput = { type: 'post', lang: 'en', slug: 'hello', title: 'Hello', body: [], seo: {} };
+const saved = { id: 'e1', ...input, version: 8 };
+
+describe('saveEntry', () => {
+  test('a versioned autosave sends If-Match and ?autosave=1', async () => {
+    const calls = fakeFetch(200, { data: saved });
+    expect(await saveEntry('e1', input, { version: 7, autosave: true })).toEqual(saved as never);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('/api/v1/admin/entries/e1?autosave=1');
+    expect(calls[0].method).toBe('PUT');
+    expect(calls[0].headers['If-Match']).toBe('"7"');
+    expect(calls[0].headers['X-CMS-CSRF']).toBe('1');
+    expect(calls[0].body).toEqual(input);
+  });
+
+  test('a versioned explicit save sends If-Match without the autosave parameter', async () => {
+    const calls = fakeFetch(200, { data: saved });
+    await saveEntry('e1', input, { version: 3, autosave: false });
+    expect(calls[0].url).toBe('/api/v1/admin/entries/e1');
+    expect(calls[0].headers['If-Match']).toBe('"3"');
+  });
+
+  test('an entry without a version saves the old way', async () => {
+    const calls = fakeFetch(200, { data: { ...saved, version: undefined } });
+    await saveEntry('e1', input, { version: undefined, autosave: true });
+    expect(calls[0].url).toBe('/api/v1/admin/entries/e1');
+    expect(calls[0].headers['If-Match']).toBeUndefined();
+  });
+
+  test('a stale_version 409 becomes StaleVersionError with the current version', async () => {
+    fakeFetch(409, { status: 409, code: 'stale_version', detail: 'stale', current_version: 9 });
+    const err = await saveEntry('e1', input, { version: 7, autosave: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(StaleVersionError);
+    expect((err as StaleVersionError).currentVersion).toBe(9);
+  });
+
+  test('another 409 (a taken slug) stays an ApiError', async () => {
+    fakeFetch(409, { status: 409, code: 'conflict', detail: 'Slug is taken.' });
+    const err = await saveEntry('e1', input, { version: 7, autosave: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).not.toBeInstanceOf(StaleVersionError);
+    expect((err as ApiError).message).toBe('Slug is taken.');
+  });
+
+  test('without a version a 409 is never read as stale', async () => {
+    fakeFetch(409, { status: 409, code: 'stale_version', detail: 'stale' });
+    const err = await saveEntry('e1', input, { version: undefined, autosave: false }).catch((e) => e);
+    expect(err).not.toBeInstanceOf(StaleVersionError);
+  });
+});

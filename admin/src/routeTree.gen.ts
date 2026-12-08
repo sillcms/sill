@@ -13,6 +13,8 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
+import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -33,16 +35,30 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEntriesIndexRoute = AppEntriesIndexRouteImport.update({
+  id: '/entries/',
+  path: '/entries/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppEntriesIdRoute = AppEntriesIdRouteImport.update({
+  id: '/entries/$id',
+  path: '/entries/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/entries/$id': typeof AppEntriesIdRoute
+  '/entries/': typeof AppEntriesIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/': typeof AppIndexRoute
+  '/entries/$id': typeof AppEntriesIdRoute
+  '/entries': typeof AppEntriesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -50,13 +66,22 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/entries/$id': typeof AppEntriesIdRoute
+  '/_app/entries/': typeof AppEntriesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/reset-password'
+  fullPaths: '/' | '/login' | '/reset-password' | '/entries/$id' | '/entries/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/reset-password' | '/'
-  id: '__root__' | '/_app' | '/login' | '/reset-password' | '/_app/'
+  to: '/login' | '/reset-password' | '/' | '/entries/$id' | '/entries'
+  id:
+    | '__root__'
+    | '/_app'
+    | '/login'
+    | '/reset-password'
+    | '/_app/'
+    | '/_app/entries/$id'
+    | '/_app/entries/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -95,15 +120,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/entries/': {
+      id: '/_app/entries/'
+      path: '/entries'
+      fullPath: '/entries/'
+      preLoaderRoute: typeof AppEntriesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/entries/$id': {
+      id: '/_app/entries/$id'
+      path: '/entries/$id'
+      fullPath: '/entries/$id'
+      preLoaderRoute: typeof AppEntriesIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
+  AppEntriesIdRoute: typeof AppEntriesIdRoute
+  AppEntriesIndexRoute: typeof AppEntriesIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
+  AppEntriesIdRoute: AppEntriesIdRoute,
+  AppEntriesIndexRoute: AppEntriesIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -1,0 +1,45 @@
+import { type Mutation, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { ApiError, sessionQuery } from './api';
+import { showToast } from './toast';
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      // false: the mutation shows its own error, as a form's role="alert" summary does.
+      errorToast?: false;
+      errorMessage?: string;
+    };
+  }
+}
+
+export function createQueryClient() {
+  const queryClient: QueryClient = new QueryClient({
+    queryCache: new QueryCache({ onError: recheckSession }),
+    mutationCache: new MutationCache({ onError: onMutationError }),
+    defaultOptions: {
+      queries: {
+        retry: (failureCount, error) => !(error instanceof ApiError && error.status < 500) && failureCount < 2,
+      },
+    },
+  });
+
+  function recheckSession(error: Error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+    }
+  }
+
+  function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
+    recheckSession(error);
+    if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
+    if (error instanceof ApiError && error.status === 401) return;
+    showToast(mutation.meta?.errorMessage ?? writeErrorText(error));
+  }
+
+  return queryClient;
+}
+
+function writeErrorText(error: Error): string {
+  if (!(error instanceof ApiError)) return 'Could not reach the server.';
+  return error.status < 500 ? error.message : 'The server could not save the change. Try again.';
+}

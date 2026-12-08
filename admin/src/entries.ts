@@ -1,0 +1,140 @@
+import { queryOptions } from '@tanstack/react-query';
+import type { components } from '../../web/src/lib/api/admin-schema';
+import { api } from './api';
+
+// version arrives with the autosave API (#22); until then it is absent.
+export type Entry = components['schemas']['Entry'] & { version?: number };
+export type EntryInput = components['schemas']['EntryInput'];
+export type EntryStatus = Entry['status'];
+export type Revision = components['schemas']['Revision'];
+export type SiteSettings = components['schemas']['SiteSettings'];
+
+export const PAGE_SIZE = 50;
+export const STATUSES: readonly EntryStatus[] = ['draft', 'scheduled', 'published', 'private', 'trash'];
+export const TYPES: readonly Entry['type'][] = ['post', 'page'];
+
+export type EntryListFilters = {
+  page: number;
+  type?: Entry['type'];
+  lang?: string;
+  status?: EntryStatus;
+  q?: string;
+};
+
+export const entryKeys = {
+  all: ['entries'] as const,
+  lists: () => [...entryKeys.all, 'list'] as const,
+  list: (filters: EntryListFilters) => [...entryKeys.lists(), filters] as const,
+  detail: (id: string) => [...entryKeys.all, 'detail', id] as const,
+  revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
+  revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
+  group: (group: string) => [...entryKeys.all, 'group', group] as const,
+};
+
+// GET /entries takes only limit and offset today. The filters are sent so the
+// list narrows on the server once it reads them, and applied to the returned
+// page so the screen is right meanwhile. `raw` is the unfiltered page length,
+// which decides whether a next page exists.
+export const entryListQuery = (filters: EntryListFilters) =>
+  queryOptions({
+    queryKey: entryKeys.list(filters),
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((filters.page - 1) * PAGE_SIZE) });
+      for (const key of ['type', 'lang', 'status', 'q'] as const) {
+        const value = filters[key];
+        if (value) q.set(key, value);
+      }
+      const { data } = await api<{ data: Entry[] }>(`/entries?${q}`, { signal });
+      return { data: data.filter((e) => matches(e, filters)), raw: data.length };
+    },
+  });
+
+export function matches(entry: Entry, f: EntryListFilters): boolean {
+  if (f.type && entry.type !== f.type) return false;
+  if (f.lang && entry.lang !== f.lang) return false;
+  if (f.status && entry.status !== f.status) return false;
+  if (f.q) {
+    const needle = f.q.toLowerCase();
+    if (!entry.title.toLowerCase().includes(needle) && !entry.slug.toLowerCase().includes(needle)) return false;
+  }
+  return true;
+}
+
+export const entryQuery = (id: string) =>
+  queryOptions({
+    queryKey: entryKeys.detail(id),
+    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${id}`, { signal })).data,
+  });
+
+// No admin endpoint lists a translation group, so this reads the first 100
+// entries the caller can see and keeps the group's members.
+export const translationsQuery = (group: string) =>
+  queryOptions({
+    queryKey: entryKeys.group(group),
+    queryFn: async ({ signal }) => {
+      const { data } = await api<{ data: Entry[] }>('/entries?limit=100', { signal });
+      return data.filter((e) => e.translation_group === group);
+    },
+  });
+
+export const revisionsQuery = (id: string) =>
+  queryOptions({
+    queryKey: entryKeys.revisions(id),
+    queryFn: async ({ signal }) => (await api<{ data: Revision[] }>(`/entries/${id}/revisions`, { signal })).data,
+  });
+
+export const revisionQuery = (id: string, rev: string) =>
+  queryOptions({
+    queryKey: entryKeys.revision(id, rev),
+    queryFn: async ({ signal }) => (await api<{ data: Revision }>(`/entries/${id}/revisions/${rev}`, { signal })).data,
+    staleTime: Infinity,
+  });
+
+export const settingsQuery = queryOptions({
+  queryKey: ['settings'],
+  queryFn: async ({ signal }) => (await api<{ data: SiteSettings }>('/settings', { signal })).data,
+  staleTime: 5 * 60_000,
+  // Only roles with settings.manage may read it; the others fall back to the
+  // languages seen on entries.
+  retry: false,
+});
+
+export function setStatus(id: string, status: EntryStatus, publishAt?: string) {
+  return api<{ data: Entry }>(`/entries/${id}/status`, {
+    method: 'POST',
+    body: JSON.stringify(publishAt ? { status, publish_at: publishAt } : { status }),
+  }).then((r) => r.data);
+}
+
+export function createEntry(input: EntryInput) {
+  return api<{ data: Entry }>('/entries', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
+}
+
+export function restoreRevision(id: string, rev: string) {
+  return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
+}
+
+// A copy is a new draft in the same language with "-copy" on the slug; the
+// server answers 409 if that slug is taken and the editor can rename first.
+export function duplicateEntry(entry: Entry) {
+  return createEntry({
+    type: entry.type,
+    lang: entry.lang,
+    slug: `${entry.slug}-copy`,
+    title: `${entry.title} (copy)`,
+    body: entry.body,
+    seo: entry.seo,
+  });
+}
+
+export function entryInput(entry: Entry): EntryInput {
+  return {
+    type: entry.type,
+    lang: entry.lang,
+    slug: entry.slug,
+    title: entry.title,
+    body: entry.body,
+    seo: entry.seo,
+    translation_group: entry.translation_group,
+  };
+}

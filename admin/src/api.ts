@@ -15,6 +15,7 @@ export class ApiError extends Error {
     message: string,
     readonly field?: string,
     readonly errors: FieldProblem[] = [],
+    readonly problem: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -31,15 +32,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     let detail = 'Something went wrong. Please try again.';
     let errors: FieldProblem[] = [];
+    let problem: Record<string, unknown> = {};
     try {
-      const problem = await res.json();
-      detail = problem.detail || detail;
-      if (Array.isArray(problem.errors)) errors = problem.errors;
+      const body = await res.json();
+      detail = body.detail || detail;
+      if (Array.isArray(body.errors)) errors = body.errors;
+      problem = body;
     } catch {
       // not a problem+json body; keep the generic message
     }
     if (res.status === 429) detail = 'Too many attempts. Wait a few minutes and try again.';
-    throw new ApiError(res.status, detail, errors[0]?.field, errors);
+    throw new ApiError(res.status, detail, errors[0]?.field, errors, problem);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

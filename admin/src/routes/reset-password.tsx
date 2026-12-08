@@ -18,7 +18,7 @@ function ResetPasswordPage() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [mismatch, setMismatch] = useState(false);
-  const reset = useMutation({ mutationFn: () => resetPassword(token, password) });
+  const reset = useMutation({ mutationFn: () => resetPassword(token, password), meta: { errorToast: false } });
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
