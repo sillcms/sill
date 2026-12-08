@@ -67,6 +67,40 @@ func TestSourceContentEditFlagsSiblingTranslations(t *testing.T) {
 	}
 }
 
+func TestRepeatedSourceEditsBumpFlaggedTranslationVersion(t *testing.T) {
+	pool := testdb.Open(t)
+	ensureLanguage(t, pool, "de")
+	store := content.NewStore(pool, &testdb.Notifier{})
+	author := translationAuthor(t, pool)
+	source, translated := createTranslationPair(t, store, author)
+
+	firstEdit := validInput("source-entry", "en")
+	firstEdit.Title = "First source change"
+	if _, err := store.Update(t.Context(), source.ID, firstEdit, author); err != nil {
+		t.Fatalf("first source edit: %v", err)
+	}
+	flagged, err := store.Get(t.Context(), translated.ID)
+	if err != nil {
+		t.Fatalf("read flagged translation: %v", err)
+	}
+	if !flagged.SourceChanged || flagged.Version != translated.Version+1 {
+		t.Fatalf("after first source edit source_changed/version = %v/%d, want true/%d", flagged.SourceChanged, flagged.Version, translated.Version+1)
+	}
+
+	secondEdit := validInput("source-entry", "en")
+	secondEdit.Title = "Second source change"
+	if _, err := store.Update(t.Context(), source.ID, secondEdit, author); err != nil {
+		t.Fatalf("second source edit: %v", err)
+	}
+	again, err := store.Get(t.Context(), translated.ID)
+	if err != nil {
+		t.Fatalf("read repeatedly flagged translation: %v", err)
+	}
+	if !again.SourceChanged || again.Version != flagged.Version+1 {
+		t.Fatalf("after second source edit source_changed/version = %v/%d, want true/%d", again.SourceChanged, again.Version, flagged.Version+1)
+	}
+}
+
 func TestSavingTranslationDoneClearsSourceChanged(t *testing.T) {
 	pool := testdb.Open(t)
 	ensureLanguage(t, pool, "de")

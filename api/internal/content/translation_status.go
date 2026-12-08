@@ -82,6 +82,6 @@ func markTranslationsOutdatedTx(ctx context.Context, tx pgx.Tx, before Entry) er
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE entries SET source_changed = true, version = version + 1
-		WHERE translation_group = $1 AND id <> $2 AND NOT source_changed`, before.TranslationGroup, before.ID)
+		WHERE translation_group = $1 AND id <> $2`, before.TranslationGroup, before.ID)
 	return err
 }
