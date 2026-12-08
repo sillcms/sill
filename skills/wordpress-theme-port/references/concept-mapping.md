@@ -59,7 +59,7 @@ Media upload and metadata administration exist, but `web/src/lib/cms.ts` has no 
 | `get_the_date()` | `entry.published_at` or `entry.updated_at` |
 | language switcher | detail translations plus `entryPath`; language indexes use `blogPath`/`homePath` |
 | `get_terms()`, `get_the_terms()` | `GET /api/public/v1/terms`, and the `terms` array on each public entry |
-| `get_search_form()` | fixed visual form only; search backend not built |
+| `get_search_form()` | form markup in the theme's `Search` component | Server search uses the public search API; static output does not enumerate search pages |
 
 WordPress conditional tags become route knowledge. Use the resolved route kind for front page, entry, blog index, and 404 state instead of global flags or repeated pathname parsing.
 
