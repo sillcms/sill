@@ -82,13 +82,17 @@ const (
 	maxCaptionRunes = 2000
 )
 
-func validateText(alt, caption string) error {
+func validateAlt(alt string) error {
 	if !utf8.ValidString(alt) || strings.ContainsRune(alt, 0) {
 		return ValidationError{Msg: "alt is not valid text", Field: "alt"}
 	}
 	if utf8.RuneCountInString(alt) > maxAltRunes {
 		return ValidationError{Msg: "alt is too long", Field: "alt"}
 	}
+	return nil
+}
+
+func validateCaption(caption string) error {
 	if !utf8.ValidString(caption) || strings.ContainsRune(caption, 0) {
 		return ValidationError{Msg: "caption is not valid text", Field: "caption"}
 	}
@@ -96,6 +100,13 @@ func validateText(alt, caption string) error {
 		return ValidationError{Msg: "caption is too long", Field: "caption"}
 	}
 	return nil
+}
+
+func validateText(alt, caption string) error {
+	if err := validateAlt(alt); err != nil {
+		return err
+	}
+	return validateCaption(caption)
 }
 
 var allowed = map[string]string{
@@ -277,9 +288,6 @@ func (s *Store) language(ctx context.Context, lang string) (string, bool, error)
 func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text Text, user *auth.User) (Item, error) {
 	text.Alt = strings.TrimSpace(text.Alt)
 	text.Caption = strings.TrimSpace(text.Caption)
-	if err := validateText(text.Alt, text.Caption); err != nil {
-		return Item{}, err
-	}
 	lang, isDefault, err := s.language(ctx, lang)
 	if err != nil {
 		return Item{}, err
@@ -290,6 +298,20 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 	}
 	if !canManage(user, current.UploadedBy) {
 		return Item{}, ErrForbidden
+	}
+	currentText, err := s.GetText(ctx, id, lang)
+	if err != nil {
+		return Item{}, err
+	}
+	if text.Alt != currentText.Alt {
+		if err := validateAlt(text.Alt); err != nil {
+			return Item{}, err
+		}
+	}
+	if text.Caption != currentText.Caption {
+		if err := validateCaption(text.Caption); err != nil {
+			return Item{}, err
+		}
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if isDefault {

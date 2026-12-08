@@ -82,6 +82,27 @@ func TestMediaTextTranslationsAndFallback(t *testing.T) {
 	}
 }
 
+func TestUpdateTextValidatesOnlyChangedText(t *testing.T) {
+	pool := testdb.Open(t)
+	insertMediaLanguage(t, pool, "de")
+	longAlt := strings.Repeat("a", maxAltRunes+1)
+	id := insertTextMedia(t, pool, "2026/12/"+uuid.NewString()+".png", longAlt, "default caption")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id,lang,alt,caption) VALUES ($1,'de',$2,'translation caption')`, id, longAlt); err != nil {
+		t.Fatalf("insert translation: %v", err)
+	}
+	store := textStore(pool)
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+
+	for _, lang := range []string{"", "de"} {
+		if _, err := store.UpdateText(t.Context(), id, lang, Text{Alt: longAlt, Caption: "edited caption " + lang}, editor); err != nil {
+			t.Fatalf("UpdateText lang %q with unchanged long alt: %v", lang, err)
+		}
+	}
+	if _, err := store.UpdateText(t.Context(), id, "", Text{Alt: longAlt + "b", Caption: "edited caption"}, editor); err == nil {
+		t.Fatal("UpdateText accepted a changed over-limit alt")
+	}
+}
+
 type mediaQueryTracer struct {
 	queries int
 }
