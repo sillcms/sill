@@ -36,11 +36,10 @@ Both branches almost always added something; the answer is nearly always "keep b
 | `content` package shared helpers | Prefer `main`'s version of anything already landed (for example an exported `TagsForChange`) and adapt the branch's callers to it. |
 | Anything else | Keep `main`'s bug fixes, keep the branch's feature, adapt the branch to `main`'s APIs. When unsure, prefer `main`: it has been reviewed. |
 
-Then confirm no markers remain:
+Then confirm the resolution is mechanically clean:
 
 ```sh
-git diff --check
-grep -rn '^<<<<<<< \|^>>>>>>> ' api web docs README.md AGENTS.md
+skills/landing-branches/scripts/check-merge-resolution.sh
 ```
 
 ## 3. Make the check pass

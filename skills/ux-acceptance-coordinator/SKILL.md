@@ -24,10 +24,10 @@ The journeys in `acceptance/journeys/` describe editor tasks in the admin app. U
 
 ## Isolate the tester
 
-Start the tester outside the repository checkout, for example as a separate agent session whose working directory is an empty temporary folder. Give it only:
+Start the tester outside the repository checkout, for example as a separate agent session whose working directory is an empty temporary folder. Extract the brief with `skills/ux-acceptance-coordinator/scripts/extract-tester-brief.sh <journey-file>`; never copy sections by hand. Give the tester only:
 
 - the contents of `acceptance/tester/SKILL.md`;
-- the journey's `Tester brief` section;
+- the extracted `Tester brief`;
 - the start URL and the persona's login;
 - a writable folder for its report and screenshots.
 
