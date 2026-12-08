@@ -35,6 +35,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.TwoFactorEnabled {
 		t.Fatal("TwoFactorEnabled default = true, want false")
 	}
+	if cfg.PasskeysEnabled || cfg.WebAuthnRPID != "" || len(cfg.WebAuthnOrigins) != 0 {
+		t.Fatalf("passkey defaults = %v %q %#v", cfg.PasskeysEnabled, cfg.WebAuthnRPID, cfg.WebAuthnOrigins)
+	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
 	}
@@ -53,6 +56,53 @@ func TestLoadReadsTwoFactorEnabled(t *testing.T) {
 	t.Setenv("TWO_FACTOR_ENABLED", "perhaps")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with an invalid TWO_FACTOR_ENABLED")
+	}
+}
+
+func TestLoadReadsPasskeySettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PASSKEYS_ENABLED", "true")
+	t.Setenv("WEBAUTHN_RP_ID", " cms.example.test ")
+	t.Setenv("WEBAUTHN_ORIGINS", "https://cms.example.test/, ,http://localhost:8795")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.PasskeysEnabled || cfg.WebAuthnRPID != "cms.example.test" {
+		t.Fatalf("passkey settings = %v %q", cfg.PasskeysEnabled, cfg.WebAuthnRPID)
+	}
+	if len(cfg.WebAuthnOrigins) != 2 || cfg.WebAuthnOrigins[0] != "https://cms.example.test" || cfg.WebAuthnOrigins[1] != "http://localhost:8795" {
+		t.Fatalf("WebAuthnOrigins = %#v", cfg.WebAuthnOrigins)
+	}
+}
+
+func TestLoadRequiresPasskeyRelyingPartySettingsWhenEnabled(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"missing rp id":   {"WEBAUTHN_ORIGINS": "https://cms.example.test"},
+		"missing origins": {"WEBAUTHN_RP_ID": "cms.example.test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PASSKEYS_ENABLED", "true")
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with only %#v", env)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidWebAuthnOrigin(t *testing.T) {
+	for _, origin := range []string{"not-a-url", "https://cms.example.test/admin", "https://user@cms.example.test", "ftp://cms.example.test"} {
+		t.Run(origin, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("WEBAUTHN_ORIGINS", origin)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with WEBAUTHN_ORIGINS=%q", origin)
+			}
+		})
 	}
 }
 

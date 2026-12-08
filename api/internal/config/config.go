@@ -26,6 +26,9 @@ type Config struct {
 	TOTPEncryptionKey      logging.Secret
 	TOTPIssuer             string
 	TwoFactorEnabled       bool
+	PasskeysEnabled        bool
+	WebAuthnRPID           string
+	WebAuthnOrigins        []string
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
@@ -175,6 +178,36 @@ func Load() (Config, error) {
 			return c, errors.New("TWO_FACTOR_ENABLED must be a boolean")
 		}
 		c.TwoFactorEnabled = enabled
+	}
+	if v := os.Getenv("PASSKEYS_ENABLED"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("PASSKEYS_ENABLED must be a boolean")
+		}
+		c.PasskeysEnabled = enabled
+	}
+	c.WebAuthnRPID = strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID"))
+	if v := os.Getenv("WEBAUTHN_ORIGINS"); v != "" {
+		for _, value := range strings.Split(v, ",") {
+			origin := strings.TrimSuffix(strings.TrimSpace(value), "/")
+			if origin != "" {
+				c.WebAuthnOrigins = append(c.WebAuthnOrigins, origin)
+			}
+		}
+	}
+	for _, origin := range c.WebAuthnOrigins {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return c, fmt.Errorf("WEBAUTHN_ORIGINS entry %q must be an absolute http(s) origin without credentials, path, query or fragment", origin)
+		}
+	}
+	if c.PasskeysEnabled {
+		if c.WebAuthnRPID == "" {
+			return c, errors.New("WEBAUTHN_RP_ID is required when PASSKEYS_ENABLED=true")
+		}
+		if len(c.WebAuthnOrigins) == 0 {
+			return c, errors.New("WEBAUTHN_ORIGINS is required when PASSKEYS_ENABLED=true")
+		}
 	}
 	if v := os.Getenv("PUBLIC_API_RATE"); v != "" {
 		n, err := strconv.Atoi(v)
