@@ -71,16 +71,25 @@ EOF
 cat >"$work/web/src/themes/starter/404.astro" <<'EOF'
 <p>link-check-404-override</p>
 EOF
+cat >"$work/web/src/themes/starter/fallback-search.astro" <<'EOF'
+<p>link-check-search-fallback</p>
+EOF
+cat >"$work/web/src/themes/starter/fallback-not-found.astro" <<'EOF'
+<p>link-check-404-fallback</p>
+EOF
+sed 's|"./search\.astro"|"./fallback-search.astro"|' "$work/web/src/themes/starter/index.ts" >"$work/index.ts"
+mv "$work/index.ts" "$work/web/src/themes/starter/index.ts"
+sed 's|"./404\.astro"|"./fallback-not-found.astro"|' "$work/web/src/themes/starter/index.ts" >"$work/index.ts"
+mv "$work/index.ts" "$work/web/src/themes/starter/index.ts"
 # Static export has no search route, so this noindex page renders the resolved
 # templates only for the build-time resolution check.
 cat >"$work/web/src/pages/template-resolution-test.astro" <<'EOF'
 ---
-import { getTheme, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
+import { getTheme, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
 
 const theme = getTheme();
-const SearchTemplate = themeTemplate(theme.meta.key, { kind: "search" })?.component as ThemeComponent<SearchProps> | undefined;
-const NotFoundTemplate = themeTemplate(theme.meta.key, { kind: "not-found" })?.component as ThemeComponent<NotFoundProps> | undefined;
+const SearchTemplate = (themeTemplate(theme.meta.key, { kind: "search" })?.component ?? theme.Search) as ThemeComponent<SearchProps>;
 const langs = [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" as const }];
 const settings = { languages: {} };
 const canonical = new URL("/template-resolution-test/", Astro.site?.href ?? "http://localhost/").href;
@@ -94,8 +103,7 @@ const canonical = new URL("/template-resolution-test/", Astro.site?.href ?? "htt
     <title>Template resolution test</title>
   </head>
   <body>
-    {SearchTemplate ? <SearchTemplate lang="en" langs={langs} settings={settings} query="" /> : <p>search template unresolved</p>}
-    {NotFoundTemplate ? <NotFoundTemplate langs={langs} settings={settings} /> : <p>404 template unresolved</p>}
+    <SearchTemplate lang="en" langs={langs} settings={settings} query="" />
   </body>
 </html>
 EOF
@@ -112,7 +120,7 @@ if ! grep -q "link-check-search-override" "$test_page" 2>/dev/null; then
   echo "link check: search.astro override did not resolve in the static build" >&2
   exit 1
 fi
-if ! grep -q "link-check-404-override" "$test_page" 2>/dev/null; then
+if ! grep -q "link-check-404-override" "$site/404.html" 2>/dev/null; then
   echo "link check: 404.astro override did not resolve in the static build" >&2
   exit 1
 fi
