@@ -42,7 +42,7 @@ func TestMenuEntryNavigationChangesTagSite(t *testing.T) {
 		t.Fatalf("publish tags %#v missing site for an entry in a menu", notify.tags[0])
 	}
 
-	if _, err := contentStore.Update(ctx, entry.ID, Input{
+	if _, err := contentStore.updateLive(ctx, entry.ID, Input{
 		Type: "page", Slug: newSlug, Lang: "en", Title: "Menu entry",
 	}, nil); err != nil {
 		t.Fatalf("update entry slug: %v", err)
@@ -52,7 +52,7 @@ func TestMenuEntryNavigationChangesTagSite(t *testing.T) {
 		t.Fatalf("slug update tags %#v missing site for an entry in a menu", last)
 	}
 
-	if _, err := contentStore.Update(ctx, entry.ID, Input{
+	if _, err := contentStore.updateLive(ctx, entry.ID, Input{
 		Type: "page", Slug: newSlug, Lang: "en", Title: "Retitled menu entry",
 	}, nil); err != nil {
 		t.Fatalf("update entry title: %v", err)

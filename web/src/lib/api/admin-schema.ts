@@ -50,9 +50,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read an entry */
+        /**
+         * Read an entry
+         * @description A published entry with a working draft is returned with the draft's fields, has_draft and draft_updated_at. The ETag header carries the version.
+         */
         get: operations["getEntry"];
-        /** Update an entry */
+        /**
+         * Update an entry
+         * @description Saves the entry if it is still at the version given in If-Match. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status.
+         */
         put: operations["updateEntry"];
         post?: never;
         /** Delete an entry */
@@ -105,7 +111,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a revision */
+        /**
+         * Restore a revision
+         * @description On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version.
+         */
         post: operations["restoreRevision"];
         delete?: never;
         options?: never;
@@ -122,7 +131,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish, schedule or unpublish an entry */
+        /**
+         * Publish, schedule or unpublish an entry
+         * @description Bumps the entry version; does not take If-Match.
+         */
         post: operations["setEntryStatus"];
         delete?: never;
         options?: never;
@@ -769,6 +781,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/draft/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish an entry's working draft
+         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         */
+        post: operations["publishEntryDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard an entry's working draft
+         * @description Deletes the working draft and bumps the version; the live entry is unchanged. Needs edit rights on the entry. 404 when the entry has no working draft.
+         */
+        delete: operations["discardEntryDraft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -815,6 +867,15 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description Starts at 1 and goes up by one on every write to the entry, including status changes. Send it back in If-Match when saving. */
+            version: number;
+            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's. */
+            has_draft?: boolean;
+            /**
+             * Format: date-time
+             * @description When the working draft was last saved; present with has_draft.
+             */
+            draft_updated_at?: string;
         };
         EntryInput: {
             /** @enum {string} */
@@ -1040,13 +1101,15 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
                 field: string;
                 message: string;
             }[];
+            /** @description The entry's current version; set when code is stale_version */
+            current_version?: number;
         };
         Webhook: {
             /** Format: uuid */
@@ -1368,8 +1431,14 @@ export interface operations {
     };
     updateEntry: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description 1 saves without writing a revision */
+                autosave?: "1";
+            };
+            header: {
+                /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
+                "If-Match": string;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -1384,6 +1453,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description The entry's new version, quoted */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1396,8 +1467,25 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             500: components["responses"]["InternalError"];
         };
     };
@@ -3065,6 +3153,111 @@ export interface operations {
                     "text/plain": "ok";
                 };
             };
+        };
+    };
+    publishEntryDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description The entry's new version, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The entry changed since it was loaded (code stale_version, with current_version), or the draft's slug is taken (code conflict) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    discardEntryDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The entry version the edit is based on, as one strong quoted entity tag, e.g. "3". Anything else (unquoted, weak W/"3", a list, *) is refused with 400; a missing header gets 428. */
+                "If-Match": string;
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description The entry's new version, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The entry changed since it was loaded (code stale_version, with current_version), or the draft's slug is taken (code conflict) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
         };
     };
 }

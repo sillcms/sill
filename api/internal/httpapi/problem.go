@@ -23,6 +23,9 @@ type problemDetails struct {
 	Code      string              `json:"code"`
 	RequestID string              `json:"request_id"`
 	Errors    []problemFieldError `json:"errors,omitempty"`
+
+	// CurrentVersion is set on a stale_version conflict.
+	CurrentVersion *int `json:"current_version,omitempty"`
 }
 
 type problemFieldError struct {
@@ -36,6 +39,7 @@ type errorMapping struct {
 	code     string
 	field    string
 	logCause bool
+	version  *int
 }
 
 // errorHandler maps known errors to status codes and hides everything else.
@@ -55,6 +59,8 @@ func errorHandler(c fiber.Ctx, err error) error {
 		Instance:  c.Path(),
 		Code:      mapping.code,
 		RequestID: requestID,
+
+		CurrentVersion: mapping.version,
 	}
 	if mapping.field != "" {
 		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail}}
@@ -78,6 +84,9 @@ func mapError(err error) errorMapping {
 	}
 	if detail, field, ok := validationError(err); ok {
 		return errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
+	}
+	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
+		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
 	}
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
@@ -120,6 +129,8 @@ func codeForStatus(status int) string {
 		return "conflict"
 	case fiber.StatusRequestEntityTooLarge:
 		return "too_large"
+	case fiber.StatusPreconditionRequired:
+		return "precondition_required"
 	case fiber.StatusTooManyRequests:
 		return "rate_limited"
 	}

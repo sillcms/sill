@@ -237,6 +237,7 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/entries/"+entry.ID.String(), bytes.NewReader(body))
 	req.Header.Set(fiber.HeaderAuthorization, "Bearer "+firstToken)
 	req.Header.Set(fiber.HeaderContentType, "application/json")
+	req.Header.Set(fiber.HeaderIfMatch, `"1"`)
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)

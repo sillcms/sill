@@ -52,12 +52,13 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `list_media` | `media:upload` | Lists uploaded media; media upload is not available over MCP |
 | `list_revisions` | `entries:read` | Lists revision metadata for one entry |
 | `create_entry` | `entries:create` | Creates a draft; the public site changes after the entry is published |
-| `update_entry` | `entries:edit_own` | Replaces entry fields; a published entry's pages refresh through the normal publish purge |
+| `update_entry` | `entries:edit_own` | Replaces entry fields; on a published entry the change goes to its working draft and the public site is unchanged. Optional `expected_version` (from `get_entry`) refuses the save if the entry changed since |
+| `publish_entry_draft` | `entries:publish_own` | Makes a published entry's working draft live and purges its pages. Optional `expected_version` |
 | `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages |
 | `unpublish_entry` | `entries:publish_own` | Returns an entry to draft and removes it from public pages |
 | `set_entry_terms` | `entries:edit_own` | Replaces an entry's categories and tags; published term archives refresh |
 | `create_redirect` | `redirects:manage` | Creates a redirect used by the public front door |
-| `restore_revision` | `entries:edit_own` | Restores revision content into its entry |
+| `restore_revision` | `entries:edit_own` | Restores revision content into its entry (into the working draft when the entry is published) |
 | `delete_entry` | `entries:delete_own` | Deletes an entry and its public pages |
 | `delete_redirect` | `redirects:manage` | Deletes a redirect rule |
 

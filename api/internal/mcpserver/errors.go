@@ -54,7 +54,8 @@ func safeToolError(ctx context.Context, tool string, err error) error {
 	case errors.Is(err, content.ErrNotFound), errors.Is(err, redirects.ErrNotFound),
 		errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound):
 		return errors.New("not found")
-	case errors.Is(err, content.ErrConflict), errors.Is(err, redirects.ErrConflict):
+	case errors.Is(err, content.ErrConflict), errors.Is(err, redirects.ErrConflict),
+		errors.Is(err, content.ErrNoDraft), errors.As(err, new(content.StaleVersionError)):
 		return errors.New(err.Error())
 	}
 	slog.ErrorContext(ctx, "MCP tool failed", "tool", tool, "err", err)

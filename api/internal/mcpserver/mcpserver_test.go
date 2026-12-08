@@ -50,7 +50,7 @@ func TestToolsListAnnotations(t *testing.T) {
 	}
 	writes := map[string]bool{
 		"create_entry": true, "update_entry": true, "publish_entry": true, "unpublish_entry": true,
-		"set_entry_terms": true, "create_redirect": true, "restore_revision": true,
+		"set_entry_terms": true, "create_redirect": true, "restore_revision": true, "publish_entry_draft": true,
 	}
 	destructive := map[string]bool{"delete_entry": true, "delete_redirect": true}
 	if len(result.Tools) != len(readOnly)+len(writes)+len(destructive) {
@@ -269,6 +269,24 @@ func TestAuthorTokenCapabilitiesAndPublishTags(t *testing.T) {
 	}
 	if !reflect.DeepEqual(batches[0], wantTags) {
 		t.Fatalf("publish tags = %#v, want %#v", batches[0], wantTags)
+	}
+
+	liveEdit := entryArguments(slug, "Live edit")
+	liveEdit["id"] = created.ID.String()
+	liveEdit["expected_version"] = published.Version - 1
+	if stale := callTool(t, session, "update_entry", liveEdit); !stale.IsError {
+		t.Fatal("update_entry with a stale expected_version succeeded")
+	}
+	liveEdit["expected_version"] = published.Version
+	drafted := toolData[content.Entry](t, callTool(t, session, "update_entry", liveEdit))
+	if !drafted.HasDraft || drafted.Title != "Live edit" || len(server.notifier.batches()) != 1 {
+		t.Fatalf("update of a published entry = %+v with %d notifier batches, want a working draft and no purge",
+			drafted, len(server.notifier.batches()))
+	}
+	live := toolData[content.Entry](t, callTool(t, session, "publish_entry_draft", map[string]any{"id": created.ID.String()}))
+	if live.Title != "Live edit" || live.HasDraft || len(server.notifier.batches()) != 2 {
+		t.Fatalf("publish_entry_draft = %+v with %d notifier batches, want the edit live and one purge",
+			live, len(server.notifier.batches()))
 	}
 }
 

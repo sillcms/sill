@@ -72,7 +72,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		e, err := d.Store.Get(c.Context(), id)
+		e, err := d.Store.GetForEdit(c.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanAccessEntry(u, e.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		return sendData(c, fiber.StatusOK, e)
+		return entryWithETag(c, e)
 	})
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
 		in, err := bindBody[content.Input](c)
@@ -99,6 +99,10 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		version, err := ifMatchVersion(c)
+		if err != nil {
+			return err
+		}
 		in, err := bindBody[content.Input](c)
 		if err != nil {
 			return err
@@ -111,11 +115,12 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanEditEntry(u, current.AuthorID, current.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.Update(c.Context(), id, in, u)
+		opts := content.SaveOptions{IfVersion: version, Autosave: c.Query("autosave") == "1"}
+		e, err := d.Store.Save(c.Context(), id, in, u, opts)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, e)
+		return entryWithETag(c, e)
 	})
 	adm.Post("/entries/:id/status", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

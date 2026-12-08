@@ -19,7 +19,7 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 		id = cursor.ID
 	}
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.translation_group, e.author_id,
-		e.status, e.title, e.body, e.seo, e.published_at, e.publish_at, e.created_at, e.updated_at
+		e.status, e.title, e.body, e.seo, e.published_at, e.publish_at, e.created_at, e.updated_at, e.version
 		FROM entries e
 		JOIN entry_terms et ON et.entry_id = e.id
 		JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
@@ -35,7 +35,7 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 	for rows.Next() {
 		var e content.Entry
 		if err := rows.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status,
-			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version); err != nil {
 			return nil, false, err
 		}
 		out = append(out, e)

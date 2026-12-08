@@ -328,11 +328,20 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if notifier.calls != 1 {
 		t.Fatalf("publish calls = %d, want 1", notifier.calls)
 	}
-	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en"), nil); err != nil {
+	edit := validInput("notify-me", "en")
+	edit.Title = "Edited while live"
+	drafted, err := store.Update(ctx, entry.ID, edit, nil)
+	if err != nil {
 		t.Fatalf("update published: %v", err)
 	}
+	if notifier.calls != 1 {
+		t.Fatalf("update published calls = %d, want 1 (the edit waits in the working draft)", notifier.calls)
+	}
+	if _, err := store.PublishDraft(ctx, entry.ID, drafted.Version, nil); err != nil {
+		t.Fatalf("publish draft: %v", err)
+	}
 	if notifier.calls != 2 {
-		t.Fatalf("update published calls = %d, want 2", notifier.calls)
+		t.Fatalf("publish draft calls = %d, want 2", notifier.calls)
 	}
 	if err := store.Delete(ctx, entry.ID, nil); err != nil {
 		t.Fatalf("delete published: %v", err)

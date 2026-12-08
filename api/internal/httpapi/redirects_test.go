@@ -82,6 +82,12 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 
 func apiRequest(t *testing.T, app *fiber.App, method, path, token string, body any) (int, []byte) {
 	t.Helper()
+	status, raw, _ := apiRequestHeader(t, app, method, path, token, body, nil)
+	return status, raw
+}
+
+func apiRequestHeader(t *testing.T, app *fiber.App, method, path, token string, body any, header http.Header) (int, []byte, http.Header) {
+	t.Helper()
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -97,6 +103,9 @@ func apiRequest(t *testing.T, app *fiber.App, method, path, token string, body a
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
 	resp, err := app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -106,7 +115,7 @@ func apiRequest(t *testing.T, app *fiber.App, method, path, token string, body a
 	if err != nil {
 		t.Fatalf("read response: %v", err)
 	}
-	return resp.StatusCode, data
+	return resp.StatusCode, data, resp.Header
 }
 
 func decodeData[T any](t *testing.T, raw []byte) T {

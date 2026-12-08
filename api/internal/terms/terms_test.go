@@ -261,7 +261,8 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if err := store.SetEntryTerms(ctx, draft.ID, []uuid.UUID{term.ID}); err != nil {
 		t.Fatalf("assign draft entry: %v", err)
 	}
-	if _, err := contentStore.SetStatus(ctx, published.ID, "published"); err != nil {
+	live, err := contentStore.SetStatus(ctx, published.ID, "published")
+	if err != nil {
 		t.Fatalf("publish entry: %v", err)
 	}
 
@@ -288,6 +289,16 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].ID != published.ID {
 		t.Fatalf("term entries = %#v, want only published entry %s", entries, published.ID)
+	}
+	if entries[0].Version != live.Version {
+		t.Fatalf("term entry version = %d, want %d", entries[0].Version, live.Version)
+	}
+	page, _, err := store.ListEntriesKeyset(ctx, term.ID, 10, nil)
+	if err != nil {
+		t.Fatalf("ListEntriesKeyset: %v", err)
+	}
+	if len(page) != 1 || page[0].Version != live.Version {
+		t.Fatalf("keyset term entries = %#v, want version %d", page, live.Version)
 	}
 	_, _, summaries, err := contentStore.GetPublished(ctx, published.Type, published.Lang, published.Slug)
 	if err != nil {

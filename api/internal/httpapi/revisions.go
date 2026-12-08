@@ -57,7 +57,7 @@ func registerRevisionRoutes(_ fiber.Router, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, e)
+		return entryWithETag(c, e)
 	})
 }
 

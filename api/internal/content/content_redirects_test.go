@@ -79,7 +79,7 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish entry: %v", err)
 	}
-	updated, err := contentStore.Update(context.Background(), entry.ID, Input{
+	updated, err := contentStore.updateLive(context.Background(), entry.ID, Input{
 		Type: "post", Slug: newSlug, Lang: "en", Title: "Redirect test",
 	}, nil)
 	if err != nil {
@@ -138,7 +138,7 @@ func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
 	if _, err := contentStore.SetStatus(context.Background(), entry.ID, "published"); err != nil {
 		t.Fatalf("publish entry: %v", err)
 	}
-	if _, err := contentStore.Update(context.Background(), entry.ID, Input{
+	if _, err := contentStore.updateLive(context.Background(), entry.ID, Input{
 		Type: "post", Slug: slug, Lang: "en", Title: "After",
 	}, nil); err != nil {
 		t.Fatalf("update entry: %v", err)

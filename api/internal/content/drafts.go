@@ -1,0 +1,265 @@
+package content
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
+)
+
+// ErrNoDraft is returned when publishing or discarding a working draft that
+// does not exist.
+var ErrNoDraft = db.NotFound("the entry has no working draft")
+
+// errNotLive sends a save of an entry that is not published to the in-place path.
+var errNotLive = errors.New("entry is not published")
+
+type draft struct {
+	in        Input
+	updatedAt time.Time
+}
+
+// GetForEdit returns an entry as the admin edits it: a published entry's
+// working draft, when there is one, overlaid on the entry.
+func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		e, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		d, ok, err := draftTx(ctx, tx, id, "")
+		if err != nil || !ok {
+			return e, err
+		}
+		return overlay(e, d), nil
+	})
+}
+
+func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, bool, error) {
+	var d draft
+	err := tx.QueryRow(ctx, `SELECT type, slug, lang, title, body, seo, updated_at
+		FROM entry_drafts WHERE entry_id = $1 `+lock, id).Scan(
+		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, false, nil
+	}
+	return d, err == nil, err
+}
+
+func overlay(e Entry, d draft) Entry {
+	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
+	e.HasDraft = true
+	e.DraftUpdatedAt = &d.updatedAt
+	return e
+}
+
+// checkKept refuses a save that would change a field a save does not store,
+// rather than dropping it: the translation group is fixed at create, and the
+// schedule of a published entry changes only through SetStatus, since the
+// scheduler acts on scheduled entries alone.
+func checkKept(before Entry, in Input) error {
+	if in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup {
+		return ValidationError{Msg: "translation_group cannot change after the entry is created", Field: "translation_group"}
+	}
+	if before.Status == "published" && in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt)) {
+		return ValidationError{Msg: "publish_at of a published entry cannot be saved; schedule it with POST /entries/{id}/status", Field: "publish_at"}
+	}
+	return nil
+}
+
+// saveDraft stores the edit of a published entry in its working draft and
+// leaves the entries row, which the public site reads, as it was apart from
+// its version. It returns errNotLive when the entry is not published.
+func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if before.Status != "published" {
+			return Entry{}, errNotLive
+		}
+		if editor != nil && !auth.CanEditEntry(editor, before.AuthorID, before.Status) {
+			return Entry{}, ErrForbidden
+		}
+		if opts.IfVersion != 0 && opts.IfVersion != before.Version {
+			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
+		// The unique keys are only checked when the draft is published, so a
+		// clash is reported now, while the editor is still on the page.
+		var taken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entries WHERE id <> $1
+			AND ((type = $2 AND lang = $3 AND slug = $4) OR (translation_group = $5 AND lang = $3)))`,
+			id, in.Type, in.Lang, in.Slug, before.TranslationGroup).Scan(&taken); err != nil {
+			return Entry{}, err
+		}
+		if taken {
+			return Entry{}, ErrConflict
+		}
+		working := before
+		if d, ok, err := draftTx(ctx, tx, id, "FOR UPDATE"); err != nil {
+			return Entry{}, err
+		} else if ok {
+			working = overlay(before, d)
+		}
+		if !opts.Autosave {
+			if err := s.saveRevisionTx(ctx, tx, working, in, editor); err != nil {
+				return Entry{}, err
+			}
+		}
+		var editorID *uuid.UUID
+		if editor != nil {
+			editorID = &editor.ID
+		}
+		var d draft
+		d.in = in
+		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
+				title = EXCLUDED.title, body = EXCLUDED.body, seo = EXCLUDED.seo,
+				updated_at = now(), updated_by = EXCLUDED.updated_by
+			RETURNING updated_at`,
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID).Scan(&d.updatedAt); err != nil {
+			return Entry{}, mapErr(err)
+		}
+		e, err := bumpVersionTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		return overlay(e, d), nil
+	})
+}
+
+// bumpVersionTx leaves updated_at alone: the public site shows it.
+func bumpVersionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
+	return scan(tx.QueryRow(ctx, `UPDATE entries SET version = version + 1 WHERE id = $1 RETURNING `+cols, id))
+}
+
+// PublishDraft makes a published entry's working draft live. ifVersion must
+// match the entry's version. A nil user is an internal caller and skips the
+// permission check.
+func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	allowed := func(before Entry) bool {
+		return u == nil || auth.CanPublishEntry(u, before.AuthorID)
+	}
+	manageRedirects := u == nil || u.Has(auth.CapRedirectsManage)
+	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if ifVersion != before.Version {
+			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		d, ok, err := takeDraftTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		if !ok {
+			return Entry{}, ErrNoDraft
+		}
+		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
+			return Entry{}, err
+		}
+		return applyTx(ctx, tx, id, d.in)
+	})
+}
+
+// DiscardDraft throws a published entry's working draft away. ifVersion must
+// match the entry's version. A nil user is an internal caller and skips the
+// permission check.
+func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if u != nil && !auth.CanEditEntry(u, before.AuthorID, before.Status) {
+			return Entry{}, ErrForbidden
+		}
+		if ifVersion != before.Version {
+			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		if _, ok, err := takeDraftTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		} else if !ok {
+			return Entry{}, ErrNoDraft
+		}
+		return bumpVersionTx(ctx, tx, id)
+	})
+}
+
+// foldDraftTx moves a working draft into the entry, keeping the replaced
+// content as a revision. It is used when the entry stops being public, after
+// which edits go to the entry directly.
+func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry) (Entry, error) {
+	d, ok, err := takeDraftTx(ctx, tx, e.ID)
+	if err != nil || !ok {
+		return e, err
+	}
+	if err := s.saveRevisionTx(ctx, tx, e, d.in, nil); err != nil {
+		return Entry{}, err
+	}
+	return applyTx(ctx, tx, e.ID, d.in)
+}
+
+func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {
+	var d draft
+	err := tx.QueryRow(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1
+		RETURNING type, slug, lang, title, body, seo, updated_at`, id).Scan(
+		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, false, nil
+	}
+	return d, err == nil, err
+}
+
+func applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
+	return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+		body = $6, seo = $7, version = version + 1, updated_at = now()
+		WHERE id = $1 RETURNING `+cols,
+		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
+}
+
+// draftFlags marks the entries in list that have a working draft.
+func (s *Store) draftFlags(ctx context.Context, list []Entry) ([]Entry, error) {
+	if len(list) == 0 {
+		return list, nil
+	}
+	ids := make([]uuid.UUID, len(list))
+	for i, e := range list {
+		ids[i] = e.ID
+	}
+	rows, err := s.pool.Query(ctx, `SELECT entry_id, updated_at FROM entry_drafts WHERE entry_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	updated := map[uuid.UUID]time.Time{}
+	for rows.Next() {
+		var id uuid.UUID
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		updated[id] = at
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if at, ok := updated[list[i].ID]; ok {
+			list[i].HasDraft = true
+			list[i].DraftUpdatedAt = &at
+		}
+	}
+	return list, nil
+}

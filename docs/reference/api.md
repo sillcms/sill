@@ -76,6 +76,9 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
+| `PUT /api/v1/admin/entries/:id` | user | Requires `If-Match: "<version>"` from the loaded entry (428 without it, 400 when it is not one strong quoted version, 409 `stale_version` with `current_version` when it is old); returns the new version in `ETag`. `?autosave=1` saves without writing a revision. A changed `translation_group`, or a changed `publish_at` on a published entry, is refused with 422 rather than dropped |
+| `POST /api/v1/admin/entries/:id/draft/publish` | user | On a published entry, PUT and revision restore save to a working draft the public site never reads; this makes the draft live (`If-Match` required, publish rights, queues a deploy). Unpublishing folds the draft into the entry |
+| `DELETE /api/v1/admin/entries/:id/draft` | user | Discard the working draft (`If-Match` required, edit rights) |
 | `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |

@@ -276,7 +276,8 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "description": "A published entry with a working draft is returned with the draft's fields, has_draft and draft_updated_at. The ETag header carries the version."
       },
       "put": {
         "operationId": "updateEntry",
@@ -287,6 +288,28 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The entry version the edit is based on, as one strong quoted entity tag, e.g. \"3\". Anything else (unquoted, weak W/\"3\", a list, *) is refused with 400; a missing header gets 428.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
+          },
+          {
+            "name": "autosave",
+            "in": "query",
+            "required": false,
+            "description": "1 saves without writing a revision",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -316,6 +339,14 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The entry's new version, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
@@ -325,7 +356,14 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The slug is taken (code conflict), or the entry changed since it was loaded (code stale_version, with current_version)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -338,8 +376,19 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "428": {
+            "description": "If-Match is missing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "description": "Saves the entry if it is still at the version given in If-Match. Every successful save bumps the version and returns it in ETag. On a published entry the save goes to its working draft: the public site and public API keep showing the live entry, no deploy is queued, and the response carries has_draft. Publish the draft with POST /entries/{id}/draft/publish or drop it with DELETE /entries/{id}/draft. Unpublishing an entry folds its working draft into the entry. With autosave=1 the save writes no revision; without it the previous state (the draft's, when there is one) is kept as a revision. Status changes and other writes bump the version too but do not take If-Match. A save never drops a field it is given: a translation_group other than the entry's, or on a published entry a publish_at other than its current one, is refused with 422 on that field; reschedule with POST /entries/{id}/status."
       },
       "delete": {
         "operationId": "deleteEntry",
@@ -533,7 +582,8 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "description": "On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version."
       }
     },
     "/api/v1/admin/entries/{id}/status": {
@@ -615,7 +665,8 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
-        }
+        },
+        "description": "Bumps the entry version; does not take If-Match."
       }
     },
     "/api/v1/admin/entries/{id}/terms": {
@@ -3268,6 +3319,185 @@
           }
         }
       }
+    },
+    "/api/v1/admin/entries/{id}/draft/publish": {
+      "post": {
+        "operationId": "publishEntryDraft",
+        "summary": "Publish an entry's working draft",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The entry version the edit is based on, as one strong quoted entity tag, e.g. \"3\". Anything else (unquoted, weak W/\"3\", a list, *) is refused with 400; a missing header gets 428.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The entry's new version, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The entry changed since it was loaded (code stale_version, with current_version), or the draft's slug is taken (code conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "428": {
+            "description": "If-Match is missing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "description": "Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft."
+      }
+    },
+    "/api/v1/admin/entries/{id}/draft": {
+      "delete": {
+        "operationId": "discardEntryDraft",
+        "summary": "Discard an entry's working draft",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The entry version the edit is based on, as one strong quoted entity tag, e.g. \"3\". Anything else (unquoted, weak W/\"3\", a list, *) is refused with 400; a missing header gets 428.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[1-9][0-9]*\"$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The entry's new version, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The entry changed since it was loaded (code stale_version, with current_version), or the draft's slug is taken (code conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "428": {
+            "description": "If-Match is missing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "description": "Deletes the working draft and bumps the version; the live entry is unchanged. Needs edit rights on the entry. 404 when the entry has no working draft."
+      }
     }
   },
   "components": {
@@ -3634,6 +3864,20 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Starts at 1 and goes up by one on every write to the entry, including status changes. Send it back in If-Match when saving."
+          },
+          "has_draft": {
+            "type": "boolean",
+            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's."
+          },
+          "draft_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the working draft was last saved; present with has_draft."
           }
         },
         "required": [
@@ -3647,7 +3891,8 @@
           "body",
           "seo",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "version"
         ]
       },
       "EntryInput": {
@@ -4351,7 +4596,9 @@
               "too_large",
               "rate_limited",
               "bad_request",
-              "internal"
+              "internal",
+              "stale_version",
+              "precondition_required"
             ]
           },
           "request_id": {
@@ -4375,6 +4622,10 @@
                 "message"
               ]
             }
+          },
+          "current_version": {
+            "type": "integer",
+            "description": "The entry's current version; set when code is stale_version"
           }
         },
         "required": [

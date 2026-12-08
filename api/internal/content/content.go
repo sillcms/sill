@@ -41,6 +41,15 @@ func (e ValidationError) Error() string { return e.Msg }
 // single field is known. It marks the error as safe to show to API callers.
 func (e ValidationError) ValidationField() string { return e.Field }
 
+// StaleVersionError refuses a save made against an older version of the entry.
+type StaleVersionError struct {
+	Current int
+}
+
+func (e StaleVersionError) Error() string {
+	return fmt.Sprintf("the entry has changed since it was loaded (current version %d)", e.Current)
+}
+
 type Entry struct {
 	ID               uuid.UUID       `json:"id"`
 	Type             string          `json:"type"`
@@ -56,6 +65,12 @@ type Entry struct {
 	PublishAt        *time.Time      `json:"publish_at,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
+	// Version starts at 1 and goes up by one on every write to the entry.
+	Version int `json:"version"`
+	// HasDraft is set only on admin reads: a published entry has unpublished
+	// edits waiting in its working draft.
+	HasDraft       bool       `json:"has_draft,omitempty"`
+	DraftUpdatedAt *time.Time `json:"draft_updated_at,omitempty"`
 }
 
 // Translation points at another language version of the same entry (for hreflang).
@@ -132,12 +147,12 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 	return ""
 }
 
-const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at`
+const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at, version`
 
 func scan(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
-		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt)
+		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -208,7 +223,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 		FROM entries
 		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
-		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &termList)
+		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -254,11 +269,15 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	}
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+	list, err := collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
 		WHERE ($1::uuid IS NULL OR author_id = $1)
 		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
 		ORDER BY updated_at DESC, id LIMIT $5 OFFSET $6`,
 		f.AuthorID, f.Type, f.Lang, f.Status, f.Limit, f.Offset))
+	if err != nil {
+		return nil, err
+	}
+	return s.draftFlags(ctx, list)
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
@@ -296,9 +315,22 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	return e, mapErr(err)
 }
 
+// SaveOptions controls a save. IfVersion, when not zero, refuses the save with a
+// StaleVersionError unless the entry is still at that version. Autosave keeps
+// the change out of the revision history.
+type SaveOptions struct {
+	IfVersion int
+	Autosave  bool
+}
+
 // Update changes an entry's fields; its status is untouched. A nil editor is an
 // internal caller and skips the permission check.
 func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth.User) (Entry, error) {
+	return s.Save(ctx, id, in, editor, SaveOptions{})
+}
+
+// Save is Update with a version check and optional autosave.
+func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -308,21 +340,36 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 	if err := s.checkReservedPath(ctx, in); err != nil {
 		return Entry{}, err
 	}
+	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
+		return e, err
+	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
 	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
 		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
 		}
+		if before.Status == "published" {
+			// Published since saveDraft looked: the edit must not go live.
+			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
-		if err := s.saveRevisionTx(ctx, tx, before, in, editor); err != nil {
-			return Entry{}, err
+		e, err := scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+			body = $6, seo = $7, publish_at = coalesce($8, publish_at), version = version + 1, updated_at = now()
+			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+cols,
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion))
+		if errors.Is(err, ErrNotFound) {
+			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
-		return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-			body = $6, seo = $7, publish_at = coalesce($8, publish_at), updated_at = now() WHERE id = $1 RETURNING `+cols,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt))
+		if err != nil || opts.Autosave {
+			return e, err
+		}
+		return e, s.saveRevisionTx(ctx, tx, before, in, editor)
 	})
 }
 
@@ -344,10 +391,16 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
 	return s.write(ctx, id, false, nil, false, func(tx pgx.Tx) (Entry, error) {
-		return scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
+		e, err := scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
-			updated_at = now() WHERE id = $1 RETURNING `+cols, id, status, publishAt))
+			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+cols, id, status, publishAt))
+		if err != nil || status == "published" {
+			return e, err
+		}
+		// Once off the public site the entry is edited in place, so pending
+		// edits join it rather than hiding in a draft nobody can publish.
+		return s.foldDraftTx(ctx, tx, e)
 	})
 }
 
@@ -425,6 +478,19 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 		}
 		return e, nil
 	})
+}
+
+// staleOrMissingTx explains why a version-checked update matched no row.
+func staleOrMissingTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var current int
+	err := tx.QueryRow(ctx, `SELECT version FROM entries WHERE id = $1`, id).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return StaleVersionError{Current: current}
 }
 
 // entryTermTagsTx returns the cache tags for term archives containing this

@@ -104,6 +104,7 @@ func New(d Deps) *fiber.App {
 	registerSessionRoutes(adm, d)
 	registerRedirectRoutes(pub, adm, d)
 	registerRevisionRoutes(pub, adm, d)
+	registerDraftRoutes(adm, d)
 	registerMediaRoutes(pub, adm, d)
 	registerMenuRoutes(pub, adm, d)
 	registerTermRoutes(pub, adm, d)

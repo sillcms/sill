@@ -59,7 +59,7 @@ func TestAuthorEntryMoveCannotTouchEditorRedirect(t *testing.T) {
 		t.Fatalf("author publish: %d %s", status, raw)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/entries/"+e.ID.String(), author,
+	status, raw = putLive(t, app, pool, e.ID, author,
 		map[string]any{"type": "page", "slug": "takedown-" + tok, "lang": "en", "title": "A"})
 	if status != http.StatusUnprocessableEntity && status != http.StatusBadRequest {
 		t.Fatalf("author move onto the 451 path = %d %s, want a validation error", status, raw)
@@ -76,7 +76,7 @@ func TestAuthorEntryMoveCannotTouchEditorRedirect(t *testing.T) {
 	}
 	ed := decodeData[content.Entry](t, raw)
 	apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+ed.ID.String()+"/status", editor, map[string]any{"status": "published"})
-	if status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/entries/"+ed.ID.String(), editor,
+	if status, raw = putLive(t, app, pool, ed.ID, editor,
 		map[string]any{"type": "page", "slug": "takedown-" + tok, "lang": "en", "title": "E"}); status != http.StatusOK {
 		t.Fatalf("editor move onto the 451 path: %d %s", status, raw)
 	}
@@ -104,7 +104,7 @@ func TestAuthorMoveDoesNotOverwriteRedirectAtOldPath(t *testing.T) {
 		uuid.New(), old); err != nil {
 		t.Fatal(err)
 	}
-	if status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/entries/"+e.ID.String(), author,
+	if status, raw = putLive(t, app, pool, e.ID, author,
 		map[string]any{"type": "page", "slug": "b-" + tok, "lang": "en", "title": "A"}); status != http.StatusOK {
 		t.Fatalf("author move: %d %s", status, raw)
 	}
@@ -154,7 +154,7 @@ func TestEntryPathCannotTakeReservedRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	editor := tokenFor(t, pool, "editor")
-	if status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/entries/"+id.String(), editor,
+	if status, raw = putLive(t, app, pool, id, editor,
 		map[string]any{"type": "page", "slug": "mine-" + tok, "lang": "en", "title": "Old blog page"}); status != http.StatusOK {
 		t.Fatalf("move legacy blog page: %d %s", status, raw)
 	}

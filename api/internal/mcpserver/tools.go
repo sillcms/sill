@@ -51,8 +51,14 @@ type entryInput struct {
 }
 
 type updateEntryInput struct {
-	ID string `json:"id"`
+	ID              string `json:"id"`
+	ExpectedVersion int    `json:"expected_version,omitempty"`
 	entryInput
+}
+
+type publishDraftInput struct {
+	ID              string `json:"id"`
+	ExpectedVersion int    `json:"expected_version,omitempty"`
 }
 
 type setEntryTermsInput struct {
@@ -92,7 +98,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			entry, err := d.Store.Get(ctx, id)
+			entry, err := d.Store.GetForEdit(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -175,7 +181,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.Create(ctx, input, u)
 		})
 
-	addTool(server, "update_entry", "Replace an entry's fields. If the entry is published, its public pages change after the publish purge.", updateEntrySchema, nil,
+	addTool(server, "update_entry", "Replace an entry's fields. If the entry is published, the change goes to its working draft and the public site is unchanged until publish_entry_draft. Pass expected_version (the version you read) to refuse the save if someone changed the entry since.", updateEntrySchema, nil,
 		func(ctx context.Context, req *mcp.CallToolRequest, in updateEntryInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -196,7 +202,31 @@ func registerTools(server *mcp.Server, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			return d.Store.Update(ctx, id, input, u)
+			return d.Store.Save(ctx, id, input, u, content.SaveOptions{IfVersion: in.ExpectedVersion})
+		})
+
+	addTool(server, "publish_entry_draft", "Make a published entry's working draft live, purging affected pages. Pass expected_version to refuse if the entry changed since you read it.", publishDraftSchema, nil,
+		func(ctx context.Context, req *mcp.CallToolRequest, in publishDraftInput) (any, error) {
+			u, err := requireCapability(req, auth.CapEntriesPublishOwn)
+			if err != nil {
+				return nil, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return nil, err
+			}
+			current, err := d.Store.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !auth.CanPublishEntry(u, current.AuthorID) {
+				return nil, errForbidden
+			}
+			version := in.ExpectedVersion
+			if version == 0 {
+				version = current.Version
+			}
+			return d.Store.PublishDraft(ctx, id, version, u)
 		})
 
 	addTool(server, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, nil,
@@ -243,7 +273,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Redirects.Create(ctx, in)
 		})
 
-	addTool(server, "restore_revision", "Restore one revision into its entry. If the entry is published, its public pages change after the publish purge.", restoreRevisionSchema, nil,
+	addTool(server, "restore_revision", "Restore one revision into its entry. If the entry is published, it goes to the working draft and the public site is unchanged until publish_entry_draft.", restoreRevisionSchema, nil,
 		func(ctx context.Context, req *mcp.CallToolRequest, in revisionInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -444,7 +474,13 @@ var updateEntrySchema = schema(map[string]any{
 	"body":              map[string]any{"type": "array", "description": "Portable Text blocks"},
 	"seo":               map[string]any{"type": "object", "description": "SEO metadata"},
 	"publish_at":        map[string]any{"type": "string", "format": "date-time", "description": "optional scheduled publish time"},
+	"expected_version":  map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
 }, "id", "type", "slug", "lang", "title")
+
+var publishDraftSchema = schema(map[string]any{
+	"id":               idStringSchema("entry id"),
+	"expected_version": map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
+}, "id")
 
 var setEntryTermsSchema = schema(map[string]any{
 	"id":       idStringSchema("entry id"),

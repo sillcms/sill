@@ -103,9 +103,15 @@ func TestRevisionLimitAndRestore(t *testing.T) {
 	if restored.Title != target.Title || !sameJSON(restored.Body, target.Body) {
 		t.Fatalf("restored title/body = %q/%s, want %q/%s", restored.Title, restored.Body, target.Title, target.Body)
 	}
+	if len(notifier.tags) != 0 || !restored.HasDraft {
+		t.Fatalf("restore of a published entry: tags %v has_draft %v, want no tags and a working draft", notifier.tags, restored.HasDraft)
+	}
+	if _, err := store.PublishDraft(t.Context(), entry.ID, restored.Version, editor); err != nil {
+		t.Fatal(err)
+	}
 	wantTag := "entry:" + entry.ID.String()
 	if !contains(notifier.tags, wantTag) {
-		t.Fatalf("restore tags = %v, want %q", notifier.tags, wantTag)
+		t.Fatalf("publish of restored draft tags = %v, want %q", notifier.tags, wantTag)
 	}
 }
 

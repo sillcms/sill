@@ -174,7 +174,7 @@ func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Ter
 func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID, limit, offset int) ([]content.Entry, error) {
 	limit, offset = normalizePagination(limit, offset)
 	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.translation_group, e.author_id,
-		e.status, e.title, e.body, e.seo, e.published_at, e.created_at, e.updated_at
+		e.status, e.title, e.body, e.seo, e.published_at, e.created_at, e.updated_at, e.version
 		FROM entries e
 		JOIN entry_terms et ON et.entry_id = e.id
 		JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
@@ -189,7 +189,7 @@ func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID, limit, offset
 	for rows.Next() {
 		var e content.Entry
 		if err := rows.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status,
-			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt, &e.Version); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

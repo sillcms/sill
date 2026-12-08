@@ -163,7 +163,14 @@ func TestContentWritesQueueDeliveriesInTheirTransaction(t *testing.T) {
 	}
 
 	in.Title = "Hello again"
-	if _, err := entries.Update(ctx, entry.ID, in, editor); err != nil {
+	drafted, err := entries.Update(ctx, entry.ID, in, editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := deliveries(t, pool); len(got) != 1 {
+		t.Fatalf("saving a working draft queued %d deliveries, want none beyond the publish", len(got)-1)
+	}
+	if _, err := entries.PublishDraft(ctx, entry.ID, drafted.Version, editor); err != nil {
 		t.Fatal(err)
 	}
 	got = deliveries(t, pool)

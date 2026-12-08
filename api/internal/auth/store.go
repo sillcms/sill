@@ -163,7 +163,7 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 // scheduler does not know who scheduled an entry, so without this it would
 // publish work of a user who can no longer publish.
 func unscheduleEntries(ctx context.Context, tx pgx.Tx, authorID uuid.UUID) error {
-	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', updated_at = now()
+	_, err := tx.Exec(ctx, `UPDATE entries SET status = 'draft', version = version + 1, updated_at = now()
 		WHERE author_id = $1 AND status = 'scheduled'`, authorID)
 	return err
 }

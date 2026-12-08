@@ -56,7 +56,7 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
 			ORDER BY publish_at FOR UPDATE SKIP LOCKED
 		)
-		UPDATE entries e SET status = 'published', published_at = e.publish_at, updated_at = now()
+		UPDATE entries e SET status = 'published', published_at = e.publish_at, version = e.version + 1, updated_at = now()
 		FROM due WHERE e.id = due.id
 		RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
 			EXISTS (SELECT 1 FROM menu_items m WHERE m.entry_id = e.id),
