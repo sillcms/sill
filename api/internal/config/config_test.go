@@ -32,8 +32,27 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MCPPublicURL != "" {
 		t.Fatalf("MCPPublicURL default = %q, want empty", cfg.MCPPublicURL)
 	}
+	if cfg.TwoFactorEnabled {
+		t.Fatal("TwoFactorEnabled default = true, want false")
+	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
+	}
+}
+
+func TestLoadReadsTwoFactorEnabled(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("TWO_FACTOR_ENABLED", "true")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.TwoFactorEnabled {
+		t.Fatal("TWO_FACTOR_ENABLED=true did not load")
+	}
+	t.Setenv("TWO_FACTOR_ENABLED", "perhaps")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with an invalid TWO_FACTOR_ENABLED")
 	}
 }
 
@@ -290,6 +309,23 @@ func TestLoadReadsSessionEncryptionKey(t *testing.T) {
 	}
 	if cfg.SessionEncryptionKey != "1234567890123456" {
 		t.Fatal("SESSION_ENCRYPTION_KEY did not load")
+	}
+}
+
+func TestLoadReadsTOTPEncryptionKeyAndIssuer(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("TOTP_ENCRYPTION_KEY", "1234567890123456")
+	t.Setenv("TOTP_ISSUER", "Example CMS")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.TOTPEncryptionKey != "1234567890123456" || cfg.TOTPIssuer != "Example CMS" {
+		t.Fatalf("TOTP config = %q %q", cfg.TOTPEncryptionKey, cfg.TOTPIssuer)
+	}
+	t.Setenv("TOTP_ENCRYPTION_KEY", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with a short TOTP_ENCRYPTION_KEY")
 	}
 }
 

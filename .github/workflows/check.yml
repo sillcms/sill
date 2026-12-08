@@ -132,6 +132,7 @@ jobs:
     env:
       LINK_CHECK_DATABASE_URL: postgres://cms:cms@localhost:5442/cms_linkcheck?sslmode=disable
       SESSION_ENCRYPTION_KEY: ci-session-key-0123456789abcdef
+      TOTP_ENCRYPTION_KEY: ci-totp-key-0123456789abcdef
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

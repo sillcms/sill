@@ -133,7 +133,12 @@ The supported scopes are the capability names used by the admin API:
 | `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
-| `GET /api/v1/admin/login-history` | user | List successful and failed password sign-ins for the signed-in user (`limit` default 50, max 100; `offset`) |
+| `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password` or `reauth_totp` |
+| `POST /api/v1/admin/session/two-factor` | pending session | Complete a password sign-in with either `code` (six-digit authenticator code) or `recovery_code`; rotates the pending `cms_session` cookie into a verified session |
+| `GET/POST/DELETE /api/v1/admin/security/two-factor` | session cookie | Read two-step verification status, start authenticator enrollment with the current password (the response shows the otpauth URI and ten recovery codes once), or disable it with the current password or current `code` when policy does not require the user's role; API tokens are refused |
+| `POST /api/v1/admin/security/two-factor/verify` | session cookie | Enable a pending authenticator enrollment with `code`; rate limited; API tokens are refused |
+| `POST /api/v1/admin/security/two-factor/recovery-codes` | session cookie | Replace recovery codes with the current password or current `code` and return the new plaintext set once; API tokens are refused |
+| `GET/PUT /api/v1/admin/security/two-factor-policy` | administrator | Read or replace `required_roles`; users in those roles must enroll and use two-step verification and cannot disable it |
 | `GET/PUT /api/v1/admin/security/session-policy` | administrator | Read or replace session lifetimes in seconds (`idle_timeout_seconds` 60-31536000, `absolute_lifetime_seconds` 300-31536000, idle not above absolute) |
 | `GET/PUT /api/v1/admin/security/password-policy` | administrator | Read or replace new-password rules: `min_length` 8-128 (default 12) and `breach_check`. With `breach_check` on, reset passwords are checked against Pwned Passwords by k-anonymity; listed passwords are refused and a failed check refuses the reset |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |

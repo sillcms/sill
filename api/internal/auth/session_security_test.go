@@ -17,13 +17,14 @@ func TestLoginRecordsMetadataAndHistory(t *testing.T) {
 	u := userWithPassword(t, ctx, store)
 	meta := auth.LoginMetadata{IPAddress: "203.0.113.10", UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X) Version/17.0 Safari/605.1.15"}
 
-	if _, _, _, err := store.Login(ctx, u.Email, "wrong password!!", meta); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, err := store.Login(ctx, u.Email, "wrong password!!", meta); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Fatalf("wrong password err = %v, want ErrInvalidCredentials", err)
 	}
-	token, _, expiresAt, err := store.Login(ctx, u.Email, testPassword, meta)
+	loginResult, err := store.Login(ctx, u.Email, testPassword, meta)
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
+	token, expiresAt := loginResult.SessionToken, loginResult.ExpiresAt
 	if until := time.Until(expiresAt); until < 23*time.Hour || until > 24*time.Hour+time.Minute {
 		t.Fatalf("default session lifetime = %s, want about 24h", until)
 	}
@@ -66,19 +67,19 @@ func TestListAndRevokeSessions(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
-	first, _, _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{IPAddress: "198.51.100.1", UserAgent: "Firefox/131.0 Linux"})
+	firstResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{IPAddress: "198.51.100.1", UserAgent: "Firefox/131.0 Linux"})
 	if err != nil {
 		t.Fatalf("first login: %v", err)
 	}
-	second, _, _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{IPAddress: "198.51.100.2", UserAgent: "Chrome/131.0 Windows"})
+	secondResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{IPAddress: "198.51.100.2", UserAgent: "Chrome/131.0 Windows"})
 	if err != nil {
 		t.Fatalf("second login: %v", err)
 	}
-	_, firstSession, err := store.ResolveSession(ctx, first)
+	_, firstSession, err := store.ResolveSession(ctx, firstResult.SessionToken)
 	if err != nil {
 		t.Fatalf("resolve first: %v", err)
 	}
-	_, secondSession, err := store.ResolveSession(ctx, second)
+	_, secondSession, err := store.ResolveSession(ctx, secondResult.SessionToken)
 	if err != nil {
 		t.Fatalf("resolve second: %v", err)
 	}
@@ -120,10 +121,10 @@ func TestListAndRevokeSessions(t *testing.T) {
 	if err := store.RevokeSession(ctx, u.ID, firstSession.ID); err != nil {
 		t.Fatalf("revoke first: %v", err)
 	}
-	if _, _, err := store.ResolveSession(ctx, first); !errors.Is(err, auth.ErrInvalidToken) {
+	if _, _, err := store.ResolveSession(ctx, firstResult.SessionToken); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("revoked session err = %v, want ErrInvalidToken", err)
 	}
-	if _, _, err := store.ResolveSession(ctx, second); err != nil {
+	if _, _, err := store.ResolveSession(ctx, secondResult.SessionToken); err != nil {
 		t.Fatalf("second session after revoking first: %v", err)
 	}
 
@@ -175,10 +176,11 @@ func TestSessionPolicyValidationAndEnforcement(t *testing.T) {
 		t.Fatalf("stored policy = %+v", policy)
 	}
 	u := userWithPassword(t, ctx, store)
-	token, _, expiresAt, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	loginResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
+	token, expiresAt := loginResult.SessionToken, loginResult.ExpiresAt
 	if until := time.Until(expiresAt); until < 240*time.Second || until > 301*time.Second {
 		t.Fatalf("absolute lifetime = %s, want about 300s", until)
 	}
@@ -189,7 +191,8 @@ func TestSessionPolicyValidationAndEnforcement(t *testing.T) {
 		t.Fatalf("idle session err = %v, want ErrInvalidToken", err)
 	}
 
-	token, _, _, err = store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	loginResult, err = store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	token = loginResult.SessionToken
 	if err != nil {
 		t.Fatalf("second login: %v", err)
 	}
@@ -208,7 +211,8 @@ func TestSessionRotationAndGraceToken(t *testing.T) {
 		t.Fatalf("enable rotation: %v", err)
 	}
 	u := userWithPassword(t, ctx, store)
-	oldToken, _, _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	loginResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	oldToken := loginResult.SessionToken
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -256,7 +260,8 @@ func TestSessionGraceDecryptionFailureIsRejected(t *testing.T) {
 		t.Fatalf("enable rotation: %v", err)
 	}
 	u := userWithPassword(t, ctx, store)
-	oldToken, _, _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	loginResult, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	oldToken := loginResult.SessionToken
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}

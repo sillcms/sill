@@ -35,7 +35,9 @@ type Token struct {
 }
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool       *pgxpool.Pool
+	totpCipher *totpCipher
+	totpIssuer string
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
 	sessionSealer         *Sealer
 	passwordBreachChecker BreachChecker

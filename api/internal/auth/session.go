@@ -44,14 +44,25 @@ type Session struct {
 	UserAgent      string
 	RefreshedToken string
 
-	tokenHash [32]byte
-	grace     bool
+	SecondFactorState string
+	tokenHash         [32]byte
+	grace             bool
 }
 
 // LoginMetadata is request metadata recorded on a session or login attempt.
 type LoginMetadata struct {
 	IPAddress string
 	UserAgent string
+}
+
+// LoginResult is the outcome of a correct email/password sign-in. A pending
+// two-factor result carries a session token that cannot authenticate API
+// requests until CompleteTwoFactorLogin verifies it.
+type LoginResult struct {
+	SessionToken string
+	User         User
+	ExpiresAt    time.Time
+	SecondFactor string
 }
 
 // SessionInfo is the safe API view of a session.
@@ -66,7 +77,7 @@ type SessionInfo struct {
 	ExpiresAt  time.Time `json:"expires_at"`
 }
 
-// LoginHistoryEntry is one recorded password sign-in attempt.
+// LoginHistoryEntry is one recorded authentication attempt.
 type LoginHistoryEntry struct {
 	ID        uuid.UUID `json:"id"`
 	Email     string    `json:"email"`
@@ -75,6 +86,7 @@ type LoginHistoryEntry struct {
 	IPAddress string    `json:"ip_address,omitempty"`
 	UserAgent string    `json:"user_agent,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	Method    string    `json:"method"`
 }
 
 // SessionPolicy holds the administrator-configured session lifetimes in seconds.
@@ -120,10 +132,11 @@ func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
 	return in
 }
 
-// Login checks the email and password, records the attempt and starts a
-// session. It returns the session's plaintext id, which only the cookie holds;
-// the table stores its hash.
-func (s *Store) Login(ctx context.Context, email, password string, meta LoginMetadata) (string, User, time.Time, error) {
+// Login checks the email and password and either starts a verified session
+// or, when the user needs two-step verification, a pending session in the same
+// session store. It returns the session's plaintext token, which only the
+// cookie holds; the table stores its hash.
+func (s *Store) Login(ctx context.Context, email, password string, meta LoginMetadata) (LoginResult, error) {
 	email = normalizeEmail(email)
 	meta = cleanLoginMetadata(meta)
 	var hash *string
@@ -132,7 +145,7 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE email = $1`,
 		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", User{}, time.Time{}, err
+		return LoginResult{}, err
 	}
 	u.Role = Role(role)
 	if !verifyLoginPassword(password, hash) {
@@ -140,26 +153,27 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 		if hash != nil {
 			userID = &u.ID
 		}
-		if err := s.recordLogin(ctx, userID, email, false, meta); err != nil {
-			return "", User{}, time.Time{}, err
+		if err := s.recordLogin(ctx, userID, email, false, "password", meta); err != nil {
+			return LoginResult{}, err
 		}
-		return "", User{}, time.Time{}, ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
 
 	var upgradedHash string
 	if passwordNeedsRehash(*hash) {
 		upgradedHash, err = hashPassword(password)
 		if err != nil {
-			return "", User{}, time.Time{}, err
+			return LoginResult{}, err
 		}
 	}
 	plaintext, err := randomHex()
 	if err != nil {
-		return "", User{}, time.Time{}, err
+		return LoginResult{}, err
 	}
 	tokenHash := HashToken(plaintext)
 	type outcome struct {
 		expiresAt time.Time
+		state     string
 	}
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
 		if upgradedHash != "" {
@@ -181,36 +195,61 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 				OR s.created_at + make_interval(secs => p.absolute_seconds) <= now())`, u.ID); err != nil {
 			return outcome{}, err
 		}
+		var totpEnabled, roleRequired bool
+		if s.totpCipher != nil {
+			if err := tx.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
+				EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
+				u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
+				return outcome{}, err
+			}
+		}
+		state := "verified"
+		secondFactor := ""
+		switch {
+		case totpEnabled:
+			state = "pending_verification"
+			secondFactor = SecondFactorVerification
+		case roleRequired:
+			state = "pending_enrollment"
+			secondFactor = SecondFactorEnrollment
+		}
 		var expiresAt time.Time
-		err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent)
-			SELECT $1, $2, $3, now() + make_interval(secs => p.absolute_seconds), $4, $5
+		err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
+			SELECT $1, $2, $3,
+				CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
+					ELSE now() + make_interval(secs => $7) END,
+				$4, $5, $6
 			FROM session_policy p
-			RETURNING expires_at`, uuid.New(), u.ID, tokenHash[:], meta.IPAddress, meta.UserAgent).Scan(&expiresAt)
+			RETURNING expires_at`, uuid.New(), u.ID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
+			secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
 		if err != nil {
 			return outcome{}, err
 		}
-		if err := recordLogin(ctx, tx, &u.ID, email, true, meta); err != nil {
-			return outcome{}, err
+		if state == "verified" {
+			if err := recordLogin(ctx, tx, &u.ID, email, true, "password", meta); err != nil {
+				return outcome{}, err
+			}
 		}
-		return outcome{expiresAt: expiresAt}, nil
+		return outcome{expiresAt: expiresAt, state: secondFactor}, nil
 	})
 	if err != nil {
-		return "", User{}, time.Time{}, err
+		return LoginResult{}, err
 	}
-	return plaintext, u, out.expiresAt, nil
+	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
 }
 
 type execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, meta LoginMetadata) error {
-	return recordLogin(ctx, s.pool, userID, email, success, meta)
+func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
+	return recordLogin(ctx, s.pool, userID, email, success, method, meta)
 }
 
-func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, meta LoginMetadata) error {
-	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, user_agent)
-		VALUES ($1, $2, $3, $4, $5, $6)`, uuid.New(), userID, email, success, meta.IPAddress, meta.UserAgent)
+func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
+	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, user_agent, method)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, uuid.New(), userID, email, success, meta.IPAddress, meta.UserAgent, method)
 	return err
 }
 
@@ -248,7 +287,7 @@ func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *S
 	hash := HashToken(plaintext)
 	sess, u, tokenCreatedAt, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
-		WHERE s.token_hash = $1 AND`+activeSessionWhere, hash[:]))
+		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, hash[:]))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.resolveGraceToken(ctx, plaintext, hash)
 	}
@@ -278,7 +317,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		JOIN admin_sessions s ON s.id = g.session_id
 		JOIN users u ON u.id = s.user_id
 		CROSS JOIN session_policy p
-		WHERE g.token_hash = $1 AND g.expires_at > now() AND`+activeSessionWhere, oldHash[:])
+		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+activeSessionWhere, oldHash[:])
 	var sess Session
 	var u User
 	var role string
@@ -366,7 +405,7 @@ func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, limit, offset int) ([]SessionInfo, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent
 		FROM admin_sessions s CROSS JOIN session_policy p
-		WHERE s.user_id = $1 AND`+activeSessionWhere+`
+		WHERE s.user_id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere+`
 		ORDER BY (s.id = $2) DESC, s.last_seen_at DESC
 		LIMIT $3 OFFSET $4`, userID, currentID, limit, offset)
 	if err != nil {
@@ -400,16 +439,16 @@ func (s *Store) RevokeOtherSessions(ctx context.Context, userID, currentID uuid.
 	return err
 }
 
-// ListLoginHistory returns the user's password sign-in attempts, newest first.
+// ListLoginHistory returns the user's authentication attempts, newest first.
 func (s *Store) ListLoginHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]LoginHistoryEntry, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at
+	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at, method
 		FROM login_history WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginHistoryEntry, error) {
 		var out LoginHistoryEntry
-		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt)
+		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt, &out.Method)
 		out.Device = DeviceLabel(out.UserAgent)
 		return out, err
 	})

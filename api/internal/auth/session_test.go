@@ -19,8 +19,8 @@ import (
 const testPassword = "correct horse battery"
 
 func login(store *auth.Store, ctx context.Context, email, password string) (string, auth.User, error) {
-	token, u, _, err := store.Login(ctx, email, password, auth.LoginMetadata{})
-	return token, u, err
+	result, err := store.Login(ctx, email, password, auth.LoginMetadata{})
+	return result.SessionToken, result.User, err
 }
 
 func userWithPassword(t *testing.T, ctx context.Context, store *auth.Store) auth.User {

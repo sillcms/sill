@@ -15,7 +15,7 @@ var updateRoutes = flag.Bool("update-routes", false, "rewrite testdata/routes.go
 // reorder middleware or lose a capability check unnoticed.
 func TestRouteTableGolden(t *testing.T) {
 	var b strings.Builder
-	for _, r := range New(Deps{}).GetRoutes() {
+	for _, r := range New(Deps{TwoFactorEnabled: true}).GetRoutes() {
 		fmt.Fprintf(&b, "%s %s %d\n", r.Method, r.Path, len(r.Handlers))
 	}
 	const golden = "testdata/routes.golden"

@@ -14,11 +14,14 @@ import (
 	"gocms/api/internal/sitecache"
 )
 
+const twoFactorAttemptWindow = 15 * time.Minute
+
 // registerLoginRoutes must run before the authenticated admin group is
 // created: that group's middleware would otherwise answer these paths with 401.
 func registerLoginRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	perEmail := auth.NewRateLimiter(10, 15*time.Minute)
+	perTwoFactor := auth.NewRateLimiter(10, twoFactorAttemptWindow)
 
 	app.Post("/api/v1/admin/session", func(c fiber.Ctx) error {
 		// Without the header a third-party page could log the browser into an
@@ -42,7 +45,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err := allow(c, ip, rateLimit(perEmail, email)); err != nil {
 			return err
 		}
-		plaintext, u, expiresAt, err := d.Auth.Login(c.Context(), email, in.Password, auth.LoginMetadata{
+		result, err := d.Auth.Login(c.Context(), email, in.Password, auth.LoginMetadata{
 			IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
 			UserAgent: c.Get(fiber.HeaderUserAgent),
 		})
@@ -53,10 +56,81 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		perEmail.Reset(email)
-		setSessionCookie(c, d, plaintext, expiresAt)
+		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
-		return sendData(c, fiber.StatusOK, u)
+		if result.SecondFactor != "" {
+			return sendData(c, fiber.StatusAccepted, fiber.Map{
+				"two_factor_required": true,
+				"setup_required":      result.SecondFactor == auth.SecondFactorEnrollment,
+			})
+		}
+		return sendData(c, fiber.StatusOK, result.User)
 	})
+
+	if d.TwoFactorEnabled {
+		app.Post("/api/v1/admin/session/two-factor", func(c fiber.Ctx) error {
+			if c.Get(auth.CSRFHeader) == "" {
+				return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+			}
+			type verificationInput struct {
+				Code         string `json:"code"`
+				RecoveryCode string `json:"recovery_code"`
+			}
+			in, err := bindBody[verificationInput](c)
+			if err != nil {
+				return err
+			}
+			if (in.Code == "") == (in.RecoveryCode == "") {
+				return auth.ValidationError{Msg: "provide exactly one of code or recovery_code", Field: "code"}
+			}
+			ip := rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))
+			if !ip.decision.Allowed {
+				return allow(c, ip)
+			}
+			cookie := c.Cookies(auth.SessionCookieName)
+			if cookie == "" {
+				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			}
+			u, _, err := d.Auth.ResolvePendingSecondFactor(c.Context(), cookie)
+			if errors.Is(err, auth.ErrInvalidToken) {
+				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			}
+			if err != nil {
+				return err
+			}
+			userKey := u.ID.String()
+			if err := allow(c, ip, rateLimit(perTwoFactor, userKey)); err != nil {
+				return err
+			}
+			failures, err := d.Auth.CountFailedTwoFactorAttempts(c.Context(), u.ID, twoFactorAttemptWindow)
+			if err != nil {
+				return err
+			}
+			if failures >= 10 {
+				return tooManyTwoFactorAttempts(c)
+			}
+			code := in.Code
+			recovery := false
+			if in.RecoveryCode != "" {
+				code = in.RecoveryCode
+				recovery = true
+			}
+			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, auth.LoginMetadata{
+				IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
+				UserAgent: c.Get(fiber.HeaderUserAgent),
+			})
+			if errors.Is(err, auth.ErrInvalidTwoFactorCode) {
+				return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
+			}
+			if err != nil {
+				return err
+			}
+			perTwoFactor.Reset(userKey)
+			setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
+			auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+			return sendData(c, fiber.StatusOK, result.User)
+		})
+	}
 
 	app.Get("/api/v1/admin/password-reset/requirements", func(c fiber.Ctx) error {
 		policy, err := d.Auth.GetPasswordPolicy(c.Context())
@@ -183,6 +257,38 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
+	adm.Get("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetTwoFactorPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
+	adm.Put("/security/two-factor-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		if !d.TwoFactorEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		type policyInput struct {
+			RequiredRoles []string `json:"required_roles"`
+		}
+		in, err := bindBody[policyInput](c)
+		if err != nil {
+			return err
+		}
+		roles := make([]auth.Role, 0, len(in.RequiredRoles))
+		for _, text := range in.RequiredRoles {
+			role, err := auth.ParseRole(text)
+			if err != nil {
+				return err
+			}
+			roles = append(roles, role)
+		}
+		policy, err := d.Auth.PutTwoFactorPolicy(c.Context(), roles)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
 	adm.Get("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		policy, err := d.Auth.GetPasswordPolicy(c.Context())
 		if err != nil {
@@ -205,6 +311,14 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
+}
+
+func tooManyTwoFactorAttempts(c fiber.Ctx) error {
+	c.Set("RateLimit-Limit", "10")
+	c.Set("RateLimit-Remaining", "0")
+	c.Set("RateLimit-Reset", strconv.Itoa(int(twoFactorAttemptWindow.Seconds())))
+	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(twoFactorAttemptWindow.Seconds())))
+	return fiber.NewError(fiber.StatusTooManyRequests, "too many attempts, try again later")
 }
 
 type rateLimitState struct {

@@ -1,12 +1,19 @@
 package httpapi_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +21,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
 )
 
 const sessionPassword = "correct horse battery"
@@ -563,5 +571,397 @@ func TestSessionRotationRefreshesCookie(t *testing.T) {
 	}
 	if c := sessionCookie(t, resp); c.Value != newCookie.Value {
 		t.Fatalf("grace cookie differs from rotated cookie")
+	}
+}
+
+func testTOTPCode(t *testing.T, secret string) string {
+	t.Helper()
+	return testTOTPCodeAt(t, secret, time.Now())
+}
+
+func testTOTPCodeAt(t *testing.T, secret string, at time.Time) string {
+	t.Helper()
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
+	if err != nil {
+		t.Fatalf("decode test secret: %v", err)
+	}
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], uint64(at.Unix())/30)
+	mac := hmac.New(sha1.New, key)
+	_, _ = mac.Write(buf[:])
+	sum := mac.Sum(nil)
+	offset := sum[len(sum)-1] & 0xf
+	value := (uint32(sum[offset])&0x7f)<<24 |
+		(uint32(sum[offset+1])&0xff)<<16 |
+		(uint32(sum[offset+2])&0xff)<<8 |
+		(uint32(sum[offset+3]) & 0xff)
+	return fmt.Sprintf("%06d", value%1000000)
+}
+
+func enrollmentSecretFromURI(t *testing.T, raw string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse enrollment URI: %v", err)
+	}
+	secret := u.Query().Get("secret")
+	if secret == "" {
+		t.Fatalf("enrollment URI %q has no secret", raw)
+	}
+	return secret
+}
+
+func TestTwoFactorOffSwitchHidesEndpointsAndSkipsLoginChallenge(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "twofactor-off@example.test")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_totp (user_id, secret_ciphertext, recovery_code_hashes, enabled)
+		SELECT id, 'retired-ciphertext', '[]'::jsonb, true FROM users WHERE email = 'twofactor-off@example.test'`); err != nil {
+		t.Fatalf("seed retired two-factor row: %v", err)
+	}
+
+	resp := login(t, app, "twofactor-off@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login with a retired two-factor row = %d, want 200 without a challenge", resp.StatusCode)
+	}
+	cookie := sessionCookie(t, resp)
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/admin/security/two-factor"},
+		{http.MethodPost, "/api/v1/admin/security/two-factor/verify"},
+		{http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes"},
+		{http.MethodDelete, "/api/v1/admin/security/two-factor"},
+	} {
+		if r := cookieRequest(t, app, tc.method, tc.path, cookie.Value, true, `{}`); r.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s %s = %d, want 404", tc.method, tc.path, r.StatusCode)
+		}
+	}
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", cookie.Value, true, `{"code":"123456"}`); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("complete two-factor sign-in = %d, want 404", r.StatusCode)
+	}
+	if status, _ := request(t, app, http.MethodPut, "/api/v1/admin/security/two-factor-policy", adminToken, `{"required_roles":["editor"]}`); status != http.StatusNotFound {
+		t.Fatalf("put two-factor policy = %d, want 404", status)
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/security/two-factor-policy", adminToken, ""); status != http.StatusOK {
+		t.Fatalf("get two-factor policy = %d, want 200", status)
+	}
+}
+
+func TestTwoFactorEnrollmentAndSignInFlow(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+	})
+	personWithPassword(t, pool, "twofactor@example.test")
+	cookie := sessionCookie(t, login(t, app, "twofactor@example.test", sessionPassword))
+
+	resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", cookie.Value, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start enrollment = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI           string   `json:"uri"`
+			RecoveryCodes []string `json:"recovery_codes"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	if len(enrollment.Data.RecoveryCodes) != 10 || !strings.HasPrefix(enrollment.Data.URI, "otpauth://totp/") {
+		t.Fatalf("enrollment = %+v", enrollment.Data)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie.Value, true, `{"code":"000000"}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong enrollment code = %d, want 401", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	resp = login(t, app, "twofactor@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("first login step = %d, want 202", resp.StatusCode)
+	}
+	pending := sessionCookie(t, resp)
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", pending.Value, false, ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("pending session API access = %d, want 401", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true, `{"code":"000000"}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong sign-in code = %d, want 401", r.StatusCode)
+	}
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"code":"`+testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("complete sign-in = %d, want 200", resp.StatusCode)
+	}
+	verified := sessionCookie(t, resp)
+	if verified.Value == pending.Value {
+		t.Fatal("verification did not rotate the pending session cookie")
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", verified.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("verified session = %d, want 200", r.StatusCode)
+	}
+
+	resp = cookieRequest(t, app, http.MethodGet, "/api/v1/admin/security/two-factor", verified.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("two-factor status = %d, want 200", resp.StatusCode)
+	}
+	var status struct {
+		Data struct {
+			Enabled                bool `json:"enabled"`
+			RecoveryCodesRemaining int  `json:"recovery_codes_remaining"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if !status.Data.Enabled || status.Data.RecoveryCodesRemaining != 10 {
+		t.Fatalf("status = %+v, want enabled with ten recovery codes", status.Data)
+	}
+	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/security/two-factor", verified.Value, true,
+		`{"password":"`+sessionPassword+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("disable two-factor = %d, want 204", r.StatusCode)
+	}
+}
+
+func TestTwoFactorAttemptLimitSurvivesNewPendingCookieAndRestart(t *testing.T) {
+	var authStore *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+		authStore = d.Auth
+	})
+	personWithPassword(t, pool, "limited@example.test")
+	cookie := sessionCookie(t, login(t, app, "limited@example.test", sessionPassword))
+	resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", cookie.Value, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start enrollment = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI string `json:"uri"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	resp = login(t, app, "limited@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("first login step = %d, want 202", resp.StatusCode)
+	}
+	pending := sessionCookie(t, resp)
+	for i := range 10 {
+		if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+			`{"code":"abcdef"}`); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong code %d = %d, want 401", i+1, r.StatusCode)
+		}
+	}
+
+	restarted := httpapi.New(httpapi.Deps{Auth: authStore, TwoFactorEnabled: true})
+	resp = login(t, restarted, "limited@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("new login first step = %d, want 202", resp.StatusCode)
+	}
+	newPending := sessionCookie(t, resp)
+	if newPending.Value == pending.Value {
+		t.Fatal("new password sign-in reused the pending cookie")
+	}
+	if r := cookieRequest(t, restarted, http.MethodPost, "/api/v1/admin/session/two-factor", newPending.Value, true,
+		`{"code":"abcdef"}`); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("wrong code with a new pending cookie after restart = %d, want 429", r.StatusCode)
+	}
+}
+
+func TestTwoFactorSensitiveOperationsRequireReauthentication(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+	})
+	personWithPassword(t, pool, "reauth@example.test")
+	cookie := sessionCookie(t, login(t, app, "reauth@example.test", sessionPassword))
+	start := "/api/v1/admin/security/two-factor"
+	recovery := start + "/recovery-codes"
+
+	if r := cookieRequest(t, app, http.MethodPost, start, cookie.Value, true, `{}`); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("start without password = %d, want 422", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodPost, start, cookie.Value, true, `{"password":"wrong password"}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("start with wrong password = %d, want 401", r.StatusCode)
+	}
+	resp := cookieRequest(t, app, http.MethodPost, start, cookie.Value, true, `{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start with password = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI string `json:"uri"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+	if r := cookieRequest(t, app, http.MethodPost, start+"/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	for _, path := range []string{recovery, start} {
+		method := http.MethodPost
+		if path == start {
+			method = http.MethodDelete
+		}
+		if r := cookieRequest(t, app, method, path, cookie.Value, true, `{}`); r.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("%s without proof = %d, want 422", path, r.StatusCode)
+		}
+		if r := cookieRequest(t, app, method, path, cookie.Value, true, `{"password":"wrong password"}`); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s with wrong password = %d, want 401", path, r.StatusCode)
+		}
+		if r := cookieRequest(t, app, method, path, cookie.Value, true, `{"code":"000000"}`); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s with wrong code = %d, want 401", path, r.StatusCode)
+		}
+	}
+
+	if r := cookieRequest(t, app, http.MethodPost, recovery, cookie.Value, true, `{"password":"`+sessionPassword+`"}`); r.StatusCode != http.StatusOK {
+		t.Fatalf("recovery codes with password = %d, want 200", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodDelete, start, cookie.Value, true,
+		`{"code":"`+testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("disable with current code = %d, want 204", r.StatusCode)
+	}
+
+	var passwordFailures, totpFailures int
+	if err := pool.QueryRow(t.Context(), `SELECT
+			count(*) FILTER (WHERE h.method = 'reauth_password'),
+			count(*) FILTER (WHERE h.method = 'reauth_totp')
+		FROM login_history h JOIN users u ON u.id = h.user_id
+		WHERE u.email = 'reauth@example.test' AND NOT h.success`).Scan(&passwordFailures, &totpFailures); err != nil {
+		t.Fatalf("count reauthentication history: %v", err)
+	}
+	if passwordFailures != 3 || totpFailures != 2 {
+		t.Fatalf("reauthentication history failures = %d password, %d totp; want 3 password, 2 totp", passwordFailures, totpFailures)
+	}
+}
+
+func TestTwoFactorReauthenticationAttemptsAreLimitedAndRecorded(t *testing.T) {
+	var authStore *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+		authStore = d.Auth
+	})
+	personWithPassword(t, pool, "reauth-limit@example.test")
+	cookie := sessionCookie(t, login(t, app, "reauth-limit@example.test", sessionPassword))
+	start := "/api/v1/admin/security/two-factor"
+
+	resp := cookieRequest(t, app, http.MethodPost, start, cookie.Value, true, `{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start enrollment = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI string `json:"uri"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+	if r := cookieRequest(t, app, http.MethodPost, start+"/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	for i := range 10 {
+		if r := cookieRequest(t, app, http.MethodDelete, start, cookie.Value, true, `{"code":"abcdef"}`); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("wrong reauthentication code %d = %d, want 401", i+1, r.StatusCode)
+		}
+	}
+	if r := cookieRequest(t, app, http.MethodDelete, start, cookie.Value, true, `{"code":"abcdef"}`); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("eleventh wrong reauthentication code = %d, want 429", r.StatusCode)
+	}
+
+	var failures int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history h JOIN users u ON u.id = h.user_id
+		WHERE u.email = 'reauth-limit@example.test' AND NOT h.success AND h.method = 'reauth_totp'`).Scan(&failures); err != nil {
+		t.Fatalf("count reauthentication failures: %v", err)
+	}
+	if failures != 10 {
+		t.Fatalf("recorded reauthentication failures = %d, want 10", failures)
+	}
+
+	restarted := httpapi.New(httpapi.Deps{Auth: authStore, TwoFactorEnabled: true})
+	if r := cookieRequest(t, restarted, http.MethodDelete, start, cookie.Value, true, `{"code":"abcdef"}`); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("wrong reauthentication code after restart = %d, want 429", r.StatusCode)
+	}
+}
+
+func TestTwoFactorManagementRejectsBearerTokens(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+	})
+	userID := testdb.User(t, pool, "editor")
+	personal, _, err := auth.NewStore(pool).CreateToken(t.Context(), userID, "two-factor test", nil)
+	if err != nil {
+		t.Fatalf("create personal token: %v", err)
+	}
+	oauth := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
+
+	for name, token := range map[string]string{"personal token": personal, "OAuth token": oauth} {
+		if status, body := request(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/recovery-codes", token, `{}`); status != http.StatusForbidden {
+			t.Fatalf("%s regenerated recovery codes: %d %s, want 403", name, status, body)
+		}
+		if status, body := request(t, app, http.MethodDelete, "/api/v1/admin/security/two-factor", token, `{}`); status != http.StatusForbidden {
+			t.Fatalf("%s disabled two-step verification: %d %s, want 403", name, status, body)
+		}
+	}
+}
+
+func TestTwoFactorPolicyEndpoint(t *testing.T) {
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+	})
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/security/two-factor-policy", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("get two-factor policy = %d %s, want 200", status, body)
+	}
+	if !strings.Contains(string(body), `"required_roles":[]`) && !strings.Contains(string(body), `"required_roles":null`) {
+		t.Fatalf("default two-factor policy body = %s", body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/two-factor-policy", adminToken,
+		`{"required_roles":["administrator","editor"]}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"administrator"`) {
+		t.Fatalf("put two-factor policy = %d %s, want 200 with roles", status, body)
+	}
+	status, _ = request(t, app, http.MethodPut, "/api/v1/admin/security/two-factor-policy", adminToken,
+		`{"required_roles":["owner"]}`)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid two-factor policy = %d, want 422", status)
 	}
 }

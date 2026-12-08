@@ -20,11 +20,13 @@ GET /api/public/v1/menus/:location/:lang 1
 GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin/password-reset/requirements 1
+GET /api/v1/admin/security/two-factor 1
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 1
 GET /api/v1/admin/login-history 1
 GET /api/v1/admin/security/session-policy 2
+GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
@@ -70,7 +72,11 @@ POST /mcp 1
 POST /api/public/v1 1
 POST /api/public/v1 1
 POST /api/v1/admin/session 1
+POST /api/v1/admin/session/two-factor 1
 POST /api/v1/admin/password-reset 1
+POST /api/v1/admin/security/two-factor 1
+POST /api/v1/admin/security/two-factor/verify 1
+POST /api/v1/admin/security/two-factor/recovery-codes 1
 POST /api/v1/admin 1
 POST /api/v1/admin/redirects 3
 POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
@@ -92,6 +98,7 @@ PUT /api/public/v1 1
 PUT /api/public/v1 1
 PUT /api/v1/admin 1
 PUT /api/v1/admin/security/session-policy 2
+PUT /api/v1/admin/security/two-factor-policy 2
 PUT /api/v1/admin/security/password-policy 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
@@ -105,6 +112,7 @@ DELETE / 2
 DELETE /mcp 1
 DELETE /api/public/v1 1
 DELETE /api/public/v1 1
+DELETE /api/v1/admin/security/two-factor 1
 DELETE /api/v1/admin 1
 DELETE /api/v1/admin/session 1
 DELETE /api/v1/admin/sessions 1

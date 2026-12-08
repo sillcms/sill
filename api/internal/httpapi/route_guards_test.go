@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/httpapi"
 	"gocms/api/internal/testdb"
 )
 
@@ -22,7 +23,9 @@ var updateGuards = flag.Bool("update-guards", false, "rewrite testdata/route_gua
 // past it. The route table golden only counts handlers, so a swapped
 // capability inside auth.Require would otherwise go unnoticed.
 func TestAdminRouteGuardsGolden(t *testing.T) {
-	app, pool := newApp(t)
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+	})
 
 	roles := make([]string, 0, len(auth.RoleCapabilities))
 	for r := range auth.RoleCapabilities {

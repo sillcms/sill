@@ -21,7 +21,7 @@ var undocumentedRoutes = []string{"/mcp", "/api/public/v1/redirects"}
 var fiberParam = regexp.MustCompile(`:([A-Za-z_]+)`)
 
 func TestOpenAPIDescribesEveryRoute(t *testing.T) {
-	app := httpapi.New(httpapi.Deps{})
+	app := httpapi.New(httpapi.Deps{TwoFactorEnabled: true})
 	documents := map[string]map[string]map[string]any{
 		"public.json": openAPIPaths(t, openapi.Public),
 		"admin.json":  openAPIPaths(t, openapi.Admin),

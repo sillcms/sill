@@ -5,6 +5,7 @@ DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contr
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+DELETE /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/sessions/:id none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -32,6 +33,8 @@ GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
+GET /api/v1/admin/security/two-factor-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
@@ -52,7 +55,11 @@ POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed con
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/password-reset none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/security/two-factor/recovery-codes none=401 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/security/two-factor/verify none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/session/two-factor none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
@@ -64,6 +71,7 @@ PUT /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403
 PUT /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/security/two-factor-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/users/:id/role none=401 administrator=passed author=403 contributor=403 editor=403

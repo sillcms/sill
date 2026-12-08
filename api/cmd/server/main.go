@@ -52,6 +52,13 @@ func main() {
 	if err != nil {
 		fatal("session encryption key", err)
 	}
+	var twoFactorSecret string
+	if cfg.TwoFactorEnabled {
+		twoFactorSecret, err = twoFactorEncryptionSecret(cfg)
+		if err != nil {
+			fatal("two-factor encryption key", err)
+		}
+	}
 	if cfg.SessionEncryptionKey == "" {
 		slog.Warn("SESSION_ENCRYPTION_KEY is not set; generated a random development key for this process", "event", "auth.session_key_generated")
 	}
@@ -188,22 +195,28 @@ func main() {
 	if err := authStore.EnableSessionRotation(sessionSecret); err != nil {
 		fatal("session encryption key", err)
 	}
+	if cfg.TwoFactorEnabled {
+		if err := authStore.ConfigureTwoFactor(twoFactorSecret, cfg.TOTPIssuer); err != nil {
+			fatal("two-factor encryption key", err)
+		}
+	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:           pool,
-		Store:          content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
-		Redirects:      redirectStore,
-		Auth:           authStore,
-		Deploys:        notifier,
-		SiteURL:        cfg.SiteURL,
-		Media:          mediaStore,
-		MediaMaxBytes:  int64(cfg.MediaMaxMB) << 20,
-		LogRequests:    cfg.LogRequests,
-		Menus:          menuStore,
-		Terms:          terms.NewStore(pool, notifier),
-		Webhooks:       webhooks.NewStore(pool),
-		TrustedProxies: trustedProxies,
-		Settings:       settingsStore,
-		SiteSettings:   publicSettings,
+		Pool:             pool,
+		Store:            content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
+		Redirects:        redirectStore,
+		Auth:             authStore,
+		TwoFactorEnabled: cfg.TwoFactorEnabled,
+		Deploys:          notifier,
+		SiteURL:          cfg.SiteURL,
+		Media:            mediaStore,
+		MediaMaxBytes:    int64(cfg.MediaMaxMB) << 20,
+		LogRequests:      cfg.LogRequests,
+		Menus:            menuStore,
+		Terms:            terms.NewStore(pool, notifier),
+		Webhooks:         webhooks.NewStore(pool),
+		TrustedProxies:   trustedProxies,
+		Settings:         settingsStore,
+		SiteSettings:     publicSettings,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

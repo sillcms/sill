@@ -2284,6 +2284,20 @@
               }
             }
           },
+          "202": {
+            "description": "Password accepted; Set-Cookie carries a pending cms_session that must be verified with POST /api/v1/admin/session/two-factor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {"$ref": "#/components/schemas/TwoFactorChallenge"}
+                  }
+                }
+              }
+            }
+          },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
@@ -3689,6 +3703,47 @@
         }
       }
     },
+    "/api/v1/admin/session/two-factor": {
+      "post": {
+        "operationId": "completeTwoFactorLogin",
+        "summary": "Complete a password sign-in with an authenticator or recovery code; rotates the pending session cookie",
+        "tags": ["session"],
+        "security": [],
+        "parameters": [
+          {"name": "X-CMS-CSRF", "in": "header", "required": true, "schema": {"type": "string"}, "description": "Any non-empty value; a cross-site form cannot set it"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Six-digit authenticator code; exactly one of code or recovery_code is required"},
+                  "recovery_code": {"type": "string", "minLength": 12, "maxLength": 12, "description": "Single-use recovery code; exactly one of code or recovery_code is required"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; Set-Cookie carries the verified cms_session",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/User"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/api/v1/admin/sessions": {
       "get": {
         "operationId": "listSessions",
@@ -3926,6 +3981,115 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
+        }
+      }
+    },
+    "/api/v1/admin/security/two-factor": {
+      "get": {
+        "operationId": "getTwoFactorStatus",
+        "summary": "Read the signed-in user's two-step verification status",
+        "tags": ["security"],
+        "security": [{"sessionCookie": []}],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorStatus"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "operationId": "startTwoFactorEnrollment",
+        "summary": "Start authenticator enrollment and return its URI and recovery codes once",
+        "tags": ["security"],
+        "security": [{"sessionCookie": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["password"], "properties": {"password": {"type": "string", "description": "Current account password"}}}}}},
+        "responses": {
+          "200": {"description": "Enrollment started", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorEnrollment"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "disableTwoFactor",
+        "summary": "Turn off two-step verification unless policy requires the user's role to keep it",
+        "tags": ["security"],
+        "security": [{"sessionCookie": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "responses": {
+          "204": {"description": "Done"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/two-factor/verify": {
+      "post": {
+        "operationId": "completeTwoFactorEnrollment",
+        "summary": "Enable the pending authenticator enrollment with a six-digit code",
+        "tags": ["security"],
+        "security": [{"sessionCookie": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["code"], "properties": {"code": {"type": "string", "minLength": 6, "maxLength": 6}}}}}},
+        "responses": {
+          "204": {"description": "Done"},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/two-factor/recovery-codes": {
+      "post": {
+        "operationId": "regenerateRecoveryCodes",
+        "summary": "Replace the user's recovery codes and return the new plaintext set once",
+        "tags": ["security"],
+        "security": [{"sessionCookie": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"password": {"type": "string", "description": "Current account password; exactly one of password or code is required"}, "code": {"type": "string", "minLength": 6, "maxLength": 6, "description": "Current six-digit authenticator code; exactly one of password or code is required"}}}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "object", "required": ["recovery_codes"], "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}}}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/two-factor-policy": {
+      "get": {
+        "operationId": "getTwoFactorPolicy",
+        "summary": "Read the roles required to use two-step verification",
+        "tags": ["security"],
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorPolicy"}}}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "putTwoFactorPolicy",
+        "summary": "Replace the roles required to use two-step verification",
+        "tags": ["security"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TwoFactorPolicyInput"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/TwoFactorPolicy"}}}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -5642,7 +5806,8 @@
           "email",
           "success",
           "device",
-          "created_at"
+          "created_at",
+          "method"
         ],
         "properties": {
           "id": {
@@ -5668,7 +5833,53 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "method": {
+            "type": "string",
+            "enum": ["password", "totp", "recovery_code", "reauth_password", "reauth_totp"],
+            "description": "Credential step whose result this entry records"
           }
+        }
+      },
+      "TwoFactorChallenge": {
+        "type": "object",
+        "required": ["two_factor_required", "setup_required"],
+        "properties": {
+          "two_factor_required": {"type": "boolean", "const": true},
+          "setup_required": {"type": "boolean", "description": "True when policy requires the role and the user still has to enroll an authenticator"}
+        }
+      },
+      "TwoFactorStatus": {
+        "type": "object",
+        "required": ["enabled", "required", "recovery_codes_remaining"],
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "required": {"type": "boolean", "description": "True when policy requires the user's role to use two-step verification"},
+          "recovery_codes_remaining": {"type": "integer", "minimum": 0},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "TwoFactorEnrollment": {
+        "type": "object",
+        "required": ["uri", "recovery_codes"],
+        "properties": {
+          "uri": {"type": "string", "description": "otpauth:// URI to scan or enter in an authenticator app; returned only when enrollment starts"},
+          "recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}
+        }
+      },
+      "TwoFactorPolicy": {
+        "type": "object",
+        "required": ["required_roles", "updated_at"],
+        "properties": {
+          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "TwoFactorPolicyInput": {
+        "type": "object",
+        "required": ["required_roles"],
+        "properties": {
+          "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}}
         }
       },
       "SessionPolicy": {

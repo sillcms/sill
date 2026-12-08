@@ -23,6 +23,9 @@ type Config struct {
 	DeployDebounce         time.Duration
 	CMSSigningKey          logging.Secret
 	SessionEncryptionKey   logging.Secret
+	TOTPEncryptionKey      logging.Secret
+	TOTPIssuer             string
+	TwoFactorEnabled       bool
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
@@ -66,6 +69,8 @@ func Load() (Config, error) {
 		DeployDebounce:         30 * time.Second,
 		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
 		SessionEncryptionKey:   logging.Secret(os.Getenv("SESSION_ENCRYPTION_KEY")),
+		TOTPEncryptionKey:      logging.Secret(os.Getenv("TOTP_ENCRYPTION_KEY")),
+		TOTPIssuer:             getenv("TOTP_ISSUER", "Go CMS"),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
@@ -163,6 +168,13 @@ func Load() (Config, error) {
 			return c, errors.New("LOG_REQUESTS must be a boolean")
 		}
 		c.LogRequests = enabled
+	}
+	if v := os.Getenv("TWO_FACTOR_ENABLED"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("TWO_FACTOR_ENABLED must be a boolean")
+		}
+		c.TwoFactorEnabled = enabled
 	}
 	if v := os.Getenv("PUBLIC_API_RATE"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -284,6 +296,9 @@ func Load() (Config, error) {
 	}
 	if c.SessionEncryptionKey != "" && len(c.SessionEncryptionKey) < 16 {
 		return c, errors.New("SESSION_ENCRYPTION_KEY must be at least 16 characters")
+	}
+	if c.TOTPEncryptionKey != "" && len(c.TOTPEncryptionKey) < 16 {
+		return c, errors.New("TOTP_ENCRYPTION_KEY must be at least 16 characters")
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

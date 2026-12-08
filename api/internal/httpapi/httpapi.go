@@ -46,6 +46,9 @@ type Deps struct {
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
+	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
+	// store is configured separately because its secrets are only needed then.
+	TwoFactorEnabled bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -101,6 +104,9 @@ func New(d Deps) *fiber.App {
 	registerPublicAPIRoutes(app, d)
 
 	registerLoginRoutes(app, d)
+	if d.TwoFactorEnabled {
+		registerTwoFactorRoutes(app, d)
+	}
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
 	registerSessionRoutes(adm, d)
 	registerRedirectRoutes(adm, d)

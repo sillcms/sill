@@ -55,7 +55,7 @@ func TestLoginUpgradeDoesNotOverwriteChangedHash(t *testing.T) {
 	}()
 
 	go func() {
-		_, _, _, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+		_, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
 		loginDone <- err
 	}()
 	select {

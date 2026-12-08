@@ -44,7 +44,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `TRUNCATE entry_revisions, entries, terms, entry_terms, deploys, river_job, users, redirects, not_found_log, pending_publish_tags, media, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE entry_revisions, entries, terms, entry_terms, deploys, river_job, users, redirects, not_found_log, pending_publish_tags, media, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy, two_factor_policy RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate test tables: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO session_policy (id) VALUES (true)`); err != nil {
@@ -52,6 +52,9 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO password_policy (id) VALUES (true)`); err != nil {
 		t.Fatalf("reset password_policy: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO two_factor_policy (id) VALUES (true)`); err != nil {
+		t.Fatalf("reset two_factor_policy: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE site_state SET content_changed_at = now() WHERE id = 1`); err != nil {
 		t.Fatalf("reset site_state: %v", err)
