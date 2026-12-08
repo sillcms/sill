@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The repo's done check: Go format, vet and tests (one package at a time), web type check and tests.
+# The repo's done check: Go format, vet and tests (one package at a time), web type check and tests, admin type check and build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Each checkout gets its own test database, so agents working in parallel worktrees
@@ -22,6 +22,12 @@ fi
   ../scripts/gen-api-types.sh --check
   bunx tsc --noEmit -p tsconfig.json
   if ls src/**/*.test.ts >/dev/null 2>&1 || find src -name '*.test.ts' | grep -q .; then bun test; fi
+)
+(
+  cd admin
+  bun install --frozen-lockfile >/dev/null
+  bun run typecheck >/dev/null
+  bun run build >/dev/null
 )
 bun test ./scripts
 echo "check: ok"

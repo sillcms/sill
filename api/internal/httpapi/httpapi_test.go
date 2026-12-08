@@ -35,7 +35,7 @@ type testNotifier struct{}
 
 func (testNotifier) PublicContentChangedTx(context.Context, pgx.Tx, []string) error { return nil }
 
-func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
+func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
 	pool := testdb.Open(t)
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
@@ -50,7 +50,7 @@ func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		t.Fatalf("create admin token: %v", err)
 	}
 	adminToken = plaintext
-	app := httpapi.New(httpapi.Deps{
+	deps := httpapi.Deps{
 		Pool:        pool,
 		Store:       store,
 		Deploys:     deploys,
@@ -60,8 +60,11 @@ func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Terms:       terms.NewStore(pool, testNotifier{}),
 		Webhooks:    webhooks.NewStore(pool),
 		PublicToken: publicToken,
-	})
-	return app, pool
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	return httpapi.New(deps), pool
 }
 
 func request(t *testing.T, app *fiber.App, method, path, token, body string) (int, []byte) {

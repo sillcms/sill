@@ -1,12 +1,13 @@
 // Package httpapi exposes the CMS as one JSON API:
 //
 //	/api/v1/public/*  read-only, published content, PUBLIC_TOKEN (used by the Astro build)
-//	/api/v1/admin/*   reads and writes, per-user cms_ API tokens with role capabilities
+//	/api/v1/admin/*   reads and writes, per-user cms_ API tokens or a session cookie, with role capabilities
 package httpapi
 
 import (
 	"crypto/subtle"
 	"errors"
+	"net"
 	"strings"
 	"time"
 
@@ -42,6 +43,9 @@ type Deps struct {
 	Menus         *menus.Store
 	Terms         *terms.Store
 	Webhooks      *webhooks.Store
+	// TrustedProxies decides which X-Forwarded-For hops count when limiting
+	// logins by client address.
+	TrustedProxies []*net.IPNet
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -117,7 +121,9 @@ func New(d Deps) *fiber.App {
 		return c.JSON(fiber.Map{"data": e, "translations": tr, "terms": termList})
 	})
 
+	registerLoginRoutes(app, d)
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
+	registerSessionRoutes(adm, d)
 	registerRedirectRoutes(pub, adm, d)
 	registerRevisionRoutes(pub, adm, d)
 	registerMediaRoutes(pub, adm, d)

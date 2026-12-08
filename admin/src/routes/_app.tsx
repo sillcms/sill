@@ -1,0 +1,48 @@
+import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { createFileRoute, Outlet, redirect, useNavigate } from '@tanstack/react-router';
+import { ApiError, logout, sessionQuery } from '../api';
+
+export const Route = createFileRoute('/_app')({
+  beforeLoad: async ({ context }) => {
+    try {
+      await context.queryClient.ensureQueryData(sessionQuery);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login' });
+      throw err;
+    }
+  },
+  component: AppShell,
+});
+
+function AppShell() {
+  const { data: user } = useSuspenseQuery(sessionQuery);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const signOut = useMutation({
+    mutationFn: logout,
+    onSettled: () => {
+      queryClient.clear();
+      void navigate({ to: '/login' });
+    },
+  });
+
+  return (
+    <div className="shell">
+      <header className="shell-header">
+        <span className="brand">CMS</span>
+        <nav aria-label="Main" className="shell-nav" />
+        <div className="shell-user">
+          <span>
+            {user.name} <span className="role">({user.role})</span>
+          </span>
+          <button type="button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+            Log out
+          </button>
+        </div>
+      </header>
+      <main className="shell-main">
+        <Outlet />
+      </main>
+    </div>
+  );
+}

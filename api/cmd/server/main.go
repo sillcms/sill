@@ -163,22 +163,27 @@ func main() {
 	if err != nil {
 		fatal("site front door", err)
 	}
+	trustedProxies, err := sitecache.ParseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		fatal("trusted proxies", err)
+	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
-		Pool:          pool,
-		Store:         content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
-		Redirects:     redirectStore,
-		Auth:          authStore,
-		Deploys:       notifier,
-		PublicToken:   string(cfg.PublicToken),
-		SiteURL:       cfg.SiteURL,
-		Media:         mediaStore,
-		MediaMaxBytes: int64(cfg.MediaMaxMB) << 20,
-		LogRequests:   cfg.LogRequests,
-		Menus:         menuStore,
-		Terms:         terms.NewStore(pool, notifier),
-		Webhooks:      webhooks.NewStore(pool),
+		Pool:           pool,
+		Store:          content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
+		Redirects:      redirectStore,
+		Auth:           authStore,
+		Deploys:        notifier,
+		PublicToken:    string(cfg.PublicToken),
+		SiteURL:        cfg.SiteURL,
+		Media:          mediaStore,
+		MediaMaxBytes:  int64(cfg.MediaMaxMB) << 20,
+		LogRequests:    cfg.LogRequests,
+		Menus:          menuStore,
+		Terms:          terms.NewStore(pool, notifier),
+		Webhooks:       webhooks.NewStore(pool),
+		TrustedProxies: trustedProxies,
 	})
 	if cfg.SiteRenderMode == "static" {
 		app.Hooks().OnListen(func(fiber.ListenData) error {

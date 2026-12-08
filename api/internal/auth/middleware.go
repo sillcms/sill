@@ -8,17 +8,25 @@ import (
 )
 
 const (
-	userLocalsKey  = "auth.user"
-	tokenLocalsKey = "auth.token"
+	userLocalsKey    = "auth.user"
+	tokenLocalsKey   = "auth.token"
+	sessionLocalsKey = "auth.session"
+
+	// CSRFHeader must be present on every state-changing request that a cookie
+	// authenticates. A custom header was chosen over a double-submit token
+	// because browsers only send one cross-origin after a CORS preflight, which
+	// this API never grants, and it needs no token state.
+	CSRFHeader = "X-CMS-CSRF"
 )
 
-// Middleware resolves Authorization: Bearer cms_... to a user and stores the
-// user and token metadata in c.Locals.
+// Middleware resolves Authorization: Bearer cms_... or, without that header,
+// the session cookie to a user and stores the user and token or session in
+// c.Locals.
 func Middleware(store *Store) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		plaintext, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 		if !ok {
-			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			return sessionAuth(c, store)
 		}
 		u, tok, err := store.ResolveToken(c.Context(), plaintext)
 		if errors.Is(err, ErrInvalidToken) {
@@ -31,6 +39,30 @@ func Middleware(store *Store) fiber.Handler {
 		c.Locals(tokenLocalsKey, tok)
 		return c.Next()
 	}
+}
+
+func sessionAuth(c fiber.Ctx, store *Store) error {
+	cookie := c.Cookies(SessionCookieName)
+	if cookie == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	}
+	if !SafeMethod(c.Method()) && c.Get(CSRFHeader) == "" {
+		return fiber.NewError(fiber.StatusForbidden, "missing "+CSRFHeader+" header")
+	}
+	u, sess, err := store.ResolveSession(c.Context(), cookie)
+	if errors.Is(err, ErrInvalidToken) {
+		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	}
+	if err != nil {
+		return err
+	}
+	c.Locals(userLocalsKey, u)
+	c.Locals(sessionLocalsKey, sess)
+	return c.Next()
+}
+
+func SafeMethod(method string) bool {
+	return method == fiber.MethodGet || method == fiber.MethodHead || method == fiber.MethodOptions
 }
 
 func UserFromContext(c fiber.Ctx) (*User, bool) {
@@ -56,4 +88,9 @@ func Require(capability Capability) fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+func SessionFromContext(c fiber.Ctx) (*Session, bool) {
+	sess, ok := c.Locals(sessionLocalsKey).(*Session)
+	return sess, ok && sess != nil
 }

@@ -1,0 +1,68 @@
+import { queryOptions } from '@tanstack/react-query';
+
+export type User = {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly field?: string,
+  ) {
+    super(message);
+  }
+}
+
+// Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
+// writes without it.
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`/api/v1/admin${path}`, {
+    ...init,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-CMS-CSRF': '1', ...init.headers },
+  });
+  if (!res.ok) {
+    let detail = 'Something went wrong. Please try again.';
+    let field: string | undefined;
+    try {
+      const problem = await res.json();
+      detail = problem.detail || detail;
+      field = problem.errors?.[0]?.field;
+    } catch {
+      // not a problem+json body; keep the generic message
+    }
+    if (res.status === 429) detail = 'Too many attempts. Wait a few minutes and try again.';
+    throw new ApiError(res.status, detail, field);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export const sessionQuery = queryOptions({
+  queryKey: ['session'],
+  queryFn: async () => (await api<{ data: User }>('/session')).data,
+  retry: false,
+  staleTime: 60_000,
+});
+
+export function login(email: string, password: string) {
+  return api<{ data: User }>('/session', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  }).then((r) => r.data);
+}
+
+export function logout() {
+  return api<void>('/session', { method: 'DELETE' });
+}
+
+export function resetPassword(token: string, password: string) {
+  return api<void>('/password-reset', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+  });
+}

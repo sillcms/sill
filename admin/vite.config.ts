@@ -1,0 +1,15 @@
+import { tanstackRouter } from '@tanstack/router-plugin/vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig, loadEnv } from 'vite';
+
+// The admin talks to the Go API on its own origin; in development Vite
+// forwards /api there so the session cookie stays same-origin.
+export default defineConfig(({ mode }) => ({
+  plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: true }), react()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': loadEnv(mode, '.', '').CMS_API_URL || 'http://localhost:8795',
+    },
+  },
+}));
