@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,6 +32,33 @@ func liveTools(t *testing.T) []*mcp.Tool {
 		t.Fatalf("list tools: %v", err)
 	}
 	return result.Tools
+}
+
+func TestAgentSkillCatalogMatchesMCPServerTools(t *testing.T) {
+	const endpoint = "https://cms.example.com/mcp"
+	status, _, body := discoveryGet(t, NewDiscoveryHandler(endpoint), serverCardPath)
+	if status != http.StatusOK {
+		t.Fatalf("server card status = %d, want 200", status)
+	}
+	var card struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(body, &card); err != nil {
+		t.Fatalf("decode server card: %v", err)
+	}
+
+	status, _, body = discoveryGet(t, NewAgentCatalogHandler(endpoint, "https://site.example.com", false), agentSkillPath)
+	if status != http.StatusOK {
+		t.Fatalf("skill catalog status = %d, want 200", status)
+	}
+	document := string(body)
+	for _, tool := range card.Tools {
+		if !strings.Contains(document, "- `"+tool.Name+"`:") {
+			t.Errorf("skill catalog is missing MCP tool %q", tool.Name)
+		}
+	}
 }
 
 func discoveryGet(t *testing.T, handler http.Handler, path string) (int, http.Header, []byte) {

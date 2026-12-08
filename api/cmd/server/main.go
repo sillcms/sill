@@ -153,6 +153,7 @@ func main() {
 	siteConfig := sitecache.Config{
 		Origin:         cfg.RenderOriginURL,
 		APIOrigin:      cfg.CMSAPIURL,
+		SiteURL:        cfg.SiteURL,
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
 		Redirects:      redirectLookup,

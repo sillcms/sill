@@ -209,6 +209,10 @@ func assertAPIDiscoveryOff(t *testing.T, app *fiber.App, missingBody, homeBody s
 			t.Fatalf("GET %s = %d %q, want 404 %q", path, status, body, missingBody)
 		}
 	}
+	status, _, body := request(t, app, http.MethodGet, "/.well-known/ard.json", nil)
+	if status != http.StatusNotFound || string(body) != "404 page not found\n" {
+		t.Fatalf("GET /.well-known/ard.json = %d %q, want direct 404", status, body)
+	}
 
 	status, header, body := request(t, app, http.MethodGet, "/", nil)
 	if status != http.StatusOK || string(body) != homeBody {

@@ -66,6 +66,7 @@ type NotFoundRecorder interface {
 type Config struct {
 	Origin         string
 	APIOrigin      string
+	SiteURL        string
 	MCPPublicURL   string
 	Cache          Store
 	Redirects      RedirectLookup
@@ -229,12 +230,20 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.All(apiCatalogPath, door.serveAPICatalog)
 		app.All(openAPIDiscoveryPath, door.serveOpenAPI)
 	}
+	ard := adaptor.HTTPHandler(mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	app.Get("/.well-known/ard.json", ard)
+	app.Head("/.well-known/ard.json", ard)
 	if cfg.MCPPublicURL != "" {
 		mcpDiscovery := adaptor.HTTPHandler(mcpserver.NewDiscoveryHandler(cfg.MCPPublicURL))
 		for _, path := range []string{"/.well-known/mcp", "/.well-known/mcp/server-card.json"} {
 			app.Get(path, mcpDiscovery)
 			app.Head(path, mcpDiscovery)
 		}
+	}
+	agentCatalog := adaptor.HTTPHandler(mcpserver.NewAgentCatalogHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	for _, path := range []string{"/.well-known/agent.json", "/.well-known/agent-skills/index.json", "/.well-known/agent-skills/gocms-content/SKILL.md"} {
+		app.Get(path, agentCatalog)
+		app.Head(path, agentCatalog)
 	}
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
