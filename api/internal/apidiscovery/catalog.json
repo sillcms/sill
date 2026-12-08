@@ -1,0 +1,13 @@
+{
+  "linkset": [
+    {
+      "anchor": "/api/public/v1",
+      "service-desc": [
+        {
+          "href": "/api/public/v1/openapi.json",
+          "type": "application/vnd.oai.openapi+json"
+        }
+      ]
+    }
+  ]
+}

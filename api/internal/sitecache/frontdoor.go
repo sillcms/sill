@@ -218,6 +218,17 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		door.verifyBot(c)
 		return c.Next()
 	})
+	if door.apiDiscoveryEnabled() {
+		app.Use(func(c fiber.Ctx) error {
+			err := c.Next()
+			if c.Path() == "/" && (c.Method() == http.MethodGet || c.Method() == http.MethodHead) {
+				addAPICatalogLink(c)
+			}
+			return err
+		})
+		app.All(apiCatalogPath, door.serveAPICatalog)
+		app.All(openAPIDiscoveryPath, door.serveOpenAPI)
+	}
 	if cfg.MCPPublicURL != "" {
 		mcpDiscovery := adaptor.HTTPHandler(mcpserver.NewDiscoveryHandler(cfg.MCPPublicURL))
 		for _, path := range []string{"/.well-known/mcp", "/.well-known/mcp/server-card.json"} {
