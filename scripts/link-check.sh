@@ -26,13 +26,7 @@ work=$(mktemp -d)
 # Set LINK_CHECK_OUT_DIR to keep the built site for a closer look after a failure.
 site="${LINK_CHECK_OUT_DIR:-$work/site}"
 api_pid=""
-restore_templates() {
-  if [ -f "$work/search.astro.original" ]; then cp "$work/search.astro.original" web/src/themes/starter/search.astro; fi
-  if [ -f "$work/404.astro.original" ]; then cp "$work/404.astro.original" web/src/themes/starter/404.astro; fi
-  if [ -f "$work/template-resolution-test.added" ]; then rm -f web/src/pages/template-resolution-test.astro; fi
-}
 cleanup() {
-  restore_templates
   if [ -n "$api_pid" ]; then kill "$api_pid" 2>/dev/null || true; fi
   rm -rf "$work"
 }
@@ -63,21 +57,23 @@ curl -fs "$api_url/healthz" >/dev/null || { cat "$work/api.log"; exit 1; }
 
 CMS_API_URL="$api_url" CMS_ADMIN_TOKEN="$admin_token" bun scripts/link-check-seed.ts
 
-cp web/src/themes/starter/search.astro "$work/search.astro.original"
-cp web/src/themes/starter/404.astro "$work/404.astro.original"
-cat >web/src/themes/starter/search.astro <<'EOF'
+(
+  cd web
+  bun install --frozen-lockfile >/dev/null
+)
+mkdir "$work/web"
+tar -C web --exclude=./node_modules --exclude=./dist --exclude=./.astro -cf - . | tar -C "$work/web" -xf -
+ln -s "$PWD/web/node_modules" "$work/web/node_modules"
+
+cat >"$work/web/src/themes/starter/search.astro" <<'EOF'
 <p class="link-check-search-override">link-check-search-override</p>
 EOF
-cat >web/src/themes/starter/404.astro <<'EOF'
+cat >"$work/web/src/themes/starter/404.astro" <<'EOF'
 <p>link-check-404-override</p>
 EOF
-if [ -e web/src/pages/template-resolution-test.astro ]; then
-  echo "link check: web/src/pages/template-resolution-test.astro already exists" >&2
-  exit 1
-fi
 # Static export has no search route, so this noindex page renders the resolved
 # templates only for the build-time resolution check.
-cat >web/src/pages/template-resolution-test.astro <<'EOF'
+cat >"$work/web/src/pages/template-resolution-test.astro" <<'EOF'
 ---
 import { getTheme, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
 import { themeTemplate } from "../themes/template-modules";
@@ -103,16 +99,13 @@ const canonical = new URL("/template-resolution-test/", Astro.site?.href ?? "htt
   </body>
 </html>
 EOF
-touch "$work/template-resolution-test.added"
 
 (
-  cd web
-  bun install --frozen-lockfile >/dev/null
+  cd "$work/web"
   OUTPUT=static ASTRO_OUT_DIR="$site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
     CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" SITE_THEME=starter \
     ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 )
-restore_templates
 
 test_page="$site/template-resolution-test/index.html"
 if ! grep -q "link-check-search-override" "$test_page" 2>/dev/null; then
