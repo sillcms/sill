@@ -1,6 +1,7 @@
 // Term archive helpers shared by the archive route and the sitemap. Kept free
 // of Astro APIs so Bun tests can exercise them directly.
-import type { Language, Term, TermTranslation } from "./cms";
+import type { Language, Term, TermArchive, TermTranslation } from "./cms";
+import { listAlternates, pagedVersions, type ListAlternate, type PageVersion } from "./pagination";
 import { termPath } from "./paths";
 
 export type TermVersion = { lang: string; href: string; current: boolean };
@@ -18,4 +19,23 @@ export function termVersions(term: Pick<Term, "taxonomy" | "lang" | "slug">, tra
       href: termPath({ taxonomy: term.taxonomy, slug: version.slug, lang: version.lang }, langs),
       current: version.lang === term.lang,
     }));
+}
+
+// Published-entry counts by language for an archive's term and its translations.
+export function archiveCounts(term: Pick<Term, "lang" | "count">, translations: Pick<TermTranslation, "lang" | "count">[]): Record<string, number> {
+  return Object.fromEntries([term, ...translations].map((version) => [version.lang, version.count ?? 0]));
+}
+
+// The archive's language versions for one page, each at the same page number
+// when that language has it.
+export function archiveVersions(archive: Pick<TermArchive, "term" | "translations">, langs: Language[], page: number): PageVersion[] {
+  return pagedVersions(termVersions(archive.term, archive.translations, langs), archiveCounts(archive.term, archive.translations), page);
+}
+
+// An empty archive is left out of the sitemap, so it is noindex and offers no
+// alternates; neither does an archive with no other language.
+export function archiveAlternates(archive: Pick<TermArchive, "term" | "translations" | "entries">, langs: Language[], page: number): ListAlternate[] {
+  if (archive.entries.length === 0) return [];
+  const versions = archiveVersions(archive, langs, page);
+  return versions.length > 1 ? listAlternates(versions, langs.find((lang) => lang.is_default)?.code) : [];
 }

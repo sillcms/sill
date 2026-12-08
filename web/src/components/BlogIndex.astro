@@ -12,8 +12,10 @@ interface Props {
   title?: string;
   description?: string;
   empty?: string;
+  prev?: string;
+  next?: string;
 }
-const { posts, langs, settings, lang, eyebrow = "Blog", title = "Blog", description = "", empty = "No posts have been published yet." } = Astro.props;
+const { posts, langs, settings, lang, eyebrow = "Blog", title = "Blog", description = "", empty = "No posts have been published yet.", prev, next } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
   for (const block of entry.body) {
@@ -50,4 +52,20 @@ function excerpt(entry: Entry): string {
       ))}
     </ol>
   )}
+  {(prev || next) && (
+    <nav class="pagination" aria-label="Pagination">
+      {prev && <a rel="prev" href={prev}>Newer posts</a>}
+      {next && <a rel="next" href={next}>Older posts</a>}
+    </nav>
+  )}
 </section>
+<style>
+  .pagination {
+    display: flex;
+    gap: var(--space-4);
+    margin-block-start: var(--space-6);
+  }
+  .pagination a[rel="next"] {
+    margin-inline-start: auto;
+  }
+</style>

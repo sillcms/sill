@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Redirect } from "../lib/cms";
-import { commentLine, redirectLine } from "./_redirects";
+import type { Language, Redirect, Term } from "../lib/cms";
+import { commentLine, firstPageLines, redirectLine } from "./_redirects";
 
 const redirect = (source_path: string, target: string, status: Redirect["status"] = 301): Redirect => ({
   id: "id",
@@ -41,4 +41,20 @@ test("redirectLine drops sources and targets that are not site paths", () => {
 test("commentLine keeps unavailable redirects inside one comment line", () => {
   expect(commentLine(redirect("/gone/", "/", 410))).toBe("# 410 /gone/ -> /");
   expect(commentLine(redirect("/gone/\n/* /evil 200", "/", 451))).toBeNull();
+});
+
+test("firstPageLines redirects every list's page/1/ to the list itself", () => {
+  const langs: Language[] = [
+    { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
+    { code: "de", url_prefix: "de", is_default: false, direction: "ltr" },
+  ];
+  const terms = [
+    { taxonomy: "category", slug: "news", lang: "en" },
+    { taxonomy: "tag", slug: "alt", lang: "fr" },
+  ] as Term[];
+  expect(firstPageLines(langs, terms)).toEqual([
+    "/blog/page/1/ /blog/ 301",
+    "/de/blog/page/1/ /de/blog/ 301",
+    "/category/news/page/1/ /category/news/ 301",
+  ]);
 });

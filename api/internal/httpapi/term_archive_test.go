@@ -64,7 +64,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	}
 	var archive struct {
 		Data         []content.Entry     `json:"data"`
-		Term         terms.Term          `json:"term"`
+		Term         terms.CountedTerm   `json:"term"`
 		Translations []terms.Translation `json:"translations"`
 	}
 	if err := json.Unmarshal(raw, &archive); err != nil {
@@ -80,6 +80,9 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if len(archive.Translations) != 1 || archive.Translations[0] != want {
 		t.Fatalf("archive translations = %+v, want [%+v]", archive.Translations, want)
 	}
+	if archive.Term.Count != 1 {
+		t.Fatalf("archive term count = %d, want 1", archive.Term.Count)
+	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/de/"+german.Slug+"/entries", public, nil)
 	if status != fiber.StatusOK {
@@ -92,6 +95,9 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	want = terms.Translation{ID: english.ID, Lang: "en", Slug: english.Slug, Count: 1}
 	if len(archive.Translations) != 1 || archive.Translations[0] != want {
 		t.Fatalf("german archive translations = %+v, want [%+v]", archive.Translations, want)
+	}
+	if archive.Term.ID != german.ID || archive.Term.Count != 0 {
+		t.Fatalf("german archive term = %+v, want %s with count 0", archive.Term, german.ID)
 	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+termSlug("missing")+"/entries", public, nil)

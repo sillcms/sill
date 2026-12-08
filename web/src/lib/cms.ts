@@ -28,6 +28,7 @@ export type Term = {
   count?: number;
 };
 export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
+// The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
 export type Redirect = {
   id: string;
@@ -85,6 +86,11 @@ const esc = encodeURIComponent;
 export const languages = async () => (await get<{ data: Language[] }>("/api/v1/public/languages")).data;
 export const entries = async (lang = "", type = "") =>
   (await get<{ data: Entry[] }>(`/api/v1/public/entries?lang=${esc(lang)}&type=${esc(type)}`)).data;
+// One page of published entries plus the published count per language.
+export const entriesPage = async (lang: string, type: string, limit: number, offset: number) =>
+  await get<{ data: Entry[]; counts: Record<string, number> }>(
+    `/api/v1/public/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}&offset=${offset}`,
+  );
 export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/api/v1/public/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
 export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;
@@ -101,9 +107,9 @@ export async function terms(): Promise<Term[]> {
   }
 }
 
-export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string): Promise<TermArchive | null> {
+export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, offset: number): Promise<TermArchive | null> {
   const result = await getOptional<{ data: Entry[]; term: Term; translations: TermTranslation[] }>(
-    `/api/v1/public/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries`,
+    `/api/v1/public/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries?limit=${limit}&offset=${offset}`,
   );
   return result ? { term: result.term, entries: result.data, translations: result.translations } : null;
 }

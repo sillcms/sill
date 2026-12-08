@@ -184,7 +184,7 @@ func (s *Store) Languages(ctx context.Context) ([]Language, error) {
 func (s *Store) ListPublished(ctx context.Context, lang, typ string) ([]Entry, error) {
 	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
 		WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
-		ORDER BY published_at DESC`, lang, typ))
+		ORDER BY published_at DESC, id DESC`, lang, typ))
 }
 
 func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, error) {

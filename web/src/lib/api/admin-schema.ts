@@ -589,7 +589,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List all published entries */
+        /** List published entries, all or one page */
         get: operations["buildListEntries"];
         put?: never;
         post?: never;
@@ -2752,6 +2752,9 @@ export interface operations {
             query?: {
                 lang?: components["parameters"]["LangQuery"];
                 type?: components["parameters"]["TypeQuery"];
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
             };
             header?: never;
             path?: never;
@@ -2767,6 +2770,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"][];
+                        /** @description Published entries of the requested type per language; present only when limit or offset is given */
+                        counts?: {
+                            [key: string]: number;
+                        };
                     };
                 };
             };
@@ -3021,6 +3028,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"][];
+                        term: components["schemas"]["CountedTerm"];
+                        translations: {
+                            /** Format: uuid */
+                            id: string;
+                            lang: string;
+                            slug: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
                     };
                 };
             };

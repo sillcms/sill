@@ -107,6 +107,21 @@ func New(d Deps) *fiber.App {
 		return c.JSON(fiber.Map{"data": langs})
 	})
 	pub.Get("/entries", func(c fiber.Ctx) error {
+		if c.Query("limit") != "" || c.Query("offset") != "" {
+			limit, offset, err := listPage(c)
+			if err != nil {
+				return err
+			}
+			list, err := d.Store.ListPublishedPage(c.Context(), c.Query("lang"), c.Query("type"), limit, offset)
+			if err != nil {
+				return err
+			}
+			counts, err := d.Store.PublishedCounts(c.Context(), c.Query("type"))
+			if err != nil {
+				return err
+			}
+			return c.JSON(fiber.Map{"data": list, "counts": counts})
+		}
 		list, err := d.Store.ListPublished(c.Context(), c.Query("lang"), c.Query("type"))
 		if err != nil {
 			return err

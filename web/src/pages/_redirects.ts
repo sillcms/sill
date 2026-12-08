@@ -1,7 +1,8 @@
 // Build-time endpoint for the redirect format used by Cloudflare Pages and Netlify.
 // Astro ignores underscore routes in src/pages; astro.config.mjs injects this one.
 import type { APIRoute } from "astro";
-import { redirects, type Redirect } from "../lib/cms";
+import { languages, redirects, terms, type Language, type Redirect, type Term } from "../lib/cms";
+import { blogPath, termPath } from "../lib/paths";
 
 const redirectStatuses = new Set([301, 302, 307]);
 const unavailableStatuses = new Set([410, 451]);
@@ -21,9 +22,18 @@ export const redirectLine = (r: Redirect) =>
 export const commentLine = (r: Redirect) =>
   tokenSafe(r.source_path) && tokenSafe(r.target) ? `# ${r.status} ${r.source_path} -> ${r.target}` : null;
 
+// A list's first page lives at the list's own address. Server mode answers
+// page/1/ with a 301; a static host needs the same redirect written here.
+export const firstPageLines = (langs: Language[], allTerms: Term[]) =>
+  [
+    ...langs.map((lang) => blogPath(lang.code, langs)),
+    ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),
+  ].map((base) => `${base}page/1/ ${base} 301`);
+
 export const GET: APIRoute = async () => {
-  const all = await redirects();
-  const lines = all.map(redirectLine).filter((line): line is string => line !== null);
+  const [all, langs, allTerms] = await Promise.all([redirects(), languages(), terms()]);
+  // CMS redirects come first: hosts apply the first rule that matches.
+  const lines = [...all.map(redirectLine).filter((line): line is string => line !== null), ...firstPageLines(langs, allTerms)];
   const unavailable = all.filter((r) => unavailableStatuses.has(r.status));
   const body = [
     "# Managed by the CMS; generated at build time.",

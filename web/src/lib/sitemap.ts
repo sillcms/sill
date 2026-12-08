@@ -39,7 +39,7 @@ export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[],
   return links;
 }
 
-// Shared by the sitemap and the blog index page head so the two always agree.
+// Page 1 of the blog index offers these same links in its head.
 export function blogIndexAlternates(langs: Language[], site: string | URL): SitemapAlternate[] {
   const alternates = langs.map((candidate) => ({
     hreflang: candidate.code,

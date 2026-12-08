@@ -34,8 +34,8 @@ test("redirects a configured home's own address to its language root", () => {
 });
 
 test("resolves language blog indexes", () => {
-  expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "blog", lang: "en" });
-  expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de" });
+  expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "blog", lang: "en", page: 1 });
+  expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de", page: 1 });
 });
 
 test("resolves posts and pages to exact public API lookups", () => {
@@ -52,9 +52,29 @@ test("rejects paths that cannot be entries", () => {
 });
 
 test("resolves category and tag archives per language", () => {
-  expect(resolveRequestPath("/category/news/", langs)).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news" });
-  expect(resolveRequestPath("/de/tag/go-lang/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "de", slug: "go-lang" });
+  expect(resolveRequestPath("/category/news/", langs)).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 1 });
+  expect(resolveRequestPath("/de/tag/go-lang/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "de", slug: "go-lang", page: 1 });
   expect(resolveRequestPath("/category/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "category" });
   expect(resolveRequestPath("/tag/Bad_Slug/", langs)).toEqual({ kind: "not-found" });
   expect(resolveRequestPath("/category/a/b/", langs)).toEqual({ kind: "not-found" });
+});
+
+test("resolves later pages of the blog index and term archives", () => {
+  expect(resolveRequestPath("/blog/page/2/", langs)).toEqual({ kind: "blog", lang: "en", page: 2 });
+  expect(resolveRequestPath("/de/blog/page/12/", langs)).toEqual({ kind: "blog", lang: "de", page: 12 });
+  expect(resolveRequestPath("/category/news/page/3/", langs)).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news", page: 3 });
+  expect(resolveRequestPath("/he/tag/go/page/2/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "he", slug: "go", page: 2 });
+  expect(resolveRequestPath("/blog/page/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "page" });
+});
+
+test("sends page 1 back to the list's own path", () => {
+  expect(resolveRequestPath("/blog/page/1/", langs)).toEqual({ kind: "redirect", location: "/blog/" });
+  expect(resolveRequestPath("/de/blog/page/1/", langs)).toEqual({ kind: "redirect", location: "/de/blog/" });
+  expect(resolveRequestPath("/de/category/news/page/1/", langs)).toEqual({ kind: "redirect", location: "/de/category/news/" });
+});
+
+test("rejects page numbers that are not canonical", () => {
+  for (const path of ["/blog/page/0/", "/blog/page/02/", "/blog/page/x/", "/blog/page/1234567/", "/blog/pages/2/", "/category/news/page/01/", "/category/news/page/2/3/"]) {
+    expect(resolveRequestPath(path, langs)).toEqual({ kind: "not-found" });
+  }
 });

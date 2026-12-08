@@ -2662,7 +2662,7 @@
     "/api/v1/public/entries": {
       "get": {
         "operationId": "buildListEntries",
-        "summary": "List all published entries",
+        "summary": "List published entries, all or one page",
         "tags": [
           "build"
         ],
@@ -2672,6 +2672,12 @@
           },
           {
             "$ref": "#/components/parameters/TypeQuery"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
           }
         ],
         "security": [
@@ -2695,6 +2701,14 @@
                       "items": {
                         "$ref": "#/components/schemas/Entry"
                       }
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "description": "Published entries of the requested type per language; present only when limit or offset is given"
                     }
                   }
                 }
@@ -3167,13 +3181,46 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "term",
+                    "translations"
                   ],
                   "properties": {
                     "data": {
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/Entry"
+                      }
+                    },
+                    "term": {
+                      "$ref": "#/components/schemas/CountedTerm"
+                    },
+                    "translations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "lang",
+                          "slug",
+                          "count"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "lang": {
+                            "type": "string"
+                          },
+                          "slug": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        }
                       }
                     }
                   }
