@@ -66,27 +66,7 @@ CMS_API_URL="$api_url" CMS_ADMIN_TOKEN="$admin_token" bun scripts/link-check-see
 cp web/src/themes/starter/search.astro "$work/search.astro.original"
 cp web/src/themes/starter/404.astro "$work/404.astro.original"
 cat >web/src/themes/starter/search.astro <<'EOF'
----
-import SearchResults from "../../components/SearchResults.astro";
-import type { Language, SearchResult, SiteSettings } from "../../lib/cms";
-
-interface Props {
-  lang: string;
-  langs: Language[];
-  settings: SiteSettings;
-  query: string;
-  result?: SearchResult;
-}
-const { lang, langs, settings, query, result } = Astro.props;
----
-<div class="link-check-search-override">
-  <SearchResults lang={lang} langs={langs} settings={settings} query={query} result={result} />
-</div>
-<style>
-  .link-check-search-override {
-    color: rgb(1, 2, 3);
-  }
-</style>
+<p class="link-check-search-override">link-check-search-override</p>
 EOF
 cat >web/src/themes/starter/404.astro <<'EOF'
 <p>link-check-404-override</p>
