@@ -29,9 +29,12 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// StoredResponse is the response data replayed for a matching key. Rate-limit
+// headers are excluded because they describe one attempt's limiter state.
 type StoredResponse struct {
 	Status      int
 	ContentType string
+	Location    string
 	Body        []byte
 }
 
@@ -75,9 +78,9 @@ func (s *Store) Begin(ctx context.Context, userID uuid.UUID, method, path, key s
 	var existingHash []byte
 	var replayable bool
 	var leaseExpired bool
-	err = s.pool.QueryRow(ctx, `SELECT body_hash, status, content_type, response_body, replayable, locked_until <= now() FROM idempotency_keys
+	err = s.pool.QueryRow(ctx, `SELECT body_hash, status, content_type, location, response_body, replayable, locked_until <= now() FROM idempotency_keys
 		WHERE user_id = $1 AND method = $2 AND path = $3 AND key = $4`, userID, method, path, key).
-		Scan(&existingHash, &status, &claim.Stored.ContentType, &responseBody, &replayable, &leaseExpired)
+		Scan(&existingHash, &status, &claim.Stored.ContentType, &claim.Stored.Location, &responseBody, &replayable, &leaseExpired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return claim, ErrInProgress
 	}
@@ -121,9 +124,9 @@ func (s *Store) Complete(ctx context.Context, userID uuid.UUID, method, path, ke
 	if !replayable {
 		body = nil
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET status = $6, content_type = $7, response_body = $8, replayable = $9
+	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET status = $6, content_type = $7, response_body = $8, replayable = $9, location = $10
 		WHERE user_id = $1 AND method = $2 AND path = $3 AND key = $4 AND lease_token = $5`,
-		userID, method, path, key, leaseToken, response.Status, response.ContentType, body, replayable)
+		userID, method, path, key, leaseToken, response.Status, response.ContentType, body, replayable, response.Location)
 	if err != nil {
 		return false, fmt.Errorf("store idempotent response: %w", err)
 	}
