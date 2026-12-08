@@ -22,6 +22,7 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [go-expert](go-expert/SKILL.md) | Write, review and test Go in `api/`: errors, context, concurrency, safety, security, and this repository's Fiber, pgx, River and slog conventions. |
 | [modern-go](modern-go/SKILL.md) | Check what the `go` line in `api/go.mod` allows, modernize old idioms, and bump the Go version. |
 | [go-performance](go-performance/SKILL.md) | Make working Go code faster with benchmarks, profiles, fewer allocations and cheaper queries. |
+| [tanstack-admin](tanstack-admin/SKILL.md) | Write, review and test the admin app in `admin/`: TanStack Router routes, guards and search params, TanStack Query keys, loaders and mutations, and this repository's API client and form patterns. |
 
 ## Origin
 
@@ -32,3 +33,5 @@ These skills are adapted from the agent skills in [emdash-cms/emdash](https://gi
 `writing-comments`, `triaging-bugs`, `writing-prs`, `landing-branches` (from `merge`), `building-alternatives` and `judging-alternatives` (from `astro-adversary-blue` and `astro-adversary-purple`) and `analyzing-delegate-runs` (from `analyze-github-action-logs`) are adapted from the agent skills in [withastro/astro](https://github.com/withastro/astro) (`.agents/skills/`), which are MIT licensed (copyright 2021 Fred K. Schott; license text in [ASTRO-LICENSE.txt](ASTRO-LICENSE.txt)). The finding threshold and failure-handling checks in `reviewing-changes`, the "How to work" rules in `AGENTS.md`, and the server-first rule in `building-cms-site` come from Astro's code review skill, its `AGENTS.md` and its [design principles](https://docs.astro.build/en/concepts/why-astro/). Astro's `astro-developer` (a guide to Astro's own internals) and `changeset` (this repository has no packages or changelog) are not copied, and neither are its per-skill `evals/` files, which need Astro's eval runner.
 
 `go-expert`, `modern-go` and `go-performance` come from [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (MIT licensed) through an intermediate adaptation written for another company's Go services. They are rewritten for this repository's stack. Each skill's `NOTICE.md` names the upstream commit and holds the license text.
+
+`tanstack-admin` adapts parts of the agent skills that ship inside the `@tanstack/router-core`, `@tanstack/react-router` and `@tanstack/router-plugin` npm packages (MIT licensed, copyright 2021-present Tanner Linsley); its `NOTICE.md` names the package versions, lists what was adapted and holds the license text. Its TanStack Query material is written fresh from the Query v5 documentation, since Query ships no agent skill.
