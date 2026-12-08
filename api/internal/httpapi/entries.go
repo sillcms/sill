@@ -47,7 +47,11 @@ func registerPublicEntryRoutes(pub fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": e, "translations": tr, "terms": termList})
+		localized := []content.Entry{e}
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, c.Params("lang")); err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": localized[0], "translations": tr, "terms": termList})
 	})
 }
 

@@ -28,4 +28,9 @@ flush();
 ---
 {items.map((item) => "html" in item
   ? <Fragment set:html={item.html} />
-  : <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />)}
+  : item.image.caption
+    ? <figure>
+        <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />
+        <figcaption>{item.image.caption}</figcaption>
+      </figure>
+    : <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />)}

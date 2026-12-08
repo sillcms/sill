@@ -396,3 +396,71 @@ func TestPublicAPIOmitsInactiveLanguageTranslations(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicAPIMediaTextKeepsBlockValues(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	key := "2026/12/" + uuid.NewString() + ".png"
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status)
+		VALUES ($1,$2,'image.png','image/png',1,'','','sha','live')`, uuid.New(), key); err != nil {
+		t.Fatalf("insert media: %v", err)
+	}
+	published := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	body := `[{"_type":"image","src":"/media/` + key + `","alt":"A lake at dawn","caption":"block caption","width":1200,"height":800}]`
+	insertPublicAPIEntry(t, pool, lang, "media-block-text", "published", &published, nil, body, "")
+
+	for _, path := range []string{
+		"/api/public/v1/entries/post/" + lang + "/media-block-text",
+		"/api/v1/public/entries/post/" + lang + "/media-block-text",
+	} {
+		token := ""
+		if strings.HasPrefix(path, "/api/v1/public/") {
+			token = "public-token-123456"
+		}
+		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("%s status = %d, body %s", path, status, raw)
+		}
+		entry := decodePublicAPIBody(t, raw)["data"].(map[string]any)
+		image := entry["body"].([]any)[0].(map[string]any)
+		if image["alt"] != "A lake at dawn" || image["caption"] != "block caption" {
+			t.Fatalf("%s image text = alt %v caption %v, want block values", path, image["alt"], image["caption"])
+		}
+	}
+}
+
+func TestPublicAPIResolvesMediaTextByLanguage(t *testing.T) {
+	app, pool := testApp(t)
+	translatedLang := publicAPILanguage(t, pool)
+	fallbackLang := publicAPILanguage(t, pool)
+	key := "2026/12/" + uuid.NewString() + ".png"
+	mediaID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status)
+		VALUES ($1,$2,'image.png','image/png',1,'default alt','default caption','sha','live')`, mediaID, key); err != nil {
+		t.Fatalf("insert media: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media_translations (media_id,lang,alt,caption) VALUES ($1,$2,'translated alt','translated caption')`, mediaID, translatedLang); err != nil {
+		t.Fatalf("insert media translation: %v", err)
+	}
+	published := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	body := `[{"_type":"image","src":"/media/` + key + `","width":1200,"height":800}]`
+	insertPublicAPIEntry(t, pool, translatedLang, "media-text", "published", &published, nil, body, "")
+	insertPublicAPIEntry(t, pool, fallbackLang, "media-text", "published", &published, nil, body, "")
+
+	assertText := func(path, token string, wantAlt, wantCaption string) {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("%s status = %d, body %s", path, status, raw)
+		}
+		entry := decodePublicAPIBody(t, raw)["data"].(map[string]any)
+		image := entry["body"].([]any)[0].(map[string]any)
+		if image["alt"] != wantAlt || image["caption"] != wantCaption {
+			t.Fatalf("%s image text = alt %v caption %v, want %q/%q", path, image["alt"], image["caption"], wantAlt, wantCaption)
+		}
+	}
+	assertText("/api/public/v1/entries/post/"+translatedLang+"/media-text", "", "translated alt", "translated caption")
+	assertText("/api/public/v1/entries/post/"+fallbackLang+"/media-text", "", "default alt", "default caption")
+	assertText("/api/v1/public/entries/post/"+translatedLang+"/media-text", "public-token-123456", "translated alt", "translated caption")
+	assertText("/api/v1/public/entries/post/"+fallbackLang+"/media-text", "public-token-123456", "default alt", "default caption")
+}

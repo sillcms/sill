@@ -55,6 +55,11 @@ func roleToken(t *testing.T, pool *pgxpool.Pool, role string) string {
 
 func upload(t *testing.T, app *fiber.App, token, filename string, data []byte) (int, []byte) {
 	t.Helper()
+	return uploadWithText(t, app, token, filename, data, "a picture", "a default caption")
+}
+
+func uploadWithText(t *testing.T, app *fiber.App, token, filename string, data []byte, alt, caption string) (int, []byte) {
+	t.Helper()
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	part, err := w.CreateFormFile("file", filename)
@@ -62,7 +67,8 @@ func upload(t *testing.T, app *fiber.App, token, filename string, data []byte) (
 		t.Fatal(err)
 	}
 	_, _ = part.Write(data)
-	_ = w.WriteField("alt", "a picture")
+	_ = w.WriteField("alt", alt)
+	_ = w.WriteField("caption", caption)
 	_ = w.Close()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/media", &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
@@ -116,7 +122,7 @@ func TestMediaAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := created.Data
-	if item.MIME != "image/png" || item.Width == nil || *item.Width != 3 || *item.Height != 2 || item.Alt != "a picture" {
+	if item.MIME != "image/png" || item.Width == nil || *item.Width != 3 || *item.Height != 2 || item.Alt != "a picture" || item.Caption != "a default caption" {
 		t.Fatalf("unexpected item: %+v", item)
 	}
 	key, ok := strings.CutPrefix(item.URL, "/media/")
@@ -140,14 +146,138 @@ func TestMediaAPI(t *testing.T) {
 		t.Fatalf("editor patch = %d, want 200", code)
 	}
 	code, raw = request(t, app, http.MethodGet, "/api/v1/admin/media", author, "")
-	if code != http.StatusOK || !bytes.Contains(raw, []byte("new alt")) {
+	if code != http.StatusOK || !bytes.Contains(raw, []byte("new alt")) || !bytes.Contains(raw, []byte("a default caption")) {
 		t.Fatalf("list = %d %s", code, raw)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ('de','de',false) ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert de language: %v", err)
+	}
+	translationPath := path + "/translations/de"
+	if code, _ := request(t, app, http.MethodPut, translationPath, other, `{"alt":"deutsches Alt","caption":"deutsche Bildunterschrift"}`); code != http.StatusForbidden {
+		t.Fatalf("other author translation put = %d, want 403", code)
+	}
+	code, raw = request(t, app, http.MethodPut, translationPath, editor, `{"alt":"deutsches Alt","caption":"deutsche Bildunterschrift"}`)
+	if code != http.StatusOK {
+		t.Fatalf("editor translation put = %d %s, want 200", code, raw)
+	}
+	var translation struct {
+		Data media.Text `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &translation); err != nil {
+		t.Fatal(err)
+	}
+	if translation.Data.Alt != "deutsches Alt" || translation.Data.Caption != "deutsche Bildunterschrift" || translation.Data.Lang != "de" {
+		t.Fatalf("translation put response = %+v", translation.Data)
+	}
+	code, raw = request(t, app, http.MethodGet, translationPath, author, "")
+	if code != http.StatusOK || !bytes.Contains(raw, []byte("deutsches Alt")) {
+		t.Fatalf("translation get = %d %s", code, raw)
+	}
+	var translationGet struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &translationGet); err != nil {
+		t.Fatalf("decode translation get: %v", err)
+	}
+	if translationGet.Data["alt_fallback"] != false || translationGet.Data["caption_fallback"] != false {
+		t.Fatalf("translated text fallback flags = %v", translationGet.Data)
+	}
+	code, raw = request(t, app, http.MethodGet, "/api/v1/admin/media?lang=de", author, "")
+	if code != http.StatusOK || !bytes.Contains(raw, []byte("deutsche Bildunterschrift")) {
+		t.Fatalf("localized list = %d %s", code, raw)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ('fr','fr',false) ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert fr language: %v", err)
+	}
+	code, raw = request(t, app, http.MethodGet, path+"/translations/fr", author, "")
+	if code != http.StatusOK || !bytes.Contains(raw, []byte("new alt")) || !bytes.Contains(raw, []byte("a default caption")) {
+		t.Fatalf("fallback translation get = %d %s", code, raw)
+	}
+	translationGet.Data = nil
+	if err := json.Unmarshal(raw, &translationGet); err != nil {
+		t.Fatalf("decode fallback translation get: %v", err)
+	}
+	if translationGet.Data["alt_fallback"] != true || translationGet.Data["caption_fallback"] != true {
+		t.Fatalf("fallback text flags = %v", translationGet.Data)
 	}
 	if code, _ := request(t, app, http.MethodDelete, path, author, ""); code != http.StatusNoContent {
 		t.Fatalf("owner delete = %d, want 204", code)
 	}
 	if _, err := driver.Open(t.Context(), key); err == nil {
 		t.Fatal("file should be deleted with its row")
+	}
+}
+
+func TestMediaTextValidation(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	author := roleToken(t, pool, "author")
+	longAlt := strings.Repeat("a", 1001)
+	longCaption := strings.Repeat("c", 2001)
+	invalidUTF8 := string([]byte{0xff})
+
+	for _, tc := range []struct {
+		name    string
+		alt     string
+		caption string
+	}{
+		{name: "long alt", alt: longAlt, caption: "caption"},
+		{name: "long caption", alt: "alt", caption: longCaption},
+		{name: "NUL alt", alt: "\x00", caption: "caption"},
+		{name: "invalid UTF-8 caption", alt: "alt", caption: invalidUTF8},
+	} {
+		t.Run("upload "+tc.name, func(t *testing.T) {
+			if code, raw := uploadWithText(t, app, author, "valid.png", pngBytes(t), tc.alt, tc.caption); code != http.StatusUnprocessableEntity {
+				t.Fatalf("upload status = %d body %s, want 422", code, raw)
+			}
+		})
+	}
+
+	code, raw := upload(t, app, author, "valid.png", pngBytes(t))
+	if code != http.StatusCreated {
+		t.Fatalf("valid upload = %d %s", code, raw)
+	}
+	var created struct {
+		Data media.Item `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/admin/media/" + created.Data.ID.String()
+	translationPath := path + "/translations/de"
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ('de','de',false) ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert de language: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "long alt", body: `{"alt":"` + longAlt + `"}`},
+		{name: "NUL caption", body: `{"caption":"\u0000"}`},
+	} {
+		t.Run("patch "+tc.name, func(t *testing.T) {
+			if code, raw := request(t, app, http.MethodPatch, path, author, tc.body); code != http.StatusUnprocessableEntity {
+				t.Fatalf("patch status = %d body %s, want 422", code, raw)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "long caption", body: `{"alt":"alt","caption":"` + longCaption + `"}`},
+		{name: "NUL alt", body: `{"alt":"\u0000","caption":"caption"}`},
+	} {
+		t.Run("put "+tc.name, func(t *testing.T) {
+			if code, raw := request(t, app, http.MethodPut, translationPath, author, tc.body); code != http.StatusUnprocessableEntity {
+				t.Fatalf("put status = %d body %s, want 422", code, raw)
+			}
+		})
+	}
+
+	code, raw = request(t, app, http.MethodPatch, path, author, `{"alt":"`+strings.Repeat("a", 1000)+`","caption":"`+strings.Repeat("c", 2000)+`"}`)
+	if code != http.StatusOK {
+		t.Fatalf("boundary patch = %d %s, want 200", code, raw)
 	}
 }
 

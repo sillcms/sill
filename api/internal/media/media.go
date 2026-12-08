@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -48,10 +49,22 @@ type Item struct {
 	Width      *int       `json:"width"`
 	Height     *int       `json:"height"`
 	Alt        string     `json:"alt"`
+	Caption    string     `json:"caption"`
 	SHA256     string     `json:"sha256"`
 	UploadedBy *uuid.UUID `json:"uploaded_by"`
 	CreatedAt  time.Time  `json:"created_at"`
 	URL        string     `json:"url"`
+}
+
+// Text is the effective alt text and caption for one language. The fallback
+// flags mark values that come from the default language rather than a saved
+// translation for Lang.
+type Text struct {
+	Lang            string `json:"lang"`
+	Alt             string `json:"alt"`
+	Caption         string `json:"caption"`
+	AltFallback     bool   `json:"alt_fallback"`
+	CaptionFallback bool   `json:"caption_fallback"`
 }
 
 type Store struct {
@@ -64,6 +77,27 @@ func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicCha
 	return &Store{pool: pool, driver: driver, notify: deploy.RequireNotifier(notify)}
 }
 
+const (
+	maxAltRunes     = 1000
+	maxCaptionRunes = 2000
+)
+
+func validateText(alt, caption string) error {
+	if !utf8.ValidString(alt) || strings.ContainsRune(alt, 0) {
+		return ValidationError{Msg: "alt is not valid text", Field: "alt"}
+	}
+	if utf8.RuneCountInString(alt) > maxAltRunes {
+		return ValidationError{Msg: "alt is too long", Field: "alt"}
+	}
+	if !utf8.ValidString(caption) || strings.ContainsRune(caption, 0) {
+		return ValidationError{Msg: "caption is not valid text", Field: "caption"}
+	}
+	if utf8.RuneCountInString(caption) > maxCaptionRunes {
+		return ValidationError{Msg: "caption is too long", Field: "caption"}
+	}
+	return nil
+}
+
 var allowed = map[string]string{
 	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif",
 	"image/webp": ".webp", "image/avif": ".avif", "application/pdf": ".pdf",
@@ -73,7 +107,12 @@ func storageKey(id uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s%s", at.Year(), at.Month(), id, ext)
 }
 
-func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, max int64, user *auth.User) (Item, error) {
+func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.Reader, max int64, user *auth.User) (Item, error) {
+	alt = strings.TrimSpace(alt)
+	caption = strings.TrimSpace(caption)
+	if err := validateText(alt, caption); err != nil {
+		return Item{}, err
+	}
 	data, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
 		return Item{}, err
@@ -101,9 +140,9 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: strings.TrimSpace(alt), SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now}
+	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -118,11 +157,33 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanRows(rows)
+}
+
+// ListLocalized returns live media with alt text and captions resolved for
+// lang, falling back to the default-language values kept on media.
+func (s *Store) ListLocalized(ctx context.Context, limit, offset int, lang string) ([]Item, error) {
+	lang, _, err := s.language(ctx, lang)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3
+		WHERE m.status='live' ORDER BY m.created_at DESC,m.id DESC LIMIT $1 OFFSET $2`, limit, offset, lang)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRows(rows)
+}
+
+func scanRows(rows pgx.Rows) ([]Item, error) {
 	items := []Item{}
 	for rows.Next() {
 		var m Item
@@ -136,14 +197,110 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	var m Item
-	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at FROM media WHERE id=$1`, id), &m)
+	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at FROM media WHERE id=$1`, id), &m)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
 	return m, err
 }
 
-func (s *Store) UpdateAlt(ctx context.Context, id uuid.UUID, alt string, user *auth.User) (Item, error) {
+// GetLocalized returns one media item with its text resolved for lang.
+func (s *Store) GetLocalized(ctx context.Context, id uuid.UUID, lang string) (Item, error) {
+	lang, _, err := s.language(ctx, lang)
+	if err != nil {
+		return Item{}, err
+	}
+	var m Item
+	err = scan(s.pool.QueryRow(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
+		WHERE m.id=$1`, id, lang), &m)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Item{}, ErrNotFound
+	}
+	return m, err
+}
+
+// GetText returns the effective alt text and caption for lang.
+func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, error) {
+	lang, isDefault, err := s.language(ctx, lang)
+	if err != nil {
+		return Text{}, err
+	}
+	text := Text{Lang: lang}
+	var missingTranslation bool
+	err = s.pool.QueryRow(ctx, `SELECT COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),mt.media_id IS NULL
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
+		WHERE m.id=$1`, id, lang).Scan(&text.Alt, &text.Caption, &missingTranslation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Text{}, ErrNotFound
+	}
+	if err != nil {
+		return Text{}, err
+	}
+	text.AltFallback = !isDefault && missingTranslation
+	text.CaptionFallback = !isDefault && missingTranslation
+	return text, nil
+}
+
+// TextsForStorageKeys loads the effective text for many media objects in one
+// query. It is the batch public entry responses use, so a page with many images
+// does not turn into one query per image.
+func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang string) (map[string]Text, error) {
+	out := make(map[string]Text, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption)
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
+		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var text Text
+		if err := rows.Scan(&key, &text.Alt, &text.Caption); err != nil {
+			return nil, err
+		}
+		text.Lang = lang
+		out[key] = text
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) language(ctx context.Context, lang string) (string, bool, error) {
+	lang = strings.TrimSpace(lang)
+	var code string
+	var isDefault bool
+	var err error
+	if lang == "" {
+		err = s.pool.QueryRow(ctx, `SELECT code, true FROM languages WHERE is_default`).Scan(&code, &isDefault)
+	} else {
+		err = s.pool.QueryRow(ctx, `SELECT code, is_default FROM languages WHERE code=$1`, lang).Scan(&code, &isDefault)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ValidationError{Msg: "unknown lang", Field: "lang"}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return code, isDefault, nil
+}
+
+// UpdateText replaces the alt text and caption for lang. Empty lang names the
+// default language, whose values stay on the media row for compatibility.
+func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text Text, user *auth.User) (Item, error) {
+	text.Alt = strings.TrimSpace(text.Alt)
+	text.Caption = strings.TrimSpace(text.Caption)
+	if err := validateText(text.Alt, text.Caption); err != nil {
+		return Item{}, err
+	}
+	lang, isDefault, err := s.language(ctx, lang)
+	if err != nil {
+		return Item{}, err
+	}
 	current, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, err
@@ -151,14 +308,25 @@ func (s *Store) UpdateAlt(ctx context.Context, id uuid.UUID, alt string, user *a
 	if !canManage(user, current.UploadedBy) {
 		return Item{}, ErrForbidden
 	}
-	current.Alt = strings.TrimSpace(alt)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2 WHERE id=$1`, id, current.Alt); err != nil {
-			return err
+		if isDefault {
+			if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2,caption=$3 WHERE id=$1`, id, text.Alt, text.Caption); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `INSERT INTO media_translations (media_id,lang,alt,caption,updated_at) VALUES ($1,$2,$3,$4,now())
+				ON CONFLICT (media_id,lang) DO UPDATE SET alt=excluded.alt,caption=excluded.caption,updated_at=now()`, id, lang, text.Alt, text.Caption); err != nil {
+				return err
+			}
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
-	return current, err
+	if err != nil {
+		return Item{}, err
+	}
+	current.Alt = text.Alt
+	current.Caption = text.Caption
+	return current, nil
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
@@ -196,7 +364,7 @@ func canManage(user *auth.User, owner *uuid.UUID) bool {
 type scanner interface{ Scan(...any) error }
 
 func scan(row scanner, m *Item) error {
-	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.SHA256, &m.UploadedBy, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt)
 	m.URL = "/media/" + m.StorageKey
 	return err
 }

@@ -1,10 +1,40 @@
 // Cache tags shared with the Go front door. Keep this free of Astro APIs so
 // the exact contract is unit-testable with Bun.
-import type { Entry, Term, TermTranslation } from "./cms";
+import type { Entry, PTBlock, Term, TermTranslation } from "./cms";
+
+const mediaID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function mediaTag(src: string): string {
+  try {
+    const url = new URL(src, "https://cms.invalid");
+    if (!url.pathname.startsWith("/media/")) return "";
+    const name = url.pathname.split("/").pop() ?? "";
+    const dot = name.lastIndexOf(".");
+    const id = dot >= 0 ? name.slice(0, dot) : name;
+    return mediaID.test(id) ? `media:${id.toLowerCase()}` : "";
+  } catch {
+    return "";
+  }
+}
+
+// Media tags let translated alt text and captions purge the pages showing the image.
+export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
+  return [...new Set(blocks.filter((block) => block._type === "image" && block.src).map((block) => mediaTag(block.src!)).filter(Boolean))];
+}
 
 // Term tags let renaming or deleting a term purge the entry pages showing it.
-export function entryCacheTags(entry: Pick<Entry, "id" | "translation_group" | "lang">, terms: Pick<Term, "id">[] = []): string[] {
-  return [`entry:${entry.id}`, `group:${entry.translation_group}`, `lang:${entry.lang}`, "site", ...terms.map((t) => `term:${t.id}`)];
+export function entryCacheTags(
+  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body">>,
+  terms: Pick<Term, "id">[] = [],
+): string[] {
+  return [
+    `entry:${entry.id}`,
+    `group:${entry.translation_group}`,
+    `lang:${entry.lang}`,
+    "site",
+    ...terms.map((t) => `term:${t.id}`),
+    ...mediaCacheTags(entry.body),
+  ];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

@@ -24,7 +24,7 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		}
 		defer in.Close()
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.Create(c.Context(), file.Filename, c.FormValue("alt"), in, d.MediaMaxBytes, u)
+		item, err := d.Media.Create(c.Context(), file.Filename, c.FormValue("alt"), c.FormValue("caption"), in, d.MediaMaxBytes, u)
 		var validation media.ValidationError
 		if errors.As(err, &validation) && validation.Msg == "file is too large" {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, validation.Msg)
@@ -80,7 +80,12 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		items, err := d.Media.List(c.Context(), limit, offset)
+		var items []media.Item
+		if lang := c.Query("lang"); lang == "" {
+			items, err = d.Media.List(c.Context(), limit, offset)
+		} else {
+			items, err = d.Media.ListLocalized(c.Context(), limit, offset, lang)
+		}
 		if err != nil {
 			return err
 		}
@@ -91,19 +96,68 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		type altInput struct {
-			Alt string `json:"alt"`
+		type textPatch struct {
+			Alt     *string `json:"alt"`
+			Caption *string `json:"caption"`
 		}
-		body, err := bindBody[altInput](c)
+		body, err := bindBody[textPatch](c)
 		if err != nil {
 			return err
 		}
+		if body.Alt == nil && body.Caption == nil {
+			return media.ValidationError{Msg: "alt or caption is required"}
+		}
+		current, err := d.Media.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		text := media.Text{Alt: current.Alt, Caption: current.Caption}
+		if body.Alt != nil {
+			text.Alt = *body.Alt
+		}
+		if body.Caption != nil {
+			text.Caption = *body.Caption
+		}
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.UpdateAlt(c.Context(), id, body.Alt, u)
+		item, err := d.Media.UpdateText(c.Context(), id, "", text, u)
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, item)
+	})
+	adm.Get("/media/:id/translations/:lang", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		text, err := d.Media.GetText(c.Context(), id, c.Params("lang"))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, text)
+	})
+	adm.Put("/media/:id/translations/:lang", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type textInput struct {
+			Alt     *string `json:"alt"`
+			Caption *string `json:"caption"`
+		}
+		body, err := bindBody[textInput](c)
+		if err != nil {
+			return err
+		}
+		if body.Alt == nil || body.Caption == nil {
+			return media.ValidationError{Msg: "alt and caption are required"}
+		}
+		u, _ := auth.UserFromContext(c)
+		item, err := d.Media.UpdateText(c.Context(), id, c.Params("lang"), media.Text{Alt: *body.Alt, Caption: *body.Caption}, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, media.Text{Lang: c.Params("lang"), Alt: item.Alt, Caption: item.Caption})
 	})
 	adm.Delete("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

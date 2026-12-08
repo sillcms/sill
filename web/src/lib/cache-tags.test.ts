@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+import { cacheTagsHeader, entryCacheTags, listCacheTags, mediaCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
 
 test("entryCacheTags follows the front-door contract", () => {
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en" })).toEqual([
@@ -19,6 +19,16 @@ test("entryCacheTags tags the entry's terms so renaming one purges the page", ()
     "term:term-1",
     "term:term-2",
   ]);
+});
+
+test("entryCacheTags tags media whose text can change the page", () => {
+  const body = [
+    { _type: "image", src: "/media/2026/12/123e4567-e89b-42d3-a456-426614174000.png" },
+    { _type: "image", src: "/media/2026/12/123e4567-e89b-42d3-a456-426614174000.png" },
+    { _type: "image", src: "/media/not-a-uuid.png" },
+  ];
+  expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", body })).toContain("media:123e4567-e89b-42d3-a456-426614174000");
+  expect(mediaCacheTags(body)).toEqual(["media:123e4567-e89b-42d3-a456-426614174000"]);
 });
 
 test("listCacheTags includes the typed language list and site tags", () => {

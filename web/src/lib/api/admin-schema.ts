@@ -218,6 +218,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/translations/{lang}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read media alt text and caption for one language
+         * @description Returns the effective text for the language, falling back to the default-language values when no translation exists.
+         */
+        get: operations["getMediaTranslation"];
+        /**
+         * Set media alt text and caption for one language
+         * @description Replaces both values for the language. Writing the default language updates the values kept on the media row.
+         */
+        put: operations["putMediaTranslation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}": {
         parameters: {
             query?: never;
@@ -232,8 +256,11 @@ export interface paths {
         delete: operations["deleteMedia"];
         options?: never;
         head?: never;
-        /** Change alt text */
-        patch: operations["updateMediaAlt"];
+        /**
+         * Change default-language alt text or caption
+         * @description Updates the default-language text kept on the media row. At least one of alt or caption is required.
+         */
+        patch: operations["updateMediaText"];
         trace?: never;
     };
     "/api/v1/admin/menus": {
@@ -1074,6 +1101,16 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             url: string;
+            caption: string;
+        };
+        MediaText: {
+            lang: string;
+            alt: string;
+            caption: string;
+            /** @description true when alt comes from the default language because this language has no saved translation */
+            alt_fallback: boolean;
+            /** @description true when caption comes from the default language because this language has no saved translation */
+            caption_fallback: boolean;
         };
         SignedUpload: {
             /** Format: uuid */
@@ -1771,6 +1808,7 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                lang?: components["parameters"]["LangQuery"];
             };
             header?: never;
             path?: never;
@@ -1807,6 +1845,7 @@ export interface operations {
                 "multipart/form-data": {
                     file: string;
                     alt?: string;
+                    caption?: string;
                 };
             };
         };
@@ -1898,6 +1937,74 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    getMediaTranslation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMediaTranslation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    alt: string;
+                    caption: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaText"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     deleteMedia: {
         parameters: {
             query?: never;
@@ -1924,7 +2031,7 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    updateMediaAlt: {
+    updateMediaText: {
         parameters: {
             query?: never;
             header?: never;
@@ -1936,7 +2043,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    alt: string;
+                    alt?: string;
+                    caption?: string;
                 };
             };
         };

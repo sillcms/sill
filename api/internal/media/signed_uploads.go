@@ -79,8 +79,8 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		var item Item
 		var status string
-		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
-			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
+		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
+			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.Caption, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}

@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
@@ -74,6 +75,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Redirects:    redirectStore,
 		Menus:        menus.NewStore(pool, notifier),
 		Terms:        terms.NewStore(pool, notifier),
+		Media:        media.NewStore(pool, nil, notifier),
 		Auth:         auth.NewStore(pool),
 		PublicToken:  "public-token-123456",
 		SiteURL:      "https://example.test",

@@ -175,7 +175,7 @@ func TestCreateStoresSanitizedSizeAndChecksum(t *testing.T) {
 	userID := testdb.User(t, pool, "author")
 
 	input := pngWithText(t)
-	item, err := store.Create(t.Context(), "photo.png", "", bytes.NewReader(input), 1<<20, &auth.User{ID: userID, Role: auth.RoleAuthor})
+	item, err := store.Create(t.Context(), "photo.png", "", "", bytes.NewReader(input), 1<<20, &auth.User{ID: userID, Role: auth.RoleAuthor})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

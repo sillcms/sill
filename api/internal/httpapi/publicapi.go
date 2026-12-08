@@ -168,7 +168,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		data := makePublicEntry(entry, translations, termList, langs, site)
+		localized := []content.Entry{entry}
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, c.Params("lang")); err != nil {
+			return err
+		}
+		data := makePublicEntry(localized[0], translations, termList, langs, site)
 		return sendData(c, fiber.StatusOK, data)
 	})
 	get("/terms", func(c fiber.Ctx) error {

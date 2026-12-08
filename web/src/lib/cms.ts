@@ -57,6 +57,7 @@ export type PTBlock = {
   _key?: string;
   src?: string;
   alt?: string;
+  caption?: string;
   width?: number;
   height?: number;
   style?: string;

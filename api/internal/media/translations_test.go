@@ -1,0 +1,141 @@
+package media
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/testdb"
+)
+
+func insertTextMedia(t *testing.T, pool *pgxpool.Pool, key, alt, caption string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	owner := testdb.User(t, pool, "author")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,uploaded_by,status)
+		VALUES ($1,$2,'image.png','image/png',1,$3,$4,'sha',$5,'live')`, id, key, alt, caption, owner); err != nil {
+		t.Fatalf("insert media: %v", err)
+	}
+	return id
+}
+
+func insertMediaLanguage(t *testing.T, pool *pgxpool.Pool, code string) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ($1,$1,false) ON CONFLICT (code) DO NOTHING`, code); err != nil {
+		t.Fatalf("insert language %s: %v", code, err)
+	}
+}
+
+func textStore(pool *pgxpool.Pool) *Store {
+	return NewStore(pool, nil, deploy.NotifierFunc(deploy.RecordTagsTx))
+}
+
+func TestMediaTextTranslationsAndFallback(t *testing.T) {
+	pool := testdb.Open(t)
+	insertMediaLanguage(t, pool, "de")
+	insertMediaLanguage(t, pool, "fr")
+	id := insertTextMedia(t, pool, "2026/12/"+uuid.NewString()+".png", "default alt", "default caption")
+	store := textStore(pool)
+	owner := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+
+	if _, err := store.UpdateText(t.Context(), id, "de", Text{Alt: "deutsches Alt", Caption: "deutsche Bildunterschrift"}, owner); err != nil {
+		t.Fatalf("UpdateText de: %v", err)
+	}
+	de, err := store.GetText(t.Context(), id, "de")
+	if err != nil {
+		t.Fatalf("GetText de: %v", err)
+	}
+	if de.Alt != "deutsches Alt" || de.Caption != "deutsche Bildunterschrift" {
+		t.Fatalf("de text = %+v, want translated values", de)
+	}
+	fallback, err := store.GetText(t.Context(), id, "fr")
+	if err != nil {
+		t.Fatalf("GetText fr: %v", err)
+	}
+	if fallback.Alt != "default alt" || fallback.Caption != "default caption" {
+		t.Fatalf("fr fallback = %+v, want default values", fallback)
+	}
+	def, err := store.GetText(t.Context(), id, "en")
+	if err != nil {
+		t.Fatalf("GetText en: %v", err)
+	}
+	if def.Alt != "default alt" || def.Caption != "default caption" {
+		t.Fatalf("default text = %+v", def)
+	}
+
+	if _, err := store.UpdateText(t.Context(), id, "de", Text{Alt: "", Caption: ""}, owner); err != nil {
+		t.Fatalf("UpdateText empty de: %v", err)
+	}
+	empty, err := store.GetText(t.Context(), id, "de")
+	if err != nil {
+		t.Fatalf("GetText empty de: %v", err)
+	}
+	if empty.Alt != "" || empty.Caption != "" {
+		t.Fatalf("explicit empty de text = %+v, want empty strings rather than fallback", empty)
+	}
+}
+
+type mediaQueryTracer struct {
+	queries int
+}
+
+func (t *mediaQueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "media_translations") {
+		t.queries++
+	}
+	return ctx
+}
+
+func (t *mediaQueryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestTextsForStorageKeysLoadsManyMediaInOneQuery(t *testing.T) {
+	pool := testdb.Open(t)
+	insertMediaLanguage(t, pool, "de")
+	keys := []string{}
+	for range 3 {
+		key := "2026/12/" + uuid.NewString() + ".png"
+		keys = append(keys, key)
+		insertTextMedia(t, pool, key, "default alt", "default caption")
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id,lang,alt,caption)
+		SELECT id, 'de', 'de alt', 'de caption' FROM media WHERE storage_key = $1`, keys[0]); err != nil {
+		t.Fatalf("insert translation: %v", err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	tracer := &mediaQueryTracer{}
+	cfg.ConnConfig.Tracer = tracer
+	traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	t.Cleanup(traced.Close)
+	store := textStore(traced)
+
+	texts, err := store.TextsForStorageKeys(t.Context(), keys, "de")
+	if err != nil {
+		t.Fatalf("TextsForStorageKeys: %v", err)
+	}
+	if len(texts) != len(keys) {
+		t.Fatalf("len(texts) = %d, want %d", len(texts), len(keys))
+	}
+	if texts[keys[0]].Alt != "de alt" || texts[keys[0]].Caption != "de caption" {
+		t.Fatalf("translated text = %+v", texts[keys[0]])
+	}
+	if texts[keys[1]].Alt != "default alt" || texts[keys[1]].Caption != "default caption" {
+		t.Fatalf("fallback text = %+v", texts[keys[1]])
+	}
+	if tracer.queries != 1 {
+		t.Fatalf("media translation queries for %d media = %d, want 1", len(keys), tracer.queries)
+	}
+}

@@ -111,20 +111,22 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
 | `POST /api/v1/admin/media/uploads/:id/complete` | author | Verify the uploaded object and make the media row live |
-| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change alt text or delete owned media (editors may manage any) |
+| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change default-language alt text/caption or delete owned media (editors may manage any) |
+| `GET/PUT /api/v1/admin/media/:id/translations/:lang` | author | Read or replace alt text and caption for one language; reads fall back to default-language values and mark them with `alt_fallback`/`caption_fallback` |
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
 
-Uploads accept JPEG, PNG, GIF, WebP, AVIF and PDF files. JPEG, PNG, GIF and WebP images whose header is unreadable, whose width or height exceeds 12,000 pixels, or whose area exceeds 40 megapixels are rejected with a 422 validation error. JPEG, PNG and WebP uploads are stored without EXIF, XMP, IPTC or text metadata and without re-encoding; a JPEG orientation tag is preserved so rotated photos stay upright, PNG color profiles are kept, and GIF bytes are unchanged.
+Alt text is limited to 1,000 runes and captions to 2,000 runes; NUL bytes and invalid UTF-8 are validation errors. Uploads accept JPEG, PNG, GIF, WebP, AVIF and PDF files. JPEG, PNG, GIF and WebP images whose header is unreadable, whose width or height exceeds 12,000 pixels, or whose area exceeds 40 megapixels are rejected with a 422 validation error. JPEG, PNG and WebP uploads are stored without EXIF, XMP, IPTC or text metadata and without re-encoding; a JPEG orientation tag is preserved so rotated photos stay upright, PNG color profiles are kept, and GIF bytes are unchanged.
 
 Bodies are Portable Text arrays; `seo` holds title, description, canonical, robots, og_image.
 An image block has this shape:
 
 ```text
-{"_type":"image","_key"?:string,"src":string,"alt":string,"width":int,"height":int}
+{"_type":"image","_key"?:string,"src":string,"alt":string,"caption"?:string,"width":int,"height":int}
 ```
 
-`src` is a site path starting with `/media/`, as returned by a media upload. `alt` may be empty only
-for a decorative image. `width` and `height` are positive pixel sizes.
+`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses replace
+`alt` and `caption` with the media library text for the entry language, falling back to the default language.
+`alt` may be empty only for a decorative image. `width` and `height` are positive pixel sizes.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.
