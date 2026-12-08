@@ -1,0 +1,126 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/auth"
+)
+
+// registerPasskeyRoutes must run before the authenticated admin group is
+// created: passkey registration is deliberately browser-session-only.
+func registerPasskeyRoutes(app *fiber.App, d Deps) {
+	perUser := auth.NewRateLimiter(10, 15*time.Minute)
+	base := "/api/v1/admin/security/passkeys"
+
+	app.Post(base+"/register/begin", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		u, sess, err := passkeyUser(c, d)
+		if err != nil {
+			return err
+		}
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		type beginInput struct {
+			Password string `json:"password"`
+		}
+		in, err := bindBody[beginInput](c)
+		if err != nil {
+			return err
+		}
+		if in.Password == "" {
+			return auth.ValidationError{Msg: "password is required", Field: "password"}
+		}
+		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
+			return err
+		}
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
+		}
+		perUser.Reset(u.ID.String())
+		creation, err := d.Auth.BeginPasskeyRegistration(c.Context(), u.ID, sess.ID)
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		return sendData(c, fiber.StatusOK, creation)
+	})
+
+	app.Post(base+"/register/finish", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		u, sess, err := passkeyUser(c, d)
+		if err != nil {
+			return err
+		}
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		type finishInput struct {
+			Name       string          `json:"name"`
+			Credential json.RawMessage `json:"credential"`
+		}
+		in, err := bindBody[finishInput](c)
+		if err != nil {
+			return err
+		}
+		if len(in.Credential) == 0 {
+			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
+		}
+		passkey, err := d.Auth.FinishPasskeyRegistration(c.Context(), u.ID, sess.ID, in.Name, in.Credential)
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		return sendData(c, fiber.StatusCreated, passkey)
+	})
+}
+
+// passkeyUser authenticates only the browser session cookie. Bearer API and
+// OAuth tokens cannot bootstrap a credential that later bypasses them.
+func passkeyUser(c fiber.Ctx, d Deps) (*auth.User, *auth.Session, error) {
+	if c.Get(fiber.HeaderAuthorization) != "" {
+		return nil, nil, fiber.NewError(fiber.StatusForbidden, "a browser session cookie is required")
+	}
+	cookie := c.Cookies(auth.SessionCookieName)
+	if cookie == "" {
+		return nil, nil, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	}
+	u, sess, err := d.Auth.ResolveSession(c.Context(), cookie)
+	if errors.Is(err, auth.ErrInvalidToken) {
+		return nil, nil, fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if sess.RefreshedToken != "" {
+		setSessionCookie(c, d, sess.RefreshedToken, sess.ExpiresAt)
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+	}
+	return u, sess, nil
+}
+
+func passkeyHTTPError(err error) error {
+	switch {
+	case errors.Is(err, auth.ErrPasskeyChallenge):
+		return fiber.NewError(fiber.StatusUnauthorized, "passkey challenge invalid, used or expired")
+	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned):
+		return fiber.NewError(fiber.StatusUnauthorized, "passkey verification failed")
+	case errors.Is(err, auth.ErrPasskeyDuplicate):
+		return fiber.NewError(fiber.StatusConflict, "passkey already registered")
+	case errors.Is(err, auth.ErrPasskeyLimit):
+		return fiber.NewError(fiber.StatusConflict, "passkey limit reached")
+	case errors.Is(err, auth.ErrPasskeysUnavailable):
+		return fiber.NewError(fiber.StatusNotFound, "not found")
+	}
+	return err
+}
