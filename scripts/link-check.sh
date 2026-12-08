@@ -60,7 +60,14 @@ CMS_API_URL="$api_url" CMS_ADMIN_TOKEN="$admin_token" bun scripts/link-check-see
 (
   cd web
   bun install --frozen-lockfile >/dev/null
+  OUTPUT=static ASTRO_OUT_DIR="$site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
+    CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" \
+    ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 )
+
+# The pages scripts/link-check-seed.ts guarantees, comma-joined per translation group.
+bun scripts/link-check.ts "$site" "$site_url" /,/de/ /about/,/de/ueber-uns/ /blog/hello/,/de/blog/hallo/ /blog/,/de/blog/ /contact/
+
 mkdir "$work/web"
 tar -C web --exclude=./node_modules --exclude=./dist --exclude=./.astro -cf - . | tar -C "$work/web" -xf -
 ln -s "$PWD/web/node_modules" "$work/web/node_modules"
@@ -110,20 +117,17 @@ EOF
 
 (
   cd "$work/web"
-  OUTPUT=static ASTRO_OUT_DIR="$site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
+  OUTPUT=static ASTRO_OUT_DIR="$work/probe-site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
     CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" SITE_THEME=starter \
-    ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
+    ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/probe-build.log" 2>&1 || { cat "$work/probe-build.log"; exit 1; }
 )
 
-test_page="$site/template-resolution-test/index.html"
+test_page="$work/probe-site/template-resolution-test/index.html"
 if ! grep -q "link-check-search-override" "$test_page" 2>/dev/null; then
   echo "link check: search.astro override did not resolve in the static build" >&2
   exit 1
 fi
-if ! grep -q "link-check-404-override" "$site/404.html" 2>/dev/null; then
+if ! grep -q "link-check-404-override" "$work/probe-site/404.html" 2>/dev/null; then
   echo "link check: 404.astro override did not resolve in the static build" >&2
   exit 1
 fi
-
-# The pages scripts/link-check-seed.ts guarantees, comma-joined per translation group.
-bun scripts/link-check.ts "$site" "$site_url" /,/de/ /about/,/de/ueber-uns/ /blog/hello/,/de/blog/hallo/ /blog/,/de/blog/ /contact/
