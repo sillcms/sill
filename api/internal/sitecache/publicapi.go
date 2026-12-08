@@ -43,6 +43,9 @@ type publicAPIRateLimiter struct {
 	buckets   map[string]*publicAPIBucket
 	lastSweep time.Time
 	max       int
+	// overflow is shared by every new key while buckets is full, so a flood of
+	// fresh keys is limited as one client and cannot evict anyone's budget.
+	overflow *publicAPIBucket
 }
 
 // Client keys come from request addresses, so an attacker behind a trusted proxy
@@ -65,13 +68,15 @@ func (l *publicAPIRateLimiter) allow(key string) publicAPIRateDecision {
 		if len(l.buckets) >= l.max {
 			l.sweep(now)
 		}
-		// Clearing costs a brief reset of every client's limit; evicting the oldest
-		// bucket instead would scan the whole map on every request under attack.
-		if len(l.buckets) >= l.max {
-			clear(l.buckets)
+		if len(l.buckets) < l.max {
+			bucket = &publicAPIBucket{tokens: float64(l.rate), updated: now}
+			l.buckets[key] = bucket
+		} else {
+			if l.overflow == nil {
+				l.overflow = &publicAPIBucket{tokens: float64(l.rate), updated: now}
+			}
+			bucket = l.overflow
 		}
-		bucket = &publicAPIBucket{tokens: float64(l.rate), updated: now}
-		l.buckets[key] = bucket
 	}
 	perSecond := float64(l.rate) / 60
 	bucket.tokens = math.Min(float64(l.rate), bucket.tokens+now.Sub(bucket.updated).Seconds()*perSecond)
@@ -135,7 +140,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		return publicAPIProblem(c, fiber.StatusMethodNotAllowed, "bad_request", "method not allowed")
 	}
 
-	key := publicAPIClientIP(c, d.trustedProxies)
+	key := ClientKey(c, d.trustedProxies)
 	decision := d.publicAPILimiter.allow(key)
 	setPublicAPIRateHeaders(c, d.publicAPIRate, decision)
 	if !decision.allowed {

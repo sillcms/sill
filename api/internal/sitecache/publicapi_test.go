@@ -341,6 +341,78 @@ func TestPublicAPIRateLimiterMemoryIsBounded(t *testing.T) {
 	}
 }
 
+func TestClientKey(t *testing.T) {
+	tests := []struct {
+		ip, want string
+	}{
+		{"203.0.113.7", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "203.0.113.7"},
+		{"2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2::1", "2001:db8:1:2::/64"},
+		{"2001:db8:1:3::1", "2001:db8:1:3::/64"},
+		{"unknown", "unknown"},
+	}
+	for _, tt := range tests {
+		if got := clientKey(tt.ip); got != tt.want {
+			t.Errorf("clientKey(%q) = %q, want %q", tt.ip, got, tt.want)
+		}
+	}
+}
+
+func TestPublicAPIRateLimitSharesBucketAcrossIPv6Slash64(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.PublicAPIRate = 1
+		cfg.TrustedProxies = []string{"0.0.0.0/32"}
+	})
+	path := "/api/public/v1/languages"
+	if status, _, _ := request(t, app, http.MethodGet, path, map[string]string{"X-Forwarded-For": "2001:db8:1:2::1"}); status != http.StatusOK {
+		t.Fatalf("first status = %d", status)
+	}
+	status, _, _ := request(t, app, http.MethodGet, path, map[string]string{"X-Forwarded-For": "2001:db8:1:2::2"})
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("second address in the same /64 status = %d, want 429", status)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, path, map[string]string{"X-Forwarded-For": "2001:db8:1:3::1"}); status != http.StatusOK {
+		t.Fatalf("other /64 status = %d, want its own bucket", status)
+	}
+}
+
+func TestPublicAPIRateLimiterFullTableKeepsExistingBudgets(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	limiter := newPublicAPIRateLimiter(3, func() time.Time { return now })
+	limiter.max = 10
+	for range 3 {
+		limiter.allow("198.51.100.7")
+	}
+	for i := range 100 {
+		limiter.allow(fmt.Sprintf("2001:db8::%x/64", i))
+	}
+	if limiter.allow("198.51.100.7").allowed {
+		t.Fatal("filling the table gave a client who had spent its budget a fresh one")
+	}
+}
+
+func TestPublicAPIRateLimiterNewKeysPastCapShareOverflow(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	limiter := newPublicAPIRateLimiter(3, func() time.Time { return now })
+	limiter.max = 2
+	limiter.allow("a")
+	limiter.allow("b")
+	for i := range 3 {
+		if !limiter.allow(fmt.Sprintf("new-%d", i)).allowed {
+			t.Fatalf("overflow request %d refused before the shared budget of 3 ran out", i)
+		}
+	}
+	if limiter.allow("new-3").allowed {
+		t.Fatal("a fourth new key past the cap was allowed; new keys must share one overflow bucket")
+	}
+	if !limiter.allow("a").allowed {
+		t.Fatal("an existing client was refused because the overflow bucket ran out")
+	}
+}
+
 func TestPublicAPIRequestLogsReportCacheState(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()

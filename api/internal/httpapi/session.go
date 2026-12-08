@@ -35,7 +35,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
 		email := strings.ToLower(strings.TrimSpace(in.Email))
-		if err := allow(c, perIP, sitecache.ClientIP(c, d.TrustedProxies)); err != nil {
+		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
 			return err
 		}
 		if err := allow(c, perEmail, email); err != nil {
@@ -64,7 +64,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err := c.Bind().Body(&in); err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
 		}
-		if err := allow(c, perIP, sitecache.ClientIP(c, d.TrustedProxies)); err != nil {
+		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
 			return err
 		}
 		err := d.Auth.ResetPassword(c.Context(), in.Token, in.Password)
