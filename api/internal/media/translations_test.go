@@ -82,6 +82,38 @@ func TestMediaTextTranslationsAndFallback(t *testing.T) {
 	}
 }
 
+func TestDefaultLanguageIgnoresStaleTranslationRow(t *testing.T) {
+	pool := testdb.Open(t)
+	key := "2026/12/" + uuid.NewString() + ".png"
+	id := insertTextMedia(t, pool, key, "default alt", "default caption")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id,lang,alt,caption) VALUES ($1,'en','stale alt','stale caption')`, id); err != nil {
+		t.Fatalf("insert stale default-language translation: %v", err)
+	}
+	store := textStore(pool)
+
+	text, err := store.GetText(t.Context(), id, "en")
+	if err != nil {
+		t.Fatalf("GetText default: %v", err)
+	}
+	if text.Alt != "default alt" || text.Caption != "default caption" {
+		t.Fatalf("GetText default = %+v, want media row values", text)
+	}
+	items, err := store.ListLocalized(t.Context(), 10, 0, "en")
+	if err != nil {
+		t.Fatalf("ListLocalized default: %v", err)
+	}
+	if len(items) != 1 || items[0].Alt != "default alt" || items[0].Caption != "default caption" {
+		t.Fatalf("ListLocalized default = %+v, want media row values", items)
+	}
+	texts, err := store.TextsForStorageKeys(t.Context(), []string{key}, "en", true)
+	if err != nil {
+		t.Fatalf("TextsForStorageKeys default: %v", err)
+	}
+	if texts[key].Alt != "default alt" || texts[key].Caption != "default caption" {
+		t.Fatalf("TextsForStorageKeys default = %+v, want media row values", texts[key])
+	}
+}
+
 func TestUpdateTextValidatesOnlyChangedText(t *testing.T) {
 	pool := testdb.Open(t)
 	insertMediaLanguage(t, pool, "de")
@@ -143,7 +175,7 @@ func TestTextsForStorageKeysLoadsManyMediaInOneQuery(t *testing.T) {
 	t.Cleanup(traced.Close)
 	store := textStore(traced)
 
-	texts, err := store.TextsForStorageKeys(t.Context(), keys, "de")
+	texts, err := store.TextsForStorageKeys(t.Context(), keys, "de", false)
 	if err != nil {
 		t.Fatalf("TextsForStorageKeys: %v", err)
 	}

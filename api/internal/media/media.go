@@ -179,14 +179,14 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
 // ListLocalized returns live media with alt text and captions resolved for
 // lang, falling back to the default-language values kept on media.
 func (s *Store) ListLocalized(ctx context.Context, limit, offset int, lang string) ([]Item, error) {
-	lang, _, err := s.language(ctx, lang)
+	lang, isDefault, err := s.language(ctx, lang)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3
-		WHERE m.status='live' ORDER BY m.created_at DESC,m.id DESC LIMIT $1 OFFSET $2`, limit, offset, lang)
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
+		WHERE m.status='live' ORDER BY m.created_at DESC,m.id DESC LIMIT $1 OFFSET $2`, limit, offset, lang, isDefault)
 	if err != nil {
 		return nil, err
 	}
@@ -224,8 +224,8 @@ func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, e
 	text := Text{Lang: lang}
 	var missingTranslation bool
 	err = s.pool.QueryRow(ctx, `SELECT COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),mt.media_id IS NULL
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
-		WHERE m.id=$1`, id, lang).Scan(&text.Alt, &text.Caption, &missingTranslation)
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
+		WHERE m.id=$1`, id, lang, isDefault).Scan(&text.Alt, &text.Caption, &missingTranslation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Text{}, ErrNotFound
 	}
@@ -239,15 +239,16 @@ func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, e
 
 // TextsForStorageKeys loads the effective text for many media objects in one
 // query. It is the batch public entry responses use, so a page with many images
-// does not turn into one query per image.
-func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang string) (map[string]Text, error) {
+// does not turn into one query per image. Default-language text comes from the
+// media row; translations exist only for non-default languages.
+func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang string, defaultLang bool) (map[string]Text, error) {
 	out := make(map[string]Text, len(keys))
 	if len(keys) == 0 {
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption)
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
-		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang)
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
+		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLang)
 	if err != nil {
 		return nil, err
 	}
