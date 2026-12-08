@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"gocms/api/internal/db"
 )
 
 var (
 	ErrInvalidToken = errors.New("invalid token")
-	ErrNotFound     = errors.New("not found")
-	ErrConflict     = errors.New("already exists")
+	ErrNotFound     = db.NotFound("not found")
+	ErrConflict     = db.Conflict("already exists")
 )
 
 // ValidationError is safe to show to API callers. Field names the input field
@@ -25,6 +27,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 type Role string
 

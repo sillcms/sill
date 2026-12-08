@@ -17,11 +17,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("a redirect with this source path already exists")
+	ErrNotFound = db.NotFound("not found")
+	ErrConflict = db.Conflict("a redirect with this source path already exists")
 )
 
 // ValidationError is safe to show to API callers. Field names the input field
@@ -32,6 +35,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 type Redirect struct {
 	ID         uuid.UUID `json:"id"`
@@ -89,19 +96,14 @@ func EntryPath(e EntryRef, langs []Language) string {
 	return "/" + prefix + e.Slug + "/"
 }
 
-// PublicChangeNotifier is told, inside the same transaction, that public content changed.
-type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
-}
-
 type Store struct {
 	pool           *pgxpool.Pool
-	notify         PublicChangeNotifier
+	notify         deploy.PublicChangeNotifier
 	notFoundWrites atomic.Uint64
 }
 
-func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: notify}
+func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
 const cols = `id, source_path, target, status, created_at, updated_at`
@@ -327,20 +329,16 @@ func (s *Store) ListNotFound(ctx context.Context) ([]NotFound, error) {
 
 // write runs a redirect change and its deploy notification in one transaction.
 func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (Redirect, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Redirect{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	r, err := fn(tx)
-	if err != nil {
-		return Redirect{}, mapErr(err)
-	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
-		return Redirect{}, fmt.Errorf("queue publish: %w", err)
-	}
-	return r, tx.Commit(ctx)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Redirect, error) {
+		r, err := fn(tx)
+		if err != nil {
+			return Redirect{}, mapErr(err)
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+			return Redirect{}, fmt.Errorf("queue publish: %w", err)
+		}
+		return r, nil
+	})
 }
 
 var validStatus = map[int]bool{301: true, 302: true, 307: true, 410: true, 451: true}
@@ -440,17 +438,11 @@ func ValidateNotFoundPath(path string) error {
 }
 
 func mapErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr interface{ SQLState() string }
-	if errors.As(err, &pgErr) {
-		switch pgErr.SQLState() {
-		case "23505":
-			return ErrConflict
-		case "23514":
-			return ValidationError{Msg: "invalid redirect"}
-		}
+	switch {
+	case db.IsUniqueViolation(err):
+		return ErrConflict
+	case db.IsCheckViolation(err):
+		return ValidationError{Msg: "invalid redirect"}
 	}
 	return err
 }

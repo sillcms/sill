@@ -18,8 +18,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 // ValidationError is safe to show to API callers.
@@ -29,6 +31,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 const (
 	MaxSiteName = 200
@@ -138,18 +144,13 @@ func checkText(s string, limit int, field string) error {
 	return nil
 }
 
-// PublicChangeNotifier is told, inside the same transaction, that public content changed.
-type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
-}
-
 type Store struct {
 	pool   *pgxpool.Pool
-	notify PublicChangeNotifier
+	notify deploy.PublicChangeNotifier
 }
 
-func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: notify}
+func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
 func (s *Store) Get(ctx context.Context) (Settings, error) {
@@ -210,36 +211,28 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Settings{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification)
-		VALUES (true, $1, $2)
-		ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
-			bing_site_verification = EXCLUDED.bing_site_verification, updated_at = now()`,
-		nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification)); err != nil {
-		return Settings{}, mapErr(err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
-		return Settings{}, err
-	}
-	for lang, ls := range in.Languages {
-		if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, home_entry_id)
-			VALUES ($1, $2, $3, $4)`, lang, ls.SiteName, ls.Tagline, ls.HomeEntryID); err != nil {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
+		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification)
+			VALUES (true, $1, $2)
+			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
+				bing_site_verification = EXCLUDED.bing_site_verification, updated_at = now()`,
+			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification)); err != nil {
 			return Settings{}, mapErr(err)
 		}
-	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
-		return Settings{}, fmt.Errorf("queue publish: %w", err)
-	}
-	out, err := get(ctx, tx)
-	if err != nil {
-		return Settings{}, err
-	}
-	return out, tx.Commit(ctx)
+		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
+			return Settings{}, err
+		}
+		for lang, ls := range in.Languages {
+			if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, home_entry_id)
+				VALUES ($1, $2, $3, $4)`, lang, ls.SiteName, ls.Tagline, ls.HomeEntryID); err != nil {
+				return Settings{}, mapErr(err)
+			}
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+			return Settings{}, fmt.Errorf("queue publish: %w", err)
+		}
+		return get(ctx, tx)
+	})
 }
 
 // Public reads the renderer's view in one round trip.
@@ -276,17 +269,13 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 }
 
 func mapErr(err error) error {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return err
-	}
-	switch pgErr.Code {
-	case "23503":
-		if strings.Contains(pgErr.ConstraintName, "home_entry") {
+	switch {
+	case db.IsForeignKeyViolation(err):
+		if strings.Contains(db.Constraint(err), "home_entry") {
 			return ValidationError{Msg: "home_entry_id must be an entry in the same language", Field: "home_entry_id"}
 		}
 		return ValidationError{Msg: "unknown language", Field: "languages"}
-	case "23514":
+	case db.IsCheckViolation(err):
 		return ValidationError{Msg: "invalid setting value"}
 	}
 	return err

@@ -18,10 +18,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
-var ErrNotFound = errors.New("media not found")
+var ErrNotFound = db.NotFound("media not found")
 var ErrForbidden = errors.New("forbidden")
 
 // ValidationError is safe to show to API callers. Field names the input field
@@ -33,9 +35,9 @@ type ValidationError struct {
 
 func (e ValidationError) Error() string { return e.Msg }
 
-type Notifier interface {
-	PublicContentChangedTx(context.Context, pgx.Tx, []string) error
-}
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 type Item struct {
 	ID         uuid.UUID  `json:"id"`
@@ -55,11 +57,11 @@ type Item struct {
 type Store struct {
 	pool   *pgxpool.Pool
 	driver storage.Driver
-	notify Notifier
+	notify deploy.PublicChangeNotifier
 }
 
-func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify Notifier) *Store {
-	return &Store{pool: pool, driver: driver, notify: notify}
+func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *Store {
+	return &Store{pool: pool, driver: driver, notify: deploy.RequireNotifier(notify)}
 }
 
 var allowed = map[string]string{
@@ -100,19 +102,13 @@ func (s *Store) Create(ctx context.Context, filename, alt string, r io.Reader, m
 		return Item{}, err
 	}
 	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: strings.TrimSpace(alt), SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		_ = s.driver.Delete(ctx, key)
-		return Item{}, err
-	}
-	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
-	if err == nil && s.notify != nil {
-		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
+		if err != nil {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	})
 	if err != nil {
 		_ = s.driver.Delete(ctx, key)
 		return Item{}, err
@@ -155,47 +151,34 @@ func (s *Store) UpdateAlt(ctx context.Context, id uuid.UUID, alt string, user *a
 	if !canManage(user, current.UploadedBy) {
 		return Item{}, ErrForbidden
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Item{}, err
-	}
-	defer tx.Rollback(ctx)
 	current.Alt = strings.TrimSpace(alt)
-	if _, err = tx.Exec(ctx, `UPDATE media SET alt=$2 WHERE id=$1`, id, current.Alt); err == nil && s.notify != nil {
-		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2 WHERE id=$1`, id, current.Alt); err != nil {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	})
 	return current, err
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	// The key comes from the deleted row itself: a signed-upload completion can
-	// move it to its final key until the row lock is ours.
-	var key string
-	var owner *uuid.UUID
-	err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if !canManage(user, owner) {
-		return ErrForbidden
-	}
-	if s.notify != nil {
-		err = s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
+	key, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (string, error) {
+		// The key comes from the deleted row itself: a signed-upload completion can
+		// move it to its final key until the row lock is ours.
+		var key string
+		var owner *uuid.UUID
+		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		if err != nil {
+			return "", err
+		}
+		if !canManage(user, owner) {
+			return "", ErrForbidden
+		}
+		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	})
 	if err != nil {
 		return err
 	}

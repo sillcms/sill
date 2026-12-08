@@ -15,9 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 )
 
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = db.NotFound("not found")
 
 // ValidationError is safe to show to API callers.
 type ValidationError struct {
@@ -26,6 +27,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 // Events lists every event an endpoint can subscribe to.
 var Events = []string{content.EventPublished, content.EventUpdated, content.EventUnpublished, content.EventDeleted}

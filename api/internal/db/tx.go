@@ -1,0 +1,30 @@
+package db
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Beginner opens a transaction; *pgxpool.Pool, *pgx.Conn and pgx.Tx satisfy it.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// InTx runs fn in a transaction and commits when fn returns no error. Any
+// error from fn or from the commit rolls the transaction back, and the zero T
+// is returned with it. A write that returns nothing calls pgx.BeginFunc
+// directly; InTx is that call for a write that returns a value.
+func InTx[T any](ctx context.Context, b Beginner, fn func(pgx.Tx) (T, error)) (T, error) {
+	var out T
+	err := pgx.BeginFunc(ctx, b, func(tx pgx.Tx) error {
+		var err error
+		out, err = fn(tx)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return out, nil
+}

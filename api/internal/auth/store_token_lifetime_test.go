@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/terms"
 )
@@ -112,8 +113,8 @@ func TestAdminTokenListShowsLastUsedAt(t *testing.T) {
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
-		Store:       content.NewStore(pool, nil),
-		Terms:       terms.NewStore(pool, nil),
+		Store:       content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
 		Auth:        store,
 		PublicToken: "public-token-for-tests",
 	})

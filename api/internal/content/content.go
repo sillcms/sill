@@ -17,12 +17,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
 var (
-	ErrNotFound  = errors.New("not found")
-	ErrConflict  = errors.New("an entry with this type, language and slug already exists")
+	ErrNotFound  = db.NotFound("not found")
+	ErrConflict  = db.Conflict("an entry with this type, language and slug already exists")
 	ErrForbidden = errors.New("forbidden")
 )
 
@@ -34,6 +36,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 type Entry struct {
 	ID               uuid.UUID       `json:"id"`
@@ -77,12 +83,6 @@ type Input struct {
 	PublishAt        *time.Time      `json:"publish_at,omitempty"`
 }
 
-// PublicChangeNotifier is told, inside the same transaction, that published
-// content changed, so the static site can be rebuilt.
-type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
-}
-
 // Entry events announced to outgoing webhooks.
 const (
 	EventPublished   = "entry.published"
@@ -99,12 +99,12 @@ type EntryEventNotifier interface {
 
 type Store struct {
 	pool   *pgxpool.Pool
-	notify PublicChangeNotifier
+	notify deploy.PublicChangeNotifier
 	events EntryEventNotifier
 }
 
-func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: notify}
+func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
 // WithEntryEvents makes the store report public entry changes to n.
@@ -370,65 +370,61 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 // move replace redirects the entry did not create.
 func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Entry{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
-	if err != nil {
-		return Entry{}, err
-	}
-	if allowed != nil && !allowed(before) {
-		return Entry{}, ErrForbidden
-	}
-	// Menu items are cascaded away with their entry, so membership must be
-	// checked before the mutation for delete to see it.
-	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
-	if err != nil {
-		return Entry{}, err
-	}
-	termTags, err := entryTermTagsTx(ctx, tx, id)
-	if err != nil {
-		return Entry{}, err
-	}
-	e, err := fn(tx)
-	if err != nil {
-		return Entry{}, mapErr(err)
-	}
-	if before.Lang != e.Lang {
-		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
 			return Entry{}, err
 		}
-	}
-	entryMoved := before.Status == "published" && e.Status == "published" &&
-		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
-	if entryMoved {
-		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
-		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
-		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
-			return Entry{}, fmt.Errorf("record entry redirect: %w", err)
+		if allowed != nil && !allowed(before) {
+			return Entry{}, ErrForbidden
 		}
-	}
-	if before.Status == "published" || e.Status == "published" {
-		tags := append(TagsForChange(before, e, deleted), termTags...)
-		if inMenu && navigationChanged(before, e, deleted) {
-			tags = append(tags, "site")
+		// Menu items are cascaded away with their entry, so membership must be
+		// checked before the mutation for delete to see it.
+		inMenu, err := entryInAnyMenuTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
 		}
+		termTags, err := entryTermTagsTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		e, err := fn(tx)
+		if err != nil {
+			return Entry{}, mapErr(err)
+		}
+		if before.Lang != e.Lang {
+			if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+				return Entry{}, err
+			}
+		}
+		entryMoved := before.Status == "published" && e.Status == "published" &&
+			(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
 		if entryMoved {
-			tags = append(tags, "redirects")
+			oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
+			newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
+			if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
+				return Entry{}, fmt.Errorf("record entry redirect: %w", err)
+			}
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return Entry{}, fmt.Errorf("queue publish: %w", err)
+		if before.Status == "published" || e.Status == "published" {
+			tags := append(TagsForChange(before, e, deleted), termTags...)
+			if inMenu && navigationChanged(before, e, deleted) {
+				tags = append(tags, "site")
+			}
+			if entryMoved {
+				tags = append(tags, "redirects")
+			}
+			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+				return Entry{}, fmt.Errorf("queue publish: %w", err)
+			}
 		}
-	}
-	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
-		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
-			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+		if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
+			if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
+				return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+			}
 		}
-	}
-	return e, tx.Commit(ctx)
+		return e, nil
+	})
 }
 
 // entryTermTagsTx returns the cache tags for term archives containing this
@@ -655,17 +651,11 @@ func stringArray(v any) bool {
 }
 
 func mapErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr interface{ SQLState() string }
-	if errors.As(err, &pgErr) {
-		switch pgErr.SQLState() {
-		case "23505":
-			return ErrConflict
-		case "23503":
-			return ValidationError{Msg: "unknown language", Field: "lang"}
-		}
+	switch {
+	case db.IsUniqueViolation(err):
+		return ErrConflict
+	case db.IsForeignKeyViolation(err):
+		return ValidationError{Msg: "unknown language", Field: "lang"}
 	}
 	return err
 }

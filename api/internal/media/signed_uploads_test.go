@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
@@ -48,7 +49,7 @@ func uploadSigned(t *testing.T, store *Store, driver *signingMemoryDriver, user 
 func TestCompleteSignedUploadStoresSanitizedBytes(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, nil)
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	_, item, err := uploadSigned(t, store, driver, user, pngWithText(t))
@@ -79,7 +80,7 @@ func TestCompleteSignedUploadStoresSanitizedBytes(t *testing.T) {
 func TestCompleteSignedUploadRejectsOversizedImageHeader(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, nil)
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 
 	pendingKey, item, err := uploadSigned(t, store, driver, user, pngHeader(20000, 20000))
@@ -105,7 +106,7 @@ func TestCompleteSignedUploadRejectsOversizedImageHeader(t *testing.T) {
 func TestCompleteSignedUploadRejectsUndeclaredSize(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &signingMemoryDriver{memoryDriver{objects: map[string][]byte{}}}
-	store := NewStore(pool, driver, nil)
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 	data := pngWithText(t)
 	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", int64(len(data))-1, 1<<20, user)

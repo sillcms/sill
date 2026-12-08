@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/terms"
 )
@@ -101,8 +102,8 @@ func TestUserAndTokenRoutes(t *testing.T) {
 
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
-		Store:       content.NewStore(pool, nil),
-		Terms:       terms.NewStore(pool, nil),
+		Store:       content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
 		Auth:        authStore,
 		PublicToken: "public-token-for-tests",
 	})
@@ -207,7 +208,7 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	contentStore := content.NewStore(pool, nil)
+	contentStore := content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
 	entry, err := contentStore.Create(ctx, content.Input{
 		Type:  "post",
 		Slug:  "second-author-post",
@@ -221,7 +222,7 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 	app := httpapi.New(httpapi.Deps{
 		Pool:        pool,
 		Store:       contentStore,
-		Terms:       terms.NewStore(pool, nil),
+		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
 		Auth:        authStore,
 		PublicToken: "public-token-for-tests",
 	})

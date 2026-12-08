@@ -149,19 +149,18 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 		return "", User{}, err
 	}
 	hash := HashToken(plaintext)
-	tx, err := s.pool.Begin(ctx)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, u.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), u.ID, hash[:], ResetTokenLifetime.Seconds())
+		return err
+	})
 	if err != nil {
 		return "", User{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, u.ID); err != nil {
-		return "", User{}, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), u.ID, hash[:], ResetTokenLifetime.Seconds()); err != nil {
-		return "", User{}, err
-	}
-	return plaintext, u, tx.Commit(ctx)
+	return plaintext, u, nil
 }
 
 // ResetPassword spends a reset token, sets the new password and ends every
@@ -178,26 +177,23 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		return err
 	}
 	tokenHash := HashToken(token)
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var userID uuid.UUID
-	err = tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-		RETURNING user_id`, tokenHash[:]).Scan(&userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrInvalidResetToken
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, string(hashed)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var userID uuid.UUID
+		err := tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
+			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+			RETURNING user_id`, tokenHash[:]).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidResetToken
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, string(hashed)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		return nil
+	})
 }

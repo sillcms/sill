@@ -130,7 +130,7 @@ func TestRedirectCacheReloadsOnPurgeNotification(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	redirectStore := redirects.NewStore(pool, nil)
+	redirectStore := redirects.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
 	redirectCache, err := NewRedirectCache(ctx, redirectStore)
 	if err != nil {
 		t.Fatalf("NewRedirectCache: %v", err)

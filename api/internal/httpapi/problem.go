@@ -9,12 +9,8 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/media"
-	"gocms/api/internal/menus"
-	"gocms/api/internal/redirects"
-	"gocms/api/internal/settings"
-	"gocms/api/internal/terms"
-	"gocms/api/internal/webhooks"
 )
 
 type problemDetails struct {
@@ -86,9 +82,9 @@ func mapError(err error) errorMapping {
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, media.ErrNotFound), errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound), errors.Is(err, webhooks.ErrNotFound):
+	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
-	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict), errors.Is(err, menus.ErrConflict), errors.Is(err, terms.ErrConflict):
+	case errors.Is(err, db.ErrConflict):
 		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "conflict"}
 	case errors.Is(err, auth.ErrInvalidToken):
 		return errorMapping{status: fiber.StatusUnauthorized, detail: "unauthorized", code: "unauthorized"}
@@ -96,38 +92,16 @@ func mapError(err error) errorMapping {
 	return mapping
 }
 
+// validationFailure is a domain ValidationError: its message and field are
+// safe to show to API callers.
+type validationFailure interface {
+	error
+	ValidationField() string
+}
+
 func validationError(err error) (string, string, bool) {
-	var contentErr content.ValidationError
-	if errors.As(err, &contentErr) {
-		return contentErr.Msg, contentErr.Field, true
-	}
-	var redirectErr redirects.ValidationError
-	if errors.As(err, &redirectErr) {
-		return redirectErr.Msg, redirectErr.Field, true
-	}
-	var menuErr menus.ValidationError
-	if errors.As(err, &menuErr) {
-		return menuErr.Msg, menuErr.Field, true
-	}
-	var termErr terms.ValidationError
-	if errors.As(err, &termErr) {
-		return termErr.Msg, termErr.Field, true
-	}
-	var authErr auth.ValidationError
-	if errors.As(err, &authErr) {
-		return authErr.Msg, authErr.Field, true
-	}
-	var mediaErr media.ValidationError
-	if errors.As(err, &mediaErr) {
-		return mediaErr.Msg, mediaErr.Field, true
-	}
-	var settingsErr settings.ValidationError
-	if errors.As(err, &settingsErr) {
-		return settingsErr.Msg, settingsErr.Field, true
-	}
-	var webhookErr webhooks.ValidationError
-	if errors.As(err, &webhookErr) {
-		return webhookErr.Msg, webhookErr.Field, true
+	if v, ok := errors.AsType[validationFailure](err); ok {
+		return v.Error(), v.ValidationField(), true
 	}
 	return "", "", false
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
 
@@ -72,110 +73,108 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	if !ok {
 		return Item{}, ErrSignedUploadsUnsupported
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Item{}, err
-	}
-	defer tx.Rollback(ctx)
-
-	var item Item
-	var status string
-	err = tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
-		Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Item{}, ErrNotFound
-	}
-	if err != nil {
-		return Item{}, err
-	}
-	if !canManage(user, item.UploadedBy) {
-		return Item{}, ErrForbidden
-	}
-	if status != "pending" {
-		return Item{}, ValidationError{Msg: "upload is not pending"}
-	}
-
-	stat, err := statter.Stat(ctx, item.StorageKey)
-	if errors.Is(err, storage.ErrNotFound) {
-		return Item{}, ErrNotFound
-	}
-	if err != nil {
-		return Item{}, err
-	}
-	if stat.Size > max {
-		_ = s.driver.Delete(ctx, item.StorageKey)
-		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
-	}
-	if stat.Size != item.Size {
-		_ = s.driver.Delete(ctx, item.StorageKey)
-		return Item{}, ValidationError{Msg: "uploaded file size does not match the declared size", Field: "file"}
-	}
-	r, err := s.driver.Open(ctx, item.StorageKey)
-	if errors.Is(err, storage.ErrNotFound) {
-		return Item{}, ErrNotFound
-	}
-	if err != nil {
-		return Item{}, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(r, max+1))
-	closeErr := r.Close()
-	if readErr != nil {
-		return Item{}, readErr
-	}
-	if closeErr != nil {
-		return Item{}, closeErr
-	}
-	mime := storage.Sniff(data)
-	if mime != item.MIME {
-		_ = s.driver.Delete(ctx, item.StorageKey)
-		return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
-	}
-	if int64(len(data)) > max {
-		_ = s.driver.Delete(ctx, item.StorageKey)
-		return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
-	}
-	data, widthValue, heightValue, err := sanitizeUpload(data, mime)
-	if err != nil {
-		_ = s.driver.Delete(ctx, item.StorageKey)
-		return Item{}, err
-	}
-	var width, height *int
-	if widthValue > 0 {
-		width, height = &widthValue, &heightValue
-	}
-	sum := sha256.Sum256(data)
-	item.Size = int64(len(data))
-	item.Width, item.Height = width, height
-	item.SHA256 = hex.EncodeToString(sum[:])
-
-	// The signed URL stays valid after completion, so live content must live at a
-	// key the URL cannot write: the checked bytes are written to their final key.
-	pendingKey := item.StorageKey
-	finalKey := strings.TrimPrefix(pendingKey, pendingKeyPrefix)
-	if finalKey == pendingKey {
-		return Item{}, ValidationError{Msg: "upload is not pending"}
-	}
-	if err := s.driver.Put(ctx, finalKey, bytes.NewReader(data), item.Size, item.MIME); err != nil {
-		return Item{}, err
-	}
-	result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5 WHERE id=$1 AND status='pending'`,
-		id, item.Size, width, height, item.SHA256, finalKey)
-	if err != nil {
-		_ = s.driver.Delete(ctx, finalKey)
-		return Item{}, err
-	}
-	if result.RowsAffected() != 1 {
-		_ = s.driver.Delete(ctx, finalKey)
-		return Item{}, ErrNotFound
-	}
-	if s.notify != nil {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
-			_ = s.driver.Delete(ctx, finalKey)
+	// finalKey is set once the checked bytes are written there; any later
+	// failure, the commit included, removes them again.
+	var pendingKey, finalKey string
+	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
+		var item Item
+		var status string
+		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
+			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Item{}, ErrNotFound
+		}
+		if err != nil {
 			return Item{}, err
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		_ = s.driver.Delete(ctx, finalKey)
+		if !canManage(user, item.UploadedBy) {
+			return Item{}, ErrForbidden
+		}
+		if status != "pending" {
+			return Item{}, ValidationError{Msg: "upload is not pending"}
+		}
+
+		stat, err := statter.Stat(ctx, item.StorageKey)
+		if errors.Is(err, storage.ErrNotFound) {
+			return Item{}, ErrNotFound
+		}
+		if err != nil {
+			return Item{}, err
+		}
+		if stat.Size > max {
+			_ = s.driver.Delete(ctx, item.StorageKey)
+			return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
+		}
+		if stat.Size != item.Size {
+			_ = s.driver.Delete(ctx, item.StorageKey)
+			return Item{}, ValidationError{Msg: "uploaded file size does not match the declared size", Field: "file"}
+		}
+		r, err := s.driver.Open(ctx, item.StorageKey)
+		if errors.Is(err, storage.ErrNotFound) {
+			return Item{}, ErrNotFound
+		}
+		if err != nil {
+			return Item{}, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(r, max+1))
+		closeErr := r.Close()
+		if readErr != nil {
+			return Item{}, readErr
+		}
+		if closeErr != nil {
+			return Item{}, closeErr
+		}
+		mime := storage.Sniff(data)
+		if mime != item.MIME {
+			_ = s.driver.Delete(ctx, item.StorageKey)
+			return Item{}, ValidationError{Msg: "unsupported file type", Field: "file"}
+		}
+		if int64(len(data)) > max {
+			_ = s.driver.Delete(ctx, item.StorageKey)
+			return Item{}, ValidationError{Msg: "file is too large", Field: "file"}
+		}
+		data, widthValue, heightValue, err := sanitizeUpload(data, mime)
+		if err != nil {
+			_ = s.driver.Delete(ctx, item.StorageKey)
+			return Item{}, err
+		}
+		var width, height *int
+		if widthValue > 0 {
+			width, height = &widthValue, &heightValue
+		}
+		sum := sha256.Sum256(data)
+		item.Size = int64(len(data))
+		item.Width, item.Height = width, height
+		item.SHA256 = hex.EncodeToString(sum[:])
+
+		// The signed URL stays valid after completion, so live content must live at a
+		// key the URL cannot write: the checked bytes are written to their final key.
+		pendingKey = item.StorageKey
+		key := strings.TrimPrefix(pendingKey, pendingKeyPrefix)
+		if key == pendingKey {
+			return Item{}, ValidationError{Msg: "upload is not pending"}
+		}
+		if err := s.driver.Put(ctx, key, bytes.NewReader(data), item.Size, item.MIME); err != nil {
+			return Item{}, err
+		}
+		finalKey = key
+		result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5 WHERE id=$1 AND status='pending'`,
+			id, item.Size, width, height, item.SHA256, finalKey)
+		if err != nil {
+			return Item{}, err
+		}
+		if result.RowsAffected() != 1 {
+			return Item{}, ErrNotFound
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
+			return Item{}, err
+		}
+		return item, nil
+	})
+	if err != nil {
+		if finalKey != "" {
+			_ = s.driver.Delete(ctx, finalKey)
+		}
 		return Item{}, err
 	}
 	_ = s.driver.Delete(ctx, pendingKey)

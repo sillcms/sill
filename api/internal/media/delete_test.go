@@ -7,13 +7,14 @@ import (
 	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
 
 func TestDeleteRemovesTheKeyTheRowHasWhenDeleted(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{"pending/2026/12/a.png": {1}, "2026/12/a.png": {1}}}
-	store := NewStore(pool, driver, nil)
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	userID := testdb.User(t, pool, "author")
 	id := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'pending/2026/12/a.png','a.png','image/png',1,'','x',$2,'pending')`, id, userID); err != nil {

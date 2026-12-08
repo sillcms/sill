@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
 )
 
 type User struct {
@@ -117,50 +119,44 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 	if !role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return User{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if role != RoleAdministrator {
-		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
+		if role != RoleAdministrator {
+			if err := keepAnAdministrator(ctx, tx, id); err != nil {
+				return User{}, err
+			}
+		}
+		u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
+			WHERE id = $1 RETURNING `+userCols, id, string(role)))
+		if err != nil {
 			return User{}, err
 		}
-	}
-	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
-		WHERE id = $1 RETURNING `+userCols, id, string(role)))
-	if err != nil {
-		return User{}, err
-	}
-	if !u.Has(CapEntriesPublishOwn) {
-		if err := unscheduleEntries(ctx, tx, id); err != nil {
-			return User{}, err
+		if !u.Has(CapEntriesPublishOwn) {
+			if err := unscheduleEntries(ctx, tx, id); err != nil {
+				return User{}, err
+			}
 		}
-	}
-	return u, tx.Commit(ctx)
+		return u, nil
+	})
 }
 
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := keepAnAdministrator(ctx, tx, id); err != nil {
-		return err
-	}
-	// Before the delete, because it sets entries.author_id to NULL.
-	if err := unscheduleEntries(ctx, tx, id); err != nil {
-		return err
-	}
-	res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
-	if err != nil {
-		return err
-	}
-	if res.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return tx.Commit(ctx)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+			return err
+		}
+		// Before the delete, because it sets entries.author_id to NULL.
+		if err := unscheduleEntries(ctx, tx, id); err != nil {
+			return err
+		}
+		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if res.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // unscheduleEntries moves the user's scheduled entries back to draft. The
@@ -324,11 +320,7 @@ func validateUserInput(email, name string, role Role) error {
 }
 
 func mapErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr interface{ SQLState() string }
-	if errors.As(err, &pgErr) && pgErr.SQLState() == "23505" {
+	if db.IsUniqueViolation(err) {
 		return ErrConflict
 	}
 	return err

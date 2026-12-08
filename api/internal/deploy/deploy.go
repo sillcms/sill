@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"time"
 
@@ -81,7 +82,43 @@ func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { 
 // ErrHookNotConfigured is safe to show to API callers.
 var ErrHookNotConfigured = errors.New("deploy hook is not configured")
 
-// Notifier implements content.PublicChangeNotifier.
+// PublicChangeNotifier is told, inside the writing transaction, which publish
+// tags a write changed. Every store that can change the public site takes one,
+// so a committed write always reaches a publish.
+type PublicChangeNotifier interface {
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
+}
+
+// NotifierFunc adapts a function to PublicChangeNotifier.
+// NotifierFunc(RecordTagsTx) records the tags without queueing a publish job.
+type NotifierFunc func(ctx context.Context, tx pgx.Tx, tags []string) error
+
+func (f NotifierFunc) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	return f(ctx, tx, tags)
+}
+
+// RequireNotifier returns n and panics when it is nil. Store constructors call
+// it, so a store wired without a notifier fails at startup instead of changing
+// the public site without republishing it.
+func RequireNotifier(n PublicChangeNotifier) PublicChangeNotifier {
+	if n == nil || isNilValue(n) {
+		panic("deploy: nil PublicChangeNotifier")
+	}
+	return n
+}
+
+// isNilValue reports a typed nil, such as a nil *Notifier or NotifierFunc,
+// which compares unequal to nil once wrapped in the interface.
+func isNilValue(n any) bool {
+	v := reflect.ValueOf(n)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
+}
+
+// Notifier is the PublicChangeNotifier the server runs with.
 type Notifier struct {
 	client   *river.Client[pgx.Tx]
 	settings Settings
@@ -204,15 +241,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 }
 
 func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := RecordTagsTx(ctx, tx, tags); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return RecordTagsTx(ctx, tx, tags)
+	})
 }
 
 func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
@@ -228,34 +259,28 @@ func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
 // drainPendingTags atomically takes every currently pending tag. Each row can
 // be returned by only one transaction, even if workers race.
 func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, error) {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at`)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	defer rows.Close()
 	tags := []string{}
 	var latest time.Time
-	for rows.Next() {
-		var tag string
-		var changedAt time.Time
-		if err := rows.Scan(&tag, &changedAt); err != nil {
-			return nil, time.Time{}, err
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at`)
+		if err != nil {
+			return err
 		}
-		tags = append(tags, tag)
-		if changedAt.After(latest) {
-			latest = changedAt
+		defer rows.Close()
+		for rows.Next() {
+			var tag string
+			var changedAt time.Time
+			if err := rows.Scan(&tag, &changedAt); err != nil {
+				return err
+			}
+			tags = append(tags, tag)
+			if changedAt.After(latest) {
+				latest = changedAt
+			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, time.Time{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, time.Time{}, err
 	}
 	sort.Strings(tags)

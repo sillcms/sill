@@ -40,44 +40,42 @@ func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver) *CleanupWorker 
 }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArgs]) error {
-	tx, err := w.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `SELECT id, storage_key FROM media WHERE status='pending' AND created_at < now() - interval '24 hours' ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED`)
-	if err != nil {
-		return err
-	}
-	type pendingObject struct {
-		id  uuid.UUID
-		key string
-	}
-	var pending []pendingObject
-	for rows.Next() {
-		var row pendingObject
-		if err := rows.Scan(&row.id, &row.key); err != nil {
+	var deleteErrs []error
+	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, storage_key FROM media WHERE status='pending' AND created_at < now() - interval '24 hours' ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED`)
+		if err != nil {
+			return err
+		}
+		type pendingObject struct {
+			id  uuid.UUID
+			key string
+		}
+		var pending []pendingObject
+		for rows.Next() {
+			var row pendingObject
+			if err := rows.Scan(&row.id, &row.key); err != nil {
+				rows.Close()
+				return err
+			}
+			pending = append(pending, row)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		pending = append(pending, row)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
-	}
-	rows.Close()
-	var deleteErrs []error
-	for _, row := range pending {
-		if err := w.driver.Delete(ctx, row.key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			deleteErrs = append(deleteErrs, err)
-			continue
+		for _, row := range pending {
+			if err := w.driver.Delete(ctx, row.key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+				deleteErrs = append(deleteErrs, err)
+				continue
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM media WHERE id=$1 AND status='pending'`, row.id); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM media WHERE id=$1 AND status='pending'`, row.id); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	return errors.Join(append(deleteErrs, w.sweepPendingObjects(ctx))...)

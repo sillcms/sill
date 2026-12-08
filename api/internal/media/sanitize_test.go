@@ -19,6 +19,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
@@ -170,7 +171,7 @@ func TestUnreadableImageHeaderRejected(t *testing.T) {
 func TestCreateStoresSanitizedSizeAndChecksum(t *testing.T) {
 	pool := testdb.Open(t)
 	driver := &memoryDriver{objects: map[string][]byte{}}
-	store := NewStore(pool, driver, nil)
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	userID := testdb.User(t, pool, "author")
 
 	input := pngWithText(t)

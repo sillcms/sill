@@ -13,12 +13,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("a menu with this location and language already exists")
+	ErrNotFound = db.NotFound("not found")
+	ErrConflict = db.Conflict("a menu with this location and language already exists")
 )
 
 // ValidationError is safe to show to API callers. Field names the input field
@@ -29,6 +31,10 @@ type ValidationError struct {
 }
 
 func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to, or "" when no
+// single field is known. It marks the error as safe to show to API callers.
+func (e ValidationError) ValidationField() string { return e.Field }
 
 const (
 	MaxDepth = 3
@@ -76,18 +82,13 @@ type Input struct {
 	Items []Item `json:"items"`
 }
 
-// PublicChangeNotifier is told, inside the same transaction, that public content changed.
-type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
-}
-
 type Store struct {
 	pool   *pgxpool.Pool
-	notify PublicChangeNotifier
+	notify deploy.PublicChangeNotifier
 }
 
-func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
-	return &Store{pool: pool, notify: notify}
+func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
 const menuCols = `id, location, lang, name, created_at, updated_at`
@@ -229,20 +230,16 @@ func (s *Store) Public(ctx context.Context, location, lang string) (PublicMenu, 
 
 // write runs a menu change and its deploy notification in one transaction.
 func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Menu, error)) (Menu, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Menu{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	m, err := fn(tx)
-	if err != nil {
-		return Menu{}, mapErr(err)
-	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
-		return Menu{}, fmt.Errorf("queue publish: %w", err)
-	}
-	return m, tx.Commit(ctx)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Menu, error) {
+		m, err := fn(tx)
+		if err != nil {
+			return Menu{}, mapErr(err)
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+			return Menu{}, fmt.Errorf("queue publish: %w", err)
+		}
+		return m, nil
+	})
 }
 
 type itemRow struct {
@@ -463,19 +460,13 @@ func validateItems(items []Item, depth int, count *int) error {
 }
 
 func mapErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr interface{ SQLState() string }
-	if errors.As(err, &pgErr) {
-		switch pgErr.SQLState() {
-		case "23505":
-			return ErrConflict
-		case "23503":
-			return ValidationError{Msg: "unknown language or entry"}
-		case "23514":
-			return ValidationError{Msg: "invalid menu"}
-		}
+	switch {
+	case db.IsUniqueViolation(err):
+		return ErrConflict
+	case db.IsForeignKeyViolation(err):
+		return ValidationError{Msg: "unknown language or entry"}
+	case db.IsCheckViolation(err):
+		return ValidationError{Msg: "invalid menu"}
 	}
 	return err
 }
