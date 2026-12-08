@@ -1,6 +1,7 @@
 ---
 import type { Language } from "../lib/cms";
 import LanguageSwitcher from "../components/LanguageSwitcher.astro";
+import { feedPath } from "../lib/feed";
 import MenuList from "../components/MenuList.astro";
 import type { LanguageLink } from "../lib/language-links";
 import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks } from "../lib/menus";
@@ -50,6 +51,7 @@ const speculationRules = JSON.stringify({
     </script>
     <style is:global set:html={theme}></style>
     <script type="speculationrules" set:html={speculationRules}></script>
+    <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
     <slot name="head" />
   </head>
   <body>

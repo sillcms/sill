@@ -52,7 +52,15 @@ func isCacheableRepresentation(header http.Header) bool {
 	if isHTML(contentType) || isMarkdown(contentType) {
 		return true
 	}
-	return isPlainText(contentType) && len(parseTags(header.Get("X-Cache-Tags"))) > 0
+	return (isPlainText(contentType) || isRSS(contentType)) && len(parseTags(header.Get("X-Cache-Tags"))) > 0
+}
+
+func isRSS(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.TrimSpace(strings.Split(contentType, ";")[0])
+	}
+	return strings.EqualFold(mediaType, "application/rss+xml")
 }
 
 func prefersMarkdown(header string) bool {

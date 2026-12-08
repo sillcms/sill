@@ -83,6 +83,14 @@ SEO description, and the AI policy uses the same resolved `SITE_AI_*` values as 
 remains the authority. It is generated in live and static mode with the same cache tags as the other
 agent indexes.
 
+## RSS feeds
+
+Each active language has an RSS 2.0 feed at `/rss-<lang>.xml` with its newest 20 indexable posts,
+absolute URLs and a `lastBuildDate` taken from the newest post update. Every page links its
+language's feed with `<link rel="alternate" type="application/rss+xml">`. Feeds are generated in
+live and static mode; the front door caches them under `list:post:<lang>`, `lang:<lang>` and `site`,
+so publishing, unpublishing or retitling a post refreshes the feed.
+
 ## Tag publishing and publishers
 
 Any write that touches published content records the affected tags in `pending_publish_tags` in the
