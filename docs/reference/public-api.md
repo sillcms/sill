@@ -19,7 +19,7 @@ Entry lists, term lists and term-entry archives return `{"data":[...],"next_curs
 
 Menu locations are free lowercase slugs. The bundled site renders two: `main` in the header and `footer` in the footer, one menu per language. An unknown location returns an empty `items` list; the site then keeps its built-in Home and Blog header links and shows no footer links. Menu edits publish the `site` cache tag, which every rendered page carries.
 
-An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes.
+An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title and description overrides.
 
 ## Search
 

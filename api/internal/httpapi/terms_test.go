@@ -189,6 +189,68 @@ func TestTermAPI(t *testing.T) {
 	}
 }
 
+func TestTermSEORoundTrip(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	token, _, err := authStore.CreateToken(ctx, editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+
+	slug := termSlug("seo-term")
+	body := map[string]any{
+		"taxonomy": "category", "lang": "en", "slug": slug, "name": "SEO term",
+		"seo": map[string]any{"title": "Search title", "description": "Search description"},
+	}
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/terms", token, body)
+	if status != fiber.StatusCreated {
+		t.Fatalf("create term with seo status = %d body %s, want 201", status, raw)
+	}
+	var created struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatalf("decode created term: %v", err)
+	}
+	seo, _ := created.Data["seo"].(map[string]any)
+	if seo["title"] != "Search title" || seo["description"] != "Search description" {
+		t.Fatalf("created seo = %#v", created.Data["seo"])
+	}
+	id, _ := created.Data["id"].(string)
+
+	body["seo"] = map[string]any{"title": "Changed title", "description": "Changed description"}
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/terms/"+id, token, body)
+	if status != fiber.StatusOK {
+		t.Fatalf("update term seo status = %d body %s, want 200", status, raw)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+slug, "public-token-123456", nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("public term status = %d body %s, want 200", status, raw)
+	}
+	var publicTerm struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &publicTerm); err != nil {
+		t.Fatalf("decode public term: %v", err)
+	}
+	seo, _ = publicTerm.Data["seo"].(map[string]any)
+	if seo["title"] != "Changed title" || seo["description"] != "Changed description" {
+		t.Fatalf("public seo = %#v", publicTerm.Data["seo"])
+	}
+
+	body["seo"] = map[string]any{"title": 42}
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/terms/"+id, token, body)
+	if status != fiber.StatusUnprocessableEntity {
+		t.Fatalf("numeric seo title status = %d body %s, want 422", status, raw)
+	}
+}
+
 func TestEntryTermsUseEntryEditPermission(t *testing.T) {
 	app, pool := testApp(t)
 	ctx := context.Background()

@@ -27,6 +27,7 @@ export type SearchHit = {
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string };
 export type Taxonomy = "category" | "tag";
+export type TermSeo = { title?: string; description?: string };
 export type Term = {
   id: string;
   taxonomy: Taxonomy;
@@ -34,6 +35,7 @@ export type Term = {
   slug: string;
   name: string;
   description: string;
+  seo?: TermSeo;
   translation_group: string;
   count?: number;
 };
@@ -155,9 +157,16 @@ export async function publishedEntry(
 
 export type HomeRef = { type: "post" | "page"; slug: string };
 export type LanguageSettings = { site_name?: string; tagline?: string; home?: HomeRef };
+export type TermSeoTemplates = {
+  title?: string;
+  description?: string;
+  category?: { title?: string; description?: string };
+  tag?: { title?: string; description?: string };
+};
 export type SiteSettings = {
   google_site_verification?: string;
   bing_site_verification?: string;
+  seo_templates?: TermSeoTemplates;
   languages: Record<string, LanguageSettings>;
 };
 

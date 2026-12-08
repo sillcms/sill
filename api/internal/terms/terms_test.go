@@ -2,6 +2,7 @@ package terms_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -119,6 +120,43 @@ func TestCreateUpdateValidationAndConflict(t *testing.T) {
 		if !hasTag(notifier.Calls()[0], want) {
 			t.Fatalf("rename tags %#v missing %q", notifier.Calls()[0], want)
 		}
+	}
+}
+
+func TestUpdateSEOPurgesTermArchive(t *testing.T) {
+	pool := testdb.Open(t)
+	notifier := &testdb.Notifier{}
+	store := terms.NewStore(pool, notifier)
+	ctx := t.Context()
+
+	input := validInput(uniqueSlug("seo"), "en")
+	input.SEO = json.RawMessage(`{"title":"Archive search title","description":"Archive search description"}`)
+	term, err := store.Create(ctx, input)
+	if err != nil {
+		t.Fatalf("create term with seo: %v", err)
+	}
+	var seo map[string]string
+	if err := json.Unmarshal(term.SEO, &seo); err != nil {
+		t.Fatalf("decode stored seo: %v", err)
+	}
+	if seo["title"] != "Archive search title" || seo["description"] != "Archive search description" {
+		t.Fatalf("stored seo = %#v", seo)
+	}
+
+	input.SEO = json.RawMessage(`{"title":"Changed search title","description":"Archive search description"}`)
+	notifier.Reset()
+	updated, err := store.Update(ctx, term.ID, input)
+	if err != nil {
+		t.Fatalf("update seo: %v", err)
+	}
+	if err := json.Unmarshal(updated.SEO, &seo); err != nil {
+		t.Fatalf("decode updated seo: %v", err)
+	}
+	if seo["title"] != "Changed search title" {
+		t.Fatalf("updated seo = %#v", seo)
+	}
+	if len(notifier.Calls()) != 1 || !hasTag(notifier.Calls()[0], "term:"+term.ID.String()) {
+		t.Fatalf("seo update notifier calls = %#v, want the term archive tag", notifier.Calls())
 	}
 }
 

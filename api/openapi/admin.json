@@ -4641,6 +4641,18 @@
           "name"
         ]
       },
+      "TermSeo": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "description": "Term SEO metadata; title and description override the matching archive template"
+      },
       "Term": {
         "type": "object",
         "properties": {
@@ -4682,6 +4694,9 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "seo": {
+            "$ref": "#/components/schemas/TermSeo"
           }
         },
         "required": [
@@ -4691,6 +4706,7 @@
           "slug",
           "name",
           "description",
+          "seo",
           "translation_group",
           "created_at",
           "updated_at"
@@ -4744,6 +4760,9 @@
           "parent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "seo": {
+            "$ref": "#/components/schemas/TermSeo"
           }
         },
         "required": [
@@ -5410,6 +5429,41 @@
           }
         }
       },
+      "SeoTypeTemplates": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "SeoTemplates": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "category": {
+            "$ref": "#/components/schemas/SeoTypeTemplates"
+          },
+          "tag": {
+            "$ref": "#/components/schemas/SeoTypeTemplates"
+          }
+        }
+      },
       "SiteLanguageSettings": {
         "type": "object",
         "additionalProperties": false,
@@ -5435,6 +5489,7 @@
       "SiteSettings": {
         "type": "object",
         "required": [
+          "seo_templates",
           "default_language",
           "google_site_verification",
           "bing_site_verification",
@@ -5465,6 +5520,9 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "seo_templates": {
+            "$ref": "#/components/schemas/SeoTemplates"
           }
         }
       },
@@ -5495,12 +5553,16 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/SiteLanguageSettings"
             }
+          },
+          "seo_templates": {
+            "$ref": "#/components/schemas/SeoTemplates"
           }
         }
       },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
+          "seo_templates",
           "languages"
         ],
         "properties": {
@@ -5543,6 +5605,9 @@
                 }
               }
             }
+          },
+          "seo_templates": {
+            "$ref": "#/components/schemas/SeoTemplates"
           }
         }
       }

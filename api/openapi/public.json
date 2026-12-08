@@ -817,6 +817,18 @@
           }
         }
       },
+      "TermSeo": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "description": "Term SEO metadata; title and description override the matching archive template"
+      },
       "Term": {
         "type": "object",
         "required": [
@@ -826,6 +838,7 @@
           "slug",
           "name",
           "description",
+          "seo",
           "translation_group",
           "created_at",
           "updated_at"
@@ -869,6 +882,9 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "seo": {
+            "$ref": "#/components/schemas/TermSeo"
           }
         }
       },

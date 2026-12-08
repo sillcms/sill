@@ -1,8 +1,46 @@
 // Term archive helpers shared by the archive route and the sitemap. Kept free
 // of Astro APIs so Bun tests can exercise them directly.
-import type { Language, Term, TermArchive, TermTranslation } from "./cms";
+import type { Language, Term, TermArchive, TermSeoTemplates, TermTranslation } from "./cms";
 import { listAlternates, pagedVersions, type ListAlternate, type PageVersion } from "./pagination";
 import { termPath } from "./paths";
+
+
+// Archive templates are plain text with %title%, %description% and %site%
+// variables. Astro escapes them again for HTML output.
+export function renderTermTemplate(template: string, term: Pick<Term, "name" | "description">, siteName: string): string {
+  return template.replace(/%[a-z_]+%/g, (token) => {
+    switch (token) {
+      case "%title%":
+        return term.name;
+      case "%description%":
+        return term.description;
+      case "%site%":
+        return siteName;
+      default:
+        return token;
+    }
+  });
+}
+
+function firstText(values: (string | undefined)[]): string {
+  for (const value of values) if (value?.trim()) return value;
+  return "";
+}
+
+// Per-term text wins over its taxonomy's template, which wins over the
+// site-wide template; empty text keeps the archive's historical fallback.
+export function resolveTermSeo(
+  term: Pick<Term, "taxonomy" | "name" | "description" | "seo">,
+  templates: TermSeoTemplates | undefined,
+  siteName: string,
+): { title: string; description: string } {
+  const type = term.taxonomy === "category" ? templates?.category : templates?.tag;
+  const render = (template: string | undefined) => (template ? renderTermTemplate(template, term, siteName) : "");
+  return {
+    title: firstText([term.seo?.title, render(type?.title), render(templates?.title), term.name]),
+    description: firstText([term.seo?.description, render(type?.description), render(templates?.description), term.description]),
+  };
+}
 
 export type TermVersion = { lang: string; href: string; current: boolean };
 

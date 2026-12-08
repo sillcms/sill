@@ -206,6 +206,11 @@ export interface components {
             slug: string;
             name: string;
         };
+        /** @description Term SEO metadata; title and description override the matching archive template */
+        TermSeo: {
+            title?: string;
+            description?: string;
+        };
         Term: {
             /** Format: uuid */
             id: string;
@@ -223,6 +228,7 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            seo: components["schemas"]["TermSeo"];
         };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */

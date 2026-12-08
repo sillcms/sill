@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,18 +41,34 @@ const (
 	MaxSiteName     = 200
 	MaxTagline      = 300
 	MaxTimezone     = 64
+	MaxSEOTemplate  = 500
 	DefaultTimezone = "UTC"
 )
 
 // Settings is the admin view. DefaultLanguage is read-only here: it is the
 // language served without a URL prefix, so changing it moves every URL.
 type Settings struct {
+	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	DefaultLanguage        string                      `json:"default_language"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
+}
+
+// SEOTemplates holds the site-wide fallback and the per-taxonomy overrides for
+// archive title and description templates.
+type SEOTemplates struct {
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	Category    SEOTypeTemplates `json:"category"`
+	Tag         SEOTypeTemplates `json:"tag"`
+}
+
+type SEOTypeTemplates struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type LanguageSettings struct {
@@ -63,6 +80,7 @@ type LanguageSettings struct {
 // Input replaces all settings. Languages missing from the map lose their
 // per-language values, and an empty Timezone means DefaultTimezone.
 type Input struct {
+	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
@@ -72,6 +90,7 @@ type Input struct {
 // Public is what the renderer needs. Home is set only when the chosen entry is
 // published.
 type Public struct {
+	SEOTemplates           SEOTemplates              `json:"seo_templates"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
 	Languages              map[string]PublicLanguage `json:"languages"`
@@ -89,10 +108,13 @@ type HomeRef struct {
 }
 
 var (
-	googleRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
-	bingRe   = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)
-	langRe   = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	fieldRe  = regexp.MustCompile(`unknown field "([^"]*)"`)
+	googleRe              = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
+	bingRe                = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)
+	langRe                = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+	fieldRe               = regexp.MustCompile(`unknown field "([^"]*)"`)
+	seoTemplateVariableRe = regexp.MustCompile(`%[a-z_]+%`)
+
+	allowedSEOTemplateVariables = []string{"%title%", "%description%", "%site%"}
 )
 
 // DecodeInput parses a PUT body, rejecting any key that is not a setting.
@@ -128,6 +150,9 @@ func (in *Input) normalize() error {
 	if err := checkTimezone(in.Timezone); err != nil {
 		return err
 	}
+	if err := checkSEOTemplates(in.SEOTemplates); err != nil {
+		return err
+	}
 	for lang, ls := range in.Languages {
 		if !langRe.MatchString(lang) {
 			return ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "languages"}
@@ -141,6 +166,34 @@ func (in *Input) normalize() error {
 			return err
 		}
 		in.Languages[lang] = ls
+	}
+	return nil
+}
+
+func checkSEOTemplates(t SEOTemplates) error {
+	templates := []struct {
+		field string
+		value string
+	}{
+		{"seo_templates.title", t.Title},
+		{"seo_templates.description", t.Description},
+		{"seo_templates.category.title", t.Category.Title},
+		{"seo_templates.category.description", t.Category.Description},
+		{"seo_templates.tag.title", t.Tag.Title},
+		{"seo_templates.tag.description", t.Tag.Description},
+	}
+	for _, template := range templates {
+		if err := checkText(template.value, MaxSEOTemplate, template.field); err != nil {
+			return err
+		}
+		for _, variable := range seoTemplateVariableRe.FindAllString(template.value, -1) {
+			if !slices.Contains(allowedSEOTemplateVariables, variable) {
+				return ValidationError{
+					Msg:   fmt.Sprintf("%s contains unknown template variable %q (allowed: %s)", template.field, variable, strings.Join(allowedSEOTemplateVariables, ", ")),
+					Field: template.field,
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -190,9 +243,15 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	var google, bing *string
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
-			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1), s.updated_at
+			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
+			COALESCE(s.seo_title_template, ''), COALESCE(s.seo_description_template, ''),
+			COALESCE(s.seo_category_title_template, ''), COALESCE(s.seo_category_description_template, ''),
+			COALESCE(s.seo_tag_title_template, ''), COALESCE(s.seo_tag_description_template, ''), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
-		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone, &out.UpdatedAt)
+		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
+			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
+			&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
+			&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -235,11 +294,20 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 		return Settings{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
-		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone)
-			VALUES (true, $1, $2, $3)
+		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
+				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
+				seo_tag_title_template, seo_tag_description_template)
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
-				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone, updated_at = now()`,
-			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone); err != nil {
+				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
+				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
+				seo_category_title_template = EXCLUDED.seo_category_title_template,
+				seo_category_description_template = EXCLUDED.seo_category_description_template,
+				seo_tag_title_template = EXCLUDED.seo_tag_title_template,
+				seo_tag_description_template = EXCLUDED.seo_tag_description_template, updated_at = now()`,
+			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
+			in.SEOTemplates.Title, in.SEOTemplates.Description, in.SEOTemplates.Category.Title, in.SEOTemplates.Category.Description,
+			in.SEOTemplates.Tag.Title, in.SEOTemplates.Tag.Description); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -262,7 +330,13 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
-	err := s.pool.QueryRow(ctx, `SELECT google_site_verification, bing_site_verification FROM site_settings`).Scan(&google, &bing)
+	err := s.pool.QueryRow(ctx, `SELECT google_site_verification, bing_site_verification,
+			seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
+			seo_tag_title_template, seo_tag_description_template
+		FROM site_settings`).Scan(&google, &bing,
+		&out.SEOTemplates.Title, &out.SEOTemplates.Description,
+		&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
+		&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}

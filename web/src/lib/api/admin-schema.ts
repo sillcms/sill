@@ -1061,6 +1061,11 @@ export interface components {
             slug: string;
             name: string;
         };
+        /** @description Term SEO metadata; title and description override the matching archive template */
+        TermSeo: {
+            title?: string;
+            description?: string;
+        };
         Term: {
             /** Format: uuid */
             id: string;
@@ -1078,6 +1083,7 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            seo: components["schemas"]["TermSeo"];
         };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
@@ -1094,6 +1100,7 @@ export interface components {
             translation_group?: string;
             /** Format: uuid */
             parent_id?: string;
+            seo?: components["schemas"]["TermSeo"];
         };
         /** @description Exactly one of entry_id or url is set */
         MenuItem: {
@@ -1295,6 +1302,17 @@ export interface components {
             /** @description Signs each delivery; never returned */
             secret: string;
         };
+        SeoTypeTemplates: {
+            title?: string;
+            description?: string;
+        };
+        /** @description Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults. */
+        SeoTemplates: {
+            title?: string;
+            description?: string;
+            category?: components["schemas"]["SeoTypeTemplates"];
+            tag?: components["schemas"]["SeoTypeTemplates"];
+        };
         SiteLanguageSettings: {
             site_name?: string;
             tagline?: string;
@@ -1316,6 +1334,7 @@ export interface components {
             };
             /** Format: date-time */
             updated_at?: string;
+            seo_templates: components["schemas"]["SeoTemplates"];
         };
         SiteSettingsInput: {
             /** @description Content of the google-site-verification meta tag; empty clears it */
@@ -1327,6 +1346,7 @@ export interface components {
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
+            seo_templates?: components["schemas"]["SeoTemplates"];
         };
         PublicSiteSettings: {
             google_site_verification?: string;
@@ -1343,6 +1363,7 @@ export interface components {
                     };
                 };
             };
+            seo_templates: components["schemas"]["SeoTemplates"];
         };
     };
     responses: {

@@ -12,8 +12,9 @@ import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCach
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { archiveAlternates, archiveVersions } from "../lib/terms";
+import { archiveAlternates, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
+import { siteNameFor } from "../lib/site";
 import { getTheme } from "../themes";
 
 type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
@@ -190,6 +191,7 @@ const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
 const archiveEmpty = archive ? archive.entries.length === 0 : false;
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
+const archiveSeo = archive ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang)) : undefined;
 const theme = getTheme();
 const ThemeLayout = theme.Layout;
 const ThemeEntry = theme.Entry;
@@ -205,11 +207,11 @@ const ThemeNotFound = theme.NotFound;
   </ThemeLayout>
 ) : archive ? (
   <ThemeLayout lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
-    <title slot="head">{archive.term.name}{pageSuffix}</title>
+    <title slot="head">{archiveSeo!.title}{pageSuffix}</title>
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
-    {archive.term.description && <meta slot="head" name="description" content={archive.term.description} />}
+    {archiveSeo!.description && <meta slot="head" name="description" content={archiveSeo!.description} />}
     {archiveEmpty && <meta slot="head" name="robots" content="noindex" />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
     <ThemeList

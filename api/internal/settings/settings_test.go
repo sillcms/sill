@@ -41,6 +41,28 @@ func TestDecodeInputRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestNormalizeRejectsUnknownSEOVariable(t *testing.T) {
+	in := Input{SEOTemplates: SEOTemplates{Category: SEOTypeTemplates{Title: "%term% | %sitename%"}}}
+	err := in.normalize()
+	var v ValidationError
+	if !errors.As(err, &v) {
+		t.Fatalf("normalize() = %v, want ValidationError", err)
+	}
+	if v.Field != "seo_templates.category.title" || !strings.Contains(v.Msg, "%term%") {
+		t.Fatalf("normalize() error = %q field %q, want the field and %%term%% named", v.Msg, v.Field)
+	}
+
+	valid := Input{SEOTemplates: SEOTemplates{
+		Title:       "%title% | %site% | 100% | %TERM%",
+		Description: "%description% and %title%",
+		Category:    SEOTypeTemplates{Title: "%title%", Description: "%description%"},
+		Tag:         SEOTypeTemplates{Title: "%site%", Description: "100% useful"},
+	}}
+	if err := valid.normalize(); err != nil {
+		t.Fatalf("normalize() with documented variables and other percent text = %v, want ok", err)
+	}
+}
+
 func TestNormalizeRejectsBadValues(t *testing.T) {
 	lang := func(ls LanguageSettings) map[string]LanguageSettings { return map[string]LanguageSettings{"en": ls} }
 	tests := []struct {

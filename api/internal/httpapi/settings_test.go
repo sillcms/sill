@@ -65,3 +65,53 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatalf("public get without token = %d, want 401", status)
 	}
 }
+
+func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	admin, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	token, _, err := authStore.CreateToken(ctx, admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create admin token: %v", err)
+	}
+	body := map[string]any{
+		"languages": map[string]any{"en": map[string]any{"site_name": "Template Site"}},
+		"seo_templates": map[string]any{
+			"title":       "%title% · %site%",
+			"description": "%description%",
+			"category":    map[string]any{"title": "Category: %title% · %site%"},
+			"tag":         map[string]any{"description": "Tagged %title%"},
+		},
+	}
+	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)
+	if status != fiber.StatusOK {
+		t.Fatalf("put seo templates = %d %s, want 200", status, raw)
+	}
+	body["seo_templates"].(map[string]any)["category"].(map[string]any)["title"] = "%term% | %sitename%"
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)
+	if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "seo_templates.category.title") || !strings.Contains(string(raw), "%term%") {
+		t.Fatalf("unknown seo template variable = %d %s, want 422 naming the field and variable", status, raw)
+	}
+	body["seo_templates"].(map[string]any)["category"].(map[string]any)["title"] = "Category: %title% · %site%"
+
+	for _, path := range []string{"/api/v1/admin/settings", "/api/v1/public/settings"} {
+		token := token
+		if strings.HasPrefix(path, "/api/v1/public") {
+			token = "public-token-123456"
+		}
+		status, raw = apiRequest(t, app, http.MethodGet, path, token, nil)
+		if status != fiber.StatusOK || !strings.Contains(string(raw), "Category: %title% · %site%") {
+			t.Fatalf("%s = %d %s, want saved category template", path, status, raw)
+		}
+	}
+
+	body["seo_templates"].(map[string]any)["category"].(map[string]any)["unknown"] = "x"
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)
+	if status != fiber.StatusUnprocessableEntity {
+		t.Fatalf("unknown nested seo template key = %d %s, want 422", status, raw)
+	}
+}

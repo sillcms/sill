@@ -75,7 +75,7 @@ func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, lim
 	for rows.Next() {
 		var term CountedTerm
 		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
-			&term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
+			&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
 			return nil, false, err
 		}
 		out = append(out, term)

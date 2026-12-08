@@ -2,7 +2,9 @@
 package terms
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -45,16 +47,17 @@ func (e ValidationError) Error() string { return e.Msg }
 func (e ValidationError) ValidationField() string { return e.Field }
 
 type Term struct {
-	ID               uuid.UUID  `json:"id"`
-	Taxonomy         string     `json:"taxonomy"`
-	Lang             string     `json:"lang"`
-	Slug             string     `json:"slug"`
-	Name             string     `json:"name"`
-	Description      string     `json:"description"`
-	TranslationGroup uuid.UUID  `json:"translation_group"`
-	ParentID         *uuid.UUID `json:"parent_id,omitempty"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID               uuid.UUID       `json:"id"`
+	Taxonomy         string          `json:"taxonomy"`
+	Lang             string          `json:"lang"`
+	Slug             string          `json:"slug"`
+	Name             string          `json:"name"`
+	Description      string          `json:"description"`
+	SEO              json.RawMessage `json:"seo"`
+	TranslationGroup uuid.UUID       `json:"translation_group"`
+	ParentID         *uuid.UUID      `json:"parent_id,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 // Summary is the term shape embedded in a public entry response.
@@ -68,13 +71,14 @@ type CountedTerm struct {
 
 // Input is what the admin API accepts for creating or replacing a term.
 type Input struct {
-	Taxonomy         string     `json:"taxonomy"`
-	Lang             string     `json:"lang"`
-	Slug             string     `json:"slug"`
-	Name             string     `json:"name"`
-	Description      string     `json:"description"`
-	TranslationGroup *uuid.UUID `json:"translation_group,omitempty"`
-	ParentID         *uuid.UUID `json:"parent_id,omitempty"`
+	Taxonomy         string          `json:"taxonomy"`
+	Lang             string          `json:"lang"`
+	Slug             string          `json:"slug"`
+	Name             string          `json:"name"`
+	Description      string          `json:"description"`
+	SEO              json.RawMessage `json:"seo"`
+	TranslationGroup *uuid.UUID      `json:"translation_group,omitempty"`
+	ParentID         *uuid.UUID      `json:"parent_id,omitempty"`
 }
 
 type Store struct {
@@ -86,13 +90,13 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
-const cols = `id, taxonomy, lang, slug, name, description, translation_group, parent_id, created_at, updated_at`
-const tcols = `t.id, t.taxonomy, t.lang, t.slug, t.name, t.description, t.translation_group, t.parent_id, t.created_at, t.updated_at`
+const cols = `id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id, created_at, updated_at`
+const tcols = `t.id, t.taxonomy, t.lang, t.slug, t.name, t.description, t.seo, t.translation_group, t.parent_id, t.created_at, t.updated_at`
 
 func scan(row pgx.Row) (Term, error) {
 	var t Term
 	err := row.Scan(&t.ID, &t.Taxonomy, &t.Lang, &t.Slug, &t.Name, &t.Description,
-		&t.TranslationGroup, &t.ParentID, &t.CreatedAt, &t.UpdatedAt)
+		&t.SEO, &t.TranslationGroup, &t.ParentID, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -144,7 +148,7 @@ func (s *Store) ListPublic(ctx context.Context, taxonomy, lang string, limit, of
 	for rows.Next() {
 		var term CountedTerm
 		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
-			&term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
+			&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, term)
@@ -196,9 +200,9 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 			return Term{}, err
 		}
 		term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
-			(id, taxonomy, lang, slug, name, description, translation_group, parent_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+cols,
-			uuid.New(), in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, group, in.ParentID))
+			(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
+			uuid.New(), in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
 		if err != nil {
 			return Term{}, mapErr(err)
 		}
@@ -259,9 +263,9 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 			return Term{}, err
 		}
 		after, err := scan(tx.QueryRow(ctx, `UPDATE terms SET taxonomy = $2, lang = $3, slug = $4,
-			name = $5, description = $6, parent_id = $7, translation_group = $8, updated_at = now()
+			name = $5, description = $6, seo = $7, parent_id = $8, translation_group = $9, updated_at = now()
 			WHERE id = $1 RETURNING `+cols,
-			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.ParentID, group))
+			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, in.ParentID, group))
 		if err != nil {
 			return Term{}, mapErr(err)
 		}
@@ -401,7 +405,8 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 
 func tagsForUpdate(before, after Term) []string {
 	changed := before.Taxonomy != after.Taxonomy || before.Lang != after.Lang || before.Slug != after.Slug ||
-		before.Name != after.Name || before.Description != after.Description || !sameUUIDPtr(before.ParentID, after.ParentID) ||
+		before.Name != after.Name || before.Description != after.Description || !bytes.Equal(before.SEO, after.SEO) ||
+		!sameUUIDPtr(before.ParentID, after.ParentID) ||
 		before.TranslationGroup != after.TranslationGroup
 	if !changed {
 		return nil
@@ -516,6 +521,20 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Name == "" || len(in.Name) > 200:
 		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
+	}
+	if len(in.SEO) == 0 || string(in.SEO) == "null" {
+		in.SEO = json.RawMessage(`{}`)
+	}
+	var seo map[string]any
+	if err := json.Unmarshal(in.SEO, &seo); err != nil {
+		return ValidationError{Msg: "seo must be an object", Field: "seo"}
+	}
+	for _, key := range []string{"title", "description"} {
+		if v, present := seo[key]; present {
+			if _, ok := v.(string); !ok {
+				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}
+			}
+		}
 	}
 	return nil
 }
