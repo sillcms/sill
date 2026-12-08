@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"net"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -99,7 +100,7 @@ func New(d Deps) *fiber.App {
 	registerPublicAPIRoutes(app, d)
 
 	registerLoginRoutes(app, d)
-	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
 	registerSessionRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)

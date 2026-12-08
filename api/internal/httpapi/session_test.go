@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -265,5 +266,256 @@ func TestSessionCookieSecureBehindTLSProxy(t *testing.T) {
 	}
 	if c := sessionCookie(t, resp); !c.Secure {
 		t.Fatal("cookie for an https site, reached over plain http from its proxy, is not Secure")
+	}
+}
+
+func TestSessionListRevokeAndLoginHistory(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "sessions@example.test")
+	if r := login(t, app, "sessions@example.test", "wrong password!!"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong password = %d, want 401", r.StatusCode)
+	}
+	first := sessionCookie(t, login(t, app, "sessions@example.test", sessionPassword))
+	second := sessionCookie(t, login(t, app, "sessions@example.test", sessionPassword))
+
+	resp := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/sessions", second.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list sessions = %d, want 200", resp.StatusCode)
+	}
+	var listed struct {
+		Data []struct {
+			ID        string `json:"id"`
+			Current   bool   `json:"current"`
+			Device    string `json:"device"`
+			IPAddress string `json:"ip_address"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		t.Fatalf("decode sessions: %v", err)
+	}
+	if len(listed.Data) != 2 || !listed.Data[0].Current {
+		t.Fatalf("sessions = %+v, want two with the current one first", listed.Data)
+	}
+	var firstID, secondID string
+	for _, sess := range listed.Data {
+		if sess.Current {
+			secondID = sess.ID
+		} else {
+			firstID = sess.ID
+		}
+		if sess.Device == "" || sess.IPAddress == "" {
+			t.Errorf("session missing device or IP: %+v", sess)
+		}
+	}
+	if firstID == "" || secondID == "" || firstID == secondID {
+		t.Fatalf("session ids = %q/%q", firstID, secondID)
+	}
+
+	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/sessions/"+firstID, second.Value, true, ""); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoke first session = %d, want 204", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", first.Value, false, ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked first session = %d, want 401", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", second.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("second session = %d, want 200", r.StatusCode)
+	}
+
+	resp = cookieRequest(t, app, http.MethodGet, "/api/v1/admin/login-history", second.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login history = %d, want 200", resp.StatusCode)
+	}
+	var history struct {
+		Data []struct {
+			Email   string `json:"email"`
+			Success bool   `json:"success"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&history); err != nil {
+		t.Fatalf("decode login history: %v", err)
+	}
+	var failures, successes int
+	for _, entry := range history.Data {
+		if entry.Email != "sessions@example.test" {
+			t.Errorf("history email = %q", entry.Email)
+		}
+		if entry.Success {
+			successes++
+		} else {
+			failures++
+		}
+	}
+	if failures != 1 || successes != 2 {
+		t.Fatalf("history successes/failures = %d/%d, want 2/1", successes, failures)
+	}
+}
+
+func TestSessionOwnershipAcrossUsers(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "first@example.test")
+	personWithPassword(t, pool, "second@example.test")
+	firstCookie := sessionCookie(t, login(t, app, "first@example.test", sessionPassword))
+	secondCookie := sessionCookie(t, login(t, app, "second@example.test", sessionPassword))
+
+	resp := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/sessions", secondCookie.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list second user's sessions = %d, want 200", resp.StatusCode)
+	}
+	var secondListed struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Current bool   `json:"current"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&secondListed); err != nil {
+		t.Fatalf("decode second user's sessions: %v", err)
+	}
+	if len(secondListed.Data) != 1 || !secondListed.Data[0].Current {
+		t.Fatalf("second user's sessions = %+v, want only the current session", secondListed.Data)
+	}
+	secondSessionID := secondListed.Data[0].ID
+
+	resp = cookieRequest(t, app, http.MethodGet, "/api/v1/admin/sessions", firstCookie.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list first user's sessions = %d, want 200", resp.StatusCode)
+	}
+	var firstListed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&firstListed); err != nil {
+		t.Fatalf("decode first user's sessions: %v", err)
+	}
+	if len(firstListed.Data) != 1 || firstListed.Data[0].ID == secondSessionID {
+		t.Fatalf("first user's sessions = %+v, want only their own session", firstListed.Data)
+	}
+
+	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/sessions/"+secondSessionID, firstCookie.Value, true, ""); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("first user revoking second user's session = %d, want 404", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", secondCookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("second user's session after revocation attempt = %d, want 200", r.StatusCode)
+	}
+
+	resp = cookieRequest(t, app, http.MethodGet, "/api/v1/admin/login-history", firstCookie.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first user's login history = %d, want 200", resp.StatusCode)
+	}
+	var history struct {
+		Data []struct {
+			Email string `json:"email"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&history); err != nil {
+		t.Fatalf("decode first user's login history: %v", err)
+	}
+	if len(history.Data) != 1 || history.Data[0].Email != "first@example.test" {
+		t.Fatalf("first user's login history = %+v, want only their own login", history.Data)
+	}
+}
+
+func TestRoleChangeSignsOutBrowserSessions(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "role-change@example.test")
+	oldCookie := sessionCookie(t, login(t, app, "role-change@example.test", sessionPassword))
+	target, err := auth.NewStore(pool).UserByEmail(t.Context(), "role-change@example.test")
+	if err != nil {
+		t.Fatalf("find role-change user: %v", err)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", oldCookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("session before role change = %d, want 200", r.StatusCode)
+	}
+
+	if status, body := request(t, app, http.MethodPut, "/api/v1/admin/users/"+target.ID.String()+"/role", adminToken, `{"role":"author"}`); status != http.StatusOK {
+		t.Fatalf("change role = %d %s, want 200", status, body)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", oldCookie.Value, false, ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old session after role change = %d, want 401", r.StatusCode)
+	}
+
+	resp := login(t, app, "role-change@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login after role change = %d, want 200", resp.StatusCode)
+	}
+	newCookie := sessionCookie(t, resp)
+	if newCookie.Value == oldCookie.Value {
+		t.Fatal("login after role change reused the old session id")
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", newCookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("new session after role change = %d, want 200", r.StatusCode)
+	}
+}
+
+func TestDeleteOtherSessionsKeepsCurrent(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "others@example.test")
+	first := sessionCookie(t, login(t, app, "others@example.test", sessionPassword))
+	second := sessionCookie(t, login(t, app, "others@example.test", sessionPassword))
+
+	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/sessions", second.Value, true, ""); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete other sessions = %d, want 204", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", first.Value, false, ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("other session after delete = %d, want 401", r.StatusCode)
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", second.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("current session after delete = %d, want 200", r.StatusCode)
+	}
+	if status, _ := request(t, app, http.MethodDelete, "/api/v1/admin/sessions", adminToken, ""); status != http.StatusBadRequest {
+		t.Fatalf("delete others with an API token = %d, want 400", status)
+	}
+}
+
+func TestSessionPolicyEndpoint(t *testing.T) {
+	app, _ := newApp(t)
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/security/session-policy", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("get policy = %d %s, want 200", status, body)
+	}
+	if !strings.Contains(string(body), `"idle_timeout_seconds":7200`) {
+		t.Fatalf("default policy body = %s", body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
+		`{"idle_timeout_seconds":900,"absolute_lifetime_seconds":3600}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"absolute_lifetime_seconds":3600`) {
+		t.Fatalf("put policy = %d %s, want 200 with the new lifetime", status, body)
+	}
+	status, _ = request(t, app, http.MethodPut, "/api/v1/admin/security/session-policy", adminToken,
+		`{"idle_timeout_seconds":7200,"absolute_lifetime_seconds":3600}`)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid policy = %d, want 422", status)
+	}
+}
+
+func TestSessionRotationRefreshesCookie(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		if err := d.Auth.EnableSessionRotation("test-only session secret"); err != nil {
+			t.Fatalf("enable rotation: %v", err)
+		}
+	})
+	personWithPassword(t, pool, "rotation@example.test")
+	oldCookie := sessionCookie(t, login(t, app, "rotation@example.test", sessionPassword))
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET token_created_at = now() - interval '16 minutes'`); err != nil {
+		t.Fatalf("age token: %v", err)
+	}
+
+	resp := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", oldCookie.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resolve due session = %d, want 200", resp.StatusCode)
+	}
+	newCookie := sessionCookie(t, resp)
+	if newCookie.Value == oldCookie.Value {
+		t.Fatal("session cookie did not rotate")
+	}
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", newCookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("rotated cookie = %d, want 200", r.StatusCode)
+	}
+	resp = cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", oldCookie.Value, false, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("old cookie in grace = %d, want 200", resp.StatusCode)
+	}
+	if c := sessionCookie(t, resp); c.Value != newCookie.Value {
+		t.Fatalf("grace cookie differs from rotated cookie")
 	}
 }

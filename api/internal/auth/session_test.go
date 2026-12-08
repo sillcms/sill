@@ -13,6 +13,11 @@ import (
 
 const testPassword = "correct horse battery"
 
+func login(store *auth.Store, ctx context.Context, email, password string) (string, auth.User, error) {
+	token, u, _, err := store.Login(ctx, email, password, auth.LoginMetadata{})
+	return token, u, err
+}
+
 func userWithPassword(t *testing.T, ctx context.Context, store *auth.Store) auth.User {
 	t.Helper()
 	u, err := store.CreateUser(ctx, "person@example.test", "Person", auth.RoleEditor)
@@ -34,13 +39,13 @@ func TestLoginChecksPassword(t *testing.T) {
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
 
-	if _, _, err := store.Login(ctx, u.Email, "wrong password!!"); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, _, err := login(store, ctx, u.Email, "wrong password!!"); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Fatalf("wrong password err = %v, want ErrInvalidCredentials", err)
 	}
-	if _, _, err := store.Login(ctx, "nobody@example.test", testPassword); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, _, err := login(store, ctx, "nobody@example.test", testPassword); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Fatalf("unknown email err = %v, want ErrInvalidCredentials", err)
 	}
-	sessionID, got, err := store.Login(ctx, " PERSON@example.test ", testPassword)
+	sessionID, got, err := login(store, ctx, " PERSON@example.test ", testPassword)
 	if err != nil || got.ID != u.ID {
 		t.Fatalf("login = %v %v, want user %s", got.ID, err, u.ID)
 	}
@@ -61,7 +66,7 @@ func TestUserWithoutPasswordCannotLogIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	if _, _, err := store.Login(ctx, u.Email, ""); !errors.Is(err, auth.ErrInvalidCredentials) {
+	if _, _, err := login(store, ctx, u.Email, ""); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Fatalf("login without password err = %v, want ErrInvalidCredentials", err)
 	}
 }
@@ -75,7 +80,7 @@ func TestSessionExpiry(t *testing.T) {
 			ctx, pool := testPool(t)
 			store := auth.NewStore(pool)
 			u := userWithPassword(t, ctx, store)
-			sessionID, _, err := store.Login(ctx, u.Email, testPassword)
+			sessionID, _, err := login(store, ctx, u.Email, testPassword)
 			if err != nil {
 				t.Fatalf("login: %v", err)
 			}
@@ -98,7 +103,7 @@ func TestResetTokenIsSingleUseAndEndsSessions(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
-	sessionID, _, err := store.Login(ctx, u.Email, testPassword)
+	sessionID, _, err := login(store, ctx, u.Email, testPassword)
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -119,7 +124,7 @@ func TestResetTokenIsSingleUseAndEndsSessions(t *testing.T) {
 	if _, _, err := store.ResolveSession(ctx, sessionID); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("session after reset err = %v, want ErrInvalidToken", err)
 	}
-	if _, _, err := store.Login(ctx, u.Email, "a brand new password"); err != nil {
+	if _, _, err := login(store, ctx, u.Email, "a brand new password"); err != nil {
 		t.Fatalf("login with new password: %v", err)
 	}
 }

@@ -2,10 +2,17 @@
 
 All settings are environment variables. `.env.example` lists them with safe local values.
 
+## Session encryption key
+
+`APP_ENV` defaults to `production`, and a server whose `APP_ENV` is unset or `production` refuses to start without `SESSION_ENCRYPTION_KEY`. Generate a dedicated key with `openssl rand -hex 32`; the key can be any independent random value of at least 16 characters.
+
+Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
+
 ## Variables
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `APP_ENV` | `production` | Application environment: `production` or `development`; production requires `SESSION_ENCRYPTION_KEY` |
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
 | `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
@@ -23,6 +30,8 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
+| `SESSION_ENCRYPTION_KEY` | required in production | Secret (at least 16 characters) encrypting rotated session successor tokens in the database. Use a dedicated long random value independent of `PUBLIC_TOKEN`; in development, empty generates a random key for each process |
+| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions (Go duration) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |

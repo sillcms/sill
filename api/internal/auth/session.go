@@ -5,19 +5,28 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
+
+	"gocms/api/internal/db"
 )
 
 const (
 	SessionCookieName  = "cms_session"
-	SessionLifetime    = 24 * time.Hour
-	SessionIdleTimeout = 2 * time.Hour
 	ResetTokenLifetime = time.Hour
+
+	// SessionRotationInterval is the maximum age of one session token.
+	SessionRotationInterval = 15 * time.Minute
+	// SessionRotationGrace lets requests already in flight finish after a rotation.
+	SessionRotationGrace = 2 * time.Minute
 
 	minPasswordLength = 12
 	// bcrypt ignores everything after 72 bytes.
@@ -29,11 +38,66 @@ var (
 	ErrInvalidResetToken  = errors.New("invalid or expired reset token")
 )
 
+// Session is the database state of one signed-in browser session. RefreshedToken
+// is set when ResolveSession rotated the token or recovered its successor and
+// the caller must send it back in the session cookie.
 type Session struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	ExpiresAt time.Time
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	CreatedAt      time.Time
+	LastSeenAt     time.Time
+	ExpiresAt      time.Time
+	IPAddress      string
+	UserAgent      string
+	RefreshedToken string
+
+	tokenHash [32]byte
+	grace     bool
 }
+
+// LoginMetadata is request metadata recorded on a session or login attempt.
+type LoginMetadata struct {
+	IPAddress string
+	UserAgent string
+}
+
+// SessionInfo is the safe API view of a session.
+type SessionInfo struct {
+	ID         uuid.UUID `json:"id"`
+	Current    bool      `json:"current"`
+	Device     string    `json:"device"`
+	IPAddress  string    `json:"ip_address,omitempty"`
+	UserAgent  string    `json:"user_agent,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// LoginHistoryEntry is one recorded password sign-in attempt.
+type LoginHistoryEntry struct {
+	ID        uuid.UUID `json:"id"`
+	Email     string    `json:"email"`
+	Success   bool      `json:"success"`
+	Device    string    `json:"device"`
+	IPAddress string    `json:"ip_address,omitempty"`
+	UserAgent string    `json:"user_agent,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// SessionPolicy holds the administrator-configured session lifetimes in seconds.
+type SessionPolicy struct {
+	IdleTimeoutSeconds      int       `json:"idle_timeout_seconds"`
+	AbsoluteLifetimeSeconds int       `json:"absolute_lifetime_seconds"`
+	UpdatedAt               time.Time `json:"updated_at"`
+}
+
+const (
+	DefaultSessionIdleSeconds     = 7200
+	DefaultSessionAbsoluteSeconds = 86400
+	minSessionIdleSeconds         = 60
+	minSessionAbsoluteSeconds     = 300
+	maxSessionLifetimeSeconds     = 31536000
+)
 
 // dummyHash lets a login for an unknown email cost the same bcrypt work as a
 // wrong password, so response time does not reveal which emails exist.
@@ -65,59 +129,170 @@ func validatePassword(password string) error {
 	return nil
 }
 
-// Login checks the email and password and starts a session. It returns the
-// session's plaintext id, which only the cookie holds; the table stores its hash.
-func (s *Store) Login(ctx context.Context, email, password string) (string, User, error) {
+func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
+	in.IPAddress = strings.TrimSpace(in.IPAddress)
+	in.UserAgent = strings.TrimSpace(in.UserAgent)
+	if utf8.RuneCountInString(in.IPAddress) > 100 {
+		in.IPAddress = string([]rune(in.IPAddress)[:100])
+	}
+	if utf8.RuneCountInString(in.UserAgent) > 512 {
+		in.UserAgent = string([]rune(in.UserAgent)[:512])
+	}
+	return in
+}
+
+// Login checks the email and password, records the attempt and starts a
+// session. It returns the session's plaintext id, which only the cookie holds;
+// the table stores its hash.
+func (s *Store) Login(ctx context.Context, email, password string, meta LoginMetadata) (string, User, time.Time, error) {
+	email = normalizeEmail(email)
+	meta = cleanLoginMetadata(meta)
 	var hash *string
 	var u User
 	var role string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE email = $1`,
-		normalizeEmail(email)).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &hash)
+		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", User{}, err
+		return "", User{}, time.Time{}, err
 	}
 	u.Role = Role(role)
 	if hash == nil {
 		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
-		return "", User{}, ErrInvalidCredentials
+		if err := s.recordLogin(ctx, nil, email, false, meta); err != nil {
+			return "", User{}, time.Time{}, err
+		}
+		return "", User{}, time.Time{}, ErrInvalidCredentials
 	}
 	if bcrypt.CompareHashAndPassword([]byte(*hash), []byte(password)) != nil {
-		return "", User{}, ErrInvalidCredentials
+		if err := s.recordLogin(ctx, &u.ID, email, false, meta); err != nil {
+			return "", User{}, time.Time{}, err
+		}
+		return "", User{}, time.Time{}, ErrInvalidCredentials
 	}
 
 	plaintext, err := randomHex()
 	if err != nil {
-		return "", User{}, err
+		return "", User{}, time.Time{}, err
 	}
 	tokenHash := HashToken(plaintext)
-	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1
-		AND (expires_at <= now() OR last_seen_at <= now() - make_interval(secs => $2))`, u.ID, SessionIdleTimeout.Seconds()); err != nil {
-		return "", User{}, err
+	type outcome struct {
+		expiresAt time.Time
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), u.ID, tokenHash[:], SessionLifetime.Seconds()); err != nil {
-		return "", User{}, err
+	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
+			WHERE s.user_id = $1
+			AND (s.expires_at <= now()
+				OR s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)
+				OR s.created_at + make_interval(secs => p.absolute_seconds) <= now())`, u.ID); err != nil {
+			return outcome{}, err
+		}
+		var expiresAt time.Time
+		err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent)
+			SELECT $1, $2, $3, now() + make_interval(secs => p.absolute_seconds), $4, $5
+			FROM session_policy p
+			RETURNING expires_at`, uuid.New(), u.ID, tokenHash[:], meta.IPAddress, meta.UserAgent).Scan(&expiresAt)
+		if err != nil {
+			return outcome{}, err
+		}
+		if err := recordLogin(ctx, tx, &u.ID, email, true, meta); err != nil {
+			return outcome{}, err
+		}
+		return outcome{expiresAt: expiresAt}, nil
+	})
+	if err != nil {
+		return "", User{}, time.Time{}, err
 	}
-	return plaintext, u, nil
+	return plaintext, u, out.expiresAt, nil
 }
 
-// ResolveSession returns the user behind a session cookie. Sessions end at
-// expires_at or after SessionIdleTimeout without a request; last_seen_at moves
-// forward at most once per minute.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string, success bool, meta LoginMetadata) error {
+	return recordLogin(ctx, s.pool, userID, email, success, meta)
+}
+
+func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, meta LoginMetadata) error {
+	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, user_agent)
+		VALUES ($1, $2, $3, $4, $5, $6)`, uuid.New(), userID, email, success, meta.IPAddress, meta.UserAgent)
+	return err
+}
+
+const activeSessionWhere = `
+		s.expires_at > now()
+		AND s.last_seen_at > now() - make_interval(secs => p.idle_seconds)
+		AND s.created_at + make_interval(secs => p.absolute_seconds) > now()`
+
+const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
+		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
+		u.id, u.email, u.name, u.role, u.created_at, u.updated_at`
+
+func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
+	var sess Session
+	var u User
+	var role string
+	var tokenCreatedAt time.Time
+	var tokenHash []byte
+	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
+		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	copy(sess.tokenHash[:], tokenHash)
+	u.Role = Role(role)
+	return sess, u, tokenCreatedAt, err
+}
+
+// ResolveSession returns the user behind a session cookie. A session ends at
+// its absolute expiry or after the configured idle timeout; last_seen_at moves
+// forward at most once per minute. When the token is old enough and rotation is
+// configured, ResolveSession rotates it and sets Session.RefreshedToken.
 func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *Session, error) {
 	if !validHex64(plaintext) {
 		return nil, nil, ErrInvalidToken
 	}
 	hash := HashToken(plaintext)
+	sess, u, tokenCreatedAt, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
+		WHERE s.token_hash = $1 AND`+activeSessionWhere, hash[:]))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.resolveGraceToken(ctx, plaintext, hash)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
+		WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
+		return nil, nil, err
+	}
+	if s.sessionSealer != nil && time.Since(tokenCreatedAt) >= SessionRotationInterval {
+		rotated, err := s.rotateSession(ctx, &sess)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rotated != "" {
+			sess.RefreshedToken = rotated
+		}
+	}
+	return &u, &sess, nil
+}
+
+func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash [32]byte) (*User, *Session, error) {
+	var sealed string
+	row := s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`, g.successor
+		FROM session_token_grace g
+		JOIN admin_sessions s ON s.id = g.session_id
+		JOIN users u ON u.id = s.user_id
+		CROSS JOIN session_policy p
+		WHERE g.token_hash = $1 AND g.expires_at > now() AND`+activeSessionWhere, oldHash[:])
 	var sess Session
 	var u User
 	var role string
-	err := s.pool.QueryRow(ctx, `SELECT s.id, s.user_id, s.expires_at,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at
-		FROM admin_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now() AND s.last_seen_at > now() - make_interval(secs => $2)`,
-		hash[:], SessionIdleTimeout.Seconds()).Scan(&sess.ID, &sess.UserID, &sess.ExpiresAt,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	var tokenCreatedAt time.Time
+	var tokenHash []byte
+	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
+		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &sealed)
+	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
 	}
@@ -125,6 +300,12 @@ func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *S
 		return nil, nil, err
 	}
 	u.Role = Role(role)
+	sess.grace = true
+	if s.sessionSealer != nil {
+		if next, err := s.sessionSealer.Open(sealed, oldHash); err == nil && HashToken(next) == sess.tokenHash {
+			sess.RefreshedToken = next
+		}
+	}
 	if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
 		WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
 		return nil, nil, err
@@ -132,9 +313,181 @@ func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *S
 	return &u, &sess, nil
 }
 
+// rotateSession replaces the token hash and stores the old hash's sealed
+// successor for a short grace period. The one statement rechecks the session's
+// idle and absolute lifetimes, so a concurrent revocation cannot be undone.
+func (s *Store) rotateSession(ctx context.Context, sess *Session) (string, error) {
+	if sess == nil || sess.grace || s.sessionSealer == nil {
+		return "", nil
+	}
+	raw, err := randomHex()
+	if err != nil {
+		return "", fmt.Errorf("rotate session: generate token: %w", err)
+	}
+	sealed, err := s.sessionSealer.Seal(raw, sess.tokenHash)
+	if err != nil {
+		return "", fmt.Errorf("rotate session: seal: %w", err)
+	}
+	newHash := HashToken(raw)
+	res, err := s.pool.Exec(ctx, `
+		WITH rotated AS (
+			UPDATE admin_sessions s SET token_hash = $3, token_created_at = now(), last_seen_at = now()
+			FROM session_policy p
+			WHERE s.id = $1 AND s.token_hash = $2
+				AND s.expires_at > now()
+				AND s.last_seen_at > now() - make_interval(secs => p.idle_seconds)
+				AND s.created_at + make_interval(secs => p.absolute_seconds) > now()
+				AND s.token_created_at <= now() - make_interval(secs => $6)
+			RETURNING s.id
+		), pruned AS (
+			DELETE FROM session_token_grace WHERE token_hash IN (
+				SELECT token_hash FROM session_token_grace WHERE expires_at <= now()
+				LIMIT 500 FOR UPDATE SKIP LOCKED)
+		)
+		INSERT INTO session_token_grace (token_hash, session_id, successor, expires_at)
+		SELECT $2, id, $4, now() + make_interval(secs => $5) FROM rotated
+		ON CONFLICT (token_hash) DO UPDATE
+		SET session_id = EXCLUDED.session_id, successor = EXCLUDED.successor, expires_at = EXCLUDED.expires_at`,
+		sess.ID, sess.tokenHash[:], newHash[:], sealed, SessionRotationGrace.Seconds(), SessionRotationInterval.Seconds())
+	if err != nil {
+		return "", fmt.Errorf("rotate session: %w", err)
+	}
+	if res.RowsAffected() != 1 {
+		return "", nil
+	}
+	sess.tokenHash = newHash
+	return raw, nil
+}
+
 func (s *Store) DeleteSession(ctx context.Context, id uuid.UUID) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1`, id)
 	return err
+}
+
+// ListSessions returns the user's live sessions, current first.
+func (s *Store) ListSessions(ctx context.Context, userID, currentID uuid.UUID, limit, offset int) ([]SessionInfo, error) {
+	rows, err := s.pool.Query(ctx, `SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.ip_address, s.user_agent
+		FROM admin_sessions s CROSS JOIN session_policy p
+		WHERE s.user_id = $1 AND`+activeSessionWhere+`
+		ORDER BY (s.id = $2) DESC, s.last_seen_at DESC
+		LIMIT $3 OFFSET $4`, userID, currentID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SessionInfo, error) {
+		var out SessionInfo
+		err := row.Scan(&out.ID, &out.CreatedAt, &out.LastSeenAt, &out.ExpiresAt, &out.IPAddress, &out.UserAgent)
+		out.Current = out.ID == currentID
+		out.Device = DeviceLabel(out.UserAgent)
+		return out, err
+	})
+}
+
+// RevokeSession deletes one of the user's sessions. Scoping the delete to the
+// caller makes another user's id indistinguishable from one that does not exist.
+func (s *Store) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
+	res, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeOtherSessions deletes every session of the user except currentID.
+func (s *Store) RevokeOtherSessions(ctx context.Context, userID, currentID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1 AND id <> $2`, userID, currentID)
+	return err
+}
+
+// ListLoginHistory returns the user's password sign-in attempts, newest first.
+func (s *Store) ListLoginHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]LoginHistoryEntry, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, email, success, ip_address, user_agent, created_at
+		FROM login_history WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LoginHistoryEntry, error) {
+		var out LoginHistoryEntry
+		err := row.Scan(&out.ID, &out.Email, &out.Success, &out.IPAddress, &out.UserAgent, &out.CreatedAt)
+		out.Device = DeviceLabel(out.UserAgent)
+		return out, err
+	})
+}
+
+// DeviceLabel summarizes a user agent for a session list without storing a second parsed value.
+func DeviceLabel(userAgent string) string {
+	ua := strings.ToLower(userAgent)
+	if ua == "" {
+		return "Unknown device"
+	}
+	browser := "Browser"
+	switch {
+	case strings.Contains(ua, "edg/"):
+		browser = "Edge"
+	case strings.Contains(ua, "firefox/"):
+		browser = "Firefox"
+	case strings.Contains(ua, "chrome/") || strings.Contains(ua, "chromium/"):
+		browser = "Chrome"
+	case strings.Contains(ua, "safari/"):
+		browser = "Safari"
+	}
+	system := "unknown system"
+	switch {
+	case strings.Contains(ua, "windows"):
+		system = "Windows"
+	case strings.Contains(ua, "mac os x") || strings.Contains(ua, "macintosh"):
+		system = "macOS"
+	case strings.Contains(ua, "iphone") || strings.Contains(ua, "ipad"):
+		system = "iOS"
+	case strings.Contains(ua, "android"):
+		system = "Android"
+	case strings.Contains(ua, "linux"):
+		system = "Linux"
+	}
+	return browser + " on " + system
+}
+
+// GetSessionPolicy reads the configured lifetimes, or the defaults when the
+// singleton row has not been inserted yet.
+func (s *Store) GetSessionPolicy(ctx context.Context) (SessionPolicy, error) {
+	var p SessionPolicy
+	err := s.pool.QueryRow(ctx, `SELECT idle_seconds, absolute_seconds, updated_at FROM session_policy WHERE id = true`).
+		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SessionPolicy{IdleTimeoutSeconds: DefaultSessionIdleSeconds, AbsoluteLifetimeSeconds: DefaultSessionAbsoluteSeconds}, nil
+	}
+	return p, err
+}
+
+func validateSessionPolicy(idleSeconds, absoluteSeconds int) error {
+	if idleSeconds < minSessionIdleSeconds || idleSeconds > maxSessionLifetimeSeconds {
+		return ValidationError{Msg: "idle_timeout_seconds must be between 60 and 31536000", Field: "idle_timeout_seconds"}
+	}
+	if absoluteSeconds < minSessionAbsoluteSeconds || absoluteSeconds > maxSessionLifetimeSeconds {
+		return ValidationError{Msg: "absolute_lifetime_seconds must be between 300 and 31536000", Field: "absolute_lifetime_seconds"}
+	}
+	if idleSeconds > absoluteSeconds {
+		return ValidationError{Msg: "idle_timeout_seconds must not exceed absolute_lifetime_seconds", Field: "idle_timeout_seconds"}
+	}
+	return nil
+}
+
+// PutSessionPolicy replaces the idle and absolute lifetimes.
+func (s *Store) PutSessionPolicy(ctx context.Context, idleSeconds, absoluteSeconds int) (SessionPolicy, error) {
+	if err := validateSessionPolicy(idleSeconds, absoluteSeconds); err != nil {
+		return SessionPolicy{}, err
+	}
+	var p SessionPolicy
+	err := s.pool.QueryRow(ctx, `INSERT INTO session_policy (id, idle_seconds, absolute_seconds)
+		VALUES (true, $1, $2)
+		ON CONFLICT (id) DO UPDATE SET idle_seconds = EXCLUDED.idle_seconds,
+			absolute_seconds = EXCLUDED.absolute_seconds, updated_at = now()
+		RETURNING idle_seconds, absolute_seconds, updated_at`, idleSeconds, absoluteSeconds).
+		Scan(&p.IdleTimeoutSeconds, &p.AbsoluteLifetimeSeconds, &p.UpdatedAt)
+	return p, err
 }
 
 // CreateResetToken issues a one-time password reset token for the user and

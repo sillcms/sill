@@ -35,6 +35,8 @@ type Token struct {
 
 type Store struct {
 	pool *pgxpool.Pool
+	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
+	sessionSealer *Sealer
 	// MaxTokenLifetime, when positive, caps the expiry of new tokens and
 	// stops any token older than it from authenticating.
 	MaxTokenLifetime time.Duration
@@ -42,6 +44,20 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
+}
+
+// EnableSessionRotation turns on token rotation with a key derived from secret.
+// An empty secret leaves rotation off.
+func (s *Store) EnableSessionRotation(secret string) error {
+	if secret == "" {
+		return nil
+	}
+	sealer, err := NewSealer(RotationKey(secret))
+	if err != nil {
+		return err
+	}
+	s.sessionSealer = sealer
+	return nil
 }
 
 const userCols = `id, email, name, role, created_at, updated_at`
@@ -102,6 +118,7 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE email = $1`, normalizeEmail(email)))
 }
 
+// UpdateUserRole changes a user's role and signs out their browser sessions.
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
 	if !role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
@@ -115,6 +132,9 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 		u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
 			WHERE id = $1 RETURNING `+userCols, id, string(role)))
 		if err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
 			return User{}, err
 		}
 		if !u.Has(CapEntriesPublishOwn) {

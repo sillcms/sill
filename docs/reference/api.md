@@ -90,6 +90,11 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
+| `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
+| `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
+| `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
+| `GET /api/v1/admin/login-history` | user | List successful and failed password sign-ins for the signed-in user (`limit` default 50, max 100; `offset`) |
+| `GET/PUT /api/v1/admin/security/session-policy` | administrator | Read or replace session lifetimes in seconds (`idle_timeout_seconds` 60-31536000, `absolute_lifetime_seconds` 300-31536000, idle not above absolute) |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |

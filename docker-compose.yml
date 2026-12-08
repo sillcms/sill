@@ -55,10 +55,13 @@ services:
         condition: service_healthy
     environment:
       <<: *site-env
+      APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgres://cms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/cms?sslmode=disable
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
+      SESSION_ENCRYPTION_KEY: ${SESSION_ENCRYPTION_KEY:-}
+      SESSION_RETENTION: ${SESSION_RETENTION:-2160h}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}

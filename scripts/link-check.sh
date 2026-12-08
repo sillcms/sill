@@ -42,8 +42,8 @@ pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code,
 (
   cd "$work"
   LISTEN_ADDR="127.0.0.1:$api_port" SITE_LISTEN_ADDR="127.0.0.1:$((api_port + 1))" \
-    SITE_URL="$site_url" MEDIA_DIR="$work/media" \
-    LOG_REQUESTS=false exec ./server
+    SESSION_ENCRYPTION_KEY="${SESSION_ENCRYPTION_KEY:-link-check-session-key-0123456789}" \
+    SITE_URL="$site_url" MEDIA_DIR="$work/media" LOG_REQUESTS=false exec ./server
 ) >"$work/api.log" 2>&1 &
 api_pid=$!
 api_url="http://127.0.0.1:$api_port"

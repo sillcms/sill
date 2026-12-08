@@ -270,3 +270,69 @@ func TestLoadTokenMaxLifetime(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsShortSessionEncryptionKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SESSION_ENCRYPTION_KEY", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with a short SESSION_ENCRYPTION_KEY")
+	}
+}
+
+func TestLoadReadsSessionEncryptionKey(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("SESSION_ENCRYPTION_KEY", "1234567890123456")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SessionEncryptionKey != "1234567890123456" {
+		t.Fatal("SESSION_ENCRYPTION_KEY did not load")
+	}
+}
+
+func TestLoadEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Environment != "production" {
+		t.Fatalf("default environment = %q, want production", cfg.Environment)
+	}
+	t.Setenv("APP_ENV", "development")
+	cfg, err = Load()
+	if err != nil || cfg.Environment != "development" {
+		t.Fatalf("development environment = %q, %v", cfg.Environment, err)
+	}
+	t.Setenv("APP_ENV", "stage")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted an unknown APP_ENV")
+	}
+}
+
+func TestLoadSessionRetention(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SessionRetention != 90*24*time.Hour {
+		t.Fatalf("default session retention = %s, want 90 days", cfg.SessionRetention)
+	}
+	t.Setenv("SESSION_RETENTION", "720h")
+	cfg, err = Load()
+	if err != nil || cfg.SessionRetention != 720*time.Hour {
+		t.Fatalf("session retention = %s, %v; want 720h", cfg.SessionRetention, err)
+	}
+	for _, bad := range []string{"0s", "-1h", "forever"} {
+		t.Setenv("SESSION_RETENTION", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("SESSION_RETENTION=%q: want an error", bad)
+		}
+	}
+}

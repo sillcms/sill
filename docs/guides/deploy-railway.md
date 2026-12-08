@@ -21,7 +21,14 @@ Live mode is the mode this guide deploys. `SITE_RENDER_MODE=static` needs the As
 You need:
 
 - a Railway project and access to this repository,
-- a public hostname for the site, such as `https://cms.example.com`.
+- a public hostname for the site, such as `https://cms.example.com`,
+- a long random value for the session encryption key.
+
+Generate it locally:
+
+```sh
+openssl rand -hex 32
+```
 
 [Configuration](../reference/configuration.md) is the complete environment variable reference. This guide names the variables a Railway deployment must set; use the reference for optional cache, logging, webhook, AI-policy and media settings.
 
@@ -41,9 +48,13 @@ Set these variables on the `api` service:
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `APP_ENV` | `production` |
+| `SESSION_ENCRYPTION_KEY` | the random value generated above |
 | `SITE_URL` | the site's final public origin, for example `https://cms.example.com` |
 | `RENDER_ORIGIN_URL` | `http://web.railway.internal:4321` |
 | `PORT` | `8080` |
+
+Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
 
 `DATABASE_URL` is a reference to the database service's private connection variable. Do not use the database's public TCP proxy for the API. `PORT` is not a CMS setting; the Go server still listens on `SITE_LISTEN_ADDR`. Railway uses `PORT` to choose the port its deployment health check probes, so set it to the front-door port `8080`.
 

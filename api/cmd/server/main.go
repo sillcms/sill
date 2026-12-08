@@ -48,6 +48,13 @@ func main() {
 	if err != nil {
 		fatal("config", err)
 	}
+	sessionSecret, err := sessionEncryptionSecret(cfg)
+	if err != nil {
+		fatal("session encryption key", err)
+	}
+	if cfg.SessionEncryptionKey == "" {
+		slog.Warn("SESSION_ENCRYPTION_KEY is not set; generated a random development key for this process", "event", "auth.session_key_generated")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -90,9 +97,10 @@ func main() {
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
+	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			"deploy":        {MaxWorkers: 1},
 			scheduler.Queue: {MaxWorkers: 1},
@@ -181,6 +189,9 @@ func main() {
 	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
+	if err := authStore.EnableSessionRotation(sessionSecret); err != nil {
+		fatal("session encryption key", err)
+	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:           pool,
 		Store:          content.NewStore(pool, notifier).WithEntryEvents(entryEvents),

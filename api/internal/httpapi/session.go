@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/sitecache"
 )
-
-const sessionCookiePath = "/api/v1/admin"
 
 // registerLoginRoutes must run before the authenticated admin group is
 // created: that group's middleware would otherwise answer these paths with 401.
@@ -21,7 +20,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	perEmail := auth.NewRateLimiter(10, 15*time.Minute)
 
-	app.Post(sessionCookiePath+"/session", func(c fiber.Ctx) error {
+	app.Post(auth.SessionCookiePath+"/session", func(c fiber.Ctx) error {
 		// Without the header a third-party page could log the browser into an
 		// account of its choosing.
 		if c.Get(auth.CSRFHeader) == "" {
@@ -43,7 +42,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err := allow(c, ip, rateLimit(perEmail, email)); err != nil {
 			return err
 		}
-		plaintext, u, err := d.Auth.Login(c.Context(), email, in.Password)
+		plaintext, u, expiresAt, err := d.Auth.Login(c.Context(), email, in.Password, auth.LoginMetadata{
+			IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
+			UserAgent: c.Get(fiber.HeaderUserAgent),
+		})
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
 		}
@@ -51,11 +53,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		perEmail.Reset(email)
-		setSessionCookie(c, d, plaintext, time.Now().Add(auth.SessionLifetime))
+		setSessionCookie(c, d, plaintext, expiresAt)
 		return sendData(c, fiber.StatusOK, u)
 	})
 
-	app.Post(sessionCookiePath+"/password-reset", func(c fiber.Ctx) error {
+	app.Post(auth.SessionCookiePath+"/password-reset", func(c fiber.Ctx) error {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
@@ -95,6 +97,78 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		setSessionCookie(c, d, "", time.Unix(0, 0))
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+	adm.Get("/sessions", func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		var currentID uuid.UUID
+		if sess, ok := auth.SessionFromContext(c); ok {
+			currentID = sess.ID
+		}
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		sessions, err := d.Auth.ListSessions(c.Context(), u.ID, currentID, limit, offset)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, sessions)
+	})
+	adm.Delete("/sessions", func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		sess, ok := auth.SessionFromContext(c)
+		if !ok {
+			return fiber.NewError(fiber.StatusBadRequest, "a session cookie is required to sign out other sessions")
+		}
+		if err := d.Auth.RevokeOtherSessions(c.Context(), u.ID, sess.ID); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Delete("/sessions/:id", func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		if err := d.Auth.RevokeSession(c.Context(), u.ID, id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Get("/login-history", func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		history, err := d.Auth.ListLoginHistory(c.Context(), u.ID, limit, offset)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, history)
+	})
+	adm.Get("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetSessionPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
+	adm.Put("/security/session-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		type policyInput struct {
+			IdleTimeoutSeconds      int `json:"idle_timeout_seconds"`
+			AbsoluteLifetimeSeconds int `json:"absolute_lifetime_seconds"`
+		}
+		in, err := bindBody[policyInput](c)
+		if err != nil {
+			return err
+		}
+		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
 }
 
 type rateLimitState struct {
@@ -131,13 +205,5 @@ func allow(c fiber.Ctx, checks ...rateLimitState) error {
 // A TLS-terminating proxy hands the API plain HTTP, so an https SITE_URL marks
 // the cookie Secure even when this hop is not.
 func setSessionCookie(c fiber.Ctx, d Deps, value string, expires time.Time) {
-	c.Cookie(&fiber.Cookie{
-		Name:     auth.SessionCookieName,
-		Value:    value,
-		Path:     sessionCookiePath,
-		Expires:  expires,
-		HTTPOnly: true,
-		Secure:   c.Scheme() == "https" || strings.HasPrefix(d.SiteURL, "https://"),
-		SameSite: fiber.CookieSameSiteLaxMode,
-	})
+	auth.SetSessionCookie(c, value, expires, c.Scheme() == "https" || strings.HasPrefix(d.SiteURL, "https://"))
 }

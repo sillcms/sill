@@ -22,6 +22,7 @@ type Config struct {
 	DeployHookSecret       logging.Secret
 	DeployDebounce         time.Duration
 	CMSSigningKey          logging.Secret
+	SessionEncryptionKey   logging.Secret
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
@@ -50,6 +51,8 @@ type Config struct {
 	PublicAPIRate      int
 	TrustedProxies     []string
 	TokenMaxLifetime   time.Duration
+	SessionRetention   time.Duration
+	Environment        string
 }
 
 func Load() (Config, error) {
@@ -62,6 +65,7 @@ func Load() (Config, error) {
 		DeployHookSecret:       logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
 		DeployDebounce:         30 * time.Second,
 		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
+		SessionEncryptionKey:   logging.Secret(os.Getenv("SESSION_ENCRYPTION_KEY")),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
@@ -87,6 +91,8 @@ func Load() (Config, error) {
 		MCPPublicURL:       os.Getenv("MCP_PUBLIC_URL"),
 		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
 		PublicAPIRate:      120,
+		SessionRetention:   90 * 24 * time.Hour,
+		Environment:        getenv("APP_ENV", "production"),
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -133,6 +139,16 @@ func Load() (Config, error) {
 			return c, errors.New("TOKEN_MAX_LIFETIME must be at least 1s")
 		}
 		c.TokenMaxLifetime = d
+	}
+	if v := os.Getenv("SESSION_RETENTION"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("SESSION_RETENTION: " + err.Error())
+		}
+		if d <= 0 {
+			return c, errors.New("SESSION_RETENTION must be positive")
+		}
+		c.SessionRetention = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -260,6 +276,14 @@ func Load() (Config, error) {
 		if err != nil || mcpURL.Host == "" || (mcpURL.Scheme != "http" && mcpURL.Scheme != "https") {
 			return c, errors.New("MCP_PUBLIC_URL must be an absolute http(s) URL")
 		}
+	}
+	switch c.Environment {
+	case "production", "development":
+	default:
+		return c, errors.New("APP_ENV must be production or development")
+	}
+	if c.SessionEncryptionKey != "" && len(c.SessionEncryptionKey) < 16 {
+		return c, errors.New("SESSION_ENCRYPTION_KEY must be at least 16 characters")
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

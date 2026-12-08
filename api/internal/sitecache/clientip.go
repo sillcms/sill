@@ -16,6 +16,12 @@ func ClientKey(c fiber.Ctx, trusted []*net.IPNet) string {
 	return clientKey(publicAPIClientIP(c, trusted))
 }
 
+// ClientIP is the client address behind the trusted proxies, without the
+// rate-limiting IPv6 /64 folding.
+func ClientIP(c fiber.Ctx, trusted []*net.IPNet) string {
+	return publicAPIClientIP(c, trusted)
+}
+
 func clientKey(ip string) string {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {

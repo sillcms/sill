@@ -19,14 +19,24 @@ const (
 	CSRFHeader = "X-CMS-CSRF"
 )
 
+// MiddlewareConfig configures how a rotated session token is written back.
+type MiddlewareConfig struct {
+	SecureCookie bool
+}
+
 // Middleware resolves Authorization: Bearer cms_... or, without that header,
 // the session cookie to a user and stores the user and token or session in
 // c.Locals.
 func Middleware(store *Store) fiber.Handler {
+	return MiddlewareWithConfig(store, MiddlewareConfig{})
+}
+
+// MiddlewareWithConfig is Middleware with the deployment cookie settings.
+func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		plaintext, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 		if !ok {
-			return sessionAuth(c, store)
+			return sessionAuth(c, store, cfg)
 		}
 		u, tok, err := store.ResolveToken(c.Context(), plaintext)
 		if errors.Is(err, ErrInvalidToken) {
@@ -41,7 +51,7 @@ func Middleware(store *Store) fiber.Handler {
 	}
 }
 
-func sessionAuth(c fiber.Ctx, store *Store) error {
+func sessionAuth(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error {
 	cookie := c.Cookies(SessionCookieName)
 	if cookie == "" {
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
@@ -55,6 +65,9 @@ func sessionAuth(c fiber.Ctx, store *Store) error {
 	}
 	if err != nil {
 		return err
+	}
+	if sess.RefreshedToken != "" {
+		SetSessionCookie(c, sess.RefreshedToken, sess.ExpiresAt, cfg.SecureCookie || c.Scheme() == "https")
 	}
 	c.Locals(userLocalsKey, u)
 	c.Locals(sessionLocalsKey, sess)

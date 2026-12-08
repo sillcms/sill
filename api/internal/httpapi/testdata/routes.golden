@@ -18,6 +18,9 @@ GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
+GET /api/v1/admin/sessions 1
+GET /api/v1/admin/login-history 1
+GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
 GET /api/v1/admin/not-found 2
@@ -80,6 +83,7 @@ PUT /mcp 1
 PUT /api/public/v1 1
 PUT /api/public/v1 1
 PUT /api/v1/admin 1
+PUT /api/v1/admin/security/session-policy 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
@@ -94,6 +98,8 @@ DELETE /api/public/v1 1
 DELETE /api/public/v1 1
 DELETE /api/v1/admin 1
 DELETE /api/v1/admin/session 1
+DELETE /api/v1/admin/sessions 1
+DELETE /api/v1/admin/sessions/:id 1
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2

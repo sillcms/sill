@@ -32,7 +32,7 @@ Copy the example file and edit `.env`:
 cp .env.example .env
 ```
 
-Generate `POSTGRES_PASSWORD`:
+Generate `POSTGRES_PASSWORD` and `SESSION_ENCRYPTION_KEY` by running this command once for each value:
 
 ```sh
 openssl rand -hex 32
@@ -42,8 +42,12 @@ Set at least:
 
 ```dotenv title=".env"
 POSTGRES_PASSWORD=<one-random-hex-value>
+SESSION_ENCRYPTION_KEY=<another-random-hex-value>
+APP_ENV=production
 SITE_URL=https://cms.example.com
 ```
+
+Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the server will not start.
 
 The defaults run live mode with `PAGE_CACHE=memory`, `PUBLISHERS=cache`, local media under `/data/media` in the `api` container, and a ten MiB upload limit. Optional cache lifetime, public API rate, media, logging, webhook and site identity settings are documented in [Configuration](../reference/configuration.md).
 

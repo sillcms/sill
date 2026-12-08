@@ -25,8 +25,16 @@ The link works once and expires after an hour. Setting a password ends the perso
 ## Sessions
 
 - `POST /api/v1/admin/session` with `{email, password}` sets an HttpOnly, SameSite=Lax `cms_session`
-  cookie (Secure over https). Sessions last 24 hours and end after 2 hours without a request.
+  cookie (Secure over https). Sessions last 24 hours and end after 2 hours without a request by default;
+  administrators can change both lifetimes.
 - `GET /api/v1/admin/session` returns the signed-in user; `DELETE` logs out.
+- `GET /api/v1/admin/sessions` lists the person's live sessions with device, client IP and activity times;
+  `DELETE /api/v1/admin/sessions/:id` revokes one and `DELETE /api/v1/admin/sessions` revokes every other one.
+- `GET /api/v1/admin/login-history` lists successful and failed password sign-ins for the signed-in person.
+- `GET/PUT /api/v1/admin/security/session-policy` reads or replaces `idle_timeout_seconds` (60-31536000)
+  and `absolute_lifetime_seconds` (300-31536000); the idle timeout cannot exceed the absolute lifetime.
+- Session tokens rotate every 15 minutes. A two-minute grace period accepts the previous cookie for requests
+  already in flight; the database stores only encrypted successor tokens.
 - Every request that changes state with the cookie must send `X-CMS-CSRF: 1`; `src/api.ts` does this.
 - Login allows 10 attempts per email and 20 per client address in 15 minutes. The counters live in
   the API process's memory.
