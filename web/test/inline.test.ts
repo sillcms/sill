@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
 import { createServer as createProbeServer } from "node:net";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
@@ -224,10 +224,12 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverHTML = "";
+  let speculationRules: string | null = null;
   try {
     await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const response = await fetch(`http://127.0.0.1:${port}/`);
     serverHTML = await response.text();
+    speculationRules = response.headers.get("speculation-rules");
   } finally {
     renderer.kill();
   }
@@ -238,4 +240,5 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
   }
   expect(problems).toEqual([]);
-});
+  expect(speculationRules).toBe('"/speculationrules.json"');
+}, 120_000);

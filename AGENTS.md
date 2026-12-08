@@ -28,6 +28,9 @@ Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site
 - Keep changes to the files your task names; add new files rather than reshaping shared ones.
 - Scope discipline: no drive-by refactors or "while I'm here" edits in unrelated files. Report a
   systemic issue separately instead of widening the change.
+- The public site ships no inline JavaScript or CSS: no `<style>` elements, `style` attributes, `is:inline`
+  or inline `<script>`, so a strict CSP needs no `unsafe-inline`. JSON-LD is the one exception.
+  `web/test/inline.test.ts` enforces it.
 - Protect the visitor hot path: a change that adds a database query to a front-door or public route,
   including a first-request-only query, needs an explicit reason in your report. Prefer an existing
   query, a batch, or an in-memory cache refreshed by the purge listener.
