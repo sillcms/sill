@@ -24,6 +24,26 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [go-performance](go-performance/SKILL.md) | Make working Go code faster with benchmarks, profiles, fewer allocations and cheaper queries. |
 | [tanstack-admin](tanstack-admin/SKILL.md) | Write, review and test the admin app in `admin/`: TanStack Router routes, guards and search params, TanStack Query keys, loaders and mutations, and this repository's API client and form patterns. |
 
+## Writing a skill
+
+A skill is a folder with a `SKILL.md` file and, when they are needed, `references/`, `scripts/` and `assets/` folders:
+
+```text
+skills/example/
+├── SKILL.md
+├── references/
+├── scripts/
+└── assets/
+```
+
+`SKILL.md` is the only required file. Its frontmatter `description` is the trigger: name what the skill does, when to use it and when not to use it. Point negative cases at the neighbouring skill by exact name, so similar tasks route to the right instructions. Keep the description under 1024 characters and the frontmatter valid YAML.
+
+Keep the body of `SKILL.md` under 500 lines. Move material the agent needs only in some runs to `references/`; a reference over 500 lines starts with a table of contents with line hints. Put reusable files in `assets/` and exact commands in `scripts/`.
+
+Write directives and examples, not essays. Explain the why for rules that matter; an agent generalizes better from a constraint and its reason than from an unexplained prohibition. Describe goals and constraints rather than step-by-step procedures, so the agent can adapt and recover. If an exact sequence is fragile or ordering mistakes are expensive, write a script and point the skill to it.
+
+Know which kind of skill you are writing. A capability skill supplies something the base model does not do consistently, such as a repository-specific command or file operation. A preference skill encodes this repository's chosen workflow and boundaries. Capability skills need periodic re-evaluation as models improve; preference skills need updating when the repository's practice changes.
+
 ## Origin
 
 These skills are adapted from the agent skills in [emdash-cms/emdash](https://github.com/emdash-cms/emdash), which are MIT licensed (copyright 2026 Cloudflare Inc.; license text in [EMDASH-LICENSE.txt](EMDASH-LICENSE.txt)). `adversarial-reviewer`, the two references under `writing-cms-docs/references/`, `acceptance/tester/SKILL.md` and the journeys in `acceptance/journeys/` are close copies with product names changed. `reviewing-changes`, `writing-cms-docs`, `browser-verification` and `ux-acceptance-coordinator` are rewritten for this Go and Astro stack.
