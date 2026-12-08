@@ -1,8 +1,24 @@
-# Go CMS
+<div align="center">
 
-A content management system with a Go API and an [Astro](https://astro.build/) front end. It keeps the ideas that made WordPress popular (familiar roles, posts and pages, translations, SEO, redirects) and rebuilds them as one Go binary and a private Astro renderer. A publish refreshes only the pages it changed, so there is no site rebuild and no plugin layer between visitors and the database.
+# Sill
 
-## Get started
+**A WordPress-style CMS rebuilt as one Go binary and an Astro front end.**
+
+Publishing refreshes only the pages that changed, so there is no rebuild. No plugin code runs between visitors and the database.
+
+[![Check](https://github.com/sillcms/sill/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/sillcms/sill/actions/workflows/check.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8.svg)](api/go.mod)
+[![Astro](https://img.shields.io/badge/site-Astro-BC52EE.svg)](web/)
+
+[Quick start](#quick-start) · [Why Sill](#why-sill) · [How it works](#how-it-works) · [Docs](#documentation) · [Roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+> [!WARNING]
+> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026; the rename of the CLI and the code is tracked in [#65](https://github.com/sillcms/sill/issues/65).
+
+## Quick start
 
 You need Go 1.26, [Bun](https://bun.sh/) and Docker.
 
@@ -14,30 +30,7 @@ cd api && go run ./cmd/server   # migrations, API, jobs and the public front doo
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
 
-`cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`.
-
-## CMS CLI
-
-The `cms` command operates directly on the configured database. Besides `user create` and `user reset-link`, it can list users and change a role:
-
-```sh
-cd api
-go run ./cmd/cms users list
-go run ./cmd/cms user set-role editor@example.com editor
-```
-
-Entry commands list, export and import posts and pages:
-
-```sh
-go run ./cmd/cms entries list --type post --lang en --status published --limit 20
-go run ./cmd/cms entries export --lang en > entries.jsonl
-go run ./cmd/cms entries import --dry-run entries.jsonl
-go run ./cmd/cms entries import entries.jsonl
-```
-
-`entries export` writes one JSON object per line with the fields the admin API returns. `entries import` reads the same JSON Lines format, creates new entries with new IDs and no author, and keeps their type, language, slug, translation group, title, body, SEO fields, status, `published_at` and `publish_at`. The whole file imports in one transaction: when any line fails, no entries are written. `--dry-run` validates the file without writing and reports the first error with its line number. Every command prints usage when its arguments are wrong; exit code `0` means success, `1` failure and `2` a usage error.
-
-The API listener exposes two probe endpoints. `GET /healthz` is a liveness probe: it only proves the process is answering and never touches the database. `GET /readyz` is a readiness probe: it pings PostgreSQL with a one-second timeout and answers `200` only when the database is reachable. The front door answers `/readyz` without caching it. Use `/healthz` to restart a stuck process and `/readyz` to decide whether a load balancer may send traffic to it.
+`cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
 
 Or run the whole stack in containers:
 
@@ -45,64 +38,65 @@ Or run the whole stack in containers:
 docker compose --profile app up -d --build
 ```
 
-## Themes
+## Why Sill
 
-The site ships with two themes, each with its own layouts, components and light/dark tokens. `starter` is a clean, minimal blog or site and the reference for other themes; `business` is a company site with a hero, services and contact sections plus a blog. Choose one with `SITE_THEME`; the default and fallback is `starter`.
+**No rebuilds on publish.** A static site generator rebuilds pages when one changes. WordPress stacks plugins and caches to stay fast. In Sill the Go binary is the public front door, with a built-in page cache. Every page carries cache tags, and a publish purges only the tags it touched. Cached pages keep serving if the renderer is down.
 
-Theme templates resolve in WordPress-style order: a slug-specific file first, then a type-specific file, then the generic template. A theme can therefore override one page or term archive with a file such as `page-about.astro` or `category-news.astro` without changing the route.
+**A small attack surface.** The Astro renderer and the admin API are not reachable from the internet, and the front door serves only `GET` and `HEAD`. The renderer holds a read-only token, so a flaw in a theme cannot change content. Every admin call checks the caller's role and capabilities.
 
-Every theme passes a WCAG AA contrast test in both modes. Pages use view transitions, speculation rules for faster next-page loads, container queries and a dark-mode toggle that remembers the reader's choice.
+**Structured content, not serialized HTML.** Entry bodies are [Portable Text](https://www.portabletext.org/), structured JSON that becomes HTML only when a page renders. The same content can feed a web page, an email or another API.
 
-## Why this CMS?
+**Languages in the core.** Every entry has a language and a translation group. URLs get a language prefix, pages get `hreflang` links, sitemaps and RSS feeds are split per language, and an editor sees which translations are out of date. No translation plugin is needed.
 
-**No rebuilds on publish.** Static site generators rebuild every page when one changes; WordPress layers plugins and caches to stay fast. Here the Go binary is the public front door with a built-in page cache. Every page carries cache tags, and a publish purges only the tags it touched, within seconds. Visitors get cached pages in about a millisecond, and cached pages stay up if the renderer is down.
+**Built for agents.** An [MCP server](docs/guides/mcp.md) exposes the content tools to Claude Code, Codex and other clients. Agents sign in with OAuth 2.1 and PKCE, scoped to CMS capabilities. The site publishes an API catalog, OpenAPI documents and an agent card, and the repository carries [agent skills](skills/README.md) for building and reviewing the CMS itself.
 
-**A smaller attack surface.** The Astro renderer and the admin API are not reachable from the internet; the front door only serves `GET` and `HEAD`. The renderer holds a read-only token, so a flaw in a theme cannot change content. Roles and capabilities are checked on every admin call.
-
-**Structured content, not serialized HTML.** Entry bodies are [Portable Text](https://www.portabletext.org/), structured JSON that renders to HTML only at the edge of the system. The same content can feed a web page, an email or another API.
-
-**Languages in the core.** Every entry has a language and a translation group. URLs get a language prefix, pages get `hreflang` links, and sitemaps are split per language, without a translation plugin.
-
-**Runs anywhere.** The API needs PostgreSQL and a container host: Railway, a Hetzner server or any Docker host. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
-
-**Built for agents.** The repository carries [agent skills](skills/README.md) for reviewing changes, writing docs and checking the site in a browser, and every feature is built from a written spec by coding agents under the same checks people use.
+**Runs anywhere.** Sill needs PostgreSQL and a container host: Railway, a Hetzner server or any Docker host. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
 
 ## How it works
-
-In live mode:
 
 ```text
 visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer :4321 (private)
               │ redirects, page cache,                │ reads the public API
               │ stale-if-error, media                 ▼
               │                                  Go API :8795 (private)
-              │◀──── purge by tag (LISTEN/NOTIFY) ────┤ admin and public JSON
+              │◀──── purge by tag (LISTEN/NOTIFY) ────┤ admin and public JSON, MCP
                                                       ▼
                                                  PostgreSQL + River jobs
 ```
 
-1. An editor saves or publishes through the admin API.
-2. In the same database transaction the API records which cache tags the change affects (`entry:<id>`, `list:post:en`, and so on) and queues one debounced job.
-3. In live mode the job purges those tags from the page cache on every API instance; in static mode it rebuilds the site. Either mode can also call a webhook for an external export or a CDN.
-4. In live mode the next visitor to an affected page gets a fresh render and every other page stays cached; in static mode the front door serves the new build after `current` switches.
+1. An editor saves or publishes through the admin app, the API or MCP.
+2. In the same database transaction, the API records which cache tags the change affects (`entry:<id>`, `list:post:en`, and so on) and queues one debounced job.
+3. In live mode the job purges those tags from the page cache on every API instance. In static mode it rebuilds the site. Either mode can also call a webhook for an external export or a CDN.
+4. The next visitor to an affected page gets a fresh render; every other page stays cached.
 
-`SITE_RENDER_MODE=static` builds the same Astro site with `OUTPUT=static` and serves it as plain files for hosts that only serve files.
-
-`MCP_PUBLIC_URL` is the public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`. Empty: the site publishes no MCP discovery files.
+`SITE_RENDER_MODE=static` builds the same Astro site with `OUTPUT=static` and serves it as plain files, for hosts that only serve files. [ADR 0001](docs/adr/0001-host-agnostic-rendering-and-cache.md) explains the design.
 
 ## Features
 
-**Content**: posts and pages in many languages, categories and tags, nested navigation menus per language, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.
+| Area | What you get |
+| --- | --- |
+| **Content** | Posts and pages in many languages, Portable Text bodies, drafts with autosave, scheduled publishing and scheduled changes to live entries, revisions with restore, categories and tags, nested menus per language, full-text search per language |
+| **Admin** | React admin app with session sign-in, an entries list with filters and a block editor |
+| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role; session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed |
+| **SEO** | Per-language sitemaps with `hreflang`, canonical URLs, Open Graph and Twitter cards, SEO per category and tag, RSS per language, managed redirects (301, 302, 307, 410, 451) with patterns, automatic 301s when a URL changes, and a 404 log with redirect suggestions |
+| **Delivery** | Page cache with purge by tag, ETags and stale-if-error; pluggable publishers (`cache`, `webhook`, `static`); outgoing webhooks; readiness checks and cache and render metrics |
+| **Media** | Uploads with metadata stripping and size limits, local or S3-compatible storage, translatable alt text and captions |
+| **Themes** | `starter` and `business`, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
+| **Agents** | MCP server, OAuth 2.1 agent sign-in, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
+| **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `cms` CLI for users and JSON Lines import and export |
 
-**Users**: administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with a configurable length and breach-check policy; per-user API tokens, stored hashed.
+Coming next: passkeys, single sign-on, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
 
-**SEO**: per-language sitemaps with `hreflang`, `robots.txt`, canonical URLs, breadcrumbs, managed redirects (301, 302, 307, 410, 451), automatic 301s when a published URL changes, and a not-found log.
+## Themes
 
-**Delivery**: a front door with a page cache, purge by tag, ETags, stale-if-error, and pluggable publishers (`cache`, `webhook`, `static`).
+Pick a theme with `SITE_THEME`. The default, and the fallback, is `starter`.
 
-**Agents**: [agent skills](skills/README.md), task specs in [`docs/specs/`](docs/specs/), and UX acceptance journeys in [`acceptance/`](acceptance/).
+| Theme | For |
+| --- | --- |
+| `starter` | A clean blog or small site, and the reference for new themes |
+| `business` | A company site with a hero, services and contact sections, plus a blog |
 
-The admin app, an MCP server, plugins and the WordPress importer are on the [roadmap](https://github.com/itaides/go-cms/issues?q=is%3Aissue+label%3Aepic).
+Templates resolve WordPress-style: a slug-specific file first, then a type-specific file, then the generic template. A theme overrides one page or archive with a file such as `page-about.astro`, without touching routes. Pages use view transitions, speculation rules and container queries, and the dark-mode toggle remembers the reader's choice.
 
 ## Portable platforms
 
@@ -110,13 +104,46 @@ The admin app, an MCP server, plugins and the WordPress importer are on the [roa
 | --- | --- | --- |
 | Database | PostgreSQL 17 | any managed PostgreSQL |
 | Page cache | in-memory LRU per instance, purged over PostgreSQL LISTEN/NOTIFY | Redis or Valkey for a shared cache |
-| Media storage | local filesystem | S3-compatible storage |
+| Media storage | local filesystem or S3-compatible | |
 | Publishing | page-cache purge, static build, signed webhook | CDN purge by tag |
 | Hosting | Docker Compose, Railway, Hetzner | any container host |
 
-## Status
+## The `cms` CLI
 
-The CMS is **early and not ready for production**. The API, the front door and the site work end to end and are covered by tests, but there is no admin app yet and the API may change without notice. Progress is tracked as [epics and issues](https://github.com/itaides/go-cms/issues).
+The CLI works directly on the configured database.
+
+```sh
+cd api
+go run ./cmd/cms users list
+go run ./cmd/cms user set-role editor@example.com editor
+go run ./cmd/cms user reset-link --admin-url http://localhost:5173 person@example.com
+go run ./cmd/cms entries export --lang en > entries.jsonl
+go run ./cmd/cms entries import --dry-run entries.jsonl
+```
+
+<details>
+<summary>Import and export details</summary>
+
+`entries export` writes one JSON object per line, with the fields the admin API returns. `entries import` reads the same format. It creates new entries with new IDs and no author, and keeps each entry's type, language, slug, translation group, title, body, SEO fields, status, `published_at` and `publish_at`. The whole file imports in one transaction: if any line fails, nothing is written. `--dry-run` validates without writing and reports the first error with its line number. Exit code `0` means success, `1` failure and `2` a usage error.
+
+</details>
+
+The API listener answers two probes. `GET /healthz` only proves the process is answering, so use it to restart a stuck process. `GET /readyz` pings PostgreSQL with a one-second timeout, so use it to decide whether a load balancer may send traffic.
+
+## Documentation
+
+| Document | Covers |
+| --- | --- |
+| [API reference](docs/reference/api.md) | Admin routes, roles and tokens |
+| [Public API](docs/reference/public-api.md) | The read API the site and other clients use |
+| [Configuration](docs/reference/configuration.md) | Environment variables |
+| [Connect agents over MCP](docs/guides/mcp.md) | Claude Code, Codex and other MCP clients |
+| [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
+| [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
+| [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
+| [Backups](docs/guides/backups.md) | Database dumps, media backups and the restore drill |
+| [Hosting](docs/guides/hosting.md), [Docker](docs/guides/deploy-docker.md), [Railway](docs/guides/deploy-railway.md) | Where and how to deploy |
+| [API upgrade notes](docs/api/upgrading.md) | Breaking API changes and migration steps |
 
 ## Development
 
@@ -124,36 +151,21 @@ The CMS is **early and not ready for production**. The API, the front door and t
 scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
 ```
 
-The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the check script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
+The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
 
-Run `scripts/agent-readiness.sh` separately against the compose application stack to update the [agent readiness report](docs/agent-readiness/README.md).
-
-Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people and coding agents alike. [CONTRIBUTING.md](CONTRIBUTING.md) covers issues, branches, pull requests and who merges.
-
-| Document | Covers |
-| --- | --- |
-| [API reference](docs/reference/api.md) | Routes, roles and tokens |
-| [API upgrade notes](docs/api/upgrading.md) | Breaking API changes and migration steps |
-| [Configuration](docs/reference/configuration.md) | Environment variables |
-| [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
-| [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
-| [Backups](docs/guides/backups.md) | Database dumps, media backups, restore and the restore drill |
-| [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
-| [Hosting](docs/guides/hosting.md) | Docker, Railway and Hetzner |
-| [ADR 0001](docs/adr/0001-host-agnostic-rendering-and-cache.md) | Why rendering and caching work this way |
-
-## Repository structure
+Read [AGENTS.md](AGENTS.md) before changing code: it holds the rules for people and coding agents alike. [CONTRIBUTING.md](CONTRIBUTING.md) covers issues, branches, pull requests and who merges.
 
 ```text
 api/
   cmd/server/     API, jobs and the public front door in one binary
   cmd/cms/        CLI for users, entries and imports
-  internal/       content, auth, redirects, terms, menus, media, scheduler, sitecache, deploy, httpapi
+  internal/       content, auth, media, terms, menus, redirects, sitecache, deploy, httpapi, ...
+admin/            React admin app
 web/              Astro site: pages, themes and shared components
-skills/           agent skills, adapted from EmDash
-acceptance/       UX acceptance journeys and tester instructions
+skills/           agent skills for building and reviewing the CMS
+acceptance/       UX acceptance journeys
 docs/             reference, guides, ADRs and task specs
-scripts/          check script
+scripts/          check and maintenance scripts
 ```
 
 ## License
