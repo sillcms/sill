@@ -63,8 +63,9 @@ export function tdmReservation(policy: AIPolicy): Array<{ location: string; "tdm
 }
 
 export function staticHeaders(policy: AIPolicy, noindex = false): string {
-  const lines = ["/*", `  Content-Signal: ${contentSignal(policy)}`];
+  const lines = ["/*", `  Content-Signal: ${contentSignal(policy)}`, `  Speculation-Rules: "/speculationrules.json"`];
   if (noindex) lines.push("  X-Robots-Tag: noindex, nofollow");
+  lines.push("", "/speculationrules.json", "  Content-Type: application/speculationrules+json");
   return `${lines.join("\n")}\n`;
 }
 

@@ -35,10 +35,6 @@ const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
 if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
-const speculationRules = JSON.stringify({
-  prefetch: [{ tag: "cms-prefetch", where: { href_matches: "/*" }, eagerness: "eager" }],
-  prerender: [{ tag: "cms-prerender", where: { href_matches: "/*" }, eagerness: "moderate" }],
-});
 ---
 <!doctype html>
 <html lang={lang} dir={dir} data-theme="business">
@@ -48,7 +44,6 @@ const speculationRules = JSON.stringify({
     <meta name="color-scheme" content="light dark" />
     <script blocking="render" src="/scheme.js"></script>
     <link rel="stylesheet" href="/theme/business.css" />
-    <script type="speculationrules" set:html={speculationRules}></script>
     <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
     {verificationMeta(settings).map((meta) => <meta name={meta.name} content={meta.content} />)}
     <slot name="head" />
