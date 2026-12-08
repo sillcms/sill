@@ -4,7 +4,11 @@
 # Usage: scripts/link-check.sh (local docker postgres) or LINK_CHECK_DATABASE_URL=postgres://... scripts/link-check.sh
 # The database is wiped: point it at a throwaway one, never at real content.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$script_dir/pg-url.sh"
+cd "$script_dir/.."
 
 if [ -z "${LINK_CHECK_DATABASE_URL:-}" ]; then
   db="cms_linkcheck_$(pwd | cksum | cut -d' ' -f1)"
@@ -12,6 +16,10 @@ if [ -z "${LINK_CHECK_DATABASE_URL:-}" ]; then
   LINK_CHECK_DATABASE_URL="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
 fi
 export DATABASE_URL="$LINK_CHECK_DATABASE_URL" PGOPTIONS="-c client_min_messages=warning"
+if ! pg_url_parse LINK_CHECK "$DATABASE_URL"; then
+  echo "link check: LINK_CHECK_DATABASE_URL must be a postgres:// or postgresql:// URL" >&2
+  exit 2
+fi
 api_port="${LINK_CHECK_API_PORT:-18795}"
 site_url="https://link-check.example/"
 public_token="link-check-public-token-0123456789"
@@ -25,12 +33,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null
+pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null
 
 (cd api && go build -o "$work/server" ./cmd/server && go build -o "$work/cms" ./cmd/cms)
 admin_token=$("$work/cms" user create --email link-check@example.test --name "Link check" --role administrator |
   sed -n 's/^token: //p')
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code, url_prefix) VALUES ('de', 'de')" >/dev/null
+pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code, url_prefix) VALUES ('de', 'de')" >/dev/null
 
 (
   cd "$work"
