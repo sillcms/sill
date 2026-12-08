@@ -90,6 +90,9 @@ func (h agentCatalogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	document, ok := h.documents[r.URL.Path]
 	if !ok || h.publicOrigin == nil || (r.URL.Path == ardCatalogPath && h.endpoint == "" && !h.publicAPI) {
+		if h.publicOrigin == nil {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		http.NotFound(w, r)
 		return
 	}
