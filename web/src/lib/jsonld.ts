@@ -1,16 +1,17 @@
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, SiteSettings } from "./cms";
 import { blogPath, entryPath, homePath } from "./paths";
 
 export type JsonLdOptions = {
   entry: Entry;
   langs: Language[];
+  settings?: SiteSettings;
   site: string | URL;
   canonical: string;
   siteName: string;
   logoUrl?: string;
 };
 
-export function jsonLdGraph({ entry, langs, site, canonical, siteName, logoUrl }: JsonLdOptions) {
+export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName, logoUrl }: JsonLdOptions) {
   const home = new URL(homePath(entry.lang, langs), site).href;
   const organization = {
     "@type": "Organization",
@@ -49,7 +50,7 @@ export function jsonLdGraph({ entry, langs, site, canonical, siteName, logoUrl }
       ]
     : [
         { name: "Home", item: home },
-        ...(entryPath(entry, langs) === homePath(entry.lang, langs) ? [] : [{ name: entry.title, item: canonical }]),
+        ...(entryPath(entry, langs, settings) === homePath(entry.lang, langs) ? [] : [{ name: entry.title, item: canonical }]),
       ];
   const breadcrumbs = {
     "@type": "BreadcrumbList",

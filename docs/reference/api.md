@@ -100,6 +100,9 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
+| `GET /api/v1/public/settings` | public | Verification tags and, per language, site name, tagline and the published home entry (`{type, slug}`) |
+| `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
+| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |

@@ -1,28 +1,30 @@
 ---
 // Head output for every page: built here once so themes cannot get it wrong.
-import type { Entry, Language } from "../lib/cms";
+import type { Entry, Language, SiteSettings } from "../lib/cms";
 import { jsonLdGraph, jsonLdHtml } from "../lib/jsonld";
 import { entryPath, type PathEntry } from "../lib/paths";
+import { siteNameFor } from "../lib/site";
 import { socialTags } from "../lib/social";
 
 interface Props {
   entry: Entry;
   langs: Language[];
+  settings: SiteSettings;
   translations: PathEntry[];
 }
-const { entry, langs, translations } = Astro.props;
+const { entry, langs, settings, translations } = Astro.props;
 const site = Astro.site!;
-const siteName = process.env.SITE_NAME ?? import.meta.env?.SITE_NAME ?? "Go CMS";
+const siteName = siteNameFor(settings, entry.lang);
 const logoUrl = process.env.SITE_LOGO_URL ?? import.meta.env?.SITE_LOGO_URL;
 const twitterHandle = process.env.SITE_TWITTER ?? import.meta.env?.SITE_TWITTER;
 const title = entry.seo.title || entry.title;
-const canonical = entry.seo.canonical || new URL(entryPath(entry, langs), site).href;
+const canonical = entry.seo.canonical || new URL(entryPath(entry, langs, settings), site).href;
 const translationSet = [...new Map([entry, ...translations].map((item) => [item.lang, item])).values()];
-const alternates = translationSet.map((item) => ({ lang: item.lang, href: new URL(entryPath(item, langs), site).href }));
+const alternates = translationSet.map((item) => ({ lang: item.lang, href: new URL(entryPath(item, langs, settings), site).href }));
 const defaultLang = langs.find((l) => l.is_default)?.code;
 const xDefault = alternates.find((a) => a.lang === defaultLang);
 const social = socialTags({ entry, site, siteName, title, canonical, translationLangs: translationSet.map((item) => item.lang), twitterHandle });
-const structuredData = jsonLdHtml(jsonLdGraph({ entry, langs, site, canonical, siteName, logoUrl }));
+const structuredData = jsonLdHtml(jsonLdGraph({ entry, langs, settings, site, canonical, siteName, logoUrl }));
 ---
 <title>{title}</title>
 {entry.seo.description && <meta name="description" content={entry.seo.description} />}

@@ -13,6 +13,8 @@ import (
 // Entry is one rendered HTML page. Purged and expired entries are retained by
 // stores when possible so the front door can serve them stale-if-error.
 type Entry struct {
+	// Status is zero for a 200 page; a cached redirect keeps its 301.
+	Status    int
 	Body      []byte
 	Header    map[string][]string
 	Tags      []string

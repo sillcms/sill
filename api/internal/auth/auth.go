@@ -55,6 +55,7 @@ const (
 	CapMediaManageAny    Capability = "media:manage_any"
 	CapMenusManage       Capability = "menus:manage"
 	CapTermsManage       Capability = "terms:manage"
+	CapSettingsManage    Capability = "settings:manage"
 	CapWebhooksManage    Capability = "webhooks:manage"
 )
 
@@ -112,6 +113,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapMediaManageAny,
 		CapMenusManage,
 		CapTermsManage,
+		CapSettingsManage,
 		CapWebhooksManage,
 	),
 }

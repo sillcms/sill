@@ -1,13 +1,18 @@
 // Resolve a public request path to the CMS resource it represents. The URL
 // scheme is the one in paths.ts: the default language has no prefix, posts
-// live under blog/, and the home page is the page whose slug is "home".
-import type { Language } from "./cms";
+// live under blog/, and the home page is the entry chosen in the site settings
+// or else the page whose slug is "home". A configured home's own address
+// redirects to the language root.
+import type { Language, SiteSettings } from "./cms";
+import { homePath, isConfiguredHome } from "./paths";
+import { homeFor } from "./site";
 
 export type EntryResolution = { kind: "entry"; type: "post" | "page"; lang: string; slug: string };
 export type BlogResolution = { kind: "blog"; lang: string };
+export type RedirectResolution = { kind: "redirect"; location: string };
 export type TermResolution = { kind: "term"; taxonomy: "category" | "tag"; lang: string; slug: string };
 export type NotFoundResolution = { kind: "not-found" };
-export type PathResolution = EntryResolution | BlogResolution | TermResolution | NotFoundResolution;
+export type PathResolution = EntryResolution | BlogResolution | TermResolution | RedirectResolution | NotFoundResolution;
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -35,18 +40,22 @@ function matchLanguagePrefix(segments: string[], langs: Language[]): { lang?: La
   return { lang: match.lang, rest: segments.slice(match.prefix.length) };
 }
 
-export function resolveRequestPath(pathname: string, langs: Language[]): PathResolution {
+export function resolveRequestPath(pathname: string, langs: Language[], settings?: SiteSettings): PathResolution {
   const fallback = defaultLanguage(langs);
   if (!fallback) return { kind: "not-found" };
   const segments = segmentsFor(pathname);
   const { lang, rest } = matchLanguagePrefix(segments, langs);
   const activeLang = lang ?? fallback;
+  const entry = (type: "post" | "page", slug: string): EntryResolution | RedirectResolution =>
+    isConfiguredHome({ type, lang: activeLang.code, slug }, settings)
+      ? { kind: "redirect", location: homePath(activeLang.code, langs) }
+      : { kind: "entry", type, lang: activeLang.code, slug };
 
-  if (rest.length === 0) return { kind: "entry", type: "page", lang: activeLang.code, slug: "home" };
+  if (rest.length === 0) return { kind: "entry", lang: activeLang.code, ...homeFor(settings, activeLang.code) };
   if (rest[0] === "blog") {
     if (rest.length === 1) return { kind: "blog", lang: activeLang.code };
     if (rest.length === 2 && slugPattern.test(rest[1])) {
-      return { kind: "entry", type: "post", lang: activeLang.code, slug: rest[1] };
+      return entry("post", rest[1]);
     }
     return { kind: "not-found" };
   }
@@ -56,7 +65,7 @@ export function resolveRequestPath(pathname: string, langs: Language[]): PathRes
     return { kind: "term", taxonomy, lang: activeLang.code, slug: rest[1] };
   }
   if (rest.length === 1 && slugPattern.test(rest[0])) {
-    return { kind: "entry", type: "page", lang: activeLang.code, slug: rest[0] };
+    return entry("page", rest[0]);
   }
   return { kind: "not-found" };
 }

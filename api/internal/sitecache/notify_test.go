@@ -2,10 +2,12 @@ package sitecache
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -171,4 +173,110 @@ func TestRedirectCacheReloadsOnPurgeNotification(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("new redirect did not take effect after the purge notification")
+}
+
+type orderLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (o *orderLog) add(event string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.events = append(o.events, event)
+}
+
+func (o *orderLog) snapshot() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.events...)
+}
+
+type orderedStore struct {
+	*MemoryStore
+	log *orderLog
+}
+
+func (s orderedStore) PurgeTags(ctx context.Context, tags []string) error {
+	s.log.add("purge")
+	return s.MemoryStore.PurgeTags(ctx, tags)
+}
+
+type orderedReloader struct{ log *orderLog }
+
+func (r orderedReloader) Reload(context.Context) error {
+	r.log.add("settings")
+	return nil
+}
+
+func TestSettingsReloadBeforePagesArePurged(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log := &orderLog{}
+	listener := &NotifyListener{
+		Pool: pool, Channel: channel,
+		Store:    orderedStore{MemoryStore: NewMemoryStore(1 << 20), log: log},
+		Settings: orderedReloader{log: log},
+	}
+	go func() { _ = listener.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := NotifyPurge(ctx, pool, channel, []string{"site"}); err != nil {
+			t.Fatalf("notify purge: %v", err)
+		}
+		if events := log.snapshot(); len(events) >= 2 {
+			if events[0] != "settings" || events[1] != "purge" {
+				t.Fatalf("events = %v, want settings reloaded before the purge", events)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("listener did not handle the purge notification")
+}
+
+type flakyReloader struct {
+	log      *orderLog
+	failures int
+}
+
+func (r *flakyReloader) Reload(context.Context) error {
+	if r.failures > 0 {
+		r.failures--
+		r.log.add("settings failed")
+		return errors.New("database blip")
+	}
+	r.log.add("settings")
+	return nil
+}
+
+func TestFailedSettingsReloadIsRetriedBeforeThePurge(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log := &orderLog{}
+	listener := &NotifyListener{
+		Pool: pool, Channel: channel,
+		Store:    orderedStore{MemoryStore: NewMemoryStore(1 << 20), log: log},
+		Settings: &flakyReloader{log: log, failures: 2},
+	}
+	go func() { _ = listener.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := NotifyPurge(ctx, pool, channel, []string{"site"}); err != nil {
+			t.Fatalf("notify purge: %v", err)
+		}
+		if events := log.snapshot(); slices.Contains(events, "purge") {
+			want := []string{"settings failed", "settings failed", "settings", "purge"}
+			if len(events) < len(want) || !slices.Equal(events[:len(want)], want) {
+				t.Fatalf("events = %v, want %v", events, want)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("listener did not purge after the settings reload recovered")
 }

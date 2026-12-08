@@ -1,10 +1,10 @@
 ---
 import NotFound from "../components/NotFound.astro";
-import { languages } from "../lib/cms";
+import { languages, siteSettings } from "../lib/cms";
 import { cacheTagsHeader, siteCacheTags } from "../lib/cache-tags";
 
-const langs = await languages();
+const [langs, settings] = await Promise.all([languages(), siteSettings()]);
 Astro.response.status = 404;
 Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));
 ---
-<NotFound langs={langs} />
+<NotFound langs={langs} settings={settings} />

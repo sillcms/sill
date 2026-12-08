@@ -365,6 +365,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Site settings */
+        get: operations["getSettings"];
+        /**
+         * Replace site settings
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.
+         */
+        put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -655,6 +676,23 @@ export interface paths {
         };
         /** List managed redirect rules */
         get: operations["buildListRedirects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Site settings for the renderer */
+        get: operations["buildGetSettings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1030,6 +1068,51 @@ export interface components {
             events: ("entry.published" | "entry.updated" | "entry.unpublished" | "entry.deleted")[];
             /** @description Signs each delivery; never returned */
             secret: string;
+        };
+        SiteLanguageSettings: {
+            site_name?: string;
+            tagline?: string;
+            /**
+             * Format: uuid
+             * @description Published entry in the same language served at the language root; null uses the page with slug home
+             */
+            home_entry_id?: string | null;
+        };
+        SiteSettings: {
+            /** @description Language served without a URL prefix; read-only */
+            default_language: string;
+            google_site_verification: string;
+            bing_site_verification: string;
+            languages: {
+                [key: string]: components["schemas"]["SiteLanguageSettings"];
+            };
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        SiteSettingsInput: {
+            /** @description Content of the google-site-verification meta tag; empty clears it */
+            google_site_verification?: string;
+            /** @description Content of the msvalidate.01 meta tag; empty clears it */
+            bing_site_verification?: string;
+            languages?: {
+                [key: string]: components["schemas"]["SiteLanguageSettings"];
+            };
+        };
+        PublicSiteSettings: {
+            google_site_verification?: string;
+            bing_site_verification?: string;
+            languages: {
+                [key: string]: {
+                    site_name?: string;
+                    tagline?: string;
+                    /** @description Set only when the chosen entry is published */
+                    home?: {
+                        /** @enum {string} */
+                        type: "post" | "page";
+                        slug: string;
+                    };
+                };
+            };
         };
     };
     responses: {
@@ -2109,6 +2192,61 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteSettings"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SiteSettings"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listTerms: {
         parameters: {
             query?: {
@@ -2767,6 +2905,30 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Redirect"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    buildGetSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublicSiteSettings"];
                     };
                 };
             };

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Language } from "./cms";
-import { blogPath, entryPath, homePath } from "./paths";
+import { blogPath, entryPath, homePath, staticEntryPaths } from "./paths";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -9,21 +9,39 @@ const langs: Language[] = [
 ];
 
 test("entryPath gives the default language home page the root URL", () => {
-  expect(entryPath({ type: "page", slug: "home", lang: "en" }, langs)).toBe("/");
+  expect(entryPath({ type: "page", slug: "home", lang: "en" }, langs, undefined)).toBe("/");
 });
 
 test("entryPath prefixes non-default language homes", () => {
-  expect(entryPath({ type: "page", slug: "home", lang: "de" }, langs)).toBe("/de/");
+  expect(entryPath({ type: "page", slug: "home", lang: "de" }, langs, undefined)).toBe("/de/");
   expect(homePath("he", langs)).toBe("/he/");
 });
 
 test("entryPath puts posts under the language blog prefix", () => {
-  expect(entryPath({ type: "post", slug: "hello-world", lang: "en" }, langs)).toBe("/blog/hello-world/");
-  expect(entryPath({ type: "post", slug: "hallo", lang: "de" }, langs)).toBe("/de/blog/hallo/");
+  expect(entryPath({ type: "post", slug: "hello-world", lang: "en" }, langs, undefined)).toBe("/blog/hello-world/");
+  expect(entryPath({ type: "post", slug: "hallo", lang: "de" }, langs, undefined)).toBe("/de/blog/hallo/");
   expect(blogPath("de", langs)).toBe("/de/blog/");
 });
 
 test("entryPath uses the page slug for non-home pages", () => {
-  expect(entryPath({ type: "page", slug: "about", lang: "en" }, langs)).toBe("/about/");
-  expect(entryPath({ type: "page", slug: "ueber-uns", lang: "de" }, langs)).toBe("/de/ueber-uns/");
+  expect(entryPath({ type: "page", slug: "about", lang: "en" }, langs, undefined)).toBe("/about/");
+  expect(entryPath({ type: "page", slug: "ueber-uns", lang: "de" }, langs, undefined)).toBe("/de/ueber-uns/");
+});
+
+const startHome = { languages: { de: { home: { type: "page" as const, slug: "start" } } } };
+
+test("entryPath gives a configured home its language root", () => {
+  expect(entryPath({ type: "page", slug: "start", lang: "de" }, langs, startHome)).toBe("/de/");
+  expect(entryPath({ type: "page", slug: "start", lang: "en" }, langs, startHome)).toBe("/start/");
+});
+
+test("static paths omit a configured home's own address and the replaced home page", () => {
+  const entries = [
+    { type: "page" as const, slug: "start", lang: "de" },
+    { type: "page" as const, slug: "home", lang: "de" },
+    { type: "page" as const, slug: "home", lang: "en" },
+    { type: "page" as const, slug: "about", lang: "de" },
+  ];
+  expect(staticEntryPaths(entries, langs, startHome).map(({ path }) => path)).toEqual(["/de/", "/", "/de/about/"]);
+  expect(staticEntryPaths(entries, langs, undefined).map(({ path }) => path)).toEqual(["/de/start/", "/de/", "/", "/de/about/"]);
 });

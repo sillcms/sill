@@ -711,3 +711,35 @@ func TestRendererReceivesPathEncodedOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestTaggedRendererRedirectIsCachedUntilPurged(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Location", "/de/")
+		w.Header().Set("X-Cache-Tags", "site")
+		w.WriteHeader(http.StatusMovedPermanently)
+	})
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, origin, cache, nil)
+
+	for i := 0; i < 2; i++ {
+		status, header, _ := request(t, app, http.MethodGet, "/de/start/", nil)
+		if status != http.StatusMovedPermanently || header.Get("Location") != "/de/" || header.Get("Cache-Control") == "" {
+			t.Fatalf("GET %d = %d Location %q Cache-Control %q, want cacheable 301 to /de/", i, status, header.Get("Location"), header.Get("Cache-Control"))
+		}
+		if header.Get("X-Cache-Tags") != "" {
+			t.Fatalf("GET %d leaked X-Cache-Tags %q", i, header.Get("X-Cache-Tags"))
+		}
+	}
+	if renders.Load() != 1 {
+		t.Fatalf("renders = %d, want 1", renders.Load())
+	}
+	if err := cache.PurgeTags(context.Background(), []string{"site"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = request(t, app, http.MethodGet, "/de/start/", nil)
+	if renders.Load() != 2 {
+		t.Fatalf("renders after purge = %d, want 2", renders.Load())
+	}
+}

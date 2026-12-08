@@ -51,6 +51,9 @@
     },
     {
       "name": "session"
+    },
+    {
+      "name": "settings"
     }
   ],
   "paths": {
@@ -1740,6 +1743,94 @@
         }
       }
     },
+    "/api/v1/admin/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "summary": "Site settings",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putSettings",
+        "summary": "Replace site settings",
+        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.",
+        "tags": [
+          "settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -2870,6 +2961,46 @@
                       "items": {
                         "$ref": "#/components/schemas/Redirect"
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/public/settings": {
+      "get": {
+        "operationId": "buildGetSettings",
+        "summary": "Site settings for the renderer",
+        "tags": [
+          "build"
+        ],
+        "security": [
+          {
+            "publicToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublicSiteSettings"
                     }
                   }
                 }
@@ -4293,6 +4424,132 @@
             "description": "Signs each delivery; never returned",
             "minLength": 16,
             "maxLength": 256
+          }
+        }
+      },
+      "SiteLanguageSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "tagline": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "home_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Published entry in the same language served at the language root; null uses the page with slug home"
+          }
+        }
+      },
+      "SiteSettings": {
+        "type": "object",
+        "required": [
+          "default_language",
+          "google_site_verification",
+          "bing_site_verification",
+          "languages"
+        ],
+        "properties": {
+          "default_language": {
+            "type": "string",
+            "description": "Language served without a URL prefix; read-only"
+          },
+          "google_site_verification": {
+            "type": "string"
+          },
+          "bing_site_verification": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SiteLanguageSettings"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SiteSettingsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "google_site_verification": {
+            "type": "string",
+            "description": "Content of the google-site-verification meta tag; empty clears it",
+            "pattern": "^([A-Za-z0-9_-]{20,100})?$"
+          },
+          "bing_site_verification": {
+            "type": "string",
+            "description": "Content of the msvalidate.01 meta tag; empty clears it",
+            "pattern": "^([0-9A-Fa-f]{32})?$"
+          },
+          "languages": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SiteLanguageSettings"
+            }
+          }
+        }
+      },
+      "PublicSiteSettings": {
+        "type": "object",
+        "required": [
+          "languages"
+        ],
+        "properties": {
+          "google_site_verification": {
+            "type": "string"
+          },
+          "bing_site_verification": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "site_name": {
+                  "type": "string"
+                },
+                "tagline": {
+                  "type": "string"
+                },
+                "home": {
+                  "type": "object",
+                  "description": "Set only when the chosen entry is published",
+                  "required": [
+                    "type",
+                    "slug"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "post",
+                        "page"
+                      ]
+                    },
+                    "slug": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

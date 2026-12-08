@@ -50,6 +50,23 @@ test("languageSitemapXml includes lastmod, translation hreflang links, and x-def
   expect(xml).toContain('hreflang="de" href="https://example.test/de/blog/"');
 });
 
+test("languageSitemapXml lists a configured home and its hreflang only at the language root", () => {
+  const en = makeEntry({ type: "page", slug: "welcome" });
+  const de = makeEntry({ id: "00000000-0000-0000-0000-000000000002", type: "page", slug: "start", lang: "de" });
+  const settings = {
+    languages: {
+      en: { home: { type: "page" as const, slug: "welcome" } },
+      de: { home: { type: "page" as const, slug: "start" } },
+    },
+  };
+  const xml = languageSitemapXml([en, de], langs, "https://example.test", "de", { settings });
+  expect(xml).toContain("<loc>https://example.test/de/</loc>");
+  expect(xml).toContain('hreflang="en" href="https://example.test/"');
+  expect(xml).toContain('hreflang="x-default" href="https://example.test/"');
+  expect(xml).not.toContain("start/");
+  expect(xml).not.toContain("welcome/");
+});
+
 test("languageSitemapXml skips entries whose robots rule contains noindex", () => {
   const indexed = makeEntry({});
   const hidden = makeEntry({
@@ -97,7 +114,7 @@ test("languageSitemapXml lists term archives with entries and their translations
   const en = makeTerm({});
   const de = makeTerm({ id: "term-2", lang: "de", slug: "neuigkeiten" });
   const empty = makeTerm({ id: "term-3", slug: "empty", translation_group: "term-group-2", count: 0 });
-  const xml = languageSitemapXml([], langs, "https://example.test", "en", [en, de, empty]);
+  const xml = languageSitemapXml([], langs, "https://example.test", "en", { terms: [en, de, empty] });
   expect(xml).toContain("<loc>https://example.test/category/news/</loc>");
   expect(xml).toContain('hreflang="de" href="https://example.test/de/category/neuigkeiten/"');
   expect(xml).toContain('hreflang="x-default" href="https://example.test/category/news/"');

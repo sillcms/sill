@@ -1,0 +1,234 @@
+package settings
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/sitecache"
+	"gocms/api/internal/testdb"
+)
+
+type captureNotifier struct{ tags [][]string }
+
+func (n *captureNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
+	n.tags = append(n.tags, append([]string{}, tags...))
+	return nil
+}
+
+const (
+	googleToken = "abcDEF0123456789_-abcDEF0123456789_-abcDE"
+	bingToken   = "0123456789ABCDEF0123456789ABCDEF"
+)
+
+func TestDecodeInputRejectsUnknownKeys(t *testing.T) {
+	for _, body := range []string{
+		`{"site_name": "Top level is per language"}`,
+		`{"languages": {"en": {"site_name": "x", "logo": "/x.png"}}}`,
+		`{"google_site_verification": "", "theme": "dark"}`,
+	} {
+		_, err := DecodeInput(strings.NewReader(body))
+		var v ValidationError
+		if !errors.As(err, &v) || !strings.HasPrefix(v.Msg, "unknown setting") {
+			t.Errorf("DecodeInput(%s) = %v, want unknown setting error", body, err)
+		}
+	}
+	in, err := DecodeInput(strings.NewReader(`{"bing_site_verification": "` + bingToken + `", "languages": {"en": {"site_name": "Site", "tagline": "t", "home_entry_id": null}}}`))
+	if err != nil {
+		t.Fatalf("valid body rejected: %v", err)
+	}
+	if in.BingSiteVerification != bingToken || in.Languages["en"].SiteName != "Site" {
+		t.Fatalf("decoded %+v", in)
+	}
+}
+
+func TestNormalizeRejectsBadValues(t *testing.T) {
+	lang := func(ls LanguageSettings) map[string]LanguageSettings { return map[string]LanguageSettings{"en": ls} }
+	tests := []struct {
+		name string
+		in   Input
+		ok   bool
+	}{
+		{"empty", Input{}, true},
+		{"valid", Input{GoogleSiteVerification: googleToken, BingSiteVerification: bingToken, Languages: lang(LanguageSettings{SiteName: "Site", Tagline: "Tag"})}, true},
+		{"pasted google meta tag", Input{GoogleSiteVerification: `<meta name="google-site-verification" content="` + googleToken + `">`}, false},
+		{"short google token", Input{GoogleSiteVerification: "abc"}, false},
+		{"bing token wrong length", Input{BingSiteVerification: bingToken + "0"}, false},
+		{"bing token not hex", Input{BingSiteVerification: strings.Repeat("Z", 32)}, false},
+		{"200 character name", Input{Languages: lang(LanguageSettings{SiteName: strings.Repeat("ש", MaxSiteName)})}, true},
+		{"long name", Input{Languages: lang(LanguageSettings{SiteName: strings.Repeat("n", MaxSiteName+1)})}, false},
+		{"long tagline", Input{Languages: lang(LanguageSettings{Tagline: strings.Repeat("t", MaxTagline+1)})}, false},
+		{"control character", Input{Languages: lang(LanguageSettings{SiteName: "Site\x00"})}, false},
+		{"bad language key", Input{Languages: map[string]LanguageSettings{"EN; DROP": {}}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.in.normalize()
+			if tt.ok && err != nil {
+				t.Fatalf("normalize() = %v, want ok", err)
+			}
+			var v ValidationError
+			if !tt.ok && !errors.As(err, &v) {
+				t.Fatalf("normalize() = %v, want ValidationError", err)
+			}
+		})
+	}
+}
+
+func insertEntry(t *testing.T, pool *pgxpool.Pool, slug, lang, status string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+		VALUES ($1, 'page', $2, $3, $4, $5, 'Settings fixture', CASE WHEN $5 = 'published' THEN now() ELSE NULL END)`,
+		id, slug, lang, uuid.New(), status); err != nil {
+		t.Fatalf("insert entry: %v", err)
+	}
+	return id
+}
+
+func addGerman(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert language: %v", err)
+	}
+}
+
+func TestPutStoresAndPurgesSite(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &captureNotifier{}
+	store := NewStore(pool, notify)
+	ctx := t.Context()
+	home := insertEntry(t, pool, "start", "en", "published")
+
+	got, err := store.Put(ctx, Input{
+		GoogleSiteVerification: googleToken,
+		Languages:              map[string]LanguageSettings{"en": {SiteName: "  My Site ", Tagline: "Notes", HomeEntryID: &home}},
+	})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "site" {
+		t.Fatalf("notified tags = %v, want one site purge", notify.tags)
+	}
+	en := got.Languages["en"]
+	if got.DefaultLanguage != "en" || got.GoogleSiteVerification != googleToken || en.SiteName != "My Site" || *en.HomeEntryID != home {
+		t.Fatalf("put returned %+v", got)
+	}
+
+	pub, err := store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if h := pub.Languages["en"].Home; h == nil || h.Type != "page" || h.Slug != "start" {
+		t.Fatalf("public home = %+v, want page start", h)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'draft' WHERE id = $1`, home); err != nil {
+		t.Fatal(err)
+	}
+	pub, err = store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if pub.Languages["en"].Home != nil {
+		t.Fatalf("draft home entry exposed publicly: %+v", pub.Languages["en"].Home)
+	}
+
+	if _, err := store.Put(ctx, Input{}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	cleared, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cleared.GoogleSiteVerification != "" || len(cleared.Languages) != 0 {
+		t.Fatalf("settings after replace with empty input = %+v", cleared)
+	}
+}
+
+func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
+	pool := testdb.Open(t)
+	addGerman(t, pool)
+	store := NewStore(pool, &captureNotifier{})
+	ctx := t.Context()
+	german := insertEntry(t, pool, "startseite", "de", "published")
+
+	_, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &german}}})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "home_entry_id" {
+		t.Fatalf("put with a German home for English = %v, want home_entry_id validation error", err)
+	}
+
+	_, err = pool.Exec(ctx, `INSERT INTO site_language_settings (lang, home_entry_id) VALUES ('en', $1)`, german)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("direct insert of a German home for English = %v, want foreign key violation", err)
+	}
+
+	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"de": {SiteName: "Seite", HomeEntryID: &german}}}); err != nil {
+		t.Fatalf("put with a German home for German: %v", err)
+	}
+	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"zz": {SiteName: "Site"}}}); !errors.As(err, &v) || v.Field != "languages" {
+		t.Fatalf("put for an unknown language = %v, want languages validation error", err)
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM entries WHERE id = $1`, german); err != nil {
+		t.Fatalf("delete home entry: %v", err)
+	}
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if de := got.Languages["de"]; de.HomeEntryID != nil || de.SiteName != "Seite" {
+		t.Fatalf("after deleting the home entry de = %+v, want name kept and home cleared", de)
+	}
+}
+
+func TestCacheReloadsOnPurge(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &captureNotifier{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cache, err := NewCache(ctx, store)
+	if err != nil {
+		t.Fatalf("new cache: %v", err)
+	}
+	channel := "settings_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	listener := &sitecache.NotifyListener{Pool: pool, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel, Settings: cache}
+	go func() { _ = listener.Run(ctx) }()
+
+	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Renamed"}}}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if p, _ := cache.Public(ctx); p.Languages["en"].SiteName != "" {
+		t.Fatalf("cache changed before any purge: %+v", p)
+	}
+	for ctx.Err() == nil {
+		if err := sitecache.NotifyPurge(ctx, pool, channel, []string{"site"}); err != nil {
+			t.Fatalf("notify: %v", err)
+		}
+		if p, _ := cache.Public(ctx); p.Languages["en"].SiteName == "Renamed" {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("settings cache did not reload after a purge")
+}
+
+func TestDecodeInputRejectsTrailingData(t *testing.T) {
+	for _, body := range []string{`{}}`, `{} {}`, `{}]`, `{} x`} {
+		if _, err := DecodeInput(strings.NewReader(body)); err == nil {
+			t.Errorf("DecodeInput(%s) accepted trailing data", body)
+		}
+	}
+	if _, err := DecodeInput(strings.NewReader("{}\n")); err != nil {
+		t.Errorf("DecodeInput with a trailing newline = %v, want ok", err)
+	}
+}

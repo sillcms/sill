@@ -1,5 +1,5 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
-import type { Entry, Language, Term } from "./cms";
+import type { Entry, Language, SiteSettings, Term } from "./cms";
 import { blogPath, entryPath, termPath } from "./paths";
 
 export type SitemapAlternate = { hreflang: string; href: string };
@@ -23,18 +23,18 @@ function byLanguageOrder(langs: Language[]) {
   return (a: Entry, b: Entry) => (order.get(a.lang) ?? langs.length) - (order.get(b.lang) ?? langs.length) || a.lang.localeCompare(b.lang);
 }
 
-export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[], site: string | URL): SitemapAlternate[] {
+export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings): SitemapAlternate[] {
   const group = entries
     .filter((candidate) => candidate.translation_group === entry.translation_group && !hasNoindex(candidate))
     .sort(byLanguageOrder(langs));
   const links = group.map((candidate) => ({
     hreflang: candidate.lang,
-    href: absolute(entryPath(candidate, langs), site),
+    href: absolute(entryPath(candidate, langs, settings), site),
   }));
   const defaultLang = langs.find((lang) => lang.is_default)?.code;
   const defaultEntry = group.find((candidate) => candidate.lang === defaultLang);
   if (defaultEntry) {
-    links.push({ hreflang: "x-default", href: absolute(entryPath(defaultEntry, langs), site) });
+    links.push({ hreflang: "x-default", href: absolute(entryPath(defaultEntry, langs, settings), site) });
   }
   return links;
 }
@@ -80,15 +80,18 @@ function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: st
     });
 }
 
-export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, terms: Term[] = []): SitemapUrl[] {
+export type LanguageSitemapOptions = { terms?: Term[]; settings?: SiteSettings };
+
+export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): SitemapUrl[] {
+  const { terms = [], settings } = options;
   return [
     blogIndexUrl(entries, langs, site, lang),
     ...entries
       .filter((entry) => entry.lang === lang && !hasNoindex(entry))
       .map((entry) => ({
-        loc: absolute(entryPath(entry, langs), site),
+        loc: absolute(entryPath(entry, langs, settings), site),
         lastmod: entry.updated_at,
-        alternates: alternatesFor(entry, entries, langs, site),
+        alternates: alternatesFor(entry, entries, langs, site, settings),
       })),
     ...termUrls(terms, langs, site, lang),
   ];
@@ -107,8 +110,8 @@ export function urlSetXml(urls: SitemapUrl[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${body}${body ? "\n" : ""}</urlset>\n`;
 }
 
-export function languageSitemapXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, terms: Term[] = []): string {
-  return urlSetXml(languageSitemapUrls(entries, langs, site, lang, terms));
+export function languageSitemapXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): string {
+  return urlSetXml(languageSitemapUrls(entries, langs, site, lang, options));
 }
 
 export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {

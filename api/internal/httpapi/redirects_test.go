@@ -23,6 +23,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 )
 
@@ -64,15 +65,18 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 
 	notifier := testNotifier{}
 	redirectStore := redirects.NewStore(pool, notifier)
+	settingsStore := settings.NewStore(pool, notifier)
 	return New(Deps{
-		Pool:        pool,
-		Store:       content.NewStore(pool, notifier),
-		Redirects:   redirectStore,
-		Menus:       menus.NewStore(pool, notifier),
-		Terms:       terms.NewStore(pool, notifier),
-		Auth:        auth.NewStore(pool),
-		PublicToken: "public-token-123456",
-		SiteURL:     "https://example.test",
+		Settings:     settingsStore,
+		SiteSettings: settingsStore,
+		Pool:         pool,
+		Store:        content.NewStore(pool, notifier),
+		Redirects:    redirectStore,
+		Menus:        menus.NewStore(pool, notifier),
+		Terms:        terms.NewStore(pool, notifier),
+		Auth:         auth.NewStore(pool),
+		PublicToken:  "public-token-123456",
+		SiteURL:      "https://example.test",
 	}), pool
 }
 

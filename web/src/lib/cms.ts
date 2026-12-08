@@ -56,6 +56,8 @@ export type PTBlock = {
   language?: string;
 };
 
+import { isStaticOutput } from "./mode";
+
 export { entryPath } from "./paths";
 
 const base = process.env.CMS_API_URL ?? import.meta.env?.CMS_API_URL ?? "http://localhost:8795";
@@ -115,4 +117,21 @@ export async function publishedEntry(
     `/api/v1/public/entries/${esc(type)}/${esc(lang)}/${esc(slug)}`,
   );
   return result ? { entry: result.data, translations: result.translations } : null;
+}
+
+export type HomeRef = { type: "post" | "page"; slug: string };
+export type LanguageSettings = { site_name?: string; tagline?: string; home?: HomeRef };
+export type SiteSettings = {
+  google_site_verification?: string;
+  bing_site_verification?: string;
+  languages: Record<string, LanguageSettings>;
+};
+
+// A static build renders every page from one snapshot, so it asks once.
+let buildSettings: Promise<SiteSettings> | undefined;
+export function siteSettings(): Promise<SiteSettings> {
+  const load = async () => (await get<{ data: SiteSettings }>("/api/v1/public/settings")).data;
+  if (!isStaticOutput) return load();
+  buildSettings ??= load();
+  return buildSettings;
 }

@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
+	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
@@ -121,6 +122,17 @@ func main() {
 		})
 	}
 
+	settingsStore := sitesettings.NewStore(pool, notifier)
+	var publicSettings sitesettings.PublicSource = settingsStore
+	var settingsCache *sitesettings.Cache
+	if cfg.PageCache == "memory" {
+		settingsCache, err = sitesettings.NewCache(ctx, settingsStore)
+		if err != nil {
+			fatal("settings cache", err)
+		}
+		publicSettings = settingsCache
+	}
+
 	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
 	if err != nil {
 		fatal("page cache", err)
@@ -128,9 +140,9 @@ func main() {
 	defer func() { _ = cacheStore.Close() }()
 	if cfg.PageCache == "memory" {
 		listener := &sitecache.NotifyListener{
-			Pool: pool, Store: cacheStore, Redirects: redirectCache,
+			Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
 			OnError: func(err error) {
-				slog.Warn("redirect cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
+				slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 			},
 		}
 		go func() {
@@ -184,6 +196,8 @@ func main() {
 		Terms:          terms.NewStore(pool, notifier),
 		Webhooks:       webhooks.NewStore(pool),
 		TrustedProxies: trustedProxies,
+		Settings:       settingsStore,
+		SiteSettings:   publicSettings,
 	})
 	if cfg.SiteRenderMode == "static" {
 		app.Hooks().OnListen(func(fiber.ListenData) error {

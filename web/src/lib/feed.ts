@@ -1,5 +1,5 @@
 // RSS 2.0 feed per language. Kept free of Astro APIs so Bun tests can exercise it directly.
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, SiteSettings } from "./cms";
 import { blogPath, entryPath } from "./paths";
 import { escapeXml, hasNoindex } from "./sitemap";
 
@@ -27,14 +27,14 @@ export function feedPosts(entries: Entry[], lang: string): Entry[] {
 
 export type FeedChannel = { title: string; description: string };
 
-export function rssXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, channel: FeedChannel): string {
+export function rssXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, channel: FeedChannel, settings?: SiteSettings): string {
   const posts = feedPosts(entries, lang);
   const self = new URL(feedPath(lang), site).href;
   const link = new URL(blogPath(lang, langs), site).href;
   const lastBuild = posts.map((post) => post.updated_at).sort().at(-1);
   const items = posts
     .map((post) => {
-      const url = new URL(entryPath(post, langs), site).href;
+      const url = new URL(entryPath(post, langs, settings), site).href;
       const description = post.seo.description ? `      <description>${escapeXml(post.seo.description)}</description>\n` : "";
       return `    <item>\n      <title>${escapeXml(post.title)}</title>\n      <link>${escapeXml(url)}</link>\n      <guid isPermaLink="true">${escapeXml(url)}</guid>\n      <pubDate>${rfc822(post.published_at!)}</pubDate>\n${description}    </item>`;
     })

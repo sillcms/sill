@@ -1,6 +1,6 @@
 // Agent-facing indexes of the published site. Kept free of Astro APIs so Bun
 // tests can exercise the exact output formats.
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, SiteSettings } from "./cms";
 import { entryMarkdown, markdownMirrorPath } from "./markdown";
 import { entryPath } from "./paths";
 
@@ -39,8 +39,8 @@ function absolute(path: string, site: string | URL): string {
   return new URL(path, site).href;
 }
 
-function mirrorURL(entry: Entry, langs: Language[], site: string | URL): string {
-  const mirror = markdownMirrorPath(entryPath(entry, langs));
+function mirrorURL(entry: Entry, langs: Language[], site: string | URL, settings?: SiteSettings): string {
+  const mirror = markdownMirrorPath(entryPath(entry, langs, settings));
   return mirror ? absolute(mirror, site) : "";
 }
 
@@ -49,8 +49,8 @@ function linkLine(entry: Entry, url: string): string {
   return `- [${escapeMarkdownInline(entry.title)}](${url})${description ? `: ${description}` : ""}`;
 }
 
-function entryMirrorLine(entry: Entry, langs: Language[], site: string | URL): string {
-  const url = mirrorURL(entry, langs, site);
+function entryMirrorLine(entry: Entry, langs: Language[], site: string | URL, settings?: SiteSettings): string {
+  const url = mirrorURL(entry, langs, site, settings);
   return url ? linkLine(entry, url) : "";
 }
 
@@ -90,6 +90,7 @@ export function llmsText(
   site: string | URL,
   siteName: string,
   configuredDescription = "",
+  settings?: SiteSettings,
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
   const summary = siteSummary(entries, langs, configuredDescription);
@@ -103,15 +104,15 @@ export function llmsText(
       .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
       .slice(0, 50);
     for (const entry of [...pages, ...posts]) {
-      const line = entryMirrorLine(entry, langs, site);
+      const line = entryMirrorLine(entry, langs, site, settings);
       if (line) lines.push(line);
     }
   }
   return `${lines.join("\n")}\n`;
 }
 
-function canonicalURL(entry: Entry, langs: Language[], site: string | URL): string {
-  return entry.seo.canonical || absolute(entryPath(entry, langs), site);
+function canonicalURL(entry: Entry, langs: Language[], site: string | URL, settings?: SiteSettings): string {
+  return entry.seo.canonical || absolute(entryPath(entry, langs, settings), site);
 }
 
 const cutLine = "Truncated: remaining entries omitted to stay under the 5 MB limit.\n";
@@ -121,8 +122,9 @@ export function llmsFullText(
   langs: Language[],
   site: string | URL,
   byteLimit = llmsFullByteLimit,
+  settings?: SiteSettings,
 ): string {
-  const parts = entriesInLanguageOrder(entries, langs).map((entry) => entryMarkdown(entry, canonicalURL(entry, langs, site)));
+  const parts = entriesInLanguageOrder(entries, langs).map((entry) => entryMarkdown(entry, canonicalURL(entry, langs, site, settings)));
   const full = parts.join("\n---\n\n");
   if (byteLength(full) <= byteLimit) return full;
 
@@ -136,12 +138,12 @@ export function llmsFullText(
   return `${output}${output ? "\n" : ""}${cutLine}`;
 }
 
-export function sitemapMarkdown(entries: Entry[], langs: Language[], site: string | URL): string {
+export function sitemapMarkdown(entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings): string {
   const lines = ["# Sitemap"];
   for (const lang of langs) {
     lines.push("", `## ${escapeMarkdownInline(languageName(lang.code))}`, "");
     for (const entry of entries.filter((candidate) => candidate.lang === lang.code)) {
-      const line = entryMirrorLine(entry, langs, site);
+      const line = entryMirrorLine(entry, langs, site, settings);
       if (line) lines.push(line);
     }
   }

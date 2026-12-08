@@ -14,6 +14,25 @@ test("resolves default and prefixed home pages", () => {
   expect(resolveRequestPath("/he", langs)).toEqual({ kind: "entry", type: "page", lang: "he", slug: "home" });
 });
 
+test("resolves a language root to the home entry from the settings", () => {
+  const settings = { languages: { de: { home: { type: "page" as const, slug: "start" } } } };
+  expect(resolveRequestPath("/de/", langs, settings)).toEqual({ kind: "entry", type: "page", lang: "de", slug: "start" });
+  expect(resolveRequestPath("/", langs, settings)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "home" });
+});
+
+test("redirects a configured home's own address to its language root", () => {
+  const settings = {
+    languages: {
+      de: { home: { type: "page" as const, slug: "start" } },
+      en: { home: { type: "post" as const, slug: "welcome" } },
+    },
+  };
+  expect(resolveRequestPath("/de/start/", langs, settings)).toEqual({ kind: "redirect", location: "/de/" });
+  expect(resolveRequestPath("/blog/welcome/", langs, settings)).toEqual({ kind: "redirect", location: "/" });
+  expect(resolveRequestPath("/start/", langs, settings)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "start" });
+  expect(resolveRequestPath("/home/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "home" });
+});
+
 test("resolves language blog indexes", () => {
   expect(resolveRequestPath("/blog/", langs)).toEqual({ kind: "blog", lang: "en" });
   expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de" });

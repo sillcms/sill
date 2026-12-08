@@ -89,7 +89,9 @@ type NotifyListener struct {
 	Store     Store
 	Channel   string
 	Redirects RedirectReloader
-	OnError   func(error)
+	// Settings is reloaded on every purge notification, before the pages.
+	Settings RedirectReloader
+	OnError  func(error)
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
@@ -131,6 +133,13 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 		if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
 			continue // a malformed payload is not a reason to stop invalidating content
 		}
+		// Settings reload before the purge: a page rendered between the two
+		// would otherwise be cached with the old settings.
+		if l.Settings != nil {
+			if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+				l.OnError(err)
+			}
+		}
 		if err := l.Store.PurgeTags(ctx, message.Tags); err != nil && !errors.Is(err, context.Canceled) {
 			return err
 		}
@@ -164,4 +173,26 @@ func uniqueStrings(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// settingsReloadWaits space out retries of a failed settings reload. The purge
+// still runs after the last one: skipping it would leave content stale too, and
+// when the database is really down renders fail and stale-if-error serves the
+// cached pages instead of caching new ones.
+var settingsReloadWaits = []time.Duration{100 * time.Millisecond, 400 * time.Millisecond}
+
+func reloadWithRetry(ctx context.Context, r RedirectReloader) error {
+	err := r.Reload(ctx)
+	for _, wait := range settingsReloadWaits {
+		if err == nil || errors.Is(err, context.Canceled) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		err = r.Reload(ctx)
+	}
+	return err
 }

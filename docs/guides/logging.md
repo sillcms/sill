@@ -51,7 +51,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `deploy.succeeded` / `deploy.failed` | info / error | A publish run finished; a failed webhook or static build shows here |
 | `deploy.queue_failed` | error | The initial static build could not be queued |
 | `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
-| `cache.redirect_reload_failed` | warn | The redirect cache could not reload |
+| `cache.redirect_reload_failed` | warn | The redirect or site settings cache could not reload |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.

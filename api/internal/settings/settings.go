@@ -1,0 +1,331 @@
+// Package settings stores typed site settings: site-wide verification tags and
+// a site name, tagline and home page per language. Every key is a column, so
+// an unknown key is a decode error rather than a silently stored blob.
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// ValidationError is safe to show to API callers.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
+
+func (e ValidationError) Error() string { return e.Msg }
+
+const (
+	MaxSiteName = 200
+	MaxTagline  = 300
+)
+
+// Settings is the admin view. DefaultLanguage is read-only here: it is the
+// language served without a URL prefix, so changing it moves every URL.
+type Settings struct {
+	DefaultLanguage        string                      `json:"default_language"`
+	GoogleSiteVerification string                      `json:"google_site_verification"`
+	BingSiteVerification   string                      `json:"bing_site_verification"`
+	Languages              map[string]LanguageSettings `json:"languages"`
+	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
+}
+
+type LanguageSettings struct {
+	SiteName    string     `json:"site_name"`
+	Tagline     string     `json:"tagline"`
+	HomeEntryID *uuid.UUID `json:"home_entry_id"`
+}
+
+// Input replaces all settings. Languages missing from the map lose their
+// per-language values.
+type Input struct {
+	GoogleSiteVerification string                      `json:"google_site_verification"`
+	BingSiteVerification   string                      `json:"bing_site_verification"`
+	Languages              map[string]LanguageSettings `json:"languages"`
+}
+
+// Public is what the renderer needs. Home is set only when the chosen entry is
+// published.
+type Public struct {
+	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
+	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
+	Languages              map[string]PublicLanguage `json:"languages"`
+}
+
+type PublicLanguage struct {
+	SiteName string   `json:"site_name,omitempty"`
+	Tagline  string   `json:"tagline,omitempty"`
+	Home     *HomeRef `json:"home,omitempty"`
+}
+
+type HomeRef struct {
+	Type string `json:"type"`
+	Slug string `json:"slug"`
+}
+
+var (
+	googleRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
+	bingRe   = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)
+	langRe   = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
+	fieldRe  = regexp.MustCompile(`unknown field "([^"]*)"`)
+)
+
+// DecodeInput parses a PUT body, rejecting any key that is not a setting.
+func DecodeInput(r io.Reader) (Input, error) {
+	var in Input
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		if m := fieldRe.FindStringSubmatch(err.Error()); m != nil {
+			return in, ValidationError{Msg: fmt.Sprintf("unknown setting %q", m[1]), Field: m[1]}
+		}
+		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return in, ValidationError{Msg: "invalid JSON body"}
+	}
+	return in, nil
+}
+
+func (in *Input) normalize() error {
+	in.GoogleSiteVerification = strings.TrimSpace(in.GoogleSiteVerification)
+	in.BingSiteVerification = strings.TrimSpace(in.BingSiteVerification)
+	if in.GoogleSiteVerification != "" && !googleRe.MatchString(in.GoogleSiteVerification) {
+		return ValidationError{Msg: "google_site_verification must be the content value of the Google meta tag", Field: "google_site_verification"}
+	}
+	if in.BingSiteVerification != "" && !bingRe.MatchString(in.BingSiteVerification) {
+		return ValidationError{Msg: "bing_site_verification must be the 32-character msvalidate.01 value", Field: "bing_site_verification"}
+	}
+	for lang, ls := range in.Languages {
+		if !langRe.MatchString(lang) {
+			return ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "languages"}
+		}
+		ls.SiteName = strings.TrimSpace(ls.SiteName)
+		ls.Tagline = strings.TrimSpace(ls.Tagline)
+		if err := checkText(ls.SiteName, MaxSiteName, "site_name"); err != nil {
+			return err
+		}
+		if err := checkText(ls.Tagline, MaxTagline, "tagline"); err != nil {
+			return err
+		}
+		in.Languages[lang] = ls
+	}
+	return nil
+}
+
+func checkText(s string, limit int, field string) error {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > limit {
+		return ValidationError{Msg: fmt.Sprintf("%s must be at most %d characters", field, limit), Field: field}
+	}
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return ValidationError{Msg: field + " must not contain control characters", Field: field}
+	}
+	return nil
+}
+
+// PublicChangeNotifier is told, inside the same transaction, that public content changed.
+type PublicChangeNotifier interface {
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
+}
+
+type Store struct {
+	pool   *pgxpool.Pool
+	notify PublicChangeNotifier
+}
+
+func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
+	return &Store{pool: pool, notify: notify}
+}
+
+func (s *Store) Get(ctx context.Context) (Settings, error) {
+	return get(ctx, s.pool)
+}
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func get(ctx context.Context, q querier) (Settings, error) {
+	out := Settings{Languages: map[string]LanguageSettings{}}
+	var google, bing *string
+	err := q.QueryRow(ctx, `SELECT
+			COALESCE((SELECT code FROM languages WHERE is_default), ''),
+			s.google_site_verification, s.bing_site_verification, s.updated_at
+		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`).
+		Scan(&out.DefaultLanguage, &google, &bing, &out.UpdatedAt)
+	if err != nil {
+		return out, err
+	}
+	out.GoogleSiteVerification = deref(google)
+	out.BingSiteVerification = deref(bing)
+	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, home_entry_id FROM site_language_settings ORDER BY lang`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lang string
+		var ls LanguageSettings
+		if err := rows.Scan(&lang, &ls.SiteName, &ls.Tagline, &ls.HomeEntryID); err != nil {
+			return out, err
+		}
+		out.Languages[lang] = ls
+	}
+	return out, rows.Err()
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// Put replaces all settings and records the site-wide publish tag in the same
+// transaction: the site name and verification tags appear on every page.
+func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
+	if err := in.normalize(); err != nil {
+		return Settings{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification)
+		VALUES (true, $1, $2)
+		ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
+			bing_site_verification = EXCLUDED.bing_site_verification, updated_at = now()`,
+		nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification)); err != nil {
+		return Settings{}, mapErr(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
+		return Settings{}, err
+	}
+	for lang, ls := range in.Languages {
+		if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, home_entry_id)
+			VALUES ($1, $2, $3, $4)`, lang, ls.SiteName, ls.Tagline, ls.HomeEntryID); err != nil {
+			return Settings{}, mapErr(err)
+		}
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		return Settings{}, fmt.Errorf("queue publish: %w", err)
+	}
+	out, err := get(ctx, tx)
+	if err != nil {
+		return Settings{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+// Public reads the renderer's view in one round trip.
+func (s *Store) Public(ctx context.Context) (Public, error) {
+	out := Public{Languages: map[string]PublicLanguage{}}
+	var google, bing *string
+	err := s.pool.QueryRow(ctx, `SELECT google_site_verification, bing_site_verification FROM site_settings`).Scan(&google, &bing)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return out, err
+	}
+	out.GoogleSiteVerification = deref(google)
+	out.BingSiteVerification = deref(bing)
+	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, e.type, e.slug
+		FROM site_language_settings s
+		JOIN languages l ON l.code = s.lang AND l.active
+		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published'`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lang string
+		var pl PublicLanguage
+		var typ, slug *string
+		if err := rows.Scan(&lang, &pl.SiteName, &pl.Tagline, &typ, &slug); err != nil {
+			return out, err
+		}
+		if typ != nil && slug != nil {
+			pl.Home = &HomeRef{Type: *typ, Slug: *slug}
+		}
+		out.Languages[lang] = pl
+	}
+	return out, rows.Err()
+}
+
+func mapErr(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
+	}
+	switch pgErr.Code {
+	case "23503":
+		if strings.Contains(pgErr.ConstraintName, "home_entry") {
+			return ValidationError{Msg: "home_entry_id must be an entry in the same language", Field: "home_entry_id"}
+		}
+		return ValidationError{Msg: "unknown language", Field: "languages"}
+	case "23514":
+		return ValidationError{Msg: "invalid setting value"}
+	}
+	return err
+}
+
+// PublicSource is implemented by Store and Cache.
+type PublicSource interface {
+	Public(ctx context.Context) (Public, error)
+}
+
+// Cache keeps the public settings in memory so rendering a page does not read
+// them from the database. The purge listener calls Reload after every purge,
+// since publishing or moving the home entry changes it too; a failed reload
+// keeps the last good snapshot.
+type Cache struct {
+	source PublicSource
+
+	mu   sync.RWMutex
+	snap Public
+}
+
+func NewCache(ctx context.Context, source PublicSource) (*Cache, error) {
+	c := &Cache{source: source}
+	return c, c.Reload(ctx)
+}
+
+func (c *Cache) Reload(ctx context.Context) error {
+	p, err := c.source.Public(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.snap = p
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Cache) Public(context.Context) (Public, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.snap, nil
+}

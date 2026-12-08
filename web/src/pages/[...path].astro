@@ -12,26 +12,26 @@ import BlogIndex from "../components/BlogIndex.astro";
 import NotFound from "../components/NotFound.astro";
 import PortableText from "../components/PortableText.astro";
 import { heroImageSrc, mediaAvailable, mediaOrigin } from "../lib/media";
-import { entries, languages, publishedEntry, termArchive, terms, type Entry, type Language, type TermArchive, type TranslationRef } from "../lib/cms";
+import { entries, languages, publishedEntry, siteSettings, termArchive, terms, type Entry, type Language, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
-import { blogPath, entryPath, homePath, termPath, type PathEntry } from "../lib/paths";
+import { blogPath, entryPath, homePath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { blogIndexAlternates } from "../lib/sitemap";
 import { termVersions } from "../lib/terms";
 
-type StaticProps = { langs: Language[]; all: Entry[]; resolution: PathResolution; archive?: TermArchive };
+type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
 
 export const getStaticPaths = (async () => {
-  const [langs, all, allTerms] = await Promise.all([languages(), entries(), terms()]);
+  const [langs, all, allTerms, settings] = await Promise.all([languages(), entries(), terms(), siteSettings()]);
   const strip = (path: string) => path.replace(/^\/+|\/+$/g, "");
-  const entryRoutes = all.map((entry) => ({
-    params: { path: strip(entryPath(entry, langs)) || undefined },
-    props: { langs, all, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
+  const entryRoutes = staticEntryPaths(all, langs, settings).map(({ entry, path }) => ({
+    params: { path: strip(path) || undefined },
+    props: { langs, all, settings, resolution: { kind: "entry", type: entry.type, lang: entry.lang, slug: entry.slug } },
   }));
   const blogRoutes = langs.map((lang) => ({
     params: { path: strip(blogPath(lang.code, langs)) },
-    props: { langs, all, resolution: { kind: "blog", lang: lang.code } },
+    props: { langs, all, settings, resolution: { kind: "blog", lang: lang.code } },
   }));
   const archives = await Promise.all(
     allTerms
@@ -45,6 +45,7 @@ export const getStaticPaths = (async () => {
       props: {
         langs,
         all,
+        settings,
         archive,
         resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug },
       },
@@ -55,14 +56,22 @@ export const getStaticPaths = (async () => {
 const staticProps = Astro.props as Partial<StaticProps>;
 let langs: Language[];
 let all: Entry[] = [];
+let settings: SiteSettings;
 let resolution: PathResolution;
 if (isStaticOutput) {
   langs = staticProps.langs ?? [];
   all = staticProps.all ?? [];
+  settings = staticProps.settings ?? { languages: {} };
   resolution = staticProps.resolution ?? { kind: "not-found" };
 } else {
-  langs = await languages();
-  resolution = resolveRequestPath(Astro.url.pathname, langs);
+  [langs, settings] = await Promise.all([languages(), siteSettings()]);
+  resolution = resolveRequestPath(Astro.url.pathname, langs, settings);
+  if (resolution.kind === "redirect") {
+    return new Response(null, {
+      status: 301,
+      headers: { Location: resolution.location, "X-Cache-Tags": cacheTagsHeader(siteCacheTags()) },
+    });
+  }
 }
 
 let entry: Entry | undefined;
@@ -121,7 +130,7 @@ const entryVersions: PathEntry[] = entry
 const languageLinks = entry
   ? entryVersions.map((version) => ({
       lang: version.lang,
-      href: entryPath(version, langs),
+      href: entryPath(version, langs, settings),
       current: version.lang === entry!.lang,
     }))
   : archive
@@ -141,10 +150,10 @@ const archiveAlternates = archive && !archiveEmpty ? termVersions(archive.term, 
 const archiveDefault = archiveAlternates.find((version) => version.lang === langs.find((lang) => lang.is_default)?.code);
 ---
 {missing ? (
-  <NotFound langs={langs} />
+  <NotFound langs={langs} settings={settings} />
 ) : entry ? (
-  <Base lang={entry.lang} langs={langs} languageLinks={languageLinks}>
-    <Seo slot="head" entry={entry} langs={langs} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
+  <Base lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
+    <Seo slot="head" entry={entry} langs={langs} settings={settings} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
     <article>
       {heroSrc && (
         <Image class="hero-image" src={heroSrc} alt={entry.seo.og_image ? entry.title : ""} width={1200} height={630} priority />
@@ -154,7 +163,7 @@ const archiveDefault = archiveAlternates.find((version) => version.lang === lang
     </article>
   </Base>
 ) : archive ? (
-  <Base lang={archive.term.lang} langs={langs} languageLinks={languageLinks}>
+  <Base lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">{archive.term.name}</title>
     <link slot="head" rel="canonical" href={archiveUrl} />
     {archive.term.description && <meta slot="head" name="description" content={archive.term.description} />}
@@ -168,6 +177,7 @@ const archiveDefault = archiveAlternates.find((version) => version.lang === lang
     <BlogIndex
       posts={archive.entries}
       langs={langs}
+      settings={settings}
       lang={archive.term.lang}
       eyebrow={archive.term.taxonomy === "category" ? "Category" : "Tag"}
       title={archive.term.name}
@@ -176,12 +186,12 @@ const archiveDefault = archiveAlternates.find((version) => version.lang === lang
     />
   </Base>
 ) : resolution.kind === "blog" ? (
-  <Base lang={resolution.lang} langs={langs} languageLinks={languageLinks}>
+  <Base lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">Blog</title>
     <link slot="head" rel="canonical" href={blogUrl} />
     {blogAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />)}
-    <BlogIndex posts={posts} langs={langs} lang={resolution.lang} />
+    <BlogIndex posts={posts} langs={langs} settings={settings} lang={resolution.lang} />
   </Base>
 ) : (
-  <NotFound langs={langs} />
+  <NotFound langs={langs} settings={settings} />
 )}

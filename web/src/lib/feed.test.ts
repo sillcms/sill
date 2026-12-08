@@ -86,3 +86,10 @@ test("feedPosts clamps the feed to 20 items", () => {
 test("feedCacheTags includes the post list tag a publish purges", () => {
   expect(feedCacheTags("de")).toContain("list:post:de");
 });
+
+test("rssXml links a post configured as the home page at its language root", () => {
+  const settings = { languages: { de: { home: { type: "post" as const, slug: "hallo" } } } };
+  const xml = rssXml([makeEntry({ slug: "hallo", lang: "de" })], langs, "https://example.test/", "de", channel, settings);
+  expect(xml).toContain('<guid isPermaLink="true">https://example.test/de/</guid>');
+  expect(xml).not.toContain("/de/blog/hallo/");
+});

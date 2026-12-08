@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 	"gocms/api/openapi"
@@ -42,7 +43,10 @@ type Deps struct {
 	LogRequests   bool
 	Menus         *menus.Store
 	Terms         *terms.Store
-	Webhooks      *webhooks.Store
+	Settings      *settings.Store
+	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
+	SiteSettings settings.PublicSource
+	Webhooks     *webhooks.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
@@ -129,6 +133,7 @@ func New(d Deps) *fiber.App {
 	registerMediaRoutes(pub, adm, d)
 	registerMenuRoutes(pub, adm, d)
 	registerTermRoutes(pub, adm, d)
+	registerSettingsRoutes(pub, adm, d)
 	registerWebhookRoutes(adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {

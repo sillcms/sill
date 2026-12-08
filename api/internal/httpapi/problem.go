@@ -12,6 +12,7 @@ import (
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 )
@@ -119,6 +120,10 @@ func validationError(err error) (string, string, bool) {
 	var mediaErr media.ValidationError
 	if errors.As(err, &mediaErr) {
 		return mediaErr.Msg, mediaErr.Field, true
+	}
+	var settingsErr settings.ValidationError
+	if errors.As(err, &settingsErr) {
+		return settingsErr.Msg, settingsErr.Field, true
 	}
 	var webhookErr webhooks.ValidationError
 	if errors.As(err, &webhookErr) {

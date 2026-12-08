@@ -1,5 +1,5 @@
 import { contentSignal, type AIPolicy } from "./aipolicy";
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, SiteSettings } from "./cms";
 import { escapeMarkdownInline, escapeMarkdownLine, languageName, siteSummary } from "./llms";
 import { markdownMirrorPath } from "./markdown";
 import { entryPath, homePath } from "./paths";
@@ -10,16 +10,16 @@ function absolute(path: string, site: string | URL): string {
   return new URL(path, site).href;
 }
 
-function mirrorExample(entries: Entry[], langs: Language[]): MirrorExample | undefined {
+function mirrorExample(entries: Entry[], langs: Language[], settings?: SiteSettings): MirrorExample | undefined {
   const active = new Set(langs.map((lang) => lang.code));
   const candidates = entries
     .filter((entry) => active.has(entry.lang))
     .map((entry) => {
-      const htmlPath = entryPath(entry, langs);
+      const htmlPath = entryPath(entry, langs, settings);
       return { entry, htmlPath, markdownPath: markdownMirrorPath(htmlPath) };
     })
     .filter((candidate) => candidate.markdownPath !== "");
-  const entriesOnly = candidates.filter((candidate) => !(candidate.entry.type === "page" && candidate.entry.slug === "home"));
+  const entriesOnly = candidates.filter((candidate) => candidate.htmlPath !== homePath(candidate.entry.lang, langs));
   const pool = entriesOnly.length > 0 ? entriesOnly : candidates;
   return pool
     .sort((a, b) => a.htmlPath.localeCompare(b.htmlPath))
@@ -33,6 +33,7 @@ export function agentsMarkdown(
   siteName: string,
   configuredDescription: string,
   policy: AIPolicy,
+  settings?: SiteSettings,
 ): string {
   const lines = [`# ${escapeMarkdownInline(siteName)}`];
   const summary = siteSummary(entries, langs, configuredDescription);
@@ -61,7 +62,7 @@ export function agentsMarkdown(
     "",
     "Every published post and page has a markdown representation. Use the entry's HTML path with its trailing slash replaced by `.md`; the root path uses `index.md`, and language prefixes stay in the path. The one exception is a default-language page with the slug `index`: its `.md` path belongs to the home page, so it has no markdown mirror.",
   );
-  const example = mirrorExample(entries, langs);
+  const example = mirrorExample(entries, langs, settings);
   if (example) {
     lines.push(
       "",

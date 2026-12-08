@@ -445,6 +445,14 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		_ = d.cache.Set(requestContext(c), cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
+	// A tagged permanent redirect (a configured home's own address) is cached and
+	// purged like a page; untagged ones such as the trailing-slash redirect are not.
+	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
+		entry := d.entryFromResponse(resp)
+		entry.Status = resp.status
+		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		return d.writeEntry(c, entry, method == http.MethodHead)
+	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
@@ -597,6 +605,9 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if entry.Status != 0 {
+		return c.SendStatus(entry.Status)
+	}
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
