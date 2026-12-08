@@ -26,6 +26,7 @@ var (
 	ErrInvalidTwoFactorCode   = errors.New("invalid two-step verification code")
 	ErrTwoFactorNotEnabled    = db.NotFound("two-step verification is not enabled")
 	ErrTwoFactorAlreadyOn     = db.Conflict("two-step verification is already enabled")
+	ErrTwoFactorKeyChanged    = db.Conflict("two-step verification key changed")
 	errTwoFactorUnavailable   = errors.New("two-step verification is unavailable")
 	ErrTwoFactorRequired      = errors.New("two-step verification is required")
 	ErrTwoFactorSetupRequired = errors.New("two-step verification setup is required")
@@ -186,7 +187,7 @@ func (s *Store) checkTOTPCode(rec *totpRecord, code string) (int64, error) {
 	}
 	secret, err := s.totpCipher.decrypt(rec.secretCiphertext)
 	if err != nil {
-		return 0, fmt.Errorf("decrypt two-factor secret: %w", err)
+		return 0, ErrTwoFactorKeyChanged
 	}
 	step, ok := validTOTPCode(secret, strings.TrimSpace(code), time.Now())
 	if !ok {
