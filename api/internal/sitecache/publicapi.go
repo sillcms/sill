@@ -108,11 +108,21 @@ func durationUntilToken(tokens, perSecond float64) time.Duration {
 	return time.Duration(math.Ceil((1 - tokens) / perSecond * float64(time.Second)))
 }
 
+// publicAPIProblem answers in the same RFC 9457 shape as the API behind the
+// front door, so clients see one error format whichever side refused them.
+func publicAPIProblem(c fiber.Ctx, status int, code, detail string) error {
+	return c.Status(status).JSON(fiber.Map{
+		"type": "about:blank", "title": http.StatusText(status), "status": status,
+		"detail": detail, "error": detail, "instance": c.Path(), "code": code,
+		"request_id": logging.EnsureRequestID(c),
+	}, "application/problem+json")
+}
+
 func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	if d.static != nil || d.publicAPIOff || !publicAPIRouteAllowed(c.Path()) {
 		setPublicAPIHeaders(c)
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return publicAPIProblem(c, fiber.StatusNotFound, "not_found", "not found")
 	}
 	method := c.Method()
 	if method == http.MethodOptions {
@@ -122,7 +132,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	if method != http.MethodGet && method != http.MethodHead {
 		setPublicAPIHeaders(c)
 		c.Set(fiber.HeaderAllow, publicAPICORSMethods)
-		return c.Status(fiber.StatusMethodNotAllowed).JSON(fiber.Map{"error": "method not allowed"})
+		return publicAPIProblem(c, fiber.StatusMethodNotAllowed, "bad_request", "method not allowed")
 	}
 
 	key := publicAPIClientIP(c, d.trustedProxies)
@@ -135,7 +145,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		}
 		setPublicAPIHeaders(c)
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(seconds))
-		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "rate limit exceeded"})
+		return publicAPIProblem(c, fiber.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 	}
 
 	cacheKey := c.Path()

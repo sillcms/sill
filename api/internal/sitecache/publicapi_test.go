@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/openapi"
 )
 
 func newPublicAPITestDoor(t *testing.T, upstream http.Handler, configure func(*Config)) (*fiber.App, Store) {
@@ -229,6 +231,59 @@ func TestPublicAPIRateLimit(t *testing.T) {
 	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"} {
 		if header.Get(name) == "" {
 			t.Fatalf("429 missing %s", name)
+		}
+	}
+	assertProblem(t, header, body, http.StatusTooManyRequests, "rate_limited")
+}
+
+func TestPublicAPIFrontDoorErrorsAreProblemDetails(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+	status, header, body := request(t, app, http.MethodGet, "/api/public/v1/no-such-route", nil)
+	assertProblem(t, header, body, status, "not_found")
+	status, header, body = request(t, app, http.MethodPost, "/api/public/v1/languages", nil)
+	if status != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", status)
+	}
+	assertProblem(t, header, body, status, "bad_request")
+}
+
+func assertProblem(t *testing.T, header http.Header, body []byte, status int, code string) {
+	t.Helper()
+	if got := header.Get("Content-Type"); !strings.HasPrefix(got, "application/problem+json") {
+		t.Fatalf("Content-Type = %q, want application/problem+json", got)
+	}
+	var problem struct {
+		Type      string `json:"type"`
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	if problem.Type == "" || problem.Title == "" || problem.Status != status || problem.Code != code || problem.RequestID == "" {
+		t.Fatalf("problem = %+v, want status %d code %q", problem, status, code)
+	}
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `json:"required"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(openapi.Public, &spec); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range spec.Components.Schemas["Problem"].Required {
+		if _, ok := fields[name]; !ok {
+			t.Fatalf("problem body %s lacks %q, required by the Problem schema in public.json", body, name)
 		}
 	}
 }

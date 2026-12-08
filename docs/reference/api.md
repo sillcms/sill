@@ -8,6 +8,12 @@ The API version is the `/api/v1` path segment. Additive changes — new fields, 
 
 The `error` member of an error response is deprecated. It remains for one release with the same text as `detail` so existing clients keep working; read `detail` instead.
 
+## OpenAPI
+
+`GET /api/v1/openapi.json` serves the OpenAPI 3.1 description of this listener: the admin API and the `/api/v1/public` build API, with both bearer schemes, problem responses and paging limits. It needs no token. The anonymous content API on the front door has its own description at `/api/public/v1/openapi.json` (see [public-api.md](public-api.md)); the two are separate files because they live on different listeners with different auth, and only the public one is reachable from the site.
+
+The sources are `api/openapi/admin.json` and `api/openapi/public.json`. A Go test fails when a registered route is missing from them or they describe a route that does not exist. `scripts/gen-api-types.sh` generates TypeScript types into `web/src/lib/api/`, used by the fetch wrapper in `web/src/lib/api/client.ts`; `scripts/check.sh` fails when the generated files are stale.
+
 ## Errors and request IDs
 
 Error responses are RFC 9457 problem details with the `application/problem+json` content type:
@@ -62,6 +68,7 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 
 | Route | Token | What |
 |---|---|---|
+| `GET /api/v1/openapi.json` | none | OpenAPI 3.1 description of this API |
 | `GET /api/v1/public/languages` | public | Active languages |
 | `GET /api/v1/public/entries?lang=&type=` | public | Published entries |
 | `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |

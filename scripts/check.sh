@@ -19,6 +19,7 @@ fi
 (
   cd web
   bun install --frozen-lockfile >/dev/null
+  ../scripts/gen-api-types.sh --check
   bunx tsc --noEmit -p tsconfig.json
   if ls src/**/*.test.ts >/dev/null 2>&1 || find src -name '*.test.ts' | grep -q .; then bun test; fi
 )

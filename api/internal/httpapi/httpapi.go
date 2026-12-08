@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
+	"gocms/api/openapi"
 )
 
 type Deps struct {
@@ -81,6 +82,10 @@ func New(d Deps) *fiber.App {
 		MaxBodyBytes: int64(bodyLimit),
 	})))
 
+	app.Get("/api/v1/openapi.json", func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSONCharsetUTF8)
+		return c.Send(openapi.Admin)
+	})
 	registerPublicAPIRoutes(app, d)
 
 	pub := app.Group("/api/v1/public", bearer(d.PublicToken))

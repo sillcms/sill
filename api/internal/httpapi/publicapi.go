@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
@@ -16,10 +15,8 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
+	"gocms/api/openapi"
 )
-
-//go:embed openapi.json
-var publicAPIOpenAPI []byte
 
 const (
 	publicAPIBasePath = "/api/public/v1"
@@ -196,7 +193,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 	})
 	get("/openapi.json", func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
-		return c.Send(publicAPIOpenAPI)
+		return c.Send(openapi.Public)
 	})
 	api.Use(func(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "not found")

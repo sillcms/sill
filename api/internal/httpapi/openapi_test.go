@@ -1,0 +1,84 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gocms/api/internal/httpapi"
+	"gocms/api/openapi"
+)
+
+// MCP speaks JSON-RPC and is described by the MCP protocol, not OpenAPI.
+var undocumentedRoutes = []string{"/mcp"}
+
+var fiberParam = regexp.MustCompile(`:([A-Za-z_]+)`)
+
+func TestOpenAPIDescribesEveryRoute(t *testing.T) {
+	app := httpapi.New(httpapi.Deps{})
+	documents := map[string]map[string]map[string]any{
+		"public.json": openAPIPaths(t, openapi.Public),
+		"admin.json":  openAPIPaths(t, openapi.Admin),
+	}
+	registered := map[string]bool{}
+	for _, r := range app.GetRoutes(true) {
+		if slices.Contains(undocumentedRoutes, r.Path) {
+			continue
+		}
+		file, path := "admin.json", r.Path
+		if rest, ok := strings.CutPrefix(r.Path, "/api/public/v1"); ok {
+			file, path = "public.json", rest
+		}
+		path = fiberParam.ReplaceAllString(path, "{$1}")
+		method := strings.ToLower(r.Method)
+		// A HEAD route serves its GET operation without a body.
+		if r.Method == http.MethodHead {
+			method = "get"
+		}
+		registered[file+" "+method+" "+path] = true
+		if _, ok := documents[file][path][method]; !ok {
+			t.Errorf("%s %s is registered but %s has no %s %s operation", r.Method, r.Path, file, method, path)
+		}
+	}
+	for file, paths := range documents {
+		for path, item := range paths {
+			for method := range item {
+				if !registered[file+" "+method+" "+path] {
+					t.Errorf("%s describes %s %s, which is not a registered route", file, method, path)
+				}
+			}
+		}
+	}
+}
+
+func openAPIPaths(t *testing.T, raw []byte) map[string]map[string]any {
+	t.Helper()
+	var doc struct {
+		OpenAPI string                    `json:"openapi"`
+		Paths   map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode OpenAPI: %v", err)
+	}
+	if doc.OpenAPI != "3.1.0" || len(doc.Paths) == 0 {
+		t.Fatalf("openapi = %q with %d paths", doc.OpenAPI, len(doc.Paths))
+	}
+	return doc.Paths
+}
+
+func TestAdminOpenAPIIsServed(t *testing.T) {
+	app := httpapi.New(httpapi.Deps{})
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var doc map[string]any
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&doc) != nil || doc["openapi"] != "3.1.0" {
+		t.Fatalf("GET /api/v1/openapi.json status = %d, openapi = %v", resp.StatusCode, doc["openapi"])
+	}
+}
