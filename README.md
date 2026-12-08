@@ -132,3 +132,7 @@ acceptance/       UX acceptance journeys and tester instructions
 docs/             reference, guides, ADRs and task specs
 scripts/          check script
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Some agent skills in `skills/` adapt third-party material; each one's `NOTICE.md` names its source and license.
