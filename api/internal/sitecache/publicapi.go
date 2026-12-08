@@ -4,6 +4,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,8 +16,15 @@ import (
 )
 
 const (
-	publicAPIPrefix        = "/api/public/v1"
-	publicAPICacheControl  = "public, max-age=60, stale-while-revalidate=300"
+	publicAPIPrefix       = "/api/public/v1"
+	publicAPISearchPath   = publicAPIPrefix + "/search"
+	publicAPICacheControl = "public, max-age=60, stale-while-revalidate=300"
+	// Search results are kept only in the front door's own cache, which the
+	// publish purge empties; a browser or CDN copy would outlive a publish.
+	publicAPISearchCacheControl = "no-store"
+	// publicAPISearchRate is the per-client budget, per minute, for searches the
+	// front door cannot answer from its cache. Each one is a full-text query.
+	publicAPISearchRate    = 30
 	publicAPICacheTTL      = time.Minute
 	publicAPITag           = "public-api"
 	publicAPICORSMethods   = "GET, HEAD, OPTIONS"
@@ -125,6 +133,12 @@ func publicAPIProblem(c fiber.Ctx, status int, code, detail string) error {
 
 func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
+	if c.Path() == publicAPISearchPath {
+		// Runs after every exit, errors included: a search response may name an
+		// entry that is unpublished a moment later, and only the front door's own
+		// cache is purged on publish.
+		defer c.Set(fiber.HeaderCacheControl, publicAPISearchCacheControl)
+	}
 	if d.static != nil || d.publicAPIOff || !publicAPIRouteAllowed(c.Path()) {
 		setPublicAPIHeaders(c)
 		return publicAPIProblem(c, fiber.StatusNotFound, "not_found", "not found")
@@ -142,24 +156,35 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 
 	key := ClientKey(c, d.trustedProxies)
 	decision := d.publicAPILimiter.allow(key)
-	setPublicAPIRateHeaders(c, d.publicAPIRate, decision)
 	if !decision.allowed {
-		seconds := int(math.Ceil(decision.retryAfter.Seconds()))
-		if seconds < 1 {
-			seconds = 1
-		}
-		setPublicAPIHeaders(c)
-		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(seconds))
-		return publicAPIProblem(c, fiber.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
+		return publicAPIRateLimited(c, d.publicAPIRate, decision)
 	}
+	setPublicAPIRateHeaders(c, d.publicAPIRate, decision)
 
+	if c.Path() == publicAPISearchPath {
+		if query, ok := normalSearchQuery(c); ok {
+			// The origin gets the normalised query too, so the response always
+			// matches the key it is cached under.
+			c.Request().URI().SetQueryString(query)
+		}
+	}
 	cacheKey := c.Path()
 	if query := string(c.Request().URI().QueryString()); query != "" {
 		cacheKey += "?" + query
 	}
-	if entry, ok, err := d.cache.Get(requestContext(c), cacheKey); err == nil && ok && fresh(entry, d.now()) {
+	cached, cachedOK, cacheErr := d.cache.Get(requestContext(c), cacheKey)
+	if cacheErr == nil && cachedOK && fresh(cached, d.now()) {
 		logging.SetCacheStatus(c, "hit")
-		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
+		return d.writePublicAPIEntry(c, cached, method == http.MethodHead)
+	}
+	if c.Path() == publicAPISearchPath {
+		if decision := d.searchLimiter.allow(key); !decision.allowed {
+			if cacheErr == nil && cachedOK && !cached.Purged {
+				logging.SetCacheStatus(c, "stale")
+				return d.writePublicAPIEntry(c, cached, method == http.MethodHead)
+			}
+			return publicAPIRateLimited(c, publicAPISearchRate, decision)
+		}
 	}
 	logging.SetCacheStatus(c, "miss")
 
@@ -193,6 +218,38 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
 	return writePublicAPIOriginResponse(c, resp, method == http.MethodHead)
+}
+
+// normalSearchQuery reduces a search to the parameters the API reads, so case,
+// spacing, parameter order and extra parameters do not mint new cache keys.
+// Text search configurations lowercase every token, so case never changes the
+// result. An invalid limit is left for the API to refuse.
+func normalSearchQuery(c fiber.Ctx) (string, bool) {
+	// Mirrors publicSearchLimit in httpapi.
+	limit := 20
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return "", false
+		}
+		limit = min(n, 50)
+	}
+	return url.Values{
+		"q":     {strings.ToLower(strings.Join(strings.Fields(c.Query("q")), " "))},
+		"lang":  {c.Query("lang")},
+		"limit": {strconv.Itoa(limit)},
+	}.Encode(), true
+}
+
+func publicAPIRateLimited(c fiber.Ctx, rate int, decision publicAPIRateDecision) error {
+	setPublicAPIRateHeaders(c, rate, decision)
+	seconds := int(math.Ceil(decision.retryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	setPublicAPIHeaders(c)
+	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(seconds))
+	return publicAPIProblem(c, fiber.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
 }
 
 func (d *frontDoor) writePublicAPIEntry(c fiber.Ctx, entry Entry, head bool) error {
@@ -243,6 +300,7 @@ func publicAPIRouteAllowed(path string) bool {
 	case publicAPIPrefix + "/languages",
 		publicAPIPrefix + "/entries",
 		publicAPIPrefix + "/terms",
+		publicAPIPrefix + "/search",
 		publicAPIPrefix + "/openapi.json":
 		return true
 	}

@@ -159,7 +159,7 @@ func TestNotFoundBudgetCapsDistinctPathsPerWindow(t *testing.T) {
 
 func TestMemoryStoreLanesStayWithinTheConfiguredBound(t *testing.T) {
 	store := NewMemoryStore(4000)
-	if total := store.pages.max + store.queries.max; total > 4000 {
-		t.Fatalf("pages %d + queries %d = %d bytes, over the 4000-byte bound", store.pages.max, store.queries.max, total)
+	if total := store.pages.max + store.queries.max + store.searches.max; total > 4000 {
+		t.Fatalf("pages %d + queries %d + searches %d = %d bytes, over the 4000-byte bound", store.pages.max, store.queries.max, store.searches.max, total)
 	}
 }

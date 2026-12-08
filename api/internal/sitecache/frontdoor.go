@@ -96,6 +96,7 @@ type frontDoor struct {
 	publicAPIRate    int
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
+	searchLimiter    *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
@@ -176,7 +177,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
-		botAuthKey: cfg.BotAuthKey, botVerifier: botVerifier,
+		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
+		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,

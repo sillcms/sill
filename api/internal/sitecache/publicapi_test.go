@@ -169,6 +169,10 @@ func TestPublicAPIPurgeAndDisabledModes(t *testing.T) {
 			if status != http.StatusNotFound || disabledHits.Load() != 0 {
 				t.Fatalf("disabled response = %d upstream hits %d", status, disabledHits.Load())
 			}
+			status, header, _ := request(t, app, http.MethodGet, "/api/public/v1/search?q=a&lang=en", nil)
+			if status != http.StatusNotFound || header.Get("Cache-Control") != publicAPISearchCacheControl {
+				t.Fatalf("disabled search = %d, Cache-Control %q", status, header.Get("Cache-Control"))
+			}
 		})
 	}
 }
@@ -182,6 +186,7 @@ func TestPublicAPIRouteAllowlist(t *testing.T) {
 		"/api/public/v1/entries",
 		"/api/public/v1/entries/post/en/hello",
 		"/api/public/v1/terms",
+		"/api/public/v1/search",
 		"/api/public/v1/terms/category/en/news",
 		"/api/public/v1/terms/category/en/news/entries",
 		"/api/public/v1/menus/main/en",

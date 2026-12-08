@@ -104,12 +104,15 @@ const maxPurgedTags = 10000
 // MemoryStore is a bounded LRU with a tag index. Purging marks entries stale
 // instead of deleting them, so they remain available for stale-if-error until
 // the byte bound evicts them. Keys with a query string (resized images, public
-// API queries) get a quarter of the budget as their own lane, so a flood of
-// distinct queries cannot evict pages and the total stays within maxBytes.
+// API queries) get a quarter of the budget, so a flood of distinct queries
+// cannot evict pages and the total stays within maxBytes. Site searches take a
+// quarter of that share as their own lane: anyone can mint new search
+// keys, and they must not evict resized images or other API responses.
 type MemoryStore struct {
 	mu         sync.Mutex
 	pages      memoryLane
 	queries    memoryLane
+	searches   memoryLane
 	entries    map[string]*list.Element
 	tags       map[string]map[string]struct{}
 	generation uint64
@@ -123,7 +126,8 @@ func NewMemoryStore(maxBytes int64) *MemoryStore {
 	}
 	return &MemoryStore{
 		pages:    memoryLane{max: maxBytes - maxBytes/4, lru: list.New()},
-		queries:  memoryLane{max: maxBytes / 4, lru: list.New()},
+		queries:  memoryLane{max: maxBytes/4 - maxBytes/16, lru: list.New()},
+		searches: memoryLane{max: maxBytes / 16, lru: list.New()},
 		entries:  make(map[string]*list.Element),
 		tags:     make(map[string]map[string]struct{}),
 		purgedAt: make(map[string]uint64),
@@ -153,7 +157,9 @@ func (s *MemoryStore) Set(_ context.Context, key string, entry Entry) error {
 	defer s.mu.Unlock()
 	entry = entry.clone()
 	lane := &s.pages
-	if strings.Contains(key, "?") {
+	if strings.HasPrefix(key, publicAPISearchPath+"?") {
+		lane = &s.searches
+	} else if strings.Contains(key, "?") {
 		lane = &s.queries
 	}
 	size := entrySize(key, entry)

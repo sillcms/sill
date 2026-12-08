@@ -89,6 +89,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Full-text search over published entries in one language */
+        get: operations["searchEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/terms": {
         parameters: {
             query?: never;
@@ -440,6 +457,70 @@ export interface operations {
                 };
             };
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    searchEntries: {
+        parameters: {
+            query: {
+                /** @description Search words, at most 12 (more is a 422 on field q); quoted phrases, OR and a leading - work as in web search engines */
+                q: string;
+                /** @description Active language code */
+                lang: components["parameters"]["LangQuery"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching entries, best match first. Cached at the front door under a key normalised to q, lang and limit, and purged on publish; sent to clients with Cache-Control: no-store so browsers and CDNs keep no copy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            type: "post" | "page";
+                            slug: string;
+                            title: string;
+                            /** @description Plain-text body fragment around the match */
+                            excerpt: string;
+                            rank: number;
+                            /** Format: uri */
+                            url: string;
+                        }[];
+                    };
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description Rate limited, by the general per-client limit or by the search budget: at most 30 searches per minute per client that the front door cannot answer from its cache (cached searches do not count). Retry after the Retry-After header. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    "RateLimit-Limit"?: number;
+                    "RateLimit-Remaining"?: number;
+                    "RateLimit-Reset"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The search ran past its 500 ms time limit; retry after the Retry-After header or narrow the query. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listTerms: {

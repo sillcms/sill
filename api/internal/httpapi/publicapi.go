@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -41,6 +43,21 @@ type publicEntry struct {
 	UpdatedAt    time.Time           `json:"updated_at"`
 	Translations []publicTranslation `json:"translations"`
 	Terms        []terms.Summary     `json:"terms"`
+}
+
+const publicSearchMaxQuery = 200
+
+// publicSearchMaxWords keeps each search cheap: every word is another lexeme to
+// match and to highlight.
+const publicSearchMaxWords = 12
+
+// publicSearchRetryAfter is how long a client should wait after a search ran out
+// of time, in seconds.
+const publicSearchRetryAfter = "5"
+
+type publicSearchHit struct {
+	content.SearchHit
+	URL string `json:"url"`
 }
 
 func registerPublicAPIRoutes(app *fiber.App, d Deps) {
@@ -91,6 +108,53 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
+	})
+	get("/search", func(c fiber.Ctx) error {
+		query := strings.TrimSpace(c.Query("q"))
+		if query == "" {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is required")
+		}
+		if utf8.RuneCountInString(query) > publicSearchMaxQuery {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is too long")
+		}
+		if len(strings.Fields(query)) > publicSearchMaxWords {
+			return content.ValidationError{Field: "q", Msg: "q has more than 12 words"}
+		}
+		// PostgreSQL text rejects NUL and invalid UTF-8; catching them here keeps
+		// them a 422 instead of a database error.
+		if !utf8.ValidString(query) || strings.ContainsRune(query, 0) {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "q is not valid text")
+		}
+		lang := c.Query("lang")
+		if lang == "" {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
+		}
+		limit, err := publicSearchLimit(c)
+		if err != nil {
+			return err
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		if !activeLanguage(langs, lang) {
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
+		}
+		hits, err := d.Store.SearchPublished(c.Context(), lang, query, limit)
+		if err != nil {
+			if errors.Is(err, content.ErrSearchTimeout) {
+				c.Set(fiber.HeaderRetryAfter, publicSearchRetryAfter)
+				return fiber.NewError(fiber.StatusServiceUnavailable, "search took too long, try again later")
+			}
+			return err
+		}
+		pathLangs := redirectLanguages(langs)
+		data := make([]publicSearchHit, 0, len(hits))
+		for _, hit := range hits {
+			path := redirects.EntryPath(redirects.EntryRef{Type: hit.Type, Slug: hit.Slug, Lang: lang}, pathLangs)
+			data = append(data, publicSearchHit{SearchHit: hit, URL: absolutePublicURL(site, path)})
+		}
+		return c.JSON(fiber.Map{"data": data})
 	})
 	get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
@@ -225,6 +289,18 @@ func publicAPILimit(c fiber.Ctx) (int, error) {
 	return limit, nil
 }
 
+func publicSearchLimit(c fiber.Ctx) (int, error) {
+	raw := c.Query("limit")
+	if raw == "" {
+		return 20, nil
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < 1 {
+		return 0, fiber.NewError(fiber.StatusUnprocessableEntity, "limit must be a positive integer")
+	}
+	return min(limit, 50), nil
+}
+
 func publicAPICursor(raw string) (*content.PublishedCursor, error) {
 	if raw == "" {
 		return nil, nil
@@ -290,11 +366,16 @@ func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs [
 	return out, nil
 }
 
-func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL) publicEntry {
-	pathLangs := make([]redirects.Language, 0, len(langs))
+func redirectLanguages(langs []content.Language) []redirects.Language {
+	out := make([]redirects.Language, 0, len(langs))
 	for _, lang := range langs {
-		pathLangs = append(pathLangs, redirects.Language{Code: lang.Code, URLPrefix: lang.URLPrefix, IsDefault: lang.IsDefault})
+		out = append(out, redirects.Language{Code: lang.Code, URLPrefix: lang.URLPrefix, IsDefault: lang.IsDefault})
 	}
+	return out
+}
+
+func makePublicEntry(entry content.Entry, translations []content.Translation, termList []terms.Summary, langs []content.Language, site *url.URL) publicEntry {
+	pathLangs := redirectLanguages(langs)
 	entryURL := absolutePublicURL(site, redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, pathLangs))
 	publicTranslations := make([]publicTranslation, 0, len(translations))
 	for _, translation := range translations {

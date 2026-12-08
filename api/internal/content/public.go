@@ -2,10 +2,19 @@ package content
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// ErrSearchTimeout means a search ran past searchStatementTimeout.
+var ErrSearchTimeout = errors.New("search timed out")
+
+// searchStatementTimeout bounds one public search, which anyone can trigger
+// with a query shaped to be expensive.
+const searchStatementTimeout = "500ms"
 
 // PublishedCursor is the position after one published entry in newest-first order.
 type PublishedCursor struct {
@@ -42,6 +51,71 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		entries = entries[:limit]
 	}
 	return entries, more, nil
+}
+
+// SearchHit is one published entry matching a search query.
+type SearchHit struct {
+	Type    string  `json:"type"`
+	Slug    string  `json:"slug"`
+	Title   string  `json:"title"`
+	Excerpt string  `json:"excerpt"`
+	Rank    float32 `json:"rank"`
+}
+
+// SearchPublished returns the published, indexable entries in one language
+// that match query, best match first. query is parsed by websearch_to_tsquery,
+// so any input is safe and malformed syntax degrades to plain words.
+func (s *Store) SearchPublished(ctx context.Context, lang, query string, limit int) ([]SearchHit, error) {
+	hits, err := s.searchPublished(ctx, lang, query, limit)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "57014" && ctx.Err() == nil {
+		return nil, ErrSearchTimeout
+	}
+	return hits, err
+}
+
+func (s *Store) searchPublished(ctx context.Context, lang, query string, limit int) ([]SearchHit, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchStatementTimeout); err != nil {
+		return nil, err
+	}
+	// The headline re-parses the body, so it runs only on the limited rows.
+	rows, err := tx.Query(ctx, `WITH q AS (
+			SELECT entry_search_config($1) AS cfg, websearch_to_tsquery(entry_search_config($1), $2) AS query
+		), hits AS (
+			SELECT e.type, e.slug, e.title, e.body, e.published_at, e.id, ts_rank(e.search, q.query) AS rank
+			FROM entries e, q
+			WHERE e.status = 'published' AND e.lang = $1 AND e.search @@ q.query
+			  AND strpos(lower(coalesce(e.seo->>'robots', '')), 'noindex') = 0
+			ORDER BY rank DESC, e.published_at DESC, e.id
+			LIMIT $3
+		)
+		SELECT h.type, h.slug, h.title,
+			ts_headline(q.cfg, entry_plain_text(h.body), q.query,
+				'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
+			h.rank
+		FROM hits h, q
+		ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 // PublishedTranslations returns the other published language versions of each
