@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly SITE_NAME?: string;
   readonly SITE_DESCRIPTION?: string;
   readonly SITE_LOGO_URL?: string;
+  readonly SITE_TWITTER?: string;
 }
 
 interface ImportMeta {

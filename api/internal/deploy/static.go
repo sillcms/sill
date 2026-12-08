@@ -149,7 +149,7 @@ var buildEnvNames = map[string]bool{
 	"CMS_PUBLIC_TOKEN": true, "CMS_API_URL": true, "ASTRO_OUT_DIR": true,
 	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true,
 	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
-	"SITE_NOINDEX": true, "SITE_THEME": true,
+	"SITE_NOINDEX": true, "SITE_THEME": true, "SITE_TWITTER": true,
 	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
 }
 

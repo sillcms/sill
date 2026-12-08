@@ -3,6 +3,7 @@
 import type { Entry, Language } from "../lib/cms";
 import { jsonLdGraph, jsonLdHtml } from "../lib/jsonld";
 import { entryPath, type PathEntry } from "../lib/paths";
+import { socialTags } from "../lib/social";
 
 interface Props {
   entry: Entry;
@@ -13,23 +14,21 @@ const { entry, langs, translations } = Astro.props;
 const site = Astro.site!;
 const siteName = process.env.SITE_NAME ?? import.meta.env?.SITE_NAME ?? "Go CMS";
 const logoUrl = process.env.SITE_LOGO_URL ?? import.meta.env?.SITE_LOGO_URL;
+const twitterHandle = process.env.SITE_TWITTER ?? import.meta.env?.SITE_TWITTER;
 const title = entry.seo.title || entry.title;
 const canonical = entry.seo.canonical || new URL(entryPath(entry, langs), site).href;
 const translationSet = [...new Map([entry, ...translations].map((item) => [item.lang, item])).values()];
 const alternates = translationSet.map((item) => ({ lang: item.lang, href: new URL(entryPath(item, langs), site).href }));
 const defaultLang = langs.find((l) => l.is_default)?.code;
 const xDefault = alternates.find((a) => a.lang === defaultLang);
+const social = socialTags({ entry, site, siteName, title, canonical, translationLangs: translationSet.map((item) => item.lang), twitterHandle });
 const structuredData = jsonLdHtml(jsonLdGraph({ entry, langs, site, canonical, siteName, logoUrl }));
 ---
 <title>{title}</title>
 {entry.seo.description && <meta name="description" content={entry.seo.description} />}
 <link rel="canonical" href={canonical} />
 {entry.seo.robots && <meta name="robots" content={entry.seo.robots} />}
-<meta property="og:title" content={title} />
-<meta property="og:url" content={canonical} />
-<meta property="og:type" content={entry.type === "post" ? "article" : "website"} />
-{entry.seo.description && <meta property="og:description" content={entry.seo.description} />}
-{entry.seo.og_image && <meta property="og:image" content={entry.seo.og_image} />}
+{social.map((t) => (t.attr === "property" ? <meta property={t.key} content={t.content} /> : <meta name={t.key} content={t.content} />))}
 {entry.type === "post" && entry.published_at && <meta property="article:published_time" content={entry.published_at} />}
 {entry.type === "post" && entry.updated_at && <meta property="article:modified_time" content={entry.updated_at} />}
 {alternates.length > 1 && alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
