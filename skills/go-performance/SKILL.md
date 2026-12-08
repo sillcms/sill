@@ -42,10 +42,10 @@ Guessing where time goes is usually wrong. Every change follows one loop:
 
 1. Name the number you want to move: p99 latency of a cache hit, allocs per request, heap size, CPU.
 2. Write a benchmark that exercises exactly that path, one function per benchmark.
-3. Record a baseline: `go test -p 1 -run '^$' -bench BenchmarkX -benchmem -count 10 ./internal/sitecache | tee /tmp/old.txt`.
+3. Record a baseline: `scripts/bench.sh ./internal/sitecache BenchmarkX baseline`.
 4. Profile the benchmark to find the cause (see [benchmarking.md](references/benchmarking.md)).
 5. Make one change.
-6. Run the same command into `/tmp/new.txt` and compare: `benchstat /tmp/old.txt /tmp/new.txt`.
+6. Compare it: `scripts/bench.sh ./internal/sitecache BenchmarkX compare`. The script reruns the benchmark with `-count 10` and prints only the significant benchstat rows.
 7. Put the relevant benchstat rows in the PR description. A change with no significant delta is reverted.
 
 In review, raise performance only for code that runs per request, per job or per row. A slower admin
