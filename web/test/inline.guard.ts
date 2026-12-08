@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, relative, sep } from "node:path";
@@ -168,7 +168,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function waitForServer(url: string, child: ChildProcessWithoutNullStreams): Promise<void> {
+async function waitForServer(url: string, child: { exitCode: number | null }): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 100; attempt++) {
     if (child.exitCode !== null) throw new Error(`renderer exited with ${child.exitCode}`);
