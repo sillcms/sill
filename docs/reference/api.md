@@ -82,6 +82,7 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `POST /api/v1/admin/entries/:id/draft/publish` | user | On a published entry, PUT and revision restore save to a working draft the public site never reads; this makes the draft live (`If-Match` required, publish rights, queues a deploy). Unpublishing folds the draft into the entry |
 | `DELETE /api/v1/admin/entries/:id/draft` | user | Discard the working draft (`If-Match` required, edit rights) |
 | `POST /api/v1/admin/entries/:id/status` | user | Publish or schedule with `{"status":"scheduled","publish_at":"<RFC3339>"}` when the role may publish it |
+| `GET /api/v1/admin/entries/:id/translations` | user | Every active site language in the entry's translation group (`not_started` when no entry exists). `entry_exists` says whether the language has an entry; entries the caller cannot access omit `entry_id`, `translation_status` and `source_changed`. The flag is set when the default-language entry's title, body or SEO changes. Entry create/update accepts `translation_status` as `in_progress`, `needs_review` or `done`; only explicitly setting `done` clears `source_changed` |
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |

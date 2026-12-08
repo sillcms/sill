@@ -52,20 +52,22 @@ func (e StaleVersionError) Error() string {
 }
 
 type Entry struct {
-	ID               uuid.UUID       `json:"id"`
-	Type             string          `json:"type"`
-	Slug             string          `json:"slug"`
-	Lang             string          `json:"lang"`
-	TranslationGroup uuid.UUID       `json:"translation_group"`
-	AuthorID         *uuid.UUID      `json:"author_id,omitempty"`
-	Status           string          `json:"status"`
-	Title            string          `json:"title"`
-	Body             json.RawMessage `json:"body"`
-	SEO              json.RawMessage `json:"seo"`
-	PublishedAt      *time.Time      `json:"published_at,omitempty"`
-	PublishAt        *time.Time      `json:"publish_at,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	ID                uuid.UUID       `json:"id"`
+	Type              string          `json:"type"`
+	Slug              string          `json:"slug"`
+	Lang              string          `json:"lang"`
+	TranslationGroup  uuid.UUID       `json:"translation_group"`
+	AuthorID          *uuid.UUID      `json:"author_id,omitempty"`
+	Status            string          `json:"status"`
+	TranslationStatus string          `json:"translation_status"`
+	SourceChanged     bool            `json:"source_changed"`
+	Title             string          `json:"title"`
+	Body              json.RawMessage `json:"body"`
+	SEO               json.RawMessage `json:"seo"`
+	PublishedAt       *time.Time      `json:"published_at,omitempty"`
+	PublishAt         *time.Time      `json:"publish_at,omitempty"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
@@ -93,14 +95,15 @@ type Language struct {
 
 // Input is what the admin API accepts for create and update.
 type Input struct {
-	Type             string          `json:"type"`
-	Slug             string          `json:"slug"`
-	Lang             string          `json:"lang"`
-	TranslationGroup *uuid.UUID      `json:"translation_group,omitempty"`
-	Title            string          `json:"title"`
-	Body             json.RawMessage `json:"body"`
-	SEO              json.RawMessage `json:"seo"`
-	PublishAt        *time.Time      `json:"publish_at,omitempty"`
+	Type              string          `json:"type"`
+	Slug              string          `json:"slug"`
+	Lang              string          `json:"lang"`
+	TranslationGroup  *uuid.UUID      `json:"translation_group,omitempty"`
+	Title             string          `json:"title"`
+	Body              json.RawMessage `json:"body"`
+	SEO               json.RawMessage `json:"seo"`
+	PublishAt         *time.Time      `json:"publish_at,omitempty"`
+	TranslationStatus string          `json:"translation_status,omitempty"`
 }
 
 // Entry events announced to outgoing webhooks.
@@ -155,13 +158,13 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at, version`
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
-	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
-		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version)
+	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -223,8 +226,8 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 			WHERE et.entry_id = entries.id), '[]'::json)
 		FROM entries
 		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug).Scan(
-		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
-		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &termList)
+		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -354,9 +357,9 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt))
+	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
 	return e, mapErr(err)
 }
 
@@ -405,9 +408,12 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-			body = $6, seo = $7, publish_at = coalesce($8, publish_at), version = version + 1, updated_at = now()
+			body = $6, seo = $7, publish_at = coalesce($8, publish_at),
+			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
+			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
+			version = version + 1, updated_at = now()
 			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion))
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
@@ -502,6 +508,11 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, dele
 	e, err := fn(tx)
 	if err != nil {
 		return Entry{}, mapErr(err)
+	}
+	if listContentChanged(before, e) {
+		if err := markTranslationsOutdatedTx(ctx, tx, before); err != nil {
+			return Entry{}, fmt.Errorf("mark translations outdated: %w", err)
+		}
 	}
 	if before.Lang != e.Lang {
 		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
@@ -671,6 +682,8 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: "lang is required", Field: "lang"}
 	case in.Title == "" || len(in.Title) > 500:
 		return ValidationError{Msg: "title is required (at most 500 characters)", Field: "title"}
+	case in.TranslationStatus != "" && !ValidTranslationStatus(in.TranslationStatus):
+		return ValidationError{Msg: "translation_status must be in_progress, needs_review or done", Field: "translation_status"}
 	}
 	if len(in.Body) == 0 {
 		in.Body = json.RawMessage(`[]`)

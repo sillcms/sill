@@ -68,6 +68,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List translation status for every active site language
+         * @description The entry's translation group is spanned deliberately. Languages without an entry are included as not_started. For an entry the caller cannot access, only lang and entry_exists are returned.
+         */
+        get: operations["listEntryTranslations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/revisions": {
         parameters: {
             query?: never;
@@ -962,6 +982,13 @@ export interface components {
              */
             draft_updated_at?: string;
             /**
+             * @description Workflow state of this language version. not_started is not stored; it appears in translation lists for a language with no entry.
+             * @enum {string}
+             */
+            translation_status: "in_progress" | "needs_review" | "done";
+            /** @description True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done. */
+            source_changed: boolean;
+            /**
              * Format: date-time
              * @description Admin reads only, present when the working draft is scheduled to go live. The live entry keeps its own publish_at field for a scheduled first publication.
              */
@@ -983,6 +1010,28 @@ export interface components {
             seo?: components["schemas"]["Seo"];
             /** Format: date-time */
             publish_at?: string;
+            /**
+             * @description Optional translation workflow state. Omitted leaves the current state unchanged on update and starts in_progress on create. Only explicitly setting done clears source_changed; ordinary content saves, publishing a draft and unpublishing keep it.
+             * @enum {string}
+             */
+            translation_status?: "in_progress" | "needs_review" | "done";
+        };
+        TranslationProgress: {
+            lang: string;
+            /** @description True when an entry exists in this language, including one the caller cannot access. */
+            entry_exists: boolean;
+            /**
+             * Format: uuid
+             * @description Present when an entry exists in this language and the caller may access it.
+             */
+            entry_id?: string;
+            /**
+             * @description Present for languages without an entry and entries the caller may access; omitted for an inaccessible entry.
+             * @enum {string}
+             */
+            translation_status?: "not_started" | "in_progress" | "needs_review" | "done";
+            /** @description Present with translation_status; omitted for an inaccessible entry. */
+            source_changed?: boolean;
         };
         Translation: {
             lang: string;
@@ -1643,6 +1692,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryTranslations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationProgress"][];
+                    };
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

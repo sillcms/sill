@@ -56,6 +56,29 @@ func registerPublicEntryRoutes(pub fiber.Router, d Deps) {
 	})
 }
 
+type translationProgressResponse struct {
+	Lang              string     `json:"lang"`
+	EntryExists       bool       `json:"entry_exists"`
+	EntryID           *uuid.UUID `json:"entry_id,omitempty"`
+	TranslationStatus string     `json:"translation_status,omitempty"`
+	SourceChanged     *bool      `json:"source_changed,omitempty"`
+}
+
+func redactTranslationProgress(u *auth.User, list []content.TranslationProgress) []translationProgressResponse {
+	out := make([]translationProgressResponse, 0, len(list))
+	for _, item := range list {
+		progress := translationProgressResponse{Lang: item.Lang, EntryExists: item.EntryID != nil}
+		if item.EntryID == nil || auth.CanAccessEntry(u, item.AuthorID) {
+			sourceChanged := item.SourceChanged
+			progress.EntryID = item.EntryID
+			progress.TranslationStatus = item.TranslationStatus
+			progress.SourceChanged = &sourceChanged
+		}
+		out = append(out, progress)
+	}
+	return out
+}
+
 func registerEntryRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
@@ -102,6 +125,25 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
 		return entryWithETag(c, e)
+	})
+	adm.Get("/entries/:id/translations", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		e, err := d.Store.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if !auth.CanAccessEntry(u, e.AuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		list, err := d.Store.TranslationStatuses(c.Context(), e.TranslationGroup)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, redactTranslationProgress(u, list))
 	})
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[content.Input](c)

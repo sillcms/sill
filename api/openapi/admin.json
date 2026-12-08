@@ -489,6 +489,59 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/translations": {
+      "get": {
+        "operationId": "listEntryTranslations",
+        "summary": "List translation status for every active site language",
+        "tags": [
+          "entries"
+        ],
+        "description": "The entry's translation group is spanned deliberately. Languages without an entry are included as not_started. For an entry the caller cannot access, only lang and entry_exists are returned.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TranslationProgress"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/revisions": {
       "get": {
         "operationId": "listRevisions",
@@ -4370,6 +4423,19 @@
             "format": "date-time",
             "description": "When the working draft was last saved; present with has_draft."
           },
+          "translation_status": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "needs_review",
+              "done"
+            ],
+            "description": "Workflow state of this language version. not_started is not stored; it appears in translation lists for a language with no entry."
+          },
+          "source_changed": {
+            "type": "boolean",
+            "description": "True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done."
+          },
           "draft_publish_at": {
             "type": "string",
             "format": "date-time",
@@ -4396,7 +4462,9 @@
           "seo",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "translation_status",
+          "source_changed"
         ]
       },
       "EntryInput": {
@@ -4432,6 +4500,15 @@
           "publish_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "translation_status": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "needs_review",
+              "done"
+            ],
+            "description": "Optional translation workflow state. Omitted leaves the current state unchanged on update and starts in_progress on create. Only explicitly setting done clears source_changed; ordinary content saves, publishing a draft and unpublishing keep it."
           }
         },
         "required": [
@@ -4439,6 +4516,41 @@
           "slug",
           "lang",
           "title"
+        ]
+      },
+      "TranslationProgress": {
+        "type": "object",
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "entry_exists": {
+            "type": "boolean",
+            "description": "True when an entry exists in this language, including one the caller cannot access."
+          },
+          "entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present when an entry exists in this language and the caller may access it."
+          },
+          "translation_status": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "in_progress",
+              "needs_review",
+              "done"
+            ],
+            "description": "Present for languages without an entry and entries the caller may access; omitted for an inaccessible entry."
+          },
+          "source_changed": {
+            "type": "boolean",
+            "description": "Present with translation_status; omitted for an inaccessible entry."
+          }
+        },
+        "required": [
+          "lang",
+          "entry_exists"
         ]
       },
       "Translation": {

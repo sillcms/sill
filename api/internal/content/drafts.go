@@ -135,6 +135,13 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		}
 		var d draft
 		d.in = in
+		if in.TranslationStatus != "" {
+			if _, err := tx.Exec(ctx, `UPDATE entries SET translation_status = $2,
+				source_changed = CASE WHEN $2 = 'done' THEN false ELSE source_changed END
+				WHERE id = $1`, id, in.TranslationStatus); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,

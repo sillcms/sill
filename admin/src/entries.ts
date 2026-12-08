@@ -66,8 +66,8 @@ export const entryQuery = (id: string) =>
     queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${id}`, { signal })).data,
   });
 
-// No admin endpoint lists a translation group, so this reads the first 100
-// entries the caller can see and keeps the group's members.
+// The translation-status endpoint carries workflow state but not titles, so
+// this reads the first 100 entries the caller can see and keeps the group's members.
 export const translationsQuery = (group: string) =>
   queryOptions({
     queryKey: entryKeys.group(group),

@@ -41,6 +41,7 @@ GET /api/v1/admin/settings 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
+GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/:id/tokens 2
