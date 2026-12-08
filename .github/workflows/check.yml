@@ -2,6 +2,7 @@ name: check
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -66,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.scope.outputs.code != 'false'
+        with:
+          persist-credentials: false
       - name: Compose publishes only the front door beyond loopback
         if: needs.scope.outputs.code != 'false'
         env:
@@ -102,8 +105,10 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       # only-new-issues lints the pull request diff, or on a push to main the
       # pushed range (before...after), so existing issues never fail the check.
+      # A merge queue commit has no diff for it to use and would lint the whole
+      # module; the pull request already passed lint on its own lines.
       - name: golangci-lint
-        if: needs.scope.outputs.code != 'false'
+        if: needs.scope.outputs.code != 'false' && github.event_name != 'merge_group'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
@@ -135,6 +140,8 @@ jobs:
       TOTP_ENCRYPTION_KEY: ci-totp-key-0123456789abcdef
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: api/go.mod
