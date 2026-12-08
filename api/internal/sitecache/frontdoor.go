@@ -21,8 +21,10 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
@@ -75,8 +77,10 @@ type Config struct {
 	PublicAPIOff   bool
 	TrustedProxies []string
 	LogRequests    bool
+	ReadyCheck     health.Check
 	BotAuthKey     *botauth.Key
 	BotVerifier    *botauth.Verifier
+	MeterProvider  metric.MeterProvider
 }
 
 type frontDoor struct {
@@ -100,6 +104,7 @@ type frontDoor struct {
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
+	metrics          *frontDoorMetrics
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -171,6 +176,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if cfg.NotFound != nil {
 		notFound = newNotFoundBudget(cfg.NotFound, now)
 	}
+	metrics, err := newFrontDoorMetrics(cfg.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: notFound,
 		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
@@ -179,6 +188,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
+		metrics: metrics,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -192,6 +202,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
+	if metrics != nil {
+		app.Use(metrics.middleware())
+	}
 	app.Use(func(c fiber.Ctx) error {
 		door.verifyBot(c)
 		return c.Next()
@@ -202,6 +215,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Get("/media/*", door.serveMedia)
 		app.Head("/media/*", door.serveMedia)
 	}
+	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not
@@ -775,7 +789,15 @@ func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath stri
 }
 
 func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
-	return d.fetchPathFrom(d.origin, c, method, requestPath)
+	if d.metrics == nil {
+		return d.fetchPathFrom(d.origin, c, method, requestPath)
+	}
+	start := time.Now()
+	resp, err := d.fetchPathFrom(d.origin, c, method, requestPath)
+	if err == nil {
+		d.metrics.recordRender(requestContext(c), time.Since(start))
+	}
+	return resp, err
 }
 
 func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {

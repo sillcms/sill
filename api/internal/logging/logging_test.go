@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -27,6 +28,7 @@ func setupTestLogger(t *testing.T, stdout *bytes.Buffer, format string) func(con
 	t.Setenv("OTEL_SERVICE_NAME", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	shutdown, err := setup(Config{}, stdout)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
@@ -197,10 +199,13 @@ func TestRequestLogLevelsAndHealthz(t *testing.T) {
 }
 
 func TestOTLPEndpointFansOut(t *testing.T) {
-	received := make(chan []byte, 1)
+	var mu sync.Mutex
+	var received [][]byte
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		received <- body
+		mu.Lock()
+		received = append(received, body)
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer collector.Close()
@@ -210,6 +215,7 @@ func TestOTLPEndpointFansOut(t *testing.T) {
 	t.Setenv("LOG_LEVEL", "")
 	t.Setenv("OTEL_SERVICE_NAME", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
 	shutdown, err := setup(Config{}, &buf)
 	if err != nil {
@@ -221,16 +227,68 @@ func TestOTLPEndpointFansOut(t *testing.T) {
 		t.Fatalf("shutdown: %v", err)
 	}
 
-	select {
-	case body := <-received:
-		if !bytes.Contains(body, []byte("otlp-test-message")) {
-			t.Errorf("OTLP payload does not contain the message: %q", body)
+	found := false
+	mu.Lock()
+	for _, body := range received {
+		if bytes.Contains(body, []byte("otlp-test-message")) {
+			found = true
 		}
-	default:
-		t.Fatal("collector received nothing after flush")
+	}
+	mu.Unlock()
+	if !found {
+		t.Fatal("collector received no log payload containing the message")
 	}
 	if !strings.Contains(buf.String(), "otlp-test-message") {
 		t.Error("stdout did not get the record")
+	}
+}
+
+func TestOTLPEndpointExportsMetrics(t *testing.T) {
+	var mu sync.Mutex
+	var received [][]byte
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		received = append(received, body)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+
+	var buf bytes.Buffer
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	shutdown, err := setup(Config{}, &buf)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	provider := MeterProvider()
+	if provider == nil {
+		t.Fatal("MeterProvider is nil with an OTLP endpoint")
+	}
+	counter, err := provider.Meter("gocms/api/logging-test").Int64Counter("cms.test.counter")
+	if err != nil {
+		t.Fatalf("counter: %v", err)
+	}
+	counter.Add(context.Background(), 1)
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	found := false
+	mu.Lock()
+	for _, body := range received {
+		if bytes.Contains(body, []byte("cms.test.counter")) {
+			found = true
+		}
+	}
+	mu.Unlock()
+	if !found {
+		t.Fatal("collector received no metrics payload containing the counter")
 	}
 }
 
@@ -245,11 +303,15 @@ func TestNoExporterWithoutEndpoint(t *testing.T) {
 	if !strings.Contains(buf.String(), "stdout only") {
 		t.Error("stdout did not get the record")
 	}
+	if MeterProvider() != nil {
+		t.Error("MeterProvider is non-nil without an OTLP metrics endpoint")
+	}
 }
 
 func TestSetupInvalidValues(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	if _, err := setup(Config{Format: "xml"}, &bytes.Buffer{}); err == nil {
 		t.Error("expected error for unknown format")
 	}

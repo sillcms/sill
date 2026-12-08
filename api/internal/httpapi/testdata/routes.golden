@@ -1,5 +1,6 @@
 GET / 2
 GET /healthz 1
+GET /readyz 1
 GET /mcp 1
 GET /api/v1/openapi.json 1
 GET /api/public/v1 1

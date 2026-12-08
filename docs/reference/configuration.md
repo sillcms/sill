@@ -40,7 +40,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn` or `error` |
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |
 | `OTEL_SERVICE_NAME` | `go-cms` | Service name on every log record and the OTel resource's `service.name` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP/HTTP endpoint logs are also exported to; standard `OTEL_EXPORTER_OTLP_*` variables (including `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`) are read by the exporter itself |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP/HTTP endpoint logs and front-door metrics are also exported to; standard `OTEL_EXPORTER_OTLP_*` variables (including the per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`) are read by the exporters themselves |
 | `MEDIA_S3_ENDPOINT` | AWS endpoint for the region | S3 API endpoint for `s3`; a bare host uses HTTPS, or use an absolute `http(s)` URL. This is not the public media URL |
 | `MEDIA_S3_REGION` | `us-east-1` | S3 region (`auto` for Cloudflare R2) |
 | `MEDIA_S3_BUCKET` | required for `s3` | S3 bucket name |

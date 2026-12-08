@@ -16,6 +16,8 @@ cd web && bun install && set -a && . ../.env && set +a && bun run dev
 
 `cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`.
 
+The API listener exposes two probe endpoints. `GET /healthz` is a liveness probe: it only proves the process is answering and never touches the database. `GET /readyz` is a readiness probe: it pings PostgreSQL with a one-second timeout and answers `200` only when the database is reachable. The front door answers `/readyz` without caching it. Use `/healthz` to restart a stuck process and `/readyz` to decide whether a load balancer may send traffic to it.
+
 Or run the whole stack in containers:
 
 ```sh

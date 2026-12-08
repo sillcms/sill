@@ -17,6 +17,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
@@ -80,6 +81,11 @@ func New(d Deps) *fiber.App {
 	}
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
+	var readyCheck health.Check
+	if d.Pool != nil {
+		readyCheck = d.Pool.Ping
+	}
+	app.Get("/readyz", health.Ready(readyCheck))
 	app.All("/mcp", adaptor.HTTPHandler(mcpserver.NewHandler(mcpserver.Deps{
 		Auth:         d.Auth,
 		Store:        d.Store,

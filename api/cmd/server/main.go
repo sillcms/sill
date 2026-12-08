@@ -166,6 +166,8 @@ func main() {
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
 		TrustedProxies: cfg.TrustedProxies,
 		LogRequests:    cfg.LogRequests,
+		ReadyCheck:     pool.Ping,
+		MeterProvider:  logging.MeterProvider(),
 		BotAuthKey:     signingKey,
 	}
 	if cfg.SiteRenderMode == "static" {

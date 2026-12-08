@@ -11,15 +11,14 @@ import (
 
 const requestIDHeader = "X-Request-Id"
 
-const (
-	requestIDKey  = "gocms.logging.request_id"
-	cacheStateKey = "gocms.logging.cache"
-)
+const requestIDKey = "gocms.logging.request_id"
+
+type cacheStateKey struct{}
 
 // RequestLogger writes one structured record for each request it wraps.
 func RequestLogger() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if c.Path() == "/healthz" {
+		if c.Path() == "/healthz" || c.Path() == "/readyz" {
 			return c.Next()
 		}
 		start := time.Now()
@@ -46,7 +45,7 @@ func RequestLogger() fiber.Handler {
 			"bytes", len(c.Response().Body()),
 			"request_id", requestID,
 		)
-		if cache := fiber.Locals[string](c, cacheStateKey); cache != "" {
+		if cache := CacheStatus(c); cache != "" {
 			attrs = append(attrs, "cache", cache)
 		}
 		attrs = append(attrs,
@@ -73,9 +72,29 @@ func EnsureRequestID(c fiber.Ctx) string {
 	return id
 }
 
+type cacheStatus struct {
+	name string
+}
+
+var cacheStatuses = map[string]*cacheStatus{
+	"hit":    {"hit"},
+	"miss":   {"miss"},
+	"bypass": {"bypass"},
+	"stale":  {"stale"},
+}
+
 // SetCacheStatus records how the front door answered a request.
 func SetCacheStatus(c fiber.Ctx, status string) {
-	fiber.Locals[string](c, cacheStateKey, status)
+	fiber.Locals[*cacheStatus](c, cacheStateKey{}, cacheStatuses[status])
+}
+
+// CacheStatus returns how the front door answered a request, or empty before
+// that is known.
+func CacheStatus(c fiber.Ctx) string {
+	if status := fiber.Locals[*cacheStatus](c, cacheStateKey{}); status != nil {
+		return status.name
+	}
+	return ""
 }
 
 func requestLevel(status int) slog.Level {

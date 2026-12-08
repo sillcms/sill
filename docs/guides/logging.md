@@ -20,7 +20,7 @@ collector parses stdout; text is for reading locally (`LOG_FORMAT=text` in
 ## Request logs
 
 With `LOG_REQUESTS=true` (the default) the API listener and the public front
-door each write one record per request, skipping `/healthz`. Fields:
+door each write one record per request, skipping `/healthz` and `/readyz`. Fields:
 
 | Field | Meaning |
 |---|---|
@@ -60,13 +60,22 @@ The database URL, the public token, the deploy hook URL and secret, the bot sign
 
 ## OpenTelemetry export
 
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) and
-every record goes to stdout *and* to the OTLP/HTTP endpoint, batched. The
-exporter reads the standard `OTEL_EXPORTER_OTLP_*` variables itself, so vendor
-tokens go in `OTEL_EXPORTER_OTLP_HEADERS` — the CMS adds no settings of its own
-for them. The OTel resource carries `service.name` and `service.version`. On
-shutdown the exporter flushes within 5 seconds. Without the variable nothing
-OpenTelemetry-related starts.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` and every record goes to stdout *and* to
+the OTLP/HTTP endpoint, batched, and the front door's metrics go to the same
+endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to send only one signal or to split the
+two. The exporters read the standard `OTEL_EXPORTER_OTLP_*` variables
+themselves, so vendor tokens go in `OTEL_EXPORTER_OTLP_HEADERS` — the CMS adds
+no settings of its own for them. The OTel resource carries `service.name` and
+`service.version`. On shutdown the exporters flush within 5 seconds. Without
+an endpoint nothing OpenTelemetry-related starts.
+
+The front door exports two instruments:
+
+| Instrument | Kind | Labels | Meaning |
+|---|---|---|---|
+| `cms.frontdoor.requests` | counter in `{request}` | `cache_status` (`hit`, `miss`, `stale`, `bypass`), `lane` (`pages`, `queries`, `searches`) | Requests in the page-cache lanes |
+| `cms.frontdoor.render.duration` | histogram in `ms` | none | Time spent in a completed Astro render call |
 
 ## Recipes
 
