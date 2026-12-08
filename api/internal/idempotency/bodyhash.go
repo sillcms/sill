@@ -25,11 +25,18 @@ func requestBodyHash(body []byte, contentType string) [sha256.Size]byte {
 
 func multipartBodyHash(body []byte, boundary string) ([sha256.Size]byte, bool) {
 	var empty [sha256.Size]byte
-	outer := sha256.New()
+	var partSums [][]byte
 	parts := multipart.NewReader(bytes.NewReader(body), boundary)
 	for {
 		part, err := parts.NextPart()
 		if errors.Is(err, io.EOF) {
+			// Fiber rebuilds a parsed form from a map, so part order varies between
+			// identical requests.
+			slices.SortFunc(partSums, bytes.Compare)
+			outer := sha256.New()
+			for _, partSum := range partSums {
+				outer.Write(partSum)
+			}
 			var sum [sha256.Size]byte
 			copy(sum[:], outer.Sum(nil))
 			return sum, true
@@ -57,7 +64,7 @@ func multipartBodyHash(body []byte, boundary string) ([sha256.Size]byte, bool) {
 		if copyErr != nil || closeErr != nil {
 			return empty, false
 		}
-		outer.Write(inner.Sum(nil))
+		partSums = append(partSums, inner.Sum(nil))
 	}
 }
 
