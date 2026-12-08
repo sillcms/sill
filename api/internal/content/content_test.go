@@ -39,6 +39,16 @@ func bodyWithImage(fields string) json.RawMessage {
 	return json.RawMessage(`[{"_type":"block"},{"_type":"block"},{"_type":"image",` + fields + `}]`)
 }
 
+func TestCreateRefusesMissingAuthor(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &fakeNotifier{})
+
+	_, err := store.Create(t.Context(), validInput("missing-author", "en"), nil)
+	if !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("create without author error = %v, want ErrForbidden", err)
+	}
+}
+
 func TestCreateUpdateStatusDelete(t *testing.T) {
 	pool := testdb.Open(t)
 	notifier := &fakeNotifier{}

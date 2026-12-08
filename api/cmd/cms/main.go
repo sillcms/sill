@@ -6,115 +6,161 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"io"
 	"os"
-	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
+)
+
+var (
+	errUsage = errors.New("usage")
+	errHelp  = errors.New("help")
 )
 
 func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
-	if len(os.Args) >= 3 && os.Args[1] == "user" && os.Args[2] == "create" {
-		createUser(os.Args[3:])
-		return
-	}
-	if len(os.Args) >= 3 && os.Args[1] == "user" && os.Args[2] == "reset-link" {
-		resetLink(os.Args[3:])
-		return
-	}
-	fmt.Fprintln(os.Stderr, "usage: cms user create --email <email> --name <name> --role <administrator|editor|author|contributor>")
-	fmt.Fprintln(os.Stderr, "       cms user reset-link [--admin-url <url>] <email>")
-	os.Exit(2)
+	os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func openPool(ctx context.Context) *pgxpool.Pool {
+func runCLI(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printMainUsage(stderr)
+		return 2
+	}
+
+	var err error
+	switch args[0] {
+	case "user":
+		if len(args) < 2 {
+			printMainUsage(stderr)
+			return 2
+		}
+		switch args[1] {
+		case "create":
+			err = createUser(args[2:], stdout, stderr)
+		case "reset-link":
+			err = resetLink(args[2:], stdout, stderr)
+		case "set-role":
+			err = setUserRole(args[2:], stdout, stderr)
+		default:
+			printMainUsage(stderr)
+			return 2
+		}
+	case "users":
+		if len(args) >= 2 && args[1] == "list" {
+			err = listUsers(args[2:], stdout, stderr)
+		} else {
+			printMainUsage(stderr)
+			return 2
+		}
+	case "entries":
+		if len(args) < 2 {
+			printMainUsage(stderr)
+			return 2
+		}
+		switch args[1] {
+		case "list":
+			err = listEntries(args[2:], stdout, stderr)
+		case "export":
+			err = exportEntries(args[2:], stdout, stderr)
+		case "import":
+			err = importEntriesCommand(args[2:], stdout, stderr)
+		default:
+			printMainUsage(stderr)
+			return 2
+		}
+	default:
+		printMainUsage(stderr)
+		return 2
+	}
+
+	if errors.Is(err, errHelp) {
+		return 0
+	}
+	if errors.Is(err, errUsage) {
+		return 2
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "cms: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func printMainUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, `usage: cms <command> [arguments]
+
+Commands:
+  user create --email <email> --name <name> --role <administrator|editor|author|contributor>
+  user reset-link [--admin-url <url>] <email>
+  users list
+  user set-role <email> <role>
+  entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]
+  entries export [--lang <code>]
+  entries import [--dry-run] <file.jsonl>`)
+}
+
+func newFlagSet(name, usage string, stderr io.Writer) *flag.FlagSet {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, usage)
+	}
+	return flags
+}
+
+func writef(w io.Writer, format string, args ...any) error {
+	_, err := fmt.Fprintf(w, format, args...)
+	return err
+}
+
+func parseFlags(flags *flag.FlagSet, args []string) error {
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return errHelp
+		}
+		flags.Usage()
+		return errUsage
+	}
+	return nil
+}
+
+func openPool(ctx context.Context) (*pgxpool.Pool, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		log.Fatal("DATABASE_URL is required")
+		return nil, errors.New("DATABASE_URL is required")
 	}
 	pool, err := db.Open(ctx, databaseURL)
 	if err != nil {
-		log.Fatalf("database: %v", err)
+		return nil, fmt.Errorf("database: %w", err)
 	}
 	if err := db.Migrate(ctx, pool); err != nil {
 		pool.Close()
-		log.Fatalf("migrate: %v", err)
+		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	return pool
+	return pool, nil
 }
 
-// resetLink prints a one-time password reset link, the way to give a person
-// their first password until the CMS can send mail.
-func resetLink(args []string) {
-	flags := flag.NewFlagSet("cms user reset-link", flag.ExitOnError)
-	adminURL := flags.String("admin-url", envOr("ADMIN_URL", "http://localhost:5173"), "base URL of the admin app")
-	_ = flags.Parse(args)
-	if flags.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: cms user reset-link [--admin-url <url>] <email>")
-		os.Exit(2)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	pool := openPool(ctx)
-	defer pool.Close()
-
-	token, u, err := auth.NewStore(pool).CreateResetToken(ctx, flags.Arg(0))
-	if errors.Is(err, auth.ErrNotFound) {
-		log.Fatalf("reset link: no user with email %s", flags.Arg(0))
-	}
+func openContentStore(ctx context.Context) (*pgxpool.Pool, *content.Store, error) {
+	pool, err := openPool(ctx)
 	if err != nil {
-		log.Fatalf("reset link: %v", err)
+		return nil, nil, err
 	}
-	// The token rides in the fragment so it never reaches server logs or a Referer header.
-	fmt.Printf("user_id: %s\nemail: %s\nreset_link: %s/reset-password#token=%s\n",
-		u.ID, u.Email, strings.TrimRight(*adminURL, "/"), token)
-	fmt.Printf("The link works once and expires in %s.\n", auth.ResetTokenLifetime)
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func createUser(args []string) {
-	flags := flag.NewFlagSet("cms user create", flag.ExitOnError)
-	email := flags.String("email", "", "user email")
-	name := flags.String("name", "", "display name")
-	roleName := flags.String("role", "", "administrator, editor, author or contributor")
-	_ = flags.Parse(args)
-
-	role, err := auth.ParseRole(*roleName)
-	if *email == "" || *name == "" || *roleName == "" {
-		flags.Usage()
-		os.Exit(2)
-	}
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
 	if err != nil {
-		log.Fatalf("user: %v", err)
+		pool.Close()
+		return nil, nil, fmt.Errorf("river: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	pool := openPool(ctx)
-	defer pool.Close()
-
-	users := auth.NewStore(pool)
-	u, err := users.CreateUser(ctx, *email, *name, role)
-	if err != nil {
-		log.Fatalf("create user: %v", err)
-	}
-	plaintext, _, err := users.CreateToken(ctx, u.ID, "bootstrap", nil)
-	if err != nil {
-		log.Fatalf("create token: %v", err)
-	}
-	fmt.Printf("user_id: %s\nemail: %s\ntoken: %s\n", u.ID, u.Email, plaintext)
-	fmt.Println("Store this token now; it will not be shown again.")
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 30 * time.Second})
+	return pool, content.NewStore(pool, notifier), nil
 }

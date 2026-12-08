@@ -275,7 +275,7 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 	switch {
 	case f.Type != "" && f.Type != "post" && f.Type != "page":
 		return ValidationError{Msg: "type must be post or page", Field: "type"}
-	case f.Status != "" && !statuses[f.Status]:
+	case f.Status != "" && !ValidStatus(f.Status):
 		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	case utf8.RuneCountInString(f.Q) > MaxListQuery:
 		return ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", MaxListQuery), Field: "q"}
@@ -417,13 +417,18 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 
 var statuses = map[string]bool{"draft": true, "scheduled": true, "published": true, "private": true, "trash": true}
 
+// ValidStatus reports whether status is one an entry can have.
+func ValidStatus(status string) bool {
+	return statuses[status]
+}
+
 // SetStatus publishes, schedules, unpublishes or trashes an entry.
 func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requestedPublishAt ...*time.Time) (Entry, error) {
 	var publishAt *time.Time
 	if len(requestedPublishAt) > 0 {
 		publishAt = requestedPublishAt[0]
 	}
-	if !statuses[status] {
+	if !ValidStatus(status) {
 		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
 	if status == "scheduled" && publishAt == nil {
@@ -631,6 +636,11 @@ func validImageSrc(src string) bool {
 func positiveJSONInt(value any) bool {
 	n, ok := value.(float64)
 	return ok && n > 0 && math.Trunc(n) == n
+}
+
+// Validate checks the input and fills empty Body and SEO with their defaults.
+func (in *Input) Validate() error {
+	return in.validate()
 }
 
 func (in *Input) validate() error {

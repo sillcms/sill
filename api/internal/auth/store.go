@@ -115,6 +115,11 @@ func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]User, error
 		LIMIT $1 OFFSET $2`, limit, offset))
 }
 
+// UserByEmail returns the user with email, or ErrNotFound when none exists.
+func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE email = $1`, normalizeEmail(email)))
+}
+
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
 	if !role.Valid() {
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}

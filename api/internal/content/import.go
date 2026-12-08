@@ -1,0 +1,89 @@
+package content
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/redirects"
+)
+
+// ImportEntry is one entry in a bulk import. Status defaults to draft. A
+// published entry without PublishedAt receives the import time.
+type ImportEntry struct {
+	Input       Input
+	Status      string
+	PublishedAt *time.Time
+}
+
+// ImportEntries creates every item in one transaction, so a failure writes no
+// entries. Translation groups are taken from the input because one member of a
+// group can precede the others in an export. When published entries are
+// created, the deploy notifier runs once with their combined tags.
+func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		langs, err := redirects.ActiveLanguages(ctx, tx)
+		if err != nil {
+			return err
+		}
+		tags := []string{}
+		for i, item := range items {
+			e, err := importEntryTx(ctx, tx, langs, item)
+			if err != nil {
+				in := item.Input
+				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
+			}
+			if e.Status == "published" {
+				before := e
+				before.Status = "draft"
+				tags = append(tags, TagsForChange(before, e, false)...)
+			}
+		}
+		if len(tags) == 0 {
+			return nil
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return fmt.Errorf("queue publish: %w", err)
+		}
+		return nil
+	})
+}
+
+func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry) (Entry, error) {
+	in := item.Input
+	if err := in.validate(); err != nil {
+		return Entry{}, err
+	}
+	status := item.Status
+	if status == "" {
+		status = "draft"
+	}
+	if !ValidStatus(status) {
+		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+	}
+	if status == "scheduled" {
+		if in.PublishAt == nil {
+			return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
+		}
+		if !in.PublishAt.After(time.Now()) {
+			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
+		}
+	}
+	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
+		return Entry{}, ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
+	}
+	group := uuid.New()
+	if in.TranslationGroup != nil {
+		group = *in.TranslationGroup
+	}
+	e, err := scan(tx.QueryRow(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11)
+		RETURNING `+cols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt))
+	return e, mapErr(err)
+}

@@ -16,6 +16,27 @@ cd web && bun install && set -a && . ../.env && set +a && bun run dev
 
 `cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`.
 
+## CMS CLI
+
+The `cms` command operates directly on the configured database. Besides `user create` and `user reset-link`, it can list users and change a role:
+
+```sh
+cd api
+go run ./cmd/cms users list
+go run ./cmd/cms user set-role editor@example.com editor
+```
+
+Entry commands list, export and import posts and pages:
+
+```sh
+go run ./cmd/cms entries list --type post --lang en --status published --limit 20
+go run ./cmd/cms entries export --lang en > entries.jsonl
+go run ./cmd/cms entries import --dry-run entries.jsonl
+go run ./cmd/cms entries import entries.jsonl
+```
+
+`entries export` writes one JSON object per line with the fields the admin API returns. `entries import` reads the same JSON Lines format, creates new entries with new IDs and no author, and keeps their type, language, slug, translation group, title, body, SEO fields, status, `published_at` and `publish_at`. The whole file imports in one transaction: when any line fails, no entries are written. `--dry-run` validates the file without writing and reports the first error with its line number. Every command prints usage when its arguments are wrong; exit code `0` means success, `1` failure and `2` a usage error.
+
 The API listener exposes two probe endpoints. `GET /healthz` is a liveness probe: it only proves the process is answering and never touches the database. `GET /readyz` is a readiness probe: it pings PostgreSQL with a one-second timeout and answers `200` only when the database is reachable. The front door answers `/readyz` without caching it. Use `/healthz` to restart a stuck process and `/readyz` to decide whether a load balancer may send traffic to it.
 
 Or run the whole stack in containers:
@@ -123,7 +144,7 @@ Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people 
 ```text
 api/
   cmd/server/     API, jobs and the public front door in one binary
-  cmd/cms/        CLI (cms user create)
+  cmd/cms/        CLI for users, entries and imports
   internal/       content, auth, redirects, terms, menus, media, scheduler, sitecache, deploy, httpapi
 web/              Astro site: pages, themes and shared components
 skills/           agent skills, adapted from EmDash
