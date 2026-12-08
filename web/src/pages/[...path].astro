@@ -6,7 +6,6 @@
 // through the CMS public API.
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
-import SearchResults from "../components/SearchResults.astro";
 import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
@@ -15,7 +14,9 @@ import { resolveRequestPath, type BlogResolution, type EntryResolution, type Pat
 import { archiveAlternates, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
-import { getTheme } from "../themes";
+import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
+import { themeTemplate } from "../themes/template-modules";
+import type { TemplateContext } from "../themes/templates";
 
 type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
 
@@ -193,17 +194,29 @@ const archiveEmpty = archive ? archive.entries.length === 0 : false;
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
 const archiveSeo = archive ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang)) : undefined;
 const theme = getTheme();
+function componentFor<Props>(context: TemplateContext, fallback: ThemeComponent<Props>): ThemeComponent<Props> {
+  return (themeTemplate(theme.meta.key, context)?.component ?? fallback) as ThemeComponent<Props>;
+}
 const ThemeLayout = theme.Layout;
-const ThemeEntry = theme.Entry;
-const ThemeList = theme.List;
-const ThemeNotFound = theme.NotFound;
+const EntryTemplate = entry
+  ? componentFor<EntryProps>(
+      entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug },
+      theme.Entry,
+    )
+  : theme.Entry;
+const ArchiveTemplate = archive
+  ? componentFor<ListProps>({ kind: "taxonomy", taxonomy: archive.term.taxonomy, slug: archive.term.slug }, theme.List)
+  : theme.List;
+const BlogTemplate = resolution.kind === "blog" ? componentFor<ListProps>({ kind: "archive", type: "post" }, theme.List) : theme.List;
+const SearchTemplate = resolution.kind === "search" ? componentFor<SearchProps>({ kind: "search" }, theme.Search) : theme.Search;
+const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, theme.NotFound);
 ---
 {missing ? (
-  <ThemeNotFound langs={langs} settings={settings} />
+  <NotFoundTemplate langs={langs} settings={settings} />
 ) : entry ? (
   <ThemeLayout lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <Seo slot="head" entry={entry} langs={langs} settings={settings} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
-    <ThemeEntry entry={entry} langs={langs} settings={settings} />
+    <EntryTemplate entry={entry} langs={langs} settings={settings} />
   </ThemeLayout>
 ) : archive ? (
   <ThemeLayout lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
@@ -214,7 +227,7 @@ const ThemeNotFound = theme.NotFound;
     {archiveSeo!.description && <meta slot="head" name="description" content={archiveSeo!.description} />}
     {archiveEmpty && <meta slot="head" name="robots" content="noindex" />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <ThemeList
+    <ArchiveTemplate
       posts={archive.entries}
       langs={langs}
       settings={settings}
@@ -231,7 +244,7 @@ const ThemeNotFound = theme.NotFound;
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">Search</title>
     {searchQuery && <meta slot="head" name="robots" content="noindex" />}
-    <SearchResults lang={resolution.lang} langs={langs} settings={settings} query={searchQuery} result={searchResult} />
+    <SearchTemplate lang={resolution.lang} langs={langs} settings={settings} query={searchQuery} result={searchResult} />
   </ThemeLayout>
 ) : resolution.kind === "blog" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
@@ -240,8 +253,8 @@ const ThemeNotFound = theme.NotFound;
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {blogAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <ThemeList posts={posts} langs={langs} settings={settings} lang={resolution.lang} prev={listNav.prev} next={listNav.next} />
+    <BlogTemplate posts={posts} langs={langs} settings={settings} lang={resolution.lang} prev={listNav.prev} next={listNav.next} />
   </ThemeLayout>
 ) : (
-  <ThemeNotFound langs={langs} settings={settings} />
+  <NotFoundTemplate langs={langs} settings={settings} />
 )}

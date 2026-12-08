@@ -12,11 +12,11 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | `home.php`, `archive.php` | catch-all blog resolution | Lists published `post` entries for one language |
 | `single.php` | catch-all entry resolution | `post` path comes from `entryPath` |
 | `page.php` | catch-all entry resolution | `page` path comes from `entryPath` |
-| `page-{slug}.php` | fixed branch/component or an explicit Astro route | No editor-selected page-template field exists |
-| `404.php` | `web/src/pages/404.astro` and the theme's `NotFound.astro` | Return status 404 and `site` cache tag |
+| `page-{slug}.php` | `page-<slug>.astro` in the active theme | No editor-selected page-template field exists |
+| `404.php` | `web/src/pages/404.astro` and the theme's `404.astro` | Return status 404 and `site` cache tag |
 | `header.php`, `footer.php` | The theme's `Layout.astro` or components it calls | Keep shared SEO and theme contracts |
 | category/tag archive | `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
-| search template | not built | Track search in **Content features** |
+| search template | `search.astro` in the active theme | Uses the public search read; invalid or busy searches are not cached |
 | author/date archive | explicit Astro route if fixed data suffices | No public author archive helper exists |
 | `single-{post_type}.php`, custom-type archive | not built | Entry type is restricted to `post` and `page` |
 | `comments.php` | not built | Track comments in **Content features** |

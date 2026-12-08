@@ -7,6 +7,7 @@ test("the registry maps the starter theme contract", () => {
   expect(starter.Layout).toBeTruthy();
   expect(starter.Entry).toBeTruthy();
   expect(starter.List).toBeTruthy();
+  expect(starter.Search).toBeTruthy();
   expect(starter.NotFound).toBeTruthy();
   expect(starter.tokens.light.bg).toBe("#ffffff");
   expect(starter.tokens.dark.bg).toBe("#36454f");
@@ -18,6 +19,7 @@ test("the registry maps the business theme contract", () => {
   expect(business.Layout).toBeTruthy();
   expect(business.Entry).toBeTruthy();
   expect(business.List).toBeTruthy();
+  expect(business.Search).toBeTruthy();
   expect(business.NotFound).toBeTruthy();
 });
 

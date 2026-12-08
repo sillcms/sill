@@ -1,0 +1,28 @@
+export type TemplateContext =
+  | { kind: "single"; type: "post"; slug: string }
+  | { kind: "page"; slug: string }
+  | { kind: "archive"; type: "post" }
+  | { kind: "taxonomy"; taxonomy: "category" | "tag"; slug: string }
+  | { kind: "search" }
+  | { kind: "not-found" };
+
+export function templateCandidates(context: TemplateContext): string[] {
+  switch (context.kind) {
+    case "single":
+      return [`single-${context.type}-${context.slug}`, `single-${context.type}`, "single", "singular", "index"];
+    case "page":
+      return [`page-${context.slug}`, "page", "singular", "index"];
+    case "archive":
+      return [`archive-${context.type}`, "archive", "index"];
+    case "taxonomy":
+      return [`${context.taxonomy}-${context.slug}`, context.taxonomy, "archive", "index"];
+    case "search":
+      return ["search", "index"];
+    case "not-found":
+      return ["404", "index"];
+  }
+}
+
+export function resolveTemplate(available: ReadonlySet<string>, context: TemplateContext): string | undefined {
+  return templateCandidates(context).find((candidate) => available.has(candidate));
+}

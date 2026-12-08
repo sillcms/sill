@@ -16,9 +16,22 @@ Use `entryCacheTags`, `listCacheTags`, `siteCacheTags`, and `cacheTagsHeader` fr
 
 Every write that changes published output records affected tags through the deploy notifier inside the database transaction. The debounced River publisher drains them. The `cache` driver broadcasts a PostgreSQL notification to each in-memory cache; the optional `webhook` driver sends the same tags to a static-export or CI hook. A route with incomplete response tags can remain stale even when the write path emits the correct purge.
 
-## Theme tokens
+## Themes
 
-`web/src/themes/index.ts` is the theme registry. `SITE_THEME` selects a registered key, and an unknown or empty key falls back to `starter`. Each theme folder exports `meta`, `tokens`, `Layout`, `Entry`, `List` and `NotFound`; `web/src/lib/theme.ts` owns the token types, WCAG contrast helpers and CSS custom-property output.
+`web/src/themes/index.ts` is the theme registry. `SITE_THEME` selects a registered key, and an unknown or empty key falls back to `starter`. Each theme folder exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `NotFound`; `web/src/lib/theme.ts` owns the token types, WCAG contrast helpers and CSS custom-property output.
+
+Astro files in a theme also resolve by WordPress-style template name. The first file present wins:
+
+| Request | Template order |
+| --- | --- |
+| post | `single-post-<slug>.astro`, `single-post.astro`, `single.astro`, `singular.astro`, `index.astro` |
+| page | `page-<slug>.astro`, `page.astro`, `singular.astro`, `index.astro` |
+| blog archive | `archive-post.astro`, `archive.astro`, `index.astro` |
+| term archive | `<taxonomy>-<slug>.astro`, `<taxonomy>.astro` (`category-news.astro`, `tag.astro`), `archive.astro`, `index.astro` |
+| search | `search.astro`, `index.astro` |
+| 404 | `404.astro`, `index.astro` |
+
+Entry templates receive the theme's `EntryProps`, archive and taxonomy templates `ListProps`, search templates `SearchProps`, and 404 templates `NotFoundProps` from `web/src/themes/index.ts`. The shipped themes provide `singular.astro`, `archive.astro`, `search.astro` and `404.astro`; add a more specific file only for a layout that differs.
 
 Add or change a theme in its own `web/src/themes/<key>/` folder and preserve the registry contract verified by `web/src/themes/index.test.ts` and the contrast checks in `web/src/lib/theme.test.ts`. `SITE_THEME` is an environment variable. There is no CMS settings API or editor-controlled theme selection yet; that belongs in the **Content features** epic.
 

@@ -1,11 +1,13 @@
 ---
 import { languages, siteSettings } from "../lib/cms";
 import { cacheTagsHeader, siteCacheTags } from "../lib/cache-tags";
-import { getTheme } from "../themes";
+import { getTheme, type NotFoundProps, type ThemeComponent } from "../themes";
+import { themeTemplate } from "../themes/template-modules";
 
 const [langs, settings] = await Promise.all([languages(), siteSettings()]);
 Astro.response.status = 404;
 Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));
-const ThemeNotFound = getTheme().NotFound;
+const theme = getTheme();
+const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
 ---
-<ThemeNotFound langs={langs} settings={settings} />
+<NotFoundTemplate langs={langs} settings={settings} />

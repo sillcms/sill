@@ -1,4 +1,4 @@
-import type { Entry, Language, SiteSettings } from "../lib/cms";
+import type { Entry, Language, SearchResult, SiteSettings } from "../lib/cms";
 import type { LanguageLink } from "../lib/language-links";
 import type { ThemeTokens } from "../lib/theme";
 import * as businessTheme from "./business";
@@ -25,6 +25,7 @@ export type ListProps = {
   prev?: string;
   next?: string;
 };
+export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult };
 export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
 
 export interface Theme {
@@ -33,6 +34,7 @@ export interface Theme {
   Layout: ThemeComponent<LayoutProps>;
   Entry: ThemeComponent<EntryProps>;
   List: ThemeComponent<ListProps>;
+  Search: ThemeComponent<SearchProps>;
   NotFound: ThemeComponent<NotFoundProps>;
 }
 

@@ -1,7 +1,8 @@
-import EntryComponent from "./Entry.astro";
+import EntryComponent from "./singular.astro";
 import LayoutComponent from "./Layout.astro";
-import ListComponent from "./List.astro";
-import NotFoundComponent from "./NotFound.astro";
+import ListComponent from "./archive.astro";
+import NotFoundComponent from "./404.astro";
+import SearchComponent from "./search.astro";
 
 export const meta = {
   key: "starter",
@@ -12,4 +13,5 @@ export { tokens } from "./tokens";
 export const Layout = LayoutComponent;
 export const Entry = EntryComponent;
 export const List = ListComponent;
+export const Search = SearchComponent;
 export const NotFound = NotFoundComponent;

@@ -49,6 +49,8 @@ docker compose --profile app up -d --build
 
 The site ships with two themes, each with its own layouts, components and light/dark tokens. `starter` is a clean, minimal blog or site and the reference for other themes; `business` is a company site with a hero, services and contact sections plus a blog. Choose one with `SITE_THEME`; the default and fallback is `starter`.
 
+Theme templates resolve in WordPress-style order: a slug-specific file first, then a type-specific file, then the generic template. A theme can therefore override one page or term archive with a file such as `page-about.astro` or `category-news.astro` without changing the route.
+
 Every theme passes a WCAG AA contrast test in both modes. Pages use view transitions, speculation rules for faster next-page loads, container queries and a dark-mode toggle that remembers the reader's choice.
 
 ## Why this CMS?
