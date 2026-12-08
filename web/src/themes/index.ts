@@ -1,0 +1,53 @@
+import type { Entry, Language, SiteSettings } from "../lib/cms";
+import type { LanguageLink } from "../lib/language-links";
+import type { ThemeTokens } from "../lib/theme";
+import * as businessTheme from "./business";
+import * as starterTheme from "./starter";
+
+export type ThemeMeta = { key: string; name: string; description: string };
+export type ThemeComponent<Props> = (props: Props) => unknown;
+export type LayoutProps = {
+  lang: string;
+  langs: Language[];
+  settings: SiteSettings;
+  languageLinks?: LanguageLink[];
+};
+export type EntryProps = { entry: Entry; langs: Language[]; settings: SiteSettings };
+export type ListProps = {
+  posts: Entry[];
+  langs: Language[];
+  settings: SiteSettings;
+  lang: string;
+  eyebrow?: string;
+  title?: string;
+  description?: string;
+  empty?: string;
+  prev?: string;
+  next?: string;
+};
+export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
+
+export interface Theme {
+  meta: ThemeMeta;
+  tokens: ThemeTokens;
+  Layout: ThemeComponent<LayoutProps>;
+  Entry: ThemeComponent<EntryProps>;
+  List: ThemeComponent<ListProps>;
+  NotFound: ThemeComponent<NotFoundProps>;
+}
+
+const starter: Theme = starterTheme;
+const business: Theme = businessTheme;
+
+export const themes: Record<string, Theme> = {
+  starter,
+  business,
+};
+
+export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.env?.SITE_THEME): string {
+  return configured && Object.hasOwn(themes, configured) ? configured : "starter";
+}
+
+export function getTheme(key = getThemeKey()): Theme {
+  return Object.hasOwn(themes, key) ? themes[key] : starter;
+}

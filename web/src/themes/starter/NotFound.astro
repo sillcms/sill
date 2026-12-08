@@ -1,14 +1,14 @@
 ---
-import type { Language, SiteSettings } from "../lib/cms";
-import Base from "../layouts/Base.astro";
-import { blogPath, homePath } from "../lib/paths";
+import type { Language, SiteSettings } from "../../lib/cms";
+import Layout from "./Layout.astro";
+import { blogPath, homePath } from "../../lib/paths";
 
 interface Props { langs: Language[]; settings: SiteSettings }
 const { langs, settings } = Astro.props;
 const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code ?? "en";
 const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: lang.code === defaultLang }));
 ---
-<Base lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
+<Layout lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
   <title slot="head">404 — Page not found</title>
   <meta slot="head" name="robots" content="noindex" />
   <section class="not-found">
@@ -21,4 +21,4 @@ const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, 
       <li><a href={`/sitemap-${defaultLang}.xml`}>View the sitemap</a></li>
     </ul>
   </section>
-</Base>
+</Layout>

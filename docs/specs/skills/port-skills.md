@@ -6,7 +6,7 @@ Everything you write must describe this repository as it is. Check each claim ag
 
 ## 1. `skills/building-cms-site/` (from `building-emdash-site`)
 
-How an agent adds or changes public site features: the content model (entries, languages and translation groups, Portable Text bodies, SEO fields), reading content in Astro through `web/src/lib/cms.ts` and the public API, URL rules (`entryPath`, language prefixes), cache tags each page must send (`X-Cache-Tags`) and how a publish purges them, themes as tokens in `web/src/themes/themes.json`, the static export mode, and how to verify (check script, front door cache hit then purge). Keep `SKILL.md` under about 150 lines; put detail in `references/` files.
+How an agent adds or changes public site features: the content model (entries, languages and translation groups, Portable Text bodies, SEO fields), reading content in Astro through `web/src/lib/cms.ts` and the public API, URL rules (`entryPath`, language prefixes), cache tags each page must send (`X-Cache-Tags`) and how a publish purges them, themes in the registry at `web/src/themes/index.ts`, with each theme in `web/src/themes/<key>/`, the static export mode, and how to verify (check script, front door cache hit then purge). Keep `SKILL.md` under about 150 lines; put detail in `references/` files.
 
 ## 2. `skills/wordpress-theme-port/` (from `wordpress-theme-to-emdash`)
 

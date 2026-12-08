@@ -13,8 +13,8 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | `single.php` | catch-all entry resolution | `post` path comes from `entryPath` |
 | `page.php` | catch-all entry resolution | `page` path comes from `entryPath` |
 | `page-{slug}.php` | fixed branch/component or an explicit Astro route | No editor-selected page-template field exists |
-| `404.php` | `web/src/pages/404.astro` and `NotFound.astro` | Return status 404 and `site` cache tag |
-| `header.php`, `footer.php` | `web/src/layouts/Base.astro` or components | Keep shared SEO and theme contracts |
+| `404.php` | `web/src/pages/404.astro` and the theme's `NotFound.astro` | Return status 404 and `site` cache tag |
+| `header.php`, `footer.php` | The theme's `Layout.astro` or components it calls | Keep shared SEO and theme contracts |
 | category/tag archive | `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
 | search template | not built | Track search in **Content features** |
 | author/date archive | explicit Astro route if fixed data suffices | No public author archive helper exists |

@@ -39,9 +39,9 @@ behind an interface, chosen by an env var.
    (stale-if-error) and never caches error responses. Concurrent misses for one URL render once.
 9. **CDN-friendly by default:** responses carry `Cache-Control: public, s-maxage=..., stale-while-revalidate=...`
    and an `ETag`, so any CDN can be put in front later without code changes.
-10. **Themes are data, not code:** the site reads a theme key from CMS settings. Each theme is a set of
-    design tokens (CSS custom properties) in `web/src/themes/themes.json`; changing the theme is a setting
-    change plus a `site` tag purge, with no rebuild.
+10. **Themes are code behind a registry:** the renderer reads a theme key from `SITE_THEME`. Each theme
+    owns its tokens, layouts and components in `web/src/themes/<key>/`; changing the theme is a renderer
+    restart plus a `site` tag purge (a rebuild for static output).
 
 ## Options considered
 | Option | Host needs | Edit goes live | Rebuilds | Verdict |

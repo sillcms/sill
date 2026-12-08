@@ -5,13 +5,7 @@
 // resolved locally, then the exact published entry (or post list) is fetched
 // through the CMS public API.
 import type { GetStaticPaths } from "astro";
-import { Image } from "astro:assets";
-import Base from "../layouts/Base.astro";
 import Seo from "../components/Seo.astro";
-import BlogIndex from "../components/BlogIndex.astro";
-import NotFound from "../components/NotFound.astro";
-import PortableText from "../components/PortableText.astro";
-import { heroImageSrc, mediaAvailable, mediaOrigin } from "../lib/media";
 import { entries, entriesPage, languages, publishedEntry, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
@@ -19,6 +13,7 @@ import { blogPath, entryPath, homePath, staticEntryPaths, termPath, type PathEnt
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { archiveAlternates, archiveVersions } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
+import { getTheme } from "../themes";
 
 type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
 
@@ -171,8 +166,6 @@ const languageLinks = entry
       )
     : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
 
-const heroCandidate = heroImageSrc(entry?.seo.og_image || (entry?.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
-const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const absolute = (path: string) => new URL(path, Astro.site ?? Astro.url).href;
 const listPage = resolution.kind === "blog" || resolution.kind === "term" ? resolution.page : 1;
 const listBase = archive ? termPath(archive.term, langs) : resolution.kind === "blog" ? blogPath(resolution.lang, langs) : "";
@@ -183,22 +176,21 @@ const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
 const archiveEmpty = archive ? archive.entries.length === 0 : false;
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
+const theme = getTheme();
+const ThemeLayout = theme.Layout;
+const ThemeEntry = theme.Entry;
+const ThemeList = theme.List;
+const ThemeNotFound = theme.NotFound;
 ---
 {missing ? (
-  <NotFound langs={langs} settings={settings} />
+  <ThemeNotFound langs={langs} settings={settings} />
 ) : entry ? (
-  <Base lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
+  <ThemeLayout lang={entry.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <Seo slot="head" entry={entry} langs={langs} settings={settings} translations={entryVersions.filter((version) => version.lang !== entry!.lang)} />
-    <article>
-      {heroSrc && (
-        <Image class="hero-image" src={heroSrc} alt={entry.seo.og_image ? entry.title : ""} width={1200} height={630} priority />
-      )}
-      <h1>{entry.title}</h1>
-      <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry!.slug}`)} />
-    </article>
-  </Base>
+    <ThemeEntry entry={entry} langs={langs} settings={settings} />
+  </ThemeLayout>
 ) : archive ? (
-  <Base lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
+  <ThemeLayout lang={archive.term.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">{archive.term.name}{pageSuffix}</title>
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
@@ -206,7 +198,7 @@ const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
     {archive.term.description && <meta slot="head" name="description" content={archive.term.description} />}
     {archiveEmpty && <meta slot="head" name="robots" content="noindex" />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <BlogIndex
+    <ThemeList
       posts={archive.entries}
       langs={langs}
       settings={settings}
@@ -218,16 +210,16 @@ const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
       prev={listNav.prev}
       next={listNav.next}
     />
-  </Base>
+  </ThemeLayout>
 ) : resolution.kind === "blog" ? (
-  <Base lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
+  <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">Blog{pageSuffix}</title>
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {blogAlternates.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
-    <BlogIndex posts={posts} langs={langs} settings={settings} lang={resolution.lang} prev={listNav.prev} next={listNav.next} />
-  </Base>
+    <ThemeList posts={posts} langs={langs} settings={settings} lang={resolution.lang} prev={listNav.prev} next={listNav.next} />
+  </ThemeLayout>
 ) : (
-  <NotFound langs={langs} settings={settings} />
+  <ThemeNotFound langs={langs} settings={settings} />
 )}

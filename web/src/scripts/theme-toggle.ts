@@ -1,4 +1,4 @@
-// Matches the key read by the pre-paint script in Base.astro.
+// Matches the key read by the pre-paint script in the theme layout.
 const STORAGE_KEY = "color-scheme";
 
 export type Scheme = "light" | "dark";

@@ -1,0 +1,204 @@
+---
+import { Image } from "astro:assets";
+import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
+import { isStaticOutput } from "../../lib/mode";
+import { entryPath } from "../../lib/paths";
+
+interface Props {
+  posts: Entry[];
+  langs: Language[];
+  settings: SiteSettings;
+  lang: string;
+  eyebrow?: string;
+  title?: string;
+  description?: string;
+  empty?: string;
+  prev?: string;
+  next?: string;
+}
+const {
+  posts,
+  langs,
+  settings,
+  lang,
+  eyebrow = "Blog",
+  title = "Blog",
+  description = "",
+  empty = "No posts have been published yet.",
+  prev,
+  next,
+} = Astro.props;
+const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
+function excerpt(entry: Entry): string {
+  for (const block of entry.body) {
+    const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
+    if (text) return text.length > 180 ? `${text.slice(0, 177)}…` : text;
+  }
+  return "";
+}
+const cards = await Promise.all(posts.map(async (post) => {
+  const candidate = heroImageSrc(post.seo.og_image ?? "", mediaOrigin, Astro.site?.origin);
+  const image = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
+  return { post, image, text: excerpt(post) };
+}));
+---
+<section class="business-list">
+  <header class="business-list-heading">
+    <p class="business-eyebrow">{eyebrow}</p>
+    <h1>{title}</h1>
+    {description && <p class="business-list-description">{description}</p>}
+  </header>
+  {cards.length === 0 ? (
+    <p class="business-empty">{empty}</p>
+  ) : (
+    <ol class="business-card-grid">
+      {cards.map(({ post, image, text }) => (
+        <li lang={post.lang}>
+          <a class="business-card" href={entryPath(post, langs, settings)}>
+            {image && (
+              <Image class="business-card-image" src={image} alt={post.title} width={640} height={360} />
+            )}
+            <div class="business-card-body">
+              {post.published_at && (
+                <time datetime={post.published_at}>{dateFormat.format(new Date(post.published_at))}</time>
+              )}
+              <h2>{post.title}</h2>
+              {text && <p>{text}</p>}
+            </div>
+          </a>
+        </li>
+      ))}
+    </ol>
+  )}
+  {(prev || next) && (
+    <nav class="business-pagination" aria-label="Pagination">
+      {prev && <a rel="prev" href={prev}>Newer posts</a>}
+      {next && <a rel="next" href={next}>Older posts</a>}
+    </nav>
+  )}
+</section>
+
+<style is:global>
+  :where(html[data-theme="business"]) {
+    .business-list {
+      inline-size: min(100% - var(--space-6), 74rem);
+      margin-inline: auto;
+      padding-block: var(--space-7);
+    }
+
+    .business-list-heading {
+      max-inline-size: 48rem;
+      margin-block-end: var(--space-6);
+    }
+
+    .business-eyebrow {
+      color: var(--color-accent);
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.13em;
+      margin-block-end: var(--space-2);
+      text-transform: uppercase;
+    }
+
+    .business-list-heading h1 {
+      margin-block: 0 var(--space-3);
+      font-size: clamp(2.25rem, 1.65rem + 2.5vw, 3.8rem);
+      letter-spacing: -0.035em;
+    }
+
+    .business-list-description,
+    .business-empty {
+      color: var(--color-muted);
+      font-size: 1.08rem;
+    }
+
+    .business-card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+      gap: var(--space-4);
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .business-card-grid li {
+      display: flex;
+      max-inline-size: none;
+    }
+
+    .business-card {
+      display: flex;
+      flex-direction: column;
+      inline-size: 100%;
+      overflow: hidden;
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-2);
+      background: var(--color-surface);
+      color: var(--color-text);
+      text-decoration: none;
+    }
+
+    .business-card:hover {
+      border-color: var(--color-accent);
+      box-shadow: 0 0.9rem 2rem rgb(0 0 0 / 0.1);
+    }
+
+    .business-card-image {
+      display: block;
+      inline-size: 100%;
+      block-size: auto;
+      aspect-ratio: 16 / 9;
+      background: var(--color-bg);
+      object-fit: cover;
+    }
+
+    .business-card-body {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      padding: var(--space-5);
+    }
+
+    .business-card time {
+      color: var(--color-muted);
+      font-size: 0.88rem;
+      font-weight: 650;
+    }
+
+    .business-card h2 {
+      margin-block: var(--space-2) var(--space-3);
+      font-size: clamp(1.25rem, 1.1rem + 0.65vw, 1.6rem);
+      letter-spacing: -0.015em;
+    }
+
+    .business-card p {
+      color: var(--color-muted);
+      margin: 0;
+    }
+
+    .business-pagination {
+      display: flex;
+      gap: var(--space-4);
+      margin-block-start: var(--space-6);
+    }
+
+    .business-pagination a {
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-pill);
+      color: var(--color-text);
+      font-weight: 700;
+      padding: var(--space-2) var(--space-4);
+      text-decoration: none;
+    }
+
+    .business-pagination a:hover {
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+    }
+
+    .business-pagination a[rel="next"] {
+      margin-inline-start: auto;
+    }
+  }
+</style>

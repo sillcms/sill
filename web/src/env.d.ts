@@ -21,3 +21,9 @@ declare namespace astroHTML.JSX {
     focusgroup?: string | undefined | null;
   }
 }
+
+// tsc cannot read Astro components; astro check applies their real prop types.
+declare module "*.astro" {
+  const component: (props: any) => any;
+  export default component;
+}

@@ -18,9 +18,9 @@ Every write that changes published output records affected tags through the depl
 
 ## Theme tokens
 
-`web/src/themes/themes.json` contains the allowed palettes and the default theme. `web/src/lib/theme.ts` selects `SITE_THEME`, falls back to the catalog default, derives contrast-safe light and dark values, and emits CSS custom properties used by `Base.astro`.
+`web/src/themes/index.ts` is the theme registry. `SITE_THEME` selects a registered key, and an unknown or empty key falls back to `starter`. Each theme folder exports `meta`, `tokens`, `Layout`, `Entry`, `List` and `NotFound`; `web/src/lib/theme.ts` owns the token types, WCAG contrast helpers and CSS custom-property output.
 
-Add or change a theme in the JSON catalog and preserve the shape verified by `web/src/lib/theme.test.ts`. `SITE_THEME` is an environment variable. There is no CMS settings API or editor-controlled theme selection yet; that belongs in the **Content features** epic.
+Add or change a theme in its own `web/src/themes/<key>/` folder and preserve the registry contract verified by `web/src/themes/index.test.ts` and the contrast checks in `web/src/lib/theme.test.ts`. `SITE_THEME` is an environment variable. There is no CMS settings API or editor-controlled theme selection yet; that belongs in the **Content features** epic.
 
 ## Static export
 
