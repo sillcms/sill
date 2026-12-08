@@ -199,7 +199,7 @@ func TestPasskeyManagementAttacks(t *testing.T) {
 		path := "/api/v1/admin/security/passkeys/" + reg.id
 		for in, want := range map[string]int{
 			`"bell\u0007"`:                      422,
-			`"zero​width"`:                      422,
+			"\"zero\u200bwidth\"":               422,
 			`"` + strings.Repeat("é", 64) + `"`: 200,
 			`"` + strings.Repeat("é", 65) + `"`: 422,
 			`"   "`:                             200,
