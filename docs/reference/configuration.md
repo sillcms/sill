@@ -16,6 +16,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `PUBLIC_TOKEN` | required, 16+ chars | Read-only token used by Astro for the private `/api/v1/public` build API |
 | `SITE_URL` | `http://localhost:8080` | Absolute public site origin used for absolute URLs in content and the untokened public API |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
+| `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |

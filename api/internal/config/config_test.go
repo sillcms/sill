@@ -240,3 +240,29 @@ func TestLoadRejectsExamplePublicToken(t *testing.T) {
 		t.Fatal("Load accepted the example PUBLIC_TOKEN")
 	}
 }
+
+func TestLoadTokenMaxLifetime(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TokenMaxLifetime != 0 {
+		t.Fatalf("default TokenMaxLifetime = %v, want 0", c.TokenMaxLifetime)
+	}
+	t.Setenv("TOKEN_MAX_LIFETIME", "720h")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TokenMaxLifetime != 720*time.Hour {
+		t.Fatalf("TokenMaxLifetime = %v, want 720h", c.TokenMaxLifetime)
+	}
+	for _, bad := range []string{"0s", "-1h", "soon", "500ns", "999ms"} {
+		t.Setenv("TOKEN_MAX_LIFETIME", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("TOKEN_MAX_LIFETIME=%q: want an error", bad)
+		}
+	}
+}

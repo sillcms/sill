@@ -156,11 +156,13 @@ func main() {
 	if err != nil {
 		fatal("site front door", err)
 	}
+	authStore := auth.NewStore(pool)
+	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
 		Pool:          pool,
 		Store:         content.NewStore(pool, notifier),
 		Redirects:     redirectStore,
-		Auth:          auth.NewStore(pool),
+		Auth:          authStore,
 		Deploys:       notifier,
 		PublicToken:   string(cfg.PublicToken),
 		SiteURL:       cfg.SiteURL,

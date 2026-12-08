@@ -49,6 +49,7 @@ type Config struct {
 	SiteURL            string
 	PublicAPIRate      int
 	TrustedProxies     []string
+	TokenMaxLifetime   time.Duration
 }
 
 func Load() (Config, error) {
@@ -120,6 +121,18 @@ func Load() (Config, error) {
 			return c, errors.New("STATIC_BUILD_TIMEOUT must be positive")
 		}
 		c.StaticBuildTimeout = d
+	}
+	if v := os.Getenv("TOKEN_MAX_LIFETIME"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("TOKEN_MAX_LIFETIME: " + err.Error())
+		}
+		// The token query compares whole microseconds and treats 0 as "no
+		// limit", so a tiny value would silently switch the limit off.
+		if d < time.Second {
+			return c, errors.New("TOKEN_MAX_LIFETIME must be at least 1s")
+		}
+		c.TokenMaxLifetime = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)

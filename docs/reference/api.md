@@ -54,7 +54,9 @@ Roles follow WordPress' capability model:
 Authors and contributors only see and change entries whose `author_id` is their user. Editors and
 administrators can work across authors. Every user can list, create and revoke their own API tokens;
 only administrators can manage users and trigger deploys. API tokens are 32 random bytes, hex-encoded
-with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored.
+with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored. Token lists include
+`last_used_at` (`null` until first use), updated at most once a minute. When `TOKEN_MAX_LIFETIME` is
+set, a new token's `expires_at` is capped to it and older tokens are refused.
 
 ## API
 

@@ -26,13 +26,16 @@ type Token struct {
 	ID         uuid.UUID  `json:"id"`
 	UserID     uuid.UUID  `json:"user_id"`
 	Name       string     `json:"name"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
 type Store struct {
 	pool *pgxpool.Pool
+	// MaxTokenLifetime, when positive, caps the expiry of new tokens and
+	// stops any token older than it from authenticating.
+	MaxTokenLifetime time.Duration
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -209,6 +212,12 @@ func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, 
 	if expiresAt != nil && !expiresAt.After(time.Now()) {
 		return "", Token{}, ValidationError{Msg: "expires_at must be in the future", Field: "expires_at"}
 	}
+	if s.MaxTokenLifetime > 0 {
+		limit := time.Now().Add(s.MaxTokenLifetime)
+		if expiresAt == nil || expiresAt.After(limit) {
+			expiresAt = &limit
+		}
+	}
 	plaintext, err := GenerateToken()
 	if err != nil {
 		return "", Token{}, err
@@ -254,19 +263,28 @@ func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
 }
 
 // ResolveToken authenticates a plaintext cms_ token. The stored and computed
-// hashes are compared in constant time, and last_used_at moves forward at most
-// once per minute.
+// hashes are compared in constant time. The lookup and the last_used_at touch
+// share one statement; the touch writes at most once per minute per token.
 func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Token, error) {
 	if !validTokenFormat(plaintext) {
 		return nil, nil, ErrInvalidToken
 	}
 	hash := HashToken(plaintext)
-	row := s.pool.QueryRow(ctx, `SELECT
-		t.token_hash,
-		t.id, t.user_id, t.name, t.last_used_at, t.expires_at, t.created_at,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at
+	row := s.pool.QueryRow(ctx, `WITH t AS (
+		SELECT t.token_hash,
+			t.id, t.user_id, t.name, t.last_used_at, t.expires_at, t.created_at,
+			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1`, hash[:])
+		WHERE t.token_hash = $1
+			AND (t.expires_at IS NULL OR t.expires_at > now())
+			AND ($2::bigint = 0 OR t.created_at > now() - $2::bigint * interval '1 microsecond')
+	), touched AS (
+		UPDATE api_tokens SET last_used_at = now()
+		WHERE id = (SELECT id FROM t)
+			AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+	)
+	SELECT token_hash, id, user_id, name, last_used_at, expires_at, created_at,
+		uid, email, uname, role, ucreated, uupdated FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
 
 	var storedHash []byte
 	var tok Token
@@ -284,13 +302,6 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	u.Role = Role(role)
 	if subtle.ConstantTimeCompare(storedHash, hash[:]) != 1 {
 		return nil, nil, ErrInvalidToken
-	}
-	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(time.Now()) {
-		return nil, nil, ErrInvalidToken
-	}
-	if _, err := s.pool.Exec(ctx, `UPDATE api_tokens SET last_used_at = now()
-		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, tok.ID); err != nil {
-		return nil, nil, err
 	}
 	return &u, &tok, nil
 }
