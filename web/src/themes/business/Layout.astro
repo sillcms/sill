@@ -46,16 +46,7 @@ const speculationRules = JSON.stringify({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <!-- Stays inline and blocking: a module script runs after first paint, so
-         the page would flash the system scheme before the saved one applies. -->
-    <script is:inline>
-      try {
-        const scheme = localStorage.getItem("color-scheme");
-        if (scheme === "light" || scheme === "dark") {
-          document.querySelector('meta[name="color-scheme"]').content = scheme;
-        }
-      } catch {}
-    </script>
+    <script blocking="render" src="/scheme.js"></script>
     <link rel="stylesheet" href="/theme/business.css" />
     <script type="speculationrules" set:html={speculationRules}></script>
     <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
