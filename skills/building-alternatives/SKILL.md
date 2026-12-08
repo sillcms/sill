@@ -1,6 +1,10 @@
 ---
 name: building-alternatives
-description: Build an independent second solution to a task that another agent has already built, so the two can be compared. Use when the orchestrator runs the same task on two lanes (for example Devin and Codex) and asks you for the alternative. Do not look at the other solution.
+description: >-
+  Build an independent second solution to a task that another agent has already built, so the two can
+  be compared. Use when the orchestrator runs the same task on two lanes (for example Devin and Codex)
+  and asks you for the alternative. Do not look at the other solution. Do NOT use for comparing or choosing
+  between finished alternatives (judging-alternatives).
 ---
 
 # Build an alternative

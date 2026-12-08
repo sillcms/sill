@@ -1,9 +1,16 @@
 ---
 name: modern-go
-description: |
-  Load when the question is which Go release `api/` targets and what that allows: the `go` line in `api/go.mod` (`go 1.26.0`, toolchain go1.26.11), writing the newest idiom that line permits, swapping older patterns for current ones (sort.Slice, interface{}, loop-variable copies, wg.Add/Done, errors.As with a target variable, pointer helper functions), running `go fix` and its modernizers, generics, and what shifts when the `go` or `toolchain` line moves (GODEBUG defaults, loop variables, timers, GOMAXPROCS, encoding/json v2).
-  Signals: a change to the `go`, `toolchain`, `godebug` or `tool` lines of go.mod, a "requires go1.N or later" error, a stdversion vet report, GOTOOLCHAIN or GOEXPERIMENT, a GODEBUG setting that no longer exists, or a request to modernize code or move to a newer Go.
-  Not for: the minimum Go version of a dependency (that module's own go.mod decides), goroutine design, or general Go rules (use go-expert).
+description: >-
+  Load when the question is which Go release `api/` targets and what that allows: the `go` line in
+  `api/go.mod` (`go 1.26.0`, toolchain go1.26.11), writing the newest idiom that line permits,
+  swapping older patterns for current ones (sort.Slice, interface{}, loop-variable copies,
+  wg.Add/Done, errors.As with a target variable, pointer helper functions), running `go fix` and its
+  modernizers, generics, and what shifts when the `go` or `toolchain` line moves (GODEBUG defaults,
+  loop variables, timers, GOMAXPROCS, encoding/json v2). Signals: a change to the `go`, `toolchain`,
+  `godebug` or `tool` lines of go.mod, a "requires go1.N or later" error, a stdversion vet report,
+  GOTOOLCHAIN or GOEXPERIMENT, a GODEBUG setting that no longer exists, or a request to modernize code
+  or move to a newer Go. Do NOT use for general Go rules or goroutine design (go-expert), optimization
+  (go-performance), or dependency minimum-version decisions.
 ---
 
 # Modern Go in go-cms

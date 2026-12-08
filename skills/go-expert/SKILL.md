@@ -1,10 +1,13 @@
 ---
 name: go-expert
-description: |
-  The general Go skill for this repository. Load it whenever you write, change, review, debug, test or name Go code under `api/`.
-  Signals: a `.go` file or `api/go.mod` in the diff, a goose migration, a River worker, or a question about Go idioms, gofmt, go vet, govulncheck or pprof.
-  Topics: errors, interfaces, goroutines and context, tests, runtime pitfalls, security, and the stack used here:
-  Fiber v3 handlers, pgx/v5 with hand-written SQL, goose migrations, River jobs, log/slog and `config.Load`.
+description: >-
+  The general Go skill for this repository. Load it whenever you write, change, review, debug, test or
+  name Go code under `api/`. Signals: a `.go` file or `api/go.mod` in the diff, a goose migration, a
+  River worker, or a question about Go idioms, gofmt, go vet, govulncheck or pprof. Topics: errors,
+  interfaces, goroutines and context, tests, runtime pitfalls, security, and the stack used here:
+  Fiber v3 handlers, pgx/v5 with hand-written SQL, goose migrations, River jobs, log/slog and
+  `config.Load`. Do NOT use for benchmark-led optimization (go-performance), end-to-end triage of a
+  reported bug (triaging-bugs), or Go version capability and modernization questions (modern-go).
 ---
 
 # Go expert

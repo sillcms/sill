@@ -1,6 +1,9 @@
 ---
 name: building-cms-site
-description: Add or change public-site features in this Go CMS and its Astro frontend, including content queries, routes, cache tags, themes and static export.
+description: >-
+  Add or change public-site features in this Go CMS and its Astro frontend, including content queries,
+  routes, cache tags, themes and static export. Do NOT use for porting a WordPress theme
+  (wordpress-theme-port) or placing WordPress plugin behavior (wordpress-plugin-port).
 ---
 
 # Build the CMS public site
