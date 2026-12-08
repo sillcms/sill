@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/auth"
 )
 
 func attackAssertion(t *testing.T, cred *testPasskeyCredential, beginBody, handle []byte, origin, typ string, flags byte) string {
@@ -210,4 +212,23 @@ func TestPasskeyManagementAttacks(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPasswordResetRemovesPasskeys(t *testing.T) {
+	app, pool := passkeyApp(t)
+	personWithPassword(t, pool, "a@example.test")
+	cookieA, _ := reviewUser(t, app, "a@example.test")
+	reg := registerPasskeyForTest(t, app, cookieA, "A key")
+
+	token, _, err := auth.NewStore(pool).CreateResetToken(t.Context(), "a@example.test")
+	if err != nil {
+		t.Fatalf("reset token: %v", err)
+	}
+	body := `{"token":"` + token + `","password":"a brand new password"}`
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/password-reset", "", true, body); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("reset = %d, want 204", r.StatusCode)
+	}
+	if s := finishLogin(t, app, createTestAssertion(t, reg.credential, passkeyLoginChallenge(t, app), reg.handle)); s != http.StatusUnauthorized {
+		t.Fatalf("passkey sign-in after reset = %d, want 401", s)
+	}
 }

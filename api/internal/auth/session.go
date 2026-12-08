@@ -564,7 +564,7 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 }
 
 // ResetPassword spends a reset token, sets the new password and revokes every
-// session and OAuth grant of the user.
+// session, OAuth grant and passkey of the user.
 func (s *Store) ResetPassword(ctx context.Context, token, password string) error {
 	if !validHex64(token) {
 		return ErrInvalidResetToken
@@ -606,6 +606,10 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		// Someone who briefly knew the old password could have added a passkey.
+		if _, err := tx.Exec(ctx, `DELETE FROM passkey_credentials WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
 		return nil
