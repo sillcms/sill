@@ -66,6 +66,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.scope.outputs.code != 'false'
+        with:
+          persist-credentials: false
       - name: Compose publishes only the front door beyond loopback
         if: needs.scope.outputs.code != 'false'
         env:
@@ -135,6 +137,8 @@ jobs:
       TOTP_ENCRYPTION_KEY: ci-totp-key-0123456789abcdef
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: api/go.mod
