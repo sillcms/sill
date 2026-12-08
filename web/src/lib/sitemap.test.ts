@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, Term } from "./cms";
 import { languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
 
 const langs: Language[] = [
@@ -81,6 +81,30 @@ test("sitemapIndexXml escapes sitemap locations", () => {
   expect(xml).toContain("https://example.test/sitemap.xml?a=1&amp;b=2");
 });
 
+const makeTerm = (overrides: Partial<Term>): Term => ({
+  id: "term-1",
+  taxonomy: "category",
+  lang: "en",
+  slug: "news",
+  name: "News",
+  description: "",
+  translation_group: "term-group-1",
+  count: 1,
+  ...overrides,
+});
+
+test("languageSitemapXml lists term archives with entries and their translations", () => {
+  const en = makeTerm({});
+  const de = makeTerm({ id: "term-2", lang: "de", slug: "neuigkeiten" });
+  const empty = makeTerm({ id: "term-3", slug: "empty", translation_group: "term-group-2", count: 0 });
+  const xml = languageSitemapXml([], langs, "https://example.test", "en", [en, de, empty]);
+  expect(xml).toContain("<loc>https://example.test/category/news/</loc>");
+  expect(xml).toContain('hreflang="de" href="https://example.test/de/category/neuigkeiten/"');
+  expect(xml).toContain('hreflang="x-default" href="https://example.test/category/news/"');
+  expect(xml).not.toContain("<loc>https://example.test/de/category/neuigkeiten/</loc>");
+  expect(xml).not.toContain("/category/empty/");
+});
+
 // Purge tags written by content.TagsForChange in api/internal/content/content.go.
 const publishTags = (entry: Entry) => [`entry:${entry.id}`, `group:${entry.translation_group}`, `list:${entry.type}:${entry.lang}`, `lang:${entry.lang}`];
 const editTags = (entry: Entry) => [`entry:${entry.id}`, `group:${entry.translation_group}`, `list:${entry.type}:${entry.lang}`];
@@ -107,4 +131,12 @@ test("marking a translation noindex purges the other languages' sitemaps, which 
 test("publishing the first post of a language purges that language's sitemap blog lastmod", () => {
   const post = makeEntry({ lang: "de" });
   expect(purges(languageSitemapCacheTags([], langs, "de"), editTags(post))).toBe(true);
+});
+
+test("renaming a term or giving it its first post purges every sitemap that lists it or its translation", () => {
+  const en = makeTerm({});
+  const de = makeTerm({ id: "term-2", lang: "de", slug: "neuigkeiten" });
+  // Term writes send term:<id> (api/internal/terms/terms.go); a slug change sends nothing else.
+  expect(purges(languageSitemapCacheTags([], langs, "en", [en, de]), [`term:${en.id}`])).toBe(true);
+  expect(purges(languageSitemapCacheTags([], langs, "en", [en, de]), [`term:${de.id}`])).toBe(true);
 });

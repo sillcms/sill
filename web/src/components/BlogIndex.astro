@@ -7,8 +7,12 @@ interface Props {
   posts: Entry[];
   langs: Language[];
   lang: string;
+  eyebrow?: string;
+  title?: string;
+  description?: string;
+  empty?: string;
 }
-const { posts, langs, lang } = Astro.props;
+const { posts, langs, lang, eyebrow = "Blog", title = "Blog", description = "", empty = "No posts have been published yet." } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
   for (const block of entry.body) {
@@ -20,11 +24,12 @@ function excerpt(entry: Entry): string {
 ---
 <section class="blog-index">
   <header class="page-heading">
-    <p class="eyebrow">Blog</p>
-    <h1>Blog</h1>
+    <p class="eyebrow">{eyebrow}</p>
+    <h1>{title}</h1>
+    {description && <p>{description}</p>}
   </header>
   {posts.length === 0 ? (
-    <p class="muted">No posts have been published yet.</p>
+    <p class="muted">{empty}</p>
   ) : (
     <ol class="post-list">
       {posts.map((post) => (

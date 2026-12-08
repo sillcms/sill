@@ -5,8 +5,9 @@ import type { Language } from "./cms";
 
 export type EntryResolution = { kind: "entry"; type: "post" | "page"; lang: string; slug: string };
 export type BlogResolution = { kind: "blog"; lang: string };
+export type TermResolution = { kind: "term"; taxonomy: "category" | "tag"; lang: string; slug: string };
 export type NotFoundResolution = { kind: "not-found" };
-export type PathResolution = EntryResolution | BlogResolution | NotFoundResolution;
+export type PathResolution = EntryResolution | BlogResolution | TermResolution | NotFoundResolution;
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -48,6 +49,11 @@ export function resolveRequestPath(pathname: string, langs: Language[]): PathRes
       return { kind: "entry", type: "post", lang: activeLang.code, slug: rest[1] };
     }
     return { kind: "not-found" };
+  }
+  const taxonomy = rest[0];
+  if ((taxonomy === "category" || taxonomy === "tag") && rest.length === 2) {
+    if (!slugPattern.test(rest[1])) return { kind: "not-found" };
+    return { kind: "term", taxonomy, lang: activeLang.code, slug: rest[1] };
   }
   if (rest.length === 1 && slugPattern.test(rest[0])) {
     return { kind: "entry", type: "page", lang: activeLang.code, slug: rest[0] };

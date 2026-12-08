@@ -16,6 +16,19 @@ export type Entry = {
   updated_at: string;
 };
 export type TranslationRef = { lang: string; slug: string };
+export type Taxonomy = "category" | "tag";
+export type Term = {
+  id: string;
+  taxonomy: Taxonomy;
+  lang: string;
+  slug: string;
+  name: string;
+  description: string;
+  translation_group: string;
+  count?: number;
+};
+export type TermTranslation = { id: string; lang: string; slug: string };
+export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
 export type Redirect = {
   id: string;
   source_path: string;
@@ -73,6 +86,25 @@ export const entries = async (lang = "", type = "") =>
 export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/api/v1/public/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
 export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;
+
+const termPageSize = 100;
+
+// Every term in every language, with its published-entry count.
+export async function terms(): Promise<Term[]> {
+  const out: Term[] = [];
+  for (let offset = 0; ; offset += termPageSize) {
+    const page = (await get<{ data: Term[] }>(`/api/v1/public/terms?limit=${termPageSize}&offset=${offset}`)).data;
+    out.push(...page);
+    if (page.length < termPageSize) return out;
+  }
+}
+
+export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string): Promise<TermArchive | null> {
+  const result = await getOptional<{ data: Entry[]; term: Term; translations: TermTranslation[] }>(
+    `/api/v1/public/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries`,
+  );
+  return result ? { term: result.term, entries: result.data, translations: result.translations } : null;
+}
 
 export async function publishedEntry(
   type: "post" | "page",

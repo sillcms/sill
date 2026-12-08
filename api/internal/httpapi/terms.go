@@ -54,7 +54,11 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		translations, err := d.Terms.Translations(c.Context(), term)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list, "term": term, "translations": translations})
 	})
 	pub.Get("/terms/:taxonomy/:lang/:slug", func(c fiber.Ctx) error {
 		term, err := d.Terms.GetPublic(c.Context(), c.Params("taxonomy"), c.Params("lang"), c.Params("slug"))

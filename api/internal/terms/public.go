@@ -76,3 +76,31 @@ func (s *Store) SummariesForEntries(ctx context.Context, entryIDs []uuid.UUID) (
 	}
 	return out, rows.Err()
 }
+
+// Translation is the same term in another language.
+type Translation struct {
+	ID   uuid.UUID `json:"id"`
+	Lang string    `json:"lang"`
+	Slug string    `json:"slug"`
+}
+
+// Translations returns the other terms of the same taxonomy in the term's
+// translation group. It deliberately spans languages.
+func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, lang, slug FROM terms
+		WHERE translation_group = $1 AND taxonomy = $2 AND id <> $3
+		ORDER BY lang`, term.TranslationGroup, term.Taxonomy, term.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Translation{}
+	for rows.Next() {
+		var t Translation
+		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}

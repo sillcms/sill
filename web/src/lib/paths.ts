@@ -21,6 +21,10 @@ export function homePath(lang: string, langs: Language[]): string {
   return entryPath({ type: "page", slug: "home", lang }, langs);
 }
 
+export function termPath(term: { taxonomy: string; slug: string; lang: string }, langs: Language[]): string {
+  return `/${prefixFor(term.lang, langs)}${term.taxonomy}/${term.slug}/`;
+}
+
 export function blogPath(lang: string, langs: Language[]): string {
   return `/${prefixFor(lang, langs)}blog/`;
 }

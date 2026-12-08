@@ -1,5 +1,6 @@
 ---
-// Static mode builds one page per published entry and per-language blog index.
+// Static mode builds one page per published entry, per-language blog index and
+// per-term archive.
 // Server mode uses the same route as a per-request renderer: the path is
 // resolved locally, then the exact published entry (or post list) is fetched
 // through the CMS public API.
@@ -11,16 +12,17 @@ import BlogIndex from "../components/BlogIndex.astro";
 import NotFound from "../components/NotFound.astro";
 import PortableText from "../components/PortableText.astro";
 import { heroImageSrc, mediaAvailable, mediaOrigin } from "../lib/media";
-import { entries, languages, publishedEntry, type Entry, type Language, type TranslationRef } from "../lib/cms";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags } from "../lib/cache-tags";
+import { entries, languages, publishedEntry, termArchive, terms, type Entry, type Language, type TermArchive, type TranslationRef } from "../lib/cms";
+import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
-import { blogPath, entryPath, homePath, type PathEntry } from "../lib/paths";
-import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution } from "../lib/resolve";
+import { blogPath, entryPath, homePath, termPath, type PathEntry } from "../lib/paths";
+import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
+import { termVersions } from "../lib/terms";
 
-type StaticProps = { langs: Language[]; all: Entry[]; resolution: PathResolution };
+type StaticProps = { langs: Language[]; all: Entry[]; resolution: PathResolution; archive?: TermArchive };
 
 export const getStaticPaths = (async () => {
-  const [langs, all] = await Promise.all([languages(), entries()]);
+  const [langs, all, allTerms] = await Promise.all([languages(), entries(), terms()]);
   const strip = (path: string) => path.replace(/^\/+|\/+$/g, "");
   const entryRoutes = all.map((entry) => ({
     params: { path: strip(entryPath(entry, langs)) || undefined },
@@ -30,7 +32,23 @@ export const getStaticPaths = (async () => {
     params: { path: strip(blogPath(lang.code, langs)) },
     props: { langs, all, resolution: { kind: "blog", lang: lang.code } },
   }));
-  return [...entryRoutes, ...blogRoutes];
+  const archives = await Promise.all(
+    allTerms
+      .filter((term) => langs.some((lang) => lang.code === term.lang))
+      .map((term) => termArchive(term.taxonomy, term.lang, term.slug)),
+  );
+  const termRoutes = archives
+    .filter((archive): archive is TermArchive => archive !== null)
+    .map((archive) => ({
+      params: { path: strip(termPath(archive.term, langs)) },
+      props: {
+        langs,
+        all,
+        archive,
+        resolution: { kind: "term", taxonomy: archive.term.taxonomy, lang: archive.term.lang, slug: archive.term.slug },
+      },
+    }));
+  return [...entryRoutes, ...blogRoutes, ...termRoutes];
 }) satisfies GetStaticPaths;
 
 const staticProps = Astro.props as Partial<StaticProps>;
@@ -49,6 +67,7 @@ if (isStaticOutput) {
 let entry: Entry | undefined;
 let translations: TranslationRef[] = [];
 let posts: Entry[] = [];
+let archive: TermArchive | null = null;
 let missing = resolution.kind === "not-found";
 
 if (resolution.kind === "entry") {
@@ -71,11 +90,17 @@ if (resolution.kind === "entry") {
   posts = isStaticOutput
     ? all.filter((candidate) => candidate.type === "post" && candidate.lang === blog.lang)
     : await entries(blog.lang, "post");
+} else if (resolution.kind === "term") {
+  const wanted = resolution as TermResolution;
+  archive = isStaticOutput ? (staticProps.archive ?? null) : await termArchive(wanted.taxonomy, wanted.lang, wanted.slug);
+  if (!archive) missing = true;
 }
 
 if (entry) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry)));
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
+} else if (archive) {
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(termCacheTags(archive.term, archive.translations)));
 } else if (resolution.kind === "blog" && !missing) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(listCacheTags("post", resolution.lang)));
 } else {
@@ -98,13 +123,18 @@ const languageLinks = entry
       href: entryPath(version, langs),
       current: version.lang === entry!.lang,
     }))
-  : resolution.kind === "blog" && !missing
+  : archive
+    ? termVersions(archive.term, archive.translations, langs)
+    : resolution.kind === "blog" && !missing
     ? langs.map((lang) => ({ lang: lang.code, href: blogPath(lang.code, langs), current: lang.code === resolution.lang }))
     : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
 
 const heroCandidate = heroImageSrc(entry?.seo.og_image || (entry?.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const blogUrl = resolution.kind === "blog" ? new URL(blogPath(resolution.lang, langs), Astro.site ?? Astro.url).href : "";
+const archiveUrl = archive ? new URL(termPath(archive.term, langs), Astro.site ?? Astro.url).href : "";
+const archiveAlternates = archive ? termVersions(archive.term, archive.translations, langs) : [];
+const archiveDefault = archiveAlternates.find((version) => version.lang === langs.find((lang) => lang.is_default)?.code);
 ---
 {missing ? (
   <NotFound langs={langs} />
@@ -118,6 +148,27 @@ const blogUrl = resolution.kind === "blog" ? new URL(blogPath(resolution.lang, l
       <h1>{entry.title}</h1>
       <PortableText blocks={entry.body} onUnknown={(type) => console.warn(`[cms] no renderer for block "${type}" on ${entry!.slug}`)} />
     </article>
+  </Base>
+) : archive ? (
+  <Base lang={archive.term.lang} langs={langs} languageLinks={languageLinks}>
+    <title slot="head">{archive.term.name}</title>
+    <link slot="head" rel="canonical" href={archiveUrl} />
+    {archive.term.description && <meta slot="head" name="description" content={archive.term.description} />}
+    {archiveAlternates.length > 1 && archiveAlternates.map((version) => (
+      <link slot="head" rel="alternate" hreflang={version.lang} href={new URL(version.href, Astro.site ?? Astro.url).href} />
+    ))}
+    {archiveAlternates.length > 1 && archiveDefault && (
+      <link slot="head" rel="alternate" hreflang="x-default" href={new URL(archiveDefault.href, Astro.site ?? Astro.url).href} />
+    )}
+    <BlogIndex
+      posts={archive.entries}
+      langs={langs}
+      lang={archive.term.lang}
+      eyebrow={archive.term.taxonomy === "category" ? "Category" : "Tag"}
+      title={archive.term.name}
+      description={archive.term.description}
+      empty="Nothing has been published here yet."
+    />
   </Base>
 ) : resolution.kind === "blog" ? (
   <Base lang={resolution.lang} langs={langs} languageLinks={languageLinks}>

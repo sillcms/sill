@@ -31,3 +31,11 @@ test("rejects paths that cannot be entries", () => {
   expect(resolveRequestPath("/de/blog/Bad/", langs)).toEqual({ kind: "not-found" });
   expect(resolveRequestPath("/unknown/deep/path/", langs)).toEqual({ kind: "not-found" });
 });
+
+test("resolves category and tag archives per language", () => {
+  expect(resolveRequestPath("/category/news/", langs)).toEqual({ kind: "term", taxonomy: "category", lang: "en", slug: "news" });
+  expect(resolveRequestPath("/de/tag/go-lang/", langs)).toEqual({ kind: "term", taxonomy: "tag", lang: "de", slug: "go-lang" });
+  expect(resolveRequestPath("/category/", langs)).toEqual({ kind: "entry", type: "page", lang: "en", slug: "category" });
+  expect(resolveRequestPath("/tag/Bad_Slug/", langs)).toEqual({ kind: "not-found" });
+  expect(resolveRequestPath("/category/a/b/", langs)).toEqual({ kind: "not-found" });
+});

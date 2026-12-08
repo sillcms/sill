@@ -20,8 +20,10 @@ Active languages have `code`, `url_prefix`, `is_default`, and `direction`. The d
 | home page (`page`, slug `home`) | `/` | `/de/` |
 | other page, slug `about` | `/about/` | `/de/about/` |
 | post, slug `hello` | `/blog/hello/` | `/de/blog/hello/` |
+| category `news` (`termPath`) | `/category/news/` | `/de/category/news/` |
+| tag `go` (`termPath`) | `/tag/go/` | `/de/tag/go/` |
 
-Use `entryPath`, `homePath`, and `blogPath`; do not concatenate slugs in templates. The catch-all route resolves these paths in both server and static modes. A move of a published entry records a permanent redirect from its old path.
+Use `entryPath`, `homePath`, `blogPath`, and `termPath`; do not concatenate slugs in templates. The catch-all route resolves these paths in both server and static modes. A move of a published entry records a permanent redirect from its old path.
 
 ## Body and SEO
 

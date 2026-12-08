@@ -1,6 +1,6 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
-import type { Entry, Language } from "./cms";
-import { blogPath, entryPath } from "./paths";
+import type { Entry, Language, Term } from "./cms";
+import { blogPath, entryPath, termPath } from "./paths";
 
 export type SitemapAlternate = { hreflang: string; href: string };
 export type SitemapUrl = { loc: string; lastmod?: string; alternates: SitemapAlternate[] };
@@ -55,7 +55,26 @@ function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, l
   return { loc: absolute(blogPath(lang, langs), site), lastmod, alternates };
 }
 
-export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
+// Term archives with no published entries are left out as thin pages, and so
+// are their hreflang references.
+function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
+  const listed = terms.filter((term) => (term.count ?? 0) > 0 && langs.some((candidate) => candidate.code === term.lang));
+  const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
+  const order = new Map(langs.map((candidate, index) => [candidate.code, index]));
+  return listed
+    .filter((term) => term.lang === lang)
+    .map((term) => {
+      const group = listed
+        .filter((candidate) => candidate.taxonomy === term.taxonomy && candidate.translation_group === term.translation_group)
+        .sort((a, b) => order.get(a.lang)! - order.get(b.lang)!);
+      const alternates = group.length > 1 ? group.map((candidate) => ({ hreflang: candidate.lang, href: absolute(termPath(candidate, langs), site) })) : [];
+      const defaultTerm = group.find((candidate) => candidate.lang === defaultLang);
+      if (alternates.length > 0 && defaultTerm) alternates.push({ hreflang: "x-default", href: absolute(termPath(defaultTerm, langs), site) });
+      return { loc: absolute(termPath(term, langs), site), alternates };
+    });
+}
+
+export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, terms: Term[] = []): SitemapUrl[] {
   return [
     blogIndexUrl(entries, langs, site, lang),
     ...entries
@@ -65,6 +84,7 @@ export function languageSitemapUrls(entries: Entry[], langs: Language[], site: s
         lastmod: entry.updated_at,
         alternates: alternatesFor(entry, entries, langs, site),
       })),
+    ...termUrls(terms, langs, site, lang),
   ];
 }
 
@@ -81,8 +101,8 @@ export function urlSetXml(urls: SitemapUrl[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${body}${body ? "\n" : ""}</urlset>\n`;
 }
 
-export function languageSitemapXml(entries: Entry[], langs: Language[], site: string | URL, lang: string): string {
-  return urlSetXml(languageSitemapUrls(entries, langs, site, lang));
+export function languageSitemapXml(entries: Entry[], langs: Language[], site: string | URL, lang: string, terms: Term[] = []): string {
+  return urlSetXml(languageSitemapUrls(entries, langs, site, lang, terms));
 }
 
 export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {
@@ -101,11 +121,14 @@ export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {
 // alternates link translations in the other languages and drop the noindex
 // ones; one list tag per type and language stays small where a group:<id> tag
 // per translation group would grow with the site.
-export function languageSitemapCacheTags(entries: Entry[], langs: Language[], lang: string): string[] {
+// Terms of every language are tagged: a sitemap lists its own term archives
+// and their translations as hreflang alternates.
+export function languageSitemapCacheTags(entries: Entry[], langs: Language[], lang: string, terms: Term[] = []): string[] {
   const types = new Set(["post", ...entries.map((entry) => entry.type)]);
   return [
     "site",
     ...langs.map((candidate) => `lang:${candidate.code}`),
     ...langs.flatMap((candidate) => [...types].map((type) => `list:${type}:${candidate.code}`)),
+    ...terms.map((term) => `term:${term.id}`),
   ];
 }
