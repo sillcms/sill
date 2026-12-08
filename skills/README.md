@@ -46,7 +46,7 @@ Know which kind of skill you are writing. A capability skill supplies something 
 
 ## Retiring a skill
 
-A capability skill whose evals pass without the skill gets deleted. Do not keep it because it is already written: every loaded skill costs context and can steer a capable model away from a better answer. Build to delete by keeping each capability skill small, self-contained and separate from durable preference rules.
+When a new model ships, rerun the skill evals with and without each capability skill, and compare tokens and turns as well as pass rate: two setups can score the same while one costs twice as much. A capability skill whose evals pass without the skill gets deleted. Do not keep it because it is already written: every loaded skill costs context and can steer a capable model away from a better answer. Build to delete by keeping each capability skill small, self-contained and separate from durable preference rules.
 
 ## Origin
 
