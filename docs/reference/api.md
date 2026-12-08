@@ -102,6 +102,10 @@ The supported scopes are the capability names used by the admin API:
 | Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any` |
 | Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage` |
 
+## Two-step verification
+
+The code step allows ten failed attempts per user in 15 minutes, across sessions and API replicas. Anyone who knows a user's password can complete the password step and use those attempts with wrong codes, blocking that user's code step for 15 minutes after the last failure. That denial-of-service edge is the trade-off of a per-user guess limit: without it, distributed clients could keep guessing codes against the account.
+
 ## API
 
 | Route | Token | What |
