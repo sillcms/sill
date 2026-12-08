@@ -25,6 +25,7 @@ var updateGuards = flag.Bool("update-guards", false, "rewrite testdata/route_gua
 func TestAdminRouteGuardsGolden(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.TwoFactorEnabled = true
+		d.PasskeysEnabled = true
 	})
 
 	roles := make([]string, 0, len(auth.RoleCapabilities))

@@ -5,6 +5,7 @@ DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contr
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+DELETE /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 DELETE /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -31,6 +32,7 @@ GET /api/v1/admin/oauth/grants none=401 administrator=passed author=passed contr
 GET /api/v1/admin/password-reset/requirements none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
@@ -44,6 +46,7 @@ GET /api/v1/admin/users none=401 administrator=passed author=403 contributor=403
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
+PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/draft/publish none=401 administrator=passed author=passed contributor=403 editor=passed
@@ -55,10 +58,14 @@ POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed con
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/password-reset none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/security/passkeys/register/begin none=401 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/security/passkeys/register/finish none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor/recovery-codes none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor/verify none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/session/passkey/begin none=passed administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/session/passkey/finish none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/two-factor none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
