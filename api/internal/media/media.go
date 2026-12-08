@@ -204,23 +204,6 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	return m, err
 }
 
-// GetLocalized returns one media item with its text resolved for lang.
-func (s *Store) GetLocalized(ctx context.Context, id uuid.UUID, lang string) (Item, error) {
-	lang, _, err := s.language(ctx, lang)
-	if err != nil {
-		return Item{}, err
-	}
-	var m Item
-	err = scan(s.pool.QueryRow(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
-		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2
-		WHERE m.id=$1`, id, lang), &m)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Item{}, ErrNotFound
-	}
-	return m, err
-}
-
 // GetText returns the effective alt text and caption for lang.
 func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, error) {
 	lang, isDefault, err := s.language(ctx, lang)

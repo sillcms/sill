@@ -171,9 +171,9 @@ An image block has this shape:
 {"_type":"image","_key"?:string,"src":string,"alt":string,"caption"?:string,"width":int,"height":int}
 ```
 
-`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses replace
-`alt` and `caption` with the media library text for the entry language, falling back to the default language.
-`alt` may be empty only for a decorative image. `width` and `height` are positive pixel sizes.
+`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses fill empty
+`alt` and `caption` values from the media library text for the entry language, falling back to the default language;
+text saved on the block wins. `alt` may be empty only for a decorative image. `width` and `height` are positive pixel sizes.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.
