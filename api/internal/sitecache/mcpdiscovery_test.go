@@ -232,9 +232,12 @@ func TestAgentCatalogRequiresConfiguredSiteURL(t *testing.T) {
 	}
 
 	for _, path := range []string{"/.well-known/ard.json", "/.well-known/agent.json"} {
-		status, _, _ := request(t, app, http.MethodGet, path, nil)
+		status, header, _ := request(t, app, http.MethodGet, path, nil)
 		if status != http.StatusNotFound {
 			t.Fatalf("GET %s status = %d, want 404", path, status)
+		}
+		if got := header.Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("GET %s Cache-Control = %q, want no-store", path, got)
 		}
 	}
 }
