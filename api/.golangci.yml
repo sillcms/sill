@@ -1,0 +1,18 @@
+# CI passes only-new-issues, so only lines a change touches can fail the check.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    # Errors are wrapped with %w and tested with errors.Is / errors.As, never == or a type switch.
+    - errorlint
+
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: true
+
+run:
+  timeout: 5m

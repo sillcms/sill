@@ -39,6 +39,9 @@ prefixes. Add a body when the why is not obvious.
   miss the trailing slash, wrong canonicals or hreflang, and sitemap or `robots.txt` gaps. Run it
   locally with `scripts/link-check.sh` (it creates and wipes its own database in the compose
   PostgreSQL), or point it at a throwaway database with `LINK_CHECK_DATABASE_URL`.
+- **Lint:** the `check` job also runs golangci-lint (config in `api/.golangci.yml`) and fails only
+  on issues in lines the pull request changes. Run the same check locally from `api/`:
+  `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
 - **Review:** a model or person other than the author reviews the change, and the review is posted
   on the pull request. Fix each finding, or answer it with the reason it is not a bug.
 
