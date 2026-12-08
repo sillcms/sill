@@ -383,8 +383,9 @@ func TestWorkerScheduledSlugMoveKeepsManagedRedirectForAuthor(t *testing.T) {
 		Scan(&slug, &needsReview, &reason); err != nil {
 		t.Fatalf("read entry and draft: %v", err)
 	}
-	if slug != "author-live" || !needsReview || reason == nil || *reason == "" {
-		t.Fatalf("author scheduled move left slug %q needs_review %v reason %v, want author-live marked needs_review with a reason", slug, needsReview, reason)
+	wantReason := "a managed redirect uses this address; ask an editor to remove it first"
+	if slug != "author-live" || !needsReview || reason == nil || *reason != wantReason {
+		t.Fatalf("author scheduled move left slug %q needs_review %v reason %v, want author-live marked needs_review with reason %q", slug, needsReview, reason, wantReason)
 	}
 	var redirects int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM redirects WHERE source_path = '/blog/redirect-target/'`).Scan(&redirects); err != nil {
