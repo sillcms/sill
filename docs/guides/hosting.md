@@ -56,8 +56,7 @@ grep -rn 'postgres:17@' api/Dockerfile web/Dockerfile docker-compose.yml .github
 ### Railway notes
 
 Railway can run the API image directly from `api/Dockerfile`, plus a separate web service and a
-PostgreSQL database. Set `DATABASE_URL` from Railway PostgreSQL, choose a strong `PUBLIC_TOKEN`, set
-the same value as `CMS_PUBLIC_TOKEN` on the web service, and point `RENDER_ORIGIN_URL` at the web
+PostgreSQL database. Set `DATABASE_URL` from Railway PostgreSQL and point `RENDER_ORIGIN_URL` at the web
 service's private Railway address and port. Route the public Railway domain only to the front-door
 port (`8080` or the port configured in `SITE_LISTEN_ADDR`). No Railway build hook or CDN feature is
 required for normal cache invalidation.

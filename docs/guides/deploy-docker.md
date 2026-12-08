@@ -9,7 +9,7 @@ The CMS is early and not ready for production. The admin API listener is private
 | Container | Runs | Ports and storage |
 | --- | --- | --- |
 | `postgres` | PostgreSQL 17 for content, users, redirects and River jobs | `127.0.0.1:5442` on the host; persistent `pgdata` volume |
-| `api` | One Go binary: migrations at startup, River jobs, the admin/build API on `8795`, media and the public front door on `8080` | `8795` bound to `127.0.0.1`; `8080` published by Docker; persistent `media` volume for local media |
+| `api` | One Go binary: migrations at startup, River jobs, the admin API and internal public content API on `8795`, media and the public front door on `8080` | `8795` bound to `127.0.0.1`; `8080` published by Docker; persistent `media` volume for local media |
 | `web` | Astro server-mode renderer | `4321` bound to `127.0.0.1` |
 
 A content write queues a River job in the same PostgreSQL transaction. After the debounce, the job purges the affected cache tags through PostgreSQL LISTEN/NOTIFY; the public site does not rebuild. The renderer and admin API are not public services.
@@ -32,7 +32,7 @@ Copy the example file and edit `.env`:
 cp .env.example .env
 ```
 
-Generate `POSTGRES_PASSWORD` and `PUBLIC_TOKEN` by running this command once for each value:
+Generate `POSTGRES_PASSWORD`:
 
 ```sh
 openssl rand -hex 32
@@ -42,11 +42,8 @@ Set at least:
 
 ```dotenv title=".env"
 POSTGRES_PASSWORD=<one-random-hex-value>
-PUBLIC_TOKEN=<a-different-random-hex-value>
 SITE_URL=https://cms.example.com
 ```
-
-The compose file uses `PUBLIC_TOKEN` for both the API's `PUBLIC_TOKEN` and the renderer's `CMS_PUBLIC_TOKEN`, so the two services necessarily match; setting `CMS_PUBLIC_TOKEN` alone in `.env` does not change the compose renderer.
 
 The defaults run live mode with `PAGE_CACHE=memory`, `PUBLISHERS=cache`, local media under `/data/media` in the `api` container, and a ten MiB upload limit. Optional cache lifetime, public API rate, media, logging, webhook and site identity settings are documented in [Configuration](../reference/configuration.md).
 
@@ -154,7 +151,7 @@ Use [Backups](backups.md) for the procedure: `scripts/backup.sh` writes a compre
 
 ### The API keeps restarting
 
-Read `docker compose logs api`. Startup fails when `PUBLIC_TOKEN` is missing, shorter than 16 characters or still `change-me-public`, when `DATABASE_URL` is wrong, or when a migration fails. The renderer does not start serving correct pages until the API is healthy.
+Read `docker compose logs api`. Startup fails when `DATABASE_URL` is wrong or when a migration fails. The renderer does not start serving correct pages until the API is healthy.
 
 ### `/readyz` returns 503
 
@@ -162,7 +159,7 @@ The front-door process is running but cannot ping PostgreSQL. Check the database
 
 ### The site returns 502 through the proxy
 
-Confirm the proxy targets `127.0.0.1:8080` or the host's front-door port, not `8795` or `4321`. Then check `docker compose logs web`: the renderer must reach `http://api:8795` inside the compose network, and its token comes from the same `PUBLIC_TOKEN` value as the API.
+Confirm the proxy targets `127.0.0.1:8080` or the host's front-door port, not `8795` or `4321`. Then check `docker compose logs web`: the renderer must reach `http://api:8795` inside the compose network.
 
 ### Media uploads disappear after recreating containers
 

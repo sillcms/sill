@@ -40,7 +40,7 @@ func draftRequest(t *testing.T, app *fiber.App, method string, id uuid.UUID, suf
 // counts admin saves, not public content.
 func publicViews(t *testing.T, app *fiber.App, slug string) (int, map[string]any, int, map[string]any) {
 	t.Helper()
-	site, siteRaw, _ := apiRequestHeader(t, app, http.MethodGet, "/api/v1/public/entries/page/en/"+slug, "public-token-123456", nil, nil)
+	site, siteRaw, _ := apiRequestHeader(t, app, http.MethodGet, "/api/public/v1/entries/page/en/"+slug, "", nil, nil)
 	api, apiRaw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/page/en/"+slug, "", nil)
 	decode := func(raw []byte) map[string]any {
 		var out map[string]any
@@ -106,7 +106,7 @@ func TestWorkingDraftStaysOffPublicSiteUntilPublished(t *testing.T) {
 	if s, _, a, _ := publicViews(t, app, newSlug); s != http.StatusNotFound || a != http.StatusNotFound {
 		t.Fatalf("draft slug is public: site %d api %d", s, a)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/entries?type=page&lang=en", "public-token-123456", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?type=page&lang=en", "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("public list: %d %s", status, raw)
 	}

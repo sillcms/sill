@@ -22,7 +22,6 @@ if ! pg_url_parse LINK_CHECK "$DATABASE_URL"; then
 fi
 api_port="${LINK_CHECK_API_PORT:-18795}"
 site_url="https://link-check.example/"
-public_token="link-check-public-token-0123456789"
 work=$(mktemp -d)
 # Set LINK_CHECK_OUT_DIR to keep the built site for a closer look after a failure.
 site="${LINK_CHECK_OUT_DIR:-$work/site}"
@@ -43,7 +42,7 @@ pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code,
 (
   cd "$work"
   LISTEN_ADDR="127.0.0.1:$api_port" SITE_LISTEN_ADDR="127.0.0.1:$((api_port + 1))" \
-    PUBLIC_TOKEN="$public_token" SITE_URL="$site_url" MEDIA_DIR="$work/media" \
+    SITE_URL="$site_url" MEDIA_DIR="$work/media" \
     LOG_REQUESTS=false exec ./server
 ) >"$work/api.log" 2>&1 &
 api_pid=$!
@@ -61,7 +60,7 @@ CMS_API_URL="$api_url" CMS_ADMIN_TOKEN="$admin_token" bun scripts/link-check-see
   cd web
   bun install --frozen-lockfile >/dev/null
   OUTPUT=static ASTRO_OUT_DIR="$site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
-    CMS_PUBLIC_TOKEN="$public_token" CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" \
+    CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" \
     ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 )
 

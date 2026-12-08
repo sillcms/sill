@@ -128,9 +128,9 @@ example because its slug was edited), the CMS upserts a 301 from the old entry U
 
 At static build time `web/src/pages/_redirects.ts` still emits `_redirects` in the
 Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
-451 rows are emitted as comments for hosts that cannot represent them. They remain visible through
-`GET /api/v1/public/redirects`. `POST /api/v1/public/not-found` upserts hit counts, and the admin
-endpoint returns the 100 most-hit paths for editorial review.
+451 rows are emitted as comments for hosts that cannot represent them. The build reads the table
+from the private API listener; the front door does not expose it publicly. The front door upserts
+not-found hit counts itself, and the admin endpoint returns the 100 most-hit paths for editorial review.
 
 ## Cache lifetime and redirects in memory
 

@@ -7,29 +7,7 @@ import (
 	"gocms/api/internal/redirects"
 )
 
-func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
-	pub.Get("/redirects", func(c fiber.Ctx) error {
-		list, err := d.Redirects.List(c.Context())
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, list)
-	})
-	pub.Post("/not-found", func(c fiber.Ctx) error {
-		type notFoundInput struct {
-			Path string `json:"path"`
-		}
-		body, err := bindBody[notFoundInput](c)
-		if err != nil {
-			return err
-		}
-		nf, err := d.Redirects.RecordNotFound(c.Context(), body.Path)
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusCreated, nf)
-	})
-
+func registerRedirectRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {

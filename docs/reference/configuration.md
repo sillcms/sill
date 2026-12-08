@@ -8,12 +8,11 @@ All settings are environment variables. `.env.example` lists them with safe loca
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `TEST_DATABASE_URL` | none | Test database; tests skip cleanly without it |
-| `LISTEN_ADDR` | `:8795` | Admin/public JSON API listener |
+| `LISTEN_ADDR` | `:8795` | Admin JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
 | `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
-| `PUBLIC_TOKEN` | required, 16+ chars | Read-only token used by Astro for the private `/api/v1/public` build API |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
@@ -32,7 +31,6 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `MCP_PUBLIC_URL` | empty | The public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`; empty means the site publishes no MCP discovery files. It must be an absolute `http(s)` URL when set |
 | `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
-| `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |

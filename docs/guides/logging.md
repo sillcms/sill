@@ -56,7 +56,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
 
-The database URL, the public token, the deploy hook URL and secret, the bot signing key and the S3 secret access key are typed `logging.Secret` and print as `[redacted]` in any log record.
+The database URL, the deploy hook URL and secret, the bot signing key and the S3 secret access key are typed `logging.Secret` and print as `[redacted]` in any log record.
 
 ## OpenTelemetry export
 

@@ -1,6 +1,5 @@
 // Read-only client for the CMS public API. In static mode it runs at build
-// time; in server mode it runs inside the private renderer. The token never
-// reaches the browser.
+// time; in server mode it runs inside the private renderer.
 export type Language = { code: string; url_prefix: string; is_default: boolean; direction: "ltr" | "rtl" };
 export type Seo = { title?: string; description?: string; canonical?: string; robots?: string; og_image?: string };
 export type Entry = {
@@ -9,11 +8,14 @@ export type Entry = {
   slug: string;
   lang: string;
   translation_group: string;
+  url?: string;
   title: string;
   body: PTBlock[];
   seo: Seo;
   published_at?: string;
   updated_at: string;
+  translations?: TranslationRef[];
+  terms?: EntryTerm[];
 };
 export type SearchHit = {
   type: "post" | "page";
@@ -25,7 +27,7 @@ export type SearchHit = {
   published_at?: string;
 };
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
-export type TranslationRef = { lang: string; slug: string };
+export type TranslationRef = { lang: string; slug: string; url?: string };
 export type Taxonomy = "category" | "tag";
 export type TermSeo = { title?: string; description?: string };
 export type Term = {
@@ -53,7 +55,7 @@ export type Redirect = {
 };
 export type MenuItem = { label: string; href?: string; new_tab: boolean; children?: MenuItem[] };
 export type Menu = { id?: string; location: string; lang: string; name: string; items: MenuItem[] };
-export type PTSpan ={ _type: "span"; text: string; marks?: string[] };
+export type PTSpan = { _type: "span"; text: string; marks?: string[] };
 export type PTBlock = {
   _type: string;
   _key?: string;
@@ -78,10 +80,9 @@ export { entryPath } from "./paths";
 
 const base = process.env.CMS_API_URL ?? import.meta.env?.CMS_API_URL ?? "http://localhost:8795";
 const publicAPIBase = new URL("/api/public/v1", base).href;
-const token = process.env.CMS_PUBLIC_TOKEN ?? import.meta.env?.CMS_PUBLIC_TOKEN ?? "";
 
 async function request(path: string): Promise<Response> {
-  return fetch(new URL(path, base), { headers: { Authorization: `Bearer ${token}` } });
+  return fetch(publicAPIBase + path);
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -99,17 +100,50 @@ async function getOptional<T>(path: string): Promise<T | null> {
 
 const esc = encodeURIComponent;
 
-export const languages = async () => (await get<{ data: Language[] }>("/api/v1/public/languages")).data;
-export const entries = async (lang = "", type = "") =>
-  (await get<{ data: Entry[] }>(`/api/v1/public/entries?lang=${esc(lang)}&type=${esc(type)}`)).data;
-// One page of published entries plus the published count per language.
-export const entriesPage = async (lang: string, type: string, limit: number, offset: number) =>
-  await get<{ data: Entry[]; counts: Record<string, number> }>(
-    `/api/v1/public/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}&offset=${offset}`,
+export const languages = async () => (await get<{ data: Language[] }>("/languages")).data;
+
+type EntriesPage = { data: Entry[]; next_cursor: string | null; counts: Record<string, number> };
+
+const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string) =>
+  await get<EntriesPage>(
+    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
   );
+
+// The public API is keyset-paged. The site's numbered pages keep their offsets
+// by reading forward only as far as the page they render.
+const keysetLimit = (needed: number, fetched: number) => Math.min(100, needed - fetched);
+
+async function entriesThrough(lang: string, type: string, needed: number): Promise<EntriesPage> {
+  const data: Entry[] = [];
+  let counts: Record<string, number> = {};
+  let cursor: string | undefined;
+  do {
+    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor);
+    data.push(...page.data);
+    counts = page.counts;
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor && data.length < needed);
+  return { data, counts, next_cursor: cursor ?? null };
+}
+
+const newestFirst = (a: Entry, b: Entry) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || b.id.localeCompare(a.id);
+
+export const entries = async (lang = "", type = "") => {
+  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY)).data;
+  const langs = await languages();
+  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY)));
+  return lists.flatMap((list) => list.data).sort(newestFirst);
+};
+
+// One numbered page of published entries plus the published count per language.
+export const entriesPage = async (lang: string, type: string, limit: number, offset: number) => {
+  const page = await entriesThrough(lang, type, offset + limit);
+  return { data: page.data.slice(offset, offset + limit), counts: page.counts };
+};
+
 export const menu = async (location: string, lang: string) =>
-  (await getOptional<{ data: Menu }>(`/api/v1/public/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
-export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;
+  (await getOptional<{ data: Menu }>(`/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
+export const redirects = async () => (await get<{ data: Redirect[] }>("/redirects")).data;
 
 export async function searchEntries(lang: string, query: string, limit = 20, fetcher?: typeof fetch): Promise<SearchResult> {
   const api = createClient<PublicPaths>({ baseUrl: publicAPIBase, fetch: fetcher ?? fetch });
@@ -129,19 +163,46 @@ const termPageSize = 100;
 
 // Every term in every language, with its published-entry count.
 export async function terms(): Promise<Term[]> {
-  const out: Term[] = [];
-  for (let offset = 0; ; offset += termPageSize) {
-    const page = (await get<{ data: Term[] }>(`/api/v1/public/terms?limit=${termPageSize}&offset=${offset}`)).data;
-    out.push(...page);
-    if (page.length < termPageSize) return out;
-  }
+  const langs = await languages();
+  const lists = await Promise.all(
+    langs.map(async (language) => {
+      const out: Term[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await get<{ data: Term[]; next_cursor: string | null }>(
+          `/terms?lang=${esc(language.code)}&limit=${termPageSize}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
+        );
+        out.push(...page.data);
+        cursor = page.next_cursor ?? undefined;
+      } while (cursor);
+      return out;
+    }),
+  );
+  return lists
+    .flat()
+    .sort((a, b) => a.taxonomy.localeCompare(b.taxonomy) || a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, offset: number): Promise<TermArchive | null> {
-  const result = await getOptional<{ data: Entry[]; term: Term; translations: TermTranslation[] }>(
-    `/api/v1/public/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries?limit=${limit}&offset=${offset}`,
+type TermArchivePage = EntriesPage & { term: Term; translations: TermTranslation[] };
+
+const termArchivePage = async (taxonomy: Taxonomy, lang: string, slug: string, limit: number, cursor?: string) =>
+  await getOptional<TermArchivePage>(
+    `/terms/${esc(taxonomy)}/${esc(lang)}/${esc(slug)}/entries?limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
   );
-  return result ? { term: result.term, entries: result.data, translations: result.translations } : null;
+
+export async function termArchive(taxonomy: Taxonomy, lang: string, slug: string, limit: number, offset: number): Promise<TermArchive | null> {
+  const needed = offset + limit;
+  const first = await termArchivePage(taxonomy, lang, slug, keysetLimit(needed, 0));
+  if (!first) return null;
+  const data = [...first.data];
+  let cursor = first.next_cursor ?? undefined;
+  while (cursor && data.length < needed) {
+    const page = await termArchivePage(taxonomy, lang, slug, keysetLimit(needed, data.length), cursor);
+    if (!page) return null;
+    data.push(...page.data);
+    cursor = page.next_cursor ?? undefined;
+  }
+  return { term: first.term, entries: data.slice(offset, needed), translations: first.translations };
 }
 
 export async function publishedEntry(
@@ -149,10 +210,8 @@ export async function publishedEntry(
   lang: string,
   slug: string,
 ): Promise<{ entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] } | null> {
-  const result = await getOptional<{ data: Entry; translations: TranslationRef[]; terms: EntryTerm[] | null }>(
-    `/api/v1/public/entries/${esc(type)}/${esc(lang)}/${esc(slug)}`,
-  );
-  return result ? { entry: result.data, translations: result.translations, terms: result.terms ?? [] } : null;
+  const result = await getOptional<{ data: Entry }>(`/entries/${esc(type)}/${esc(lang)}/${esc(slug)}`);
+  return result ? { entry: result.data, translations: result.data.translations ?? [], terms: result.data.terms ?? [] } : null;
 }
 
 export type HomeRef = { type: "post" | "page"; slug: string };
@@ -173,7 +232,7 @@ export type SiteSettings = {
 // A static build renders every page from one snapshot, so it asks once.
 let buildSettings: Promise<SiteSettings> | undefined;
 export function siteSettings(): Promise<SiteSettings> {
-  const load = async () => (await get<{ data: SiteSettings }>("/api/v1/public/settings")).data;
+  const load = async () => (await get<{ data: SiteSettings }>("/settings")).data;
   if (!isStaticOutput) return load();
   buildSettings ??= load();
   return buildSettings;

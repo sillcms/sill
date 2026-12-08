@@ -59,7 +59,6 @@ services:
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
-      PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
@@ -107,7 +106,6 @@ services:
     environment:
       <<: *site-env
       CMS_API_URL: http://api:8795
-      CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
     ports:
       - "127.0.0.1:4321:4321"
 

@@ -25,7 +25,7 @@ import (
 	"gocms/api/internal/webhooks"
 )
 
-const publicToken = "public-token-for-tests"
+const publicToken = "cms_public_token_for_tests"
 
 // adminToken is an administrator's API token, created per app in newApp.
 var adminToken string
@@ -46,15 +46,14 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	}
 	adminToken = plaintext
 	deps := httpapi.Deps{
-		Pool:        pool,
-		Store:       store,
-		Deploys:     deploys,
-		Auth:        authStore,
-		Redirects:   redirects.NewStore(pool, &testdb.Notifier{}),
-		Menus:       menus.NewStore(pool, &testdb.Notifier{}),
-		Terms:       terms.NewStore(pool, &testdb.Notifier{}),
-		Webhooks:    webhooks.NewStore(pool),
-		PublicToken: publicToken,
+		Pool:      pool,
+		Store:     store,
+		Deploys:   deploys,
+		Auth:      authStore,
+		Redirects: redirects.NewStore(pool, &testdb.Notifier{}),
+		Menus:     menus.NewStore(pool, &testdb.Notifier{}),
+		Terms:     terms.NewStore(pool, &testdb.Notifier{}),
+		Webhooks:  webhooks.NewStore(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)
@@ -87,11 +86,11 @@ func request(t *testing.T, app *fiber.App, method, path, token, body string) (in
 	return resp.StatusCode, out
 }
 
-func TestAuthRequiredAndPublicTokenCannotReachAdmin(t *testing.T) {
+func TestAdminRequiresAUserTokenAndLegacyPublicRouteIsGone(t *testing.T) {
 	app, _ := newApp(t)
 
-	if status, _ := request(t, app, http.MethodGet, "/api/v1/public/languages", "", ""); status != http.StatusUnauthorized {
-		t.Fatalf("public route without token status = %d, want 401", status)
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/public/languages", "", ""); status != http.StatusNotFound {
+		t.Fatalf("legacy public route status = %d, want 404", status)
 	}
 	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/entries", "", ""); status != http.StatusUnauthorized {
 		t.Fatalf("admin route without token status = %d, want 401", status)
@@ -122,8 +121,8 @@ func TestAdminCreatePublicRead404UntilPublishedThen200(t *testing.T) {
 		t.Fatalf("create status field = %q, want draft", created.Data.Status)
 	}
 
-	path := "/api/v1/public/entries/post/en/hello-api"
-	if status, _ := request(t, app, http.MethodGet, path, publicToken, ""); status != http.StatusNotFound {
+	path := "/api/public/v1/entries/post/en/hello-api"
+	if status, _ := request(t, app, http.MethodGet, path, "", ""); status != http.StatusNotFound {
 		t.Fatalf("public read before publish status = %d, want 404", status)
 	}
 
@@ -132,7 +131,7 @@ func TestAdminCreatePublicRead404UntilPublishedThen200(t *testing.T) {
 		t.Fatalf("publish status = %d body %s, want 200", status, body)
 	}
 
-	status, body = request(t, app, http.MethodGet, path, publicToken, "")
+	status, body = request(t, app, http.MethodGet, path, "", "")
 	if status != http.StatusOK {
 		t.Fatalf("public read after publish status = %d body %s, want 200", status, body)
 	}
@@ -142,8 +141,8 @@ func TestAdminCreatePublicRead404UntilPublishedThen200(t *testing.T) {
 	if err := json.Unmarshal(body, &publicRead); err != nil {
 		t.Fatalf("decode public response: %v", err)
 	}
-	if publicRead.Data.ID != created.Data.ID || publicRead.Data.Status != "published" {
-		t.Fatalf("public entry id/status = %s/%q", publicRead.Data.ID, publicRead.Data.Status)
+	if publicRead.Data.ID != created.Data.ID || publicRead.Data.Title != created.Data.Title {
+		t.Fatalf("public entry id/title = %s/%q", publicRead.Data.ID, publicRead.Data.Title)
 	}
 }
 
@@ -176,7 +175,7 @@ func TestErrorBodiesDoNotContainSQLOrInternalDetails(t *testing.T) {
 	}
 
 	pool.Close()
-	status, body := request(t, app, http.MethodGet, "/api/v1/public/languages", publicToken, "")
+	status, body := request(t, app, http.MethodGet, "/api/public/v1/languages", publicToken, "")
 	if status != http.StatusInternalServerError {
 		t.Fatalf("closed database status = %d body %s, want 500", status, body)
 	}

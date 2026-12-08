@@ -293,9 +293,9 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 		t.Fatalf("publish entry: %v", err)
 	}
 
-	list, err := store.ListPublic(ctx, "category", "en", 0, 0)
+	list, _, err := store.ListPublicKeyset(ctx, "category", "en", 100, nil)
 	if err != nil {
-		t.Fatalf("ListPublic: %v", err)
+		t.Fatalf("ListPublicKeyset: %v", err)
 	}
 	var counted *terms.CountedTerm
 	for i := range list {
@@ -314,9 +314,9 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE entries SET publish_at = $2 WHERE id = $1`, published.ID, publishAt); err != nil {
 		t.Fatalf("set publish_at: %v", err)
 	}
-	entries, err := store.ListEntries(ctx, term.ID, 0, 0)
+	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, nil)
 	if err != nil {
-		t.Fatalf("ListEntries: %v", err)
+		t.Fatalf("ListEntriesKeyset: %v", err)
 	}
 	if len(entries) != 1 || entries[0].ID != published.ID {
 		t.Fatalf("term entries = %#v, want only published entry %s", entries, published.ID)
@@ -458,18 +458,18 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 		t.Fatalf("corrupt entry language fixture: %v", err)
 	}
 
-	list, err := store.ListPublic(ctx, "category", "en", 0, 0)
+	list, _, err := store.ListPublicKeyset(ctx, "category", "en", 100, nil)
 	if err != nil {
-		t.Fatalf("ListPublic: %v", err)
+		t.Fatalf("ListPublicKeyset: %v", err)
 	}
 	for _, counted := range list {
 		if counted.ID == term.ID && counted.Count != 0 {
 			t.Fatalf("mismatched entry counted %d times, want 0", counted.Count)
 		}
 	}
-	entries, err := store.ListEntries(ctx, term.ID, 0, 0)
+	entries, _, err := store.ListEntriesKeyset(ctx, term.ID, 100, nil)
 	if err != nil {
-		t.Fatalf("ListEntries: %v", err)
+		t.Fatalf("ListEntriesKeyset: %v", err)
 	}
 	if len(entries) != 0 {
 		t.Fatalf("mismatched entries = %#v, want none", entries)

@@ -30,7 +30,7 @@ func staticTestPublisher(pool *pgxpool.Pool, outputDir, webDir, script string) *
 	return &deploy.StaticPublisher{
 		Pool: pool, OutputDir: outputDir, WebDir: webDir,
 		BuildCmd: staticShellQuote(script), Timeout: 5 * time.Second,
-		APIURL: "http://api.test", PublicToken: "test-public-token",
+		APIURL: "http://api.test",
 	}
 }
 
@@ -64,7 +64,7 @@ func TestStaticPublisherSuccessSetsEnvironmentAndSwitchesCurrent(t *testing.T) {
 	outputDir := t.TempDir()
 	script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
-printf '%s|%s|%s' "$OUTPUT" "$CMS_API_URL" "$CMS_PUBLIC_TOKEN" > "$ASTRO_OUT_DIR/env.txt"
+printf '%s|%s' "$OUTPUT" "$CMS_API_URL" > "$ASTRO_OUT_DIR/env.txt"
 printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 echo build-ok
 `)
@@ -79,7 +79,7 @@ echo build-ok
 	if err != nil {
 		t.Fatalf("read env output: %v", err)
 	}
-	if got, want := string(env), "static|http://api.test|test-public-token"; got != want {
+	if got, want := string(env), "static|http://api.test"; got != want {
 		t.Fatalf("build environment = %q, want %q", got, want)
 	}
 	if names := staticBuildDirNames(t, outputDir); len(names) != 1 {
@@ -105,7 +105,6 @@ printf '<h1>old</h1>' > "$ASTRO_OUT_DIR/index.html"
 mkdir -p "$ASTRO_OUT_DIR"
 echo partial > "$ASTRO_OUT_DIR/partial.txt"
 echo broken-build-output
-echo "token=$CMS_PUBLIC_TOKEN" >&2
 exit 1
 `)
 	err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "content_changed"})
@@ -114,9 +113,6 @@ exit 1
 	}
 	if !strings.Contains(err.Error(), "broken-build-output") {
 		t.Fatalf("Publish error does not include build output: %q", err.Error())
-	}
-	if strings.Contains(err.Error(), "test-public-token") || !strings.Contains(err.Error(), "token=[redacted]") {
-		t.Fatalf("Publish error leaks or drops the public token line: %q", err.Error())
 	}
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Fatalf("current = %q after failure, want unchanged %q", after, before)

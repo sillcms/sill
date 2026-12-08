@@ -9,7 +9,7 @@ import (
 	"gocms/api/internal/media"
 )
 
-func registerMediaRoutes(_, adm fiber.Router, d Deps) {
+func registerMediaRoutes(adm fiber.Router, d Deps) {
 	adm.Post("/media", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
 		file, err := c.FormFile("file")
 		if err != nil {

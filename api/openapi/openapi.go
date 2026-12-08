@@ -4,8 +4,7 @@ package openapi
 
 import _ "embed"
 
-// Admin describes the tokened API on LISTEN_ADDR: /api/v1/admin and the
-// /api/v1/public build API.
+// Admin describes the tokened admin API on LISTEN_ADDR.
 //
 //go:embed admin.json
 var Admin []byte

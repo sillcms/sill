@@ -15,7 +15,7 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | `page-{slug}.php` | `page-<slug>.astro` in the active theme | No editor-selected page-template field exists |
 | `404.php` | `web/src/pages/404.astro` and the theme's `404.astro` | Return status 404 and `site` cache tag |
 | `header.php`, `footer.php` | The theme's `Layout.astro` or components it calls | Keep shared SEO and theme contracts |
-| category/tag archive | `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
+| category/tag archive | `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
 | search template | `search.astro` in the active theme | Uses the public search read; invalid or busy searches are not cached |
 | author/date archive | explicit Astro route if fixed data suffices | No public author archive helper exists |
 | `single-{post_type}.php`, custom-type archive | not built | Entry type is restricted to `post` and `page` |
@@ -32,7 +32,7 @@ Astro routes are explicit. The catch-all route currently resolves all CMS entrie
 | title/content | `entry.title` and Portable Text `entry.body` |
 | excerpt/custom fields | No generic fields; derive presentation only when requirements allow it |
 | featured image | No dedicated field; `seo.og_image` is metadata, not a general image model |
-| `register_nav_menu()` / `wp_nav_menu()` | A menu per location and language from `PUT /api/v1/admin/menus/:location/:lang`, read with `GET /api/v1/public/menus/:location/:lang`; items link to an entry or a URL, up to 3 levels |
+| `register_nav_menu()` / `wp_nav_menu()` | A menu per location and language from `PUT /api/v1/admin/menus/:location/:lang`, read with `GET /api/public/v1/menus/:location/:lang`; items link to an entry or a URL, up to 3 levels |
 | Customizer value | Theme token or environment configuration when deployment-owned; editor settings are not built |
 | sidebar/widget | Fixed Astro component; editor-managed widgets are not built |
 | shortcode/block | Content migration plus a trusted Portable Text renderer for known shapes; extension API not built |
@@ -50,7 +50,7 @@ Media upload and metadata administration exist, but `web/src/lib/cms.ts` has no 
 | `the_permalink()` | `entryPath(entry, languages)` |
 | `get_the_date()` | `entry.published_at` or `entry.updated_at` |
 | language switcher | detail translations plus `entryPath`; language indexes use `blogPath`/`homePath` |
-| `get_terms()`, `get_the_terms()` | `GET /api/v1/public/terms`, and the `terms` array on each public entry |
+| `get_terms()`, `get_the_terms()` | `GET /api/public/v1/terms`, and the `terms` array on each public entry |
 | `get_search_form()` | fixed visual form only; search backend not built |
 
 WordPress conditional tags become route knowledge. Use the resolved route kind for front page, entry, blog index, and 404 state instead of global flags or repeated pathname parsing.

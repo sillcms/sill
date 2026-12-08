@@ -1,8 +1,8 @@
 # API versioning
 
-The CMS version is the path segment in `/api/v1` for the admin and build APIs and `/api/public/v1` for the public content API.
+The CMS version is the path segment in `/api/v1` for the admin API and `/api/public/v1` for the public content API.
 
-Additive changes happen inside the current version: new endpoints, new response fields, and new optional query parameters or headers. Removing or renaming a field, changing a field's type or meaning, or tightening validation requires the next versioned path, such as `/api/v2`. When a v2 API ships, the release notes announce it and v1 remains available for at least six months.
+Additive changes happen inside the current version: new endpoints, new response fields, and new optional query parameters or headers. Removing or renaming a field, changing a field's type or meaning, or tightening validation requires the next versioned path, such as `/api/v2`. When a v2 API ships, the release notes announce it and v1 remains available for at least six months. Owner decision D31 makes the removed private build API `/api/v1/public` an exception to that overlap; [upgrading.md](upgrading.md) has the migration notes.
 
 Error responses use RFC 9457 `application/problem+json`. The deprecated `error` member duplicates `detail` for one release so older clients can migrate; new clients read `detail`. Every response carries `X-Request-Id`, and problem responses repeat it as `request_id`.
 

@@ -101,11 +101,10 @@ func TestUserAndTokenRoutes(t *testing.T) {
 	}
 
 	app := httpapi.New(httpapi.Deps{
-		Pool:        pool,
-		Store:       content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
-		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
-		Auth:        authStore,
-		PublicToken: "public-token-for-tests",
+		Pool:  pool,
+		Store: content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Terms: terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Auth:  authStore,
 	})
 	request := func(method, path, token string, body []byte) *http.Response {
 		t.Helper()
@@ -220,11 +219,10 @@ func TestAuthorCannotEditAnotherAuthorsEntry(t *testing.T) {
 	}
 
 	app := httpapi.New(httpapi.Deps{
-		Pool:        pool,
-		Store:       contentStore,
-		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
-		Auth:        authStore,
-		PublicToken: "public-token-for-tests",
+		Pool:  pool,
+		Store: contentStore,
+		Terms: terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Auth:  authStore,
 	})
 	body, _ := json.Marshal(map[string]any{
 		"type":  "post",

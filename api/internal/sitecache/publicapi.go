@@ -301,6 +301,7 @@ func publicAPIRouteAllowed(path string) bool {
 		publicAPIPrefix + "/entries",
 		publicAPIPrefix + "/terms",
 		publicAPIPrefix + "/search",
+		publicAPIPrefix + "/settings",
 		publicAPIPrefix + "/openapi.json":
 		return true
 	}

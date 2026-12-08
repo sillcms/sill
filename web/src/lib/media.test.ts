@@ -16,6 +16,7 @@ test("values Astro cannot render as an image are dropped", () => {
 test("the site's public media URLs are read from the media origin", () => {
   expect(mediaSrc("https://example.test/media/a.png", "http://api:8080", "https://example.test")).toBe("http://api:8080/media/a.png");
   expect(mediaSrc("https://example.test/other/a.png", "http://api:8080", "https://example.test")).toBe("https://example.test/other/a.png");
+  expect(mediaSrc("https://api-site.test/media/a.png", "http://api:8080", "https://renderer-site.test")).toBe("http://api:8080/media/a.png");
 });
 
 test("a missing or unreachable image is reported unavailable", async () => {

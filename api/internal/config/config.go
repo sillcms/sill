@@ -18,7 +18,6 @@ type Config struct {
 	ListenAddr             string
 	SiteListenAddr         string
 	RenderOriginURL        string
-	PublicToken            logging.Secret
 	DeployHookURL          logging.Secret
 	DeployHookSecret       logging.Secret
 	DeployDebounce         time.Duration
@@ -59,7 +58,6 @@ func Load() (Config, error) {
 		ListenAddr:             getenv("LISTEN_ADDR", ":8795"),
 		SiteListenAddr:         getenv("SITE_LISTEN_ADDR", ":8080"),
 		RenderOriginURL:        getenv("RENDER_ORIGIN_URL", "http://localhost:4321"),
-		PublicToken:            logging.Secret(os.Getenv("PUBLIC_TOKEN")),
 		DeployHookURL:          logging.Secret(os.Getenv("DEPLOY_HOOK_URL")),
 		DeployHookSecret:       logging.Secret(os.Getenv("DEPLOY_HOOK_SECRET")),
 		DeployDebounce:         30 * time.Second,
@@ -265,12 +263,6 @@ func Load() (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
-	}
-	if len(c.PublicToken) < 16 {
-		return c, errors.New("PUBLIC_TOKEN must be at least 16 characters")
-	}
-	if c.PublicToken == "change-me-public" {
-		return c, errors.New("PUBLIC_TOKEN must not be the example value from .env.example")
 	}
 	return c, nil
 }

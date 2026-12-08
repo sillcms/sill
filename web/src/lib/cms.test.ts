@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { searchEntries, type SearchHit } from "./cms";
+import { entriesPage, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -38,5 +38,157 @@ describe("searchEntries", () => {
     const { fetch } = recorder(500, { status: 500, detail: "internal error", code: "internal" });
     const error = await searchEntries("en", "hello", 20, fetch).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(ApiError);
+  });
+});
+
+
+function entry(id: number): Entry {
+  return {
+    id: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
+    type: "post",
+    slug: `post-${id}`,
+    lang: "en",
+    translation_group: `group-${id}`,
+    title: `Post ${id}`,
+    body: [],
+    seo: {},
+    updated_at: "2026-01-02T03:04:05Z",
+  };
+}
+
+async function withFetch(fetcher: typeof fetch, run: () => Promise<void>) {
+  const original = globalThis.fetch;
+  globalThis.fetch = fetcher;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+describe("keyset-backed site reads", () => {
+  test("entriesPage asks for only the rows its first page shows", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) => entry(index));
+    const calls: string[] = [];
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      const limit = Number(url.searchParams.get("limit"));
+      return Response.json({ data: rows.slice(0, limit), next_cursor: "page-2", counts: { en: 25 } });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      const page = await entriesPage("en", "post", 10, 0);
+      expect(page.data.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
+      expect(page.counts).toEqual({ en: 25 });
+    });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+  });
+
+  test("entriesPage walks cursors only as far as its offset requires", async () => {
+    const rows = Array.from({ length: 105 }, (_, index) => entry(index));
+    const calls: string[] = [];
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      const cursor = url.searchParams.get("cursor");
+      const data = cursor ? rows.slice(100) : rows.slice(0, 100);
+      return Response.json({ data, next_cursor: cursor ? null : "page-2", counts: { en: 105 } });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      const page = await entriesPage("en", "post", 10, 95);
+      expect(page.data.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
+      expect(page.counts).toEqual({ en: 105 });
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain("/api/public/v1/entries?");
+    expect(calls[0]).toContain("limit=100");
+    expect(calls[0]).not.toContain("cursor=");
+    expect(calls[1]).toContain("cursor=page-2");
+    expect(calls[1]).toContain("limit=5");
+  });
+
+
+  test("terms walks the public keyset pages", async () => {
+    const term = (id: number): Term => ({ id: `term-${id}`, taxonomy: "tag", lang: "en", slug: `term-${String(id).padStart(3, "0")}`, name: `Term ${id}`, description: "", translation_group: `tg-${id}` });
+    const rows = Array.from({ length: 101 }, (_, index) => term(index));
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
+      const cursor = url.searchParams.get("cursor");
+      return Response.json({ data: cursor ? rows.slice(100) : rows.slice(0, 100), next_cursor: cursor ? null : "terms-2" });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      const all = await terms();
+      expect(all).toHaveLength(101);
+      expect(all.some((item) => item.slug === "term-100")).toBe(true);
+    });
+  });
+
+  test("termArchive asks for only the rows its first page shows", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) => entry(index));
+    const calls: string[] = [];
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      const limit = Number(url.searchParams.get("limit"));
+      return Response.json({
+        data: rows.slice(0, limit),
+        next_cursor: "page-2",
+        counts: {},
+        term: { id: "term-1", taxonomy: "tag", lang: "en", slug: "news", name: "News", description: "", translation_group: "tg", count: 25 },
+        translations: [],
+      });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      const archive = await termArchive("tag", "en", "news", 10, 0);
+      expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
+    });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+  });
+
+  test("termArchive preserves the offset contract over cursored API pages", async () => {
+    const rows = Array.from({ length: 105 }, (_, index) => entry(index));
+    const calls: string[] = [];
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname + url.search);
+      const cursor = url.searchParams.get("cursor");
+      const limit = Number(url.searchParams.get("limit"));
+      const start = cursor ? 100 : 0;
+      return Response.json({
+        data: rows.slice(start, start + limit),
+        next_cursor: cursor ? null : "page-2",
+        counts: {},
+        term: { id: "term-1", taxonomy: "tag", lang: "en", slug: "news", name: "News", description: "", translation_group: "tg", count: 105 },
+        translations: [],
+      });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      const archive = await termArchive("tag", "en", "news", 10, 95);
+      expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
+    });
+    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("100");
+    expect(new URL(calls[1], "https://cms.test").searchParams.get("limit")).toBe("5");
+  });
+
+  test("publishedEntry reads embedded translations and terms", async () => {
+    const value = {
+      ...entry(1),
+      translations: [{ lang: "de", slug: "hallo", url: "https://example.test/de/blog/hallo/" }],
+      terms: [{ id: "term-1", taxonomy: "tag", slug: "news", name: "News" }],
+    };
+    const fetcher = (async () => Response.json({ data: value })) as unknown as typeof fetch;
+    await withFetch(fetcher, async () => {
+      const result = await publishedEntry("post", "en", "post-1");
+      expect(result?.translations).toEqual([{ lang: "de", slug: "hallo", url: "https://example.test/de/blog/hallo/" }]);
+      expect(result?.terms).toEqual([{ id: "term-1", taxonomy: "tag", slug: "news", name: "News" }]);
+    });
   });
 });

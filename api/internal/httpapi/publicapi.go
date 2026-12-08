@@ -27,22 +27,24 @@ const (
 
 type publicTranslation struct {
 	Lang string `json:"lang"`
+	Slug string `json:"slug"`
 	URL  string `json:"url"`
 }
 
 type publicEntry struct {
-	ID           uuid.UUID           `json:"id"`
-	Type         string              `json:"type"`
-	Lang         string              `json:"lang"`
-	Slug         string              `json:"slug"`
-	URL          string              `json:"url"`
-	Title        string              `json:"title"`
-	Body         json.RawMessage     `json:"body"`
-	SEO          json.RawMessage     `json:"seo"`
-	PublishedAt  *time.Time          `json:"published_at"`
-	UpdatedAt    time.Time           `json:"updated_at"`
-	Translations []publicTranslation `json:"translations"`
-	Terms        []terms.Summary     `json:"terms"`
+	ID               uuid.UUID           `json:"id"`
+	Type             string              `json:"type"`
+	Lang             string              `json:"lang"`
+	Slug             string              `json:"slug"`
+	TranslationGroup uuid.UUID           `json:"translation_group"`
+	URL              string              `json:"url"`
+	Title            string              `json:"title"`
+	Body             json.RawMessage     `json:"body"`
+	SEO              json.RawMessage     `json:"seo"`
+	PublishedAt      *time.Time          `json:"published_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+	Translations     []publicTranslation `json:"translations"`
+	Terms            []terms.Summary     `json:"terms"`
 }
 
 const publicSearchMaxQuery = 200
@@ -79,6 +81,20 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, langs)
 	})
+	get("/redirects", func(c fiber.Ctx) error {
+		list, err := d.Redirects.List(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	get("/settings", func(c fiber.Ctx) error {
+		s, err := d.SiteSettings.Public(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, s)
+	})
 	get("/entries", func(c fiber.Ctx) error {
 		lang := c.Query("lang")
 		if lang == "" {
@@ -99,7 +115,8 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, c.Query("type"), limit, cursor)
+		typ := c.Query("type")
+		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor)
 		if err != nil {
 			return err
 		}
@@ -107,7 +124,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
+		counts, err := d.Store.PublishedCounts(c.Context(), typ)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more), "counts": counts})
 	})
 	get("/search", func(c fiber.Ctx) error {
 		query := strings.TrimSpace(c.Query("q"))
@@ -232,7 +253,18 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": data, "next_cursor": nextCursor(entries, more)})
+		count, err := d.Terms.PublishedCount(c.Context(), term)
+		if err != nil {
+			return err
+		}
+		translations, err := d.Terms.Translations(c.Context(), term)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{
+			"data": data, "next_cursor": nextCursor(entries, more),
+			"term": terms.CountedTerm{Term: term, Count: count}, "translations": translations,
+		})
 	})
 	get("/terms/:taxonomy/:lang/:slug", func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
@@ -419,24 +451,25 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 	publicTranslations := make([]publicTranslation, 0, len(translations))
 	for _, translation := range translations {
 		path := redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: translation.Slug, Lang: translation.Lang}, pathLangs)
-		publicTranslations = append(publicTranslations, publicTranslation{Lang: translation.Lang, URL: absolutePublicURL(site, path)})
+		publicTranslations = append(publicTranslations, publicTranslation{Lang: translation.Lang, Slug: translation.Slug, URL: absolutePublicURL(site, path)})
 	}
 	if termList == nil {
 		termList = []terms.Summary{}
 	}
 	return publicEntry{
-		ID:           entry.ID,
-		Type:         entry.Type,
-		Lang:         entry.Lang,
-		Slug:         entry.Slug,
-		URL:          entryURL,
-		Title:        entry.Title,
-		Body:         absoluteImageURLs(entry.Body, site),
-		SEO:          absoluteSEOImage(entry.SEO, site),
-		PublishedAt:  entry.PublishedAt,
-		UpdatedAt:    entry.UpdatedAt,
-		Translations: publicTranslations,
-		Terms:        termList,
+		ID:               entry.ID,
+		Type:             entry.Type,
+		Lang:             entry.Lang,
+		Slug:             entry.Slug,
+		TranslationGroup: entry.TranslationGroup,
+		URL:              entryURL,
+		Title:            entry.Title,
+		Body:             absoluteImageURLs(entry.Body, site),
+		SEO:              absoluteSEOImage(entry.SEO, site),
+		PublishedAt:      entry.PublishedAt,
+		UpdatedAt:        entry.UpdatedAt,
+		Translations:     publicTranslations,
+		Terms:            termList,
 	}
 }
 

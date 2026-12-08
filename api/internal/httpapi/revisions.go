@@ -7,7 +7,7 @@ import (
 	"gocms/api/internal/auth"
 )
 
-func registerRevisionRoutes(_ fiber.Router, adm fiber.Router, d Deps) {
+func registerRevisionRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries/:id/revisions", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

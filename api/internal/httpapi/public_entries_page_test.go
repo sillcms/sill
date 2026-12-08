@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,17 +15,17 @@ import (
 	"gocms/api/internal/testdb"
 )
 
-func TestPublicEntriesPageUsesLimitOffsetAndCounts(t *testing.T) {
+func TestPublicEntriesPageUsesCursorAndCounts(t *testing.T) {
 	app, pool := testApp(t)
 	ctx := context.Background()
-	public := "public-token-123456"
 	type page struct {
-		Data   []content.Entry  `json:"data"`
-		Counts map[string]int64 `json:"counts"`
+		Data       []content.Entry  `json:"data"`
+		Counts     map[string]int64 `json:"counts"`
+		NextCursor string           `json:"next_cursor"`
 	}
 	get := func(query string) page {
 		t.Helper()
-		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/public/entries?lang=en&type=post&"+query, public, nil)
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&type=post&"+query, "", nil)
 		if status != fiber.StatusOK {
 			t.Fatalf("GET %s status = %d body %s, want 200", query, status, raw)
 		}
@@ -54,19 +55,22 @@ func TestPublicEntriesPageUsesLimitOffsetAndCounts(t *testing.T) {
 		ids = append(ids, entry.ID)
 	}
 
-	first := get("limit=2&offset=0")
+	first := get("limit=2")
 	if len(first.Data) != 2 || first.Data[0].ID != ids[2] || first.Data[1].ID != ids[1] {
 		t.Fatalf("first page = %+v, want the two newest posts", first.Data)
 	}
 	if got := first.Counts["en"] - before; got != 3 {
 		t.Fatalf("en count grew by %d, want 3", got)
 	}
-	second := get("limit=2&offset=2")
+	if first.NextCursor == "" {
+		t.Fatal("first page has no next_cursor")
+	}
+	second := get("limit=2&cursor=" + url.QueryEscape(first.NextCursor))
 	if len(second.Data) == 0 || second.Data[0].ID != ids[0] {
 		t.Fatalf("second page = %+v, want the oldest new post first", second.Data)
 	}
 
-	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/public/entries?lang=en&type=post", public, nil)
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang=en&type=post", "", nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("unpaged status = %d body %s", status, raw)
 	}
@@ -74,7 +78,7 @@ func TestPublicEntriesPageUsesLimitOffsetAndCounts(t *testing.T) {
 	if err := json.Unmarshal(raw, &unpaged); err != nil {
 		t.Fatalf("decode unpaged: %v", err)
 	}
-	if _, ok := unpaged["counts"]; ok {
-		t.Fatalf("unpaged response carries counts: %s", raw)
+	if _, ok := unpaged["counts"]; !ok {
+		t.Fatalf("unpaged response lacks counts: %s", raw)
 	}
 }

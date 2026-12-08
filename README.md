@@ -7,7 +7,7 @@ A content management system with a Go API and an [Astro](https://astro.build/) f
 You need Go 1.26, [Bun](https://bun.sh/) and Docker.
 
 ```sh
-cp .env.example .env            # set PUBLIC_TOKEN and CMS_PUBLIC_TOKEN to the same random value
+cp .env.example .env
 docker compose up -d            # PostgreSQL on :5442
 cd api && go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
 cd api && go run ./cmd/server   # migrations, API, jobs and the public front door
@@ -133,6 +133,7 @@ Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people 
 | Document | Covers |
 | --- | --- |
 | [API reference](docs/reference/api.md) | Routes, roles and tokens |
+| [API upgrade notes](docs/api/upgrading.md) | Breaking API changes and migration steps |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |

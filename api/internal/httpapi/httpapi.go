@@ -1,13 +1,10 @@
-// Package httpapi exposes the CMS as one JSON API:
-//
-//	/api/v1/public/*  read-only, published content, PUBLIC_TOKEN (used by the Astro build)
-//	/api/v1/admin/*   reads and writes, per-user cms_ API tokens or a session cookie, with role capabilities
+// Package httpapi exposes the CMS JSON API: /api/public/v1 reads published
+// content anonymously, and /api/v1/admin reads and writes with per-user cms_
+// API tokens or a session cookie, with role capabilities.
 package httpapi
 
 import (
-	"crypto/subtle"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -35,7 +32,6 @@ type Deps struct {
 	Redirects     *redirects.Store
 	Auth          *auth.Store
 	Deploys       *deploy.Notifier
-	PublicToken   string
 	SiteURL       string
 	Media         *media.Store
 	MediaMaxBytes int64
@@ -102,19 +98,16 @@ func New(d Deps) *fiber.App {
 	})
 	registerPublicAPIRoutes(app, d)
 
-	pub := app.Group("/api/v1/public", bearer(d.PublicToken))
-	registerPublicEntryRoutes(pub, d)
-
 	registerLoginRoutes(app, d)
 	adm := app.Group("/api/v1/admin", auth.Middleware(d.Auth))
 	registerSessionRoutes(adm, d)
-	registerRedirectRoutes(pub, adm, d)
-	registerRevisionRoutes(pub, adm, d)
+	registerRedirectRoutes(adm, d)
+	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
-	registerMediaRoutes(pub, adm, d)
-	registerMenuRoutes(pub, adm, d)
-	registerTermRoutes(pub, adm, d)
-	registerSettingsRoutes(pub, adm, d)
+	registerMediaRoutes(adm, d)
+	registerMenuRoutes(adm, d)
+	registerTermRoutes(adm, d)
+	registerSettingsRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerDeployRoutes(adm, d)
@@ -122,19 +115,4 @@ func New(d Deps) *fiber.App {
 	registerTokenRoutes(adm, d)
 
 	return app
-}
-
-// bearer accepts any of the given tokens, compared in constant time.
-func bearer(tokens ...string) fiber.Handler {
-	return func(c fiber.Ctx) error {
-		got, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
-		if ok {
-			for _, t := range tokens {
-				if subtle.ConstantTimeCompare([]byte(got), []byte(t)) == 1 {
-					return c.Next()
-				}
-			}
-		}
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
-	}
 }

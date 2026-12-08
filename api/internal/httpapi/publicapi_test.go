@@ -85,7 +85,7 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("entry data = %v", payload["data"])
 	}
-	allowed := []string{"body", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translations", "type", "updated_at", "url"}
+	allowed := []string{"body", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
 	keys := make([]string, 0, len(entry))
 	for key := range entry {
 		keys = append(keys, key)
@@ -119,7 +119,7 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if len(termsOut) != 1 || termsOut[0].(map[string]any)["slug"] != "news" || termsOut[0].(map[string]any)["taxonomy"] != "category" {
 		t.Fatalf("terms = %v", termsOut)
 	}
-	for _, forbidden := range []string{"author_id", "status", "publish_at", "created_at", "translation_group"} {
+	for _, forbidden := range []string{"author_id", "status", "publish_at", "created_at"} {
 		if _, ok := entry[forbidden]; ok {
 			t.Fatalf("internal field %s leaked", forbidden)
 		}
@@ -339,10 +339,11 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	for path, want := range map[string]wantShape{
 		"/api/public/v1/languages":                         {keys: []string{"data"}},
+		"/api/public/v1/entries?lang=" + lang:              {keys: []string{"data", "next_cursor", "counts"}},
 		"/api/public/v1/terms?lang=" + lang:                {keys: []string{"data", "next_cursor"}},
 		"/api/public/v1/terms/tag/" + lang + "/go":         {keys: []string{"id", "taxonomy", "lang", "slug", "name", "description"}, inData: true},
 		"/api/public/v1/menus/main/" + lang:                {keys: []string{"location", "lang", "items"}, inData: true},
-		"/api/public/v1/terms/tag/" + lang + "/go/entries": {keys: []string{"data", "next_cursor"}},
+		"/api/public/v1/terms/tag/" + lang + "/go/entries": {keys: []string{"data", "next_cursor", "term", "translations"}},
 	} {
 		status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
 		if status != http.StatusOK {
@@ -382,7 +383,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	sort.Strings(gotPaths)
 	wantPaths := []string{
-		"/entries", "/entries/{type}/{lang}/{slug}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search",
+		"/entries", "/entries/{type}/{lang}/{slug}", "/languages", "/menus/{location}/{lang}", "/openapi.json", "/search", "/settings",
 		"/terms", "/terms/{taxonomy}/{lang}/{slug}", "/terms/{taxonomy}/{lang}/{slug}/entries",
 	}
 	if fmt.Sprint(gotPaths) != fmt.Sprint(wantPaths) {
@@ -471,12 +472,8 @@ func TestPublicAPIMediaTextKeepsBlockValues(t *testing.T) {
 
 	for _, path := range []string{
 		"/api/public/v1/entries/post/" + lang + "/media-block-text",
-		"/api/v1/public/entries/post/" + lang + "/media-block-text",
 	} {
 		token := ""
-		if strings.HasPrefix(path, "/api/v1/public/") {
-			token = "public-token-123456"
-		}
 		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
 		if status != http.StatusOK {
 			t.Fatalf("%s status = %d, body %s", path, status, raw)
@@ -521,6 +518,4 @@ func TestPublicAPIResolvesMediaTextByLanguage(t *testing.T) {
 	}
 	assertText("/api/public/v1/entries/post/"+translatedLang+"/media-text", "", "translated alt", "translated caption")
 	assertText("/api/public/v1/entries/post/"+fallbackLang+"/media-text", "", "default alt", "default caption")
-	assertText("/api/v1/public/entries/post/"+translatedLang+"/media-text", "public-token-123456", "translated alt", "translated caption")
-	assertText("/api/v1/public/entries/post/"+fallbackLang+"/media-text", "public-token-123456", "default alt", "default caption")
 }

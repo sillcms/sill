@@ -70,7 +70,6 @@ jobs:
         if: needs.scope.outputs.code != 'false'
         env:
           POSTGRES_PASSWORD: ci
-          PUBLIC_TOKEN: ci-public-token-0123456789
         run: |
           exposed=$(docker compose --profile app --profile test config --format json | jq -r '.services | to_entries[] | .key as $s
             | (.value.ports // [])[] | select((.host_ip // "") | IN("127.0.0.1", "::1") | not)
@@ -80,7 +79,6 @@ jobs:
         if: needs.scope.outputs.code != 'false'
         env:
           POSTGRES_PASSWORD: ci
-          PUBLIC_TOKEN: ci-public-token-0123456789
           SITE_NAME: Acme
         run: |
           diff=$(docker compose --profile app config --format json | jq -r '.services.api.environment as $api

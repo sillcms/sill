@@ -177,6 +177,20 @@ func TestPublicAPIPurgeAndDisabledModes(t *testing.T) {
 	}
 }
 
+func TestPublicAPIDoesNotExposeRedirects(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), nil)
+
+	status, _, _ := request(t, app, http.MethodGet, "/api/public/v1/redirects", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("redirects status = %d, want 404", status)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("redirects reached upstream %d times", hits.Load())
+	}
+}
+
 func TestPublicAPIRouteAllowlist(t *testing.T) {
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool
@@ -190,6 +204,7 @@ func TestPublicAPIRouteAllowlist(t *testing.T) {
 		"/api/public/v1/terms/category/en/news",
 		"/api/public/v1/terms/category/en/news/entries",
 		"/api/public/v1/menus/main/en",
+		"/api/public/v1/settings",
 		"/api/public/v1/openapi.json",
 	} {
 		if status, _, _ := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
@@ -199,7 +214,6 @@ func TestPublicAPIRouteAllowlist(t *testing.T) {
 	before := hits.Load()
 	for _, path := range []string{
 		"/api/public/v1",
-		"/api/public/v1/redirects",
 		"/api/public/v1/entries/post/en/hello/extra",
 		"/api/public/v1/terms/category/en/news/entries/extra",
 		"/api/public/v1/menus/main",

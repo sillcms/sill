@@ -187,7 +187,6 @@ func main() {
 		Redirects:      redirectStore,
 		Auth:           authStore,
 		Deploys:        notifier,
-		PublicToken:    string(cfg.PublicToken),
 		SiteURL:        cfg.SiteURL,
 		Media:          mediaStore,
 		MediaMaxBytes:  int64(cfg.MediaMaxMB) << 20,

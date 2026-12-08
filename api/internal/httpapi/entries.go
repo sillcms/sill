@@ -11,51 +11,6 @@ import (
 	"gocms/api/internal/content"
 )
 
-// registerPublicEntryRoutes serves the legacy /api/v1/public reads the Astro
-// build uses.
-func registerPublicEntryRoutes(pub fiber.Router, d Deps) {
-	pub.Get("/languages", func(c fiber.Ctx) error {
-		langs, err := d.Store.Languages(c.Context())
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, langs)
-	})
-	pub.Get("/entries", func(c fiber.Ctx) error {
-		if c.Query("limit") != "" || c.Query("offset") != "" {
-			limit, offset, err := listPage(c)
-			if err != nil {
-				return err
-			}
-			list, err := d.Store.ListPublishedPage(c.Context(), c.Query("lang"), c.Query("type"), limit, offset)
-			if err != nil {
-				return err
-			}
-			counts, err := d.Store.PublishedCounts(c.Context(), c.Query("type"))
-			if err != nil {
-				return err
-			}
-			return c.JSON(fiber.Map{"data": list, "counts": counts})
-		}
-		list, err := d.Store.ListPublished(c.Context(), c.Query("lang"), c.Query("type"))
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, list)
-	})
-	pub.Get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
-		e, tr, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
-		if err != nil {
-			return err
-		}
-		localized := []content.Entry{e}
-		if err := resolveEntryMedia(c.Context(), d.Media, localized, c.Params("lang")); err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{"data": localized[0], "translations": tr, "terms": termList})
-	})
-}
-
 type translationProgressResponse struct {
 	Lang              string     `json:"lang"`
 	EntryExists       bool       `json:"entry_exists"`

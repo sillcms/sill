@@ -92,7 +92,7 @@ func TestMenuAPI(t *testing.T) {
 		t.Fatalf("unexpected admin get: %+v", got)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/menus/"+location+"/en", "public-token-123456", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/menus/"+location+"/en", "", nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public status = %d body %s, want 200", status, raw)
 	}
@@ -127,7 +127,7 @@ func TestMenuAPI(t *testing.T) {
 		t.Fatal("replacing a menu through the API left an old item")
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/menus/unknown-menu/en", "public-token-123456", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/menus/unknown-menu/en", "", nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("unknown public menu status = %d body %s, want 200", status, raw)
 	}

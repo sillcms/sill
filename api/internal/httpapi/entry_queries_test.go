@@ -74,29 +74,22 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 	t.Cleanup(traced.Close)
 	notifier := &testdb.Notifier{}
 	app := New(Deps{
-		Pool:        traced,
-		Store:       content.NewStore(traced, notifier),
-		Redirects:   redirects.NewStore(traced, notifier),
-		Menus:       menus.NewStore(traced, notifier),
-		Terms:       terms.NewStore(traced, notifier),
-		Media:       media.NewStore(traced, nil, notifier),
-		Auth:        auth.NewStore(traced),
-		PublicToken: "public-token-123456",
-		SiteURL:     "https://example.test",
+		Pool:      traced,
+		Store:     content.NewStore(traced, notifier),
+		Redirects: redirects.NewStore(traced, notifier),
+		Menus:     menus.NewStore(traced, notifier),
+		Terms:     terms.NewStore(traced, notifier),
+		Media:     media.NewStore(traced, nil, notifier),
+		Auth:      auth.NewStore(traced),
+		SiteURL:   "https://example.test",
 	})
 
 	paths := []string{
 		"/api/public/v1/entries?lang=" + lang,
 		"/api/public/v1/terms/tag/" + lang + "/listed-media/entries",
-		"/api/v1/public/entries?lang=" + lang,
-		"/api/v1/public/entries?lang=" + lang + "&limit=10&offset=0",
-		"/api/v1/public/terms/tag/" + lang + "/listed-media/entries",
 	}
 	for _, path := range paths {
 		token := ""
-		if strings.HasPrefix(path, "/api/v1/public/") {
-			token = "public-token-123456"
-		}
 		counter.n.Store(0)
 		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
 		if status != http.StatusOK {
@@ -135,14 +128,13 @@ func TestPublicEntryDetailQueryCount(t *testing.T) {
 	t.Cleanup(traced.Close)
 	notifier := &testdb.Notifier{}
 	app := New(Deps{
-		Pool:        traced,
-		Store:       content.NewStore(traced, notifier),
-		Redirects:   redirects.NewStore(traced, notifier),
-		Menus:       menus.NewStore(traced, notifier),
-		Terms:       terms.NewStore(traced, notifier),
-		Auth:        auth.NewStore(traced),
-		PublicToken: "public-token-123456",
-		SiteURL:     "https://example.test",
+		Pool:      traced,
+		Store:     content.NewStore(traced, notifier),
+		Redirects: redirects.NewStore(traced, notifier),
+		Menus:     menus.NewStore(traced, notifier),
+		Terms:     terms.NewStore(traced, notifier),
+		Auth:      auth.NewStore(traced),
+		SiteURL:   "https://example.test",
 	})
 
 	// Languages, the entry with its terms, and its translations.

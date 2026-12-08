@@ -42,7 +42,7 @@ func TestTermAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create author token: %v", err)
 	}
-	public := "public-token-123456"
+	public := ""
 	slug := termSlug("api-category")
 	createBody := map[string]any{
 		"taxonomy": "category", "lang": "en", "slug": slug,
@@ -102,7 +102,7 @@ func TestTermAPI(t *testing.T) {
 		t.Fatalf("publish entry status = %d body %s, want 200", status, raw)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms?taxonomy=category&lang=en", public, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms?taxonomy=category&lang=en", public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public terms status = %d body %s, want 200", status, raw)
 	}
@@ -120,7 +120,7 @@ func TestTermAPI(t *testing.T) {
 		t.Fatalf("public term count = %d, want 1", counted.Count)
 	}
 
-	termPath := "/api/v1/public/terms/category/en/" + term.Slug
+	termPath := "/api/public/v1/terms/category/en/" + term.Slug
 	status, raw = apiRequest(t, app, http.MethodGet, termPath, public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public term detail status = %d body %s, want 200", status, raw)
@@ -139,19 +139,20 @@ func TestTermAPI(t *testing.T) {
 		t.Fatalf("public term entries = %+v, want entry %s", entries, entry.ID)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/entries/post/en/"+entry.Slug, public, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/post/en/"+entry.Slug, public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public entry status = %d body %s, want 200", status, raw)
 	}
 	var payload struct {
-		Data  content.Entry   `json:"data"`
-		Terms []terms.Summary `json:"terms"`
+		Data struct {
+			Terms []terms.Summary `json:"terms"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("decode public entry: %v", err)
 	}
-	if len(payload.Terms) != 1 || payload.Terms[0].ID != term.ID || payload.Terms[0].Slug != term.Slug || payload.Terms[0].Name != term.Name {
-		t.Fatalf("public entry terms = %+v, want term %s", payload.Terms, term.ID)
+	if len(payload.Data.Terms) != 1 || payload.Data.Terms[0].ID != term.ID || payload.Data.Terms[0].Slug != term.Slug || payload.Data.Terms[0].Name != term.Name {
+		t.Fatalf("public entry terms = %+v, want term %s", payload.Data.Terms, term.ID)
 	}
 
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
@@ -229,7 +230,7 @@ func TestTermSEORoundTrip(t *testing.T) {
 		t.Fatalf("update term seo status = %d body %s, want 200", status, raw)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+slug, "public-token-123456", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/en/"+slug, "public-token-123456", nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public term status = %d body %s, want 200", status, raw)
 	}
@@ -287,11 +288,11 @@ func TestEntryTermsUseEntryEditPermission(t *testing.T) {
 
 func TestPublicTermUnknownTaxonomyReturns404(t *testing.T) {
 	app, _ := testApp(t)
-	public := "public-token-123456"
+	public := ""
 
 	for _, path := range []string{
-		"/api/v1/public/terms/foo/en/missing",
-		"/api/v1/public/terms/foo/en/missing/entries",
+		"/api/public/v1/terms/foo/en/missing",
+		"/api/public/v1/terms/foo/en/missing/entries",
 	} {
 		status, raw := apiRequest(t, app, http.MethodGet, path, public, nil)
 		if status != fiber.StatusNotFound {
@@ -369,7 +370,7 @@ func TestTermListRoutesPaginate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create editor token: %v", err)
 	}
-	public := "public-token-123456"
+	public := ""
 
 	assertPublicTermsLen := func(path string, want int) {
 		t.Helper()
@@ -377,15 +378,22 @@ func TestTermListRoutesPaginate(t *testing.T) {
 		if status != fiber.StatusOK {
 			t.Fatalf("%s status = %d body %s, want 200", path, status, raw)
 		}
-		list := decodeData[[]terms.CountedTerm](t, raw)
-		if len(list) != want {
-			t.Fatalf("%s len = %d, want %d", path, len(list), want)
+		var page struct {
+			Data []terms.CountedTerm `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		if len(page.Data) != want {
+			t.Fatalf("%s len = %d, want %d", path, len(page.Data), want)
 		}
 	}
-	publicTerms := "/api/v1/public/terms?taxonomy=tag&lang=" + lang
+	publicTerms := "/api/public/v1/terms?taxonomy=tag&lang=" + lang
 	assertPublicTermsLen(publicTerms, 50)
 	assertPublicTermsLen(publicTerms+"&limit=200", 100)
-	assertPublicTermsLen(publicTerms+"&limit=10&offset=100", 5)
+	if status, _ := apiRequest(t, app, http.MethodGet, publicTerms+"&limit=10&offset=100", public, nil); status != fiber.StatusBadRequest {
+		t.Fatalf("public terms offset status = %d, want 400", status)
+	}
 
 	assertAdminTermsLen := func(path string, want int) {
 		t.Helper()
@@ -414,8 +422,7 @@ func TestTermListRoutesPaginate(t *testing.T) {
 			t.Fatalf("%s len = %d, want %d", path, len(list), want)
 		}
 	}
-	termEntries := "/api/v1/public/terms/tag/" + lang + "/" + targetSlug + "/entries"
+	termEntries := "/api/public/v1/terms/tag/" + lang + "/" + targetSlug + "/entries"
 	assertEntriesLen(termEntries, 50)
 	assertEntriesLen(termEntries+"?limit=200", 100)
-	assertEntriesLen(termEntries+"?limit=10&offset=100", 5)
 }

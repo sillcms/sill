@@ -15,6 +15,15 @@ import (
 	"gocms/api/internal/testdb"
 )
 
+func listPublished(t *testing.T, store *content.Store, lang, typ string) []content.Entry {
+	t.Helper()
+	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil)
+	if err != nil {
+		t.Fatalf("ListPublishedKeyset: %v", err)
+	}
+	return entries
+}
+
 func validInput(slug, lang string) content.Input {
 	return content.Input{
 		Type:  "post",
@@ -227,8 +236,8 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
-		t.Fatalf("draft ListPublished len/error = %d/%v, want 0/nil", len(list), err)
+	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
+		t.Fatalf("draft published list len = %d, want 0", len(list))
 	}
 	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("draft GetPublished error = %v, want ErrNotFound", err)
@@ -237,10 +246,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if _, err := store.SetStatus(ctx, entry.ID, "published"); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	list, err := store.ListPublished(ctx, "en", "post")
-	if err != nil {
-		t.Fatalf("ListPublished: %v", err)
-	}
+	list := listPublished(t, store, "en", "post")
 	if len(list) != 1 || list[0].ID != entry.ID {
 		t.Fatalf("published list = %#v, want the entry", list)
 	}
@@ -251,8 +257,8 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if _, err := store.SetStatus(ctx, entry.ID, "private"); err != nil {
 		t.Fatalf("make private: %v", err)
 	}
-	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
-		t.Fatalf("private ListPublished len/error = %d/%v, want 0/nil", len(list), err)
+	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
+		t.Fatalf("private published list len = %d, want 0", len(list))
 	}
 	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("private GetPublished error = %v, want ErrNotFound", err)

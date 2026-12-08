@@ -4,7 +4,7 @@ Separate theme presentation from application behavior. Put request-time presenta
 
 ## Use shipped surfaces
 
-- Render navigation from `GET /api/v1/public/menus/:location/:lang`, one menu per theme location (`wp_nav_menu` locations map to menu `location` names), and add the `site` cache tag to every page that shows one.
+- Render navigation from `GET /api/public/v1/menus/:location/:lang`, one menu per theme location (`wp_nav_menu` locations map to menu `location` names), and add the `site` cache tag to every page that shows one.
 - Render category and tag links from the entry's `terms` array, and add each `term:<id>` to the page's cache tags so a rename refreshes it.
 - Use the theme registry and deployment configuration such as `SITE_THEME`. There is no Customizer or site-settings API.
 - Convert a fixed sidebar or widget to an Astro component. Editor-managed widget areas are not built.

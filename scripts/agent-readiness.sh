@@ -33,8 +33,7 @@ if [[ -z "$content_path" ]]; then
   if [[ -z "${CMS_API_URL:-}" && "$base_url" == "http://localhost:8080" ]]; then
     api_url="http://localhost:8795"
   fi
-  public_token="${CMS_PUBLIC_TOKEN:-${PUBLIC_TOKEN:-change-me-public}}"
-  content_path="$(CMS_API_URL="$api_url" CMS_PUBLIC_TOKEN="$public_token" bun "$root_dir/scripts/agent-readiness-path.ts")"
+  content_path="$(CMS_API_URL="$api_url" bun "$root_dir/scripts/agent-readiness-path.ts")"
 fi
 
 [[ "$content_path" == /* ]] || content_path="/$content_path"

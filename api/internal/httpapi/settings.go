@@ -9,15 +9,7 @@ import (
 	"gocms/api/internal/settings"
 )
 
-func registerSettingsRoutes(pub, adm fiber.Router, d Deps) {
-	pub.Get("/settings", func(c fiber.Ctx) error {
-		s, err := d.SiteSettings.Public(c.Context())
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, s)
-	})
-
+func registerSettingsRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/settings", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		s, err := d.Settings.Get(c.Context())
 		if err != nil {

@@ -58,8 +58,8 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("publish entry: %v", err)
 	}
 
-	public := "public-token-123456"
-	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+english.Slug+"/entries", public, nil)
+	public := ""
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/en/"+english.Slug+"/entries", public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("archive status = %d body %s, want 200", status, raw)
 	}
@@ -85,7 +85,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("archive term count = %d, want 1", archive.Term.Count)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/de/"+german.Slug+"/entries", public, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/de/"+german.Slug+"/entries", public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("german archive status = %d body %s, want 200", status, raw)
 	}
@@ -101,7 +101,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("german archive term = %+v, want %s with count 0", archive.Term, german.ID)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+termSlug("missing")+"/entries", public, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/en/"+termSlug("missing")+"/entries", public, nil)
 	if status != fiber.StatusNotFound {
 		t.Fatalf("unknown term archive status = %d body %s, want 404", status, raw)
 	}

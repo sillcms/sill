@@ -11,8 +11,9 @@ export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
 
 // Returns "" for anything Astro cannot render as an image: only http(s) URLs
-// and site paths work. The site's own public /media/ URLs are read from the
-// media origin too, so they are resized like relative ones.
+// and site paths work. The API marks CMS media with a /media/ path but uses its
+// own site origin, so absolute /media/ URLs are read from the media origin too;
+// an author can already use the same path relatively.
 export function mediaSrc(src: string, origin: string, siteOrigin = ""): string {
   // Browsers and URL parsers read "/\host" as "//host", so a backslash or
   // control character would turn a site path into a remote one.
@@ -26,7 +27,7 @@ export function mediaSrc(src: string, origin: string, siteOrigin = ""): string {
     return "";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-  if (siteOrigin && url.origin === siteOrigin && url.pathname.startsWith("/media/")) {
+  if (siteOrigin && url.pathname.startsWith("/media/")) {
     return new URL(url.pathname + url.search, origin).href;
   }
   return url.href;

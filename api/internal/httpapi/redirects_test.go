@@ -65,7 +65,6 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Terms:        terms.NewStore(pool, notifier),
 		Media:        media.NewStore(pool, nil, notifier),
 		Auth:         auth.NewStore(pool),
-		PublicToken:  "public-token-123456",
 		SiteURL:      "https://example.test",
 	}), pool
 }
@@ -131,7 +130,7 @@ func TestRedirectAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
-	public := "public-token-123456"
+	public := ""
 	source := "/api-old-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] + "/"
 
 	status, _ := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", admin,
@@ -156,7 +155,7 @@ func TestRedirectAPI(t *testing.T) {
 		t.Fatalf("created source = %q, want %q", created.SourcePath, source)
 	}
 
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/redirects", public, nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/redirects", public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("public list status = %d, want 200", status)
 	}
@@ -182,11 +181,10 @@ func TestRedirectAPI(t *testing.T) {
 	}
 
 	missing := "/api-missing-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] + "/"
-	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/public/not-found", public, map[string]any{"path": missing})
-	if status != fiber.StatusCreated {
-		t.Fatalf("not-found status = %d body %s, want 201", status, raw)
+	hit, err := redirects.NewStore(pool, &testdb.Notifier{}).RecordNotFound(context.Background(), missing)
+	if err != nil {
+		t.Fatalf("record not-found: %v", err)
 	}
-	hit := decodeData[redirects.NotFound](t, raw)
 	if hit.Path != missing || hit.Hits != 1 {
 		t.Fatalf("unexpected not-found hit: %+v", hit)
 	}
@@ -213,8 +211,8 @@ func TestRedirectAPI(t *testing.T) {
 	}
 
 	status, _ = apiRequest(t, app, http.MethodGet, "/api/v1/public/redirects", "", nil)
-	if status != fiber.StatusUnauthorized {
-		t.Fatalf("unauthenticated public list status = %d, want 401", status)
+	if status != fiber.StatusNotFound {
+		t.Fatalf("legacy public list status = %d, want 404", status)
 	}
 }
 
@@ -251,13 +249,12 @@ func TestRedirectSuggestionsAPIClampsLimit(t *testing.T) {
 	}
 }
 
-func TestNotFoundAPIValidation(t *testing.T) {
-	app, _ := testApp(t)
+func TestNotFoundValidation(t *testing.T) {
+	_, pool := testApp(t)
+	store := redirects.NewStore(pool, &testdb.Notifier{})
 	for _, path := range []string{"missing", "/" + strings.Repeat("a", 200), "/bad\npath"} {
-		status, _ := apiRequest(t, app, http.MethodPost, "/api/v1/public/not-found", "public-token-123456",
-			map[string]any{"path": path})
-		if status != fiber.StatusUnprocessableEntity {
-			t.Errorf("path %q status = %d, want 422", path, status)
+		if _, err := store.RecordNotFound(context.Background(), path); err == nil {
+			t.Errorf("path %q was accepted, want validation error", path)
 		}
 	}
 }

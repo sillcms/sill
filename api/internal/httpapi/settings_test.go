@@ -57,12 +57,9 @@ func TestSettingsAPI(t *testing.T) {
 	if status != fiber.StatusOK || !strings.Contains(string(raw), name) {
 		t.Fatalf("admin get = %d %s, want the saved name", status, raw)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/settings", "public-token-123456", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/settings", "", nil)
 	if status != fiber.StatusOK || !strings.Contains(string(raw), name) {
 		t.Fatalf("public get = %d %s, want the saved name", status, raw)
-	}
-	if status, _ := apiRequest(t, app, http.MethodGet, "/api/v1/public/settings", "", nil); status != fiber.StatusUnauthorized {
-		t.Fatalf("public get without token = %d, want 401", status)
 	}
 }
 
@@ -98,9 +95,9 @@ func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
 	}
 	body["seo_templates"].(map[string]any)["category"].(map[string]any)["title"] = "Category: %title% · %site%"
 
-	for _, path := range []string{"/api/v1/admin/settings", "/api/v1/public/settings"} {
+	for _, path := range []string{"/api/v1/admin/settings", "/api/public/v1/settings"} {
 		token := token
-		if strings.HasPrefix(path, "/api/v1/public") {
+		if strings.HasPrefix(path, "/api/public/") {
 			token = "public-token-123456"
 		}
 		status, raw = apiRequest(t, app, http.MethodGet, path, token, nil)

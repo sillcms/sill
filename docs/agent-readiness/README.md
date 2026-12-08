@@ -19,7 +19,7 @@ scripts/agent-readiness.sh http://localhost:8080 /en/example-post
 
 Run `scripts/agent-readiness.sh --gate` to compare the latest report with `baseline.json`. The gate fails only when a scored check that passed in the baseline no longer passes. Informational checks and baseline failures do not block development.
 
-The default compose configuration reads posts from the API on port 8795. For another deployment, set `CMS_API_URL` and `CMS_PUBLIC_TOKEN` when the API is not available at the scanned base URL. Passing a content path skips the API lookup.
+The default compose configuration reads posts from the API on port 8795. For another deployment, set `CMS_API_URL` when the API is not available at the scanned base URL. Passing a content path skips the API lookup.
 
 ## Known gaps
 

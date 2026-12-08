@@ -7,15 +7,7 @@ import (
 	"gocms/api/internal/menus"
 )
 
-func registerMenuRoutes(pub, adm fiber.Router, d Deps) {
-	pub.Get("/menus/:location/:lang", func(c fiber.Ctx) error {
-		menu, err := d.Menus.Public(c.Context(), c.Params("location"), c.Params("lang"))
-		if err != nil {
-			return err
-		}
-		return sendData(c, fiber.StatusOK, menu)
-	})
-
+func registerMenuRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/menus", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
 		list, err := d.Menus.List(c.Context())
 		if err != nil {

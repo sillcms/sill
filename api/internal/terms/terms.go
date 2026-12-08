@@ -126,36 +126,6 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Term, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, id))
 }
 
-// ListPublic returns terms with counts of published entries only.
-func (s *Store) ListPublic(ctx context.Context, taxonomy, lang string, limit, offset int) ([]CountedTerm, error) {
-	if err := validateTaxonomyFilter(taxonomy); err != nil {
-		return nil, err
-	}
-	limit, offset = normalizePagination(limit, offset)
-	rows, err := s.pool.Query(ctx, `SELECT `+tcols+`, count(e.id)::bigint
-		FROM terms t
-		LEFT JOIN entry_terms et ON et.term_id = t.id
-		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
-		WHERE ($1 = '' OR t.taxonomy = $1) AND ($2 = '' OR t.lang = $2)
-		GROUP BY t.id
-		ORDER BY t.taxonomy, t.lang, t.name, t.id
-		LIMIT $3 OFFSET $4`, taxonomy, lang, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CountedTerm{}
-	for rows.Next() {
-		var term CountedTerm
-		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
-			&term.SEO, &term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, term)
-	}
-	return out, rows.Err()
-}
-
 // GetPublic returns one term by its public taxonomy/language/slug identity.
 func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Term, error) {
 	if taxonomy != "category" && taxonomy != "tag" {
@@ -163,18 +133,6 @@ func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Ter
 	}
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM terms
 		WHERE taxonomy = $1 AND lang = $2 AND slug = $3`, taxonomy, lang, slug))
-}
-
-// ListEntries returns published entries assigned to the term, newest first.
-func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID, limit, offset int) ([]content.Entry, error) {
-	limit, offset = normalizePagination(limit, offset)
-	return content.CollectEntries(s.pool.Query(ctx, `SELECT `+content.EntryCols+`
-		FROM entries e
-		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
-			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
-			WHERE et.entry_id = e.id AND et.term_id = $1)
-		ORDER BY e.published_at DESC, e.created_at DESC, e.id
-		LIMIT $2 OFFSET $3`, termID, limit, offset))
 }
 
 // EntryTerms returns the full terms assigned to an entry for the admin API.

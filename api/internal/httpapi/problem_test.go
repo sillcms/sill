@@ -181,7 +181,7 @@ func TestRequestIDOnSuccessAndValidation(t *testing.T) {
 
 func TestAPIErrorUsesProblemDetails(t *testing.T) {
 	app := New(Deps{})
-	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/public/languages", nil))
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/admin/entries", nil))
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}

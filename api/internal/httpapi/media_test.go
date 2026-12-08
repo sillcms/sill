@@ -39,7 +39,6 @@ func mediaApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *storage.Local) {
 		Auth:          auth.NewStore(pool),
 		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
-		PublicToken:   publicToken,
 	})
 	return app, pool, driver
 }
@@ -335,7 +334,6 @@ func signedUploadApp(t *testing.T, driver *memoryUploadDriver) (*fiber.App, *pgx
 		Auth:          auth.NewStore(pool),
 		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
-		PublicToken:   publicToken,
 	})
 	return app, pool
 }

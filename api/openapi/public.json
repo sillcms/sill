@@ -505,7 +505,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryPage"
+                  "$ref": "#/components/schemas/TermArchivePage"
                 }
               }
             }
@@ -515,6 +515,35 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "operationId": "getPublicSiteSettings",
+        "summary": "Read public site settings",
+        "responses": {
+          "200": {
+            "description": "Verification tags and, per language, the site name, tagline and published home entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublicSiteSettings"
+                    }
+                  }
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -681,7 +710,8 @@
         "type": "object",
         "required": [
           "data",
-          "next_cursor"
+          "next_cursor",
+          "counts"
         ],
         "properties": {
           "data": {
@@ -696,6 +726,14 @@
               "null"
             ],
             "description": "Pass this opaque value as cursor to read the next page"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Published entry counts of the requested type by language, spanning all active languages"
           }
         }
       },
@@ -706,6 +744,7 @@
           "type",
           "lang",
           "slug",
+          "translation_group",
           "url",
           "title",
           "body",
@@ -768,6 +807,7 @@
               "type": "object",
               "required": [
                 "lang",
+                "slug",
                 "url"
               ],
               "properties": {
@@ -777,6 +817,9 @@
                 "url": {
                   "type": "string",
                   "format": "uri"
+                },
+                "slug": {
+                  "type": "string"
                 }
               }
             }
@@ -786,6 +829,10 @@
             "items": {
               "$ref": "#/components/schemas/TermSummary"
             }
+          },
+          "translation_group": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -1064,6 +1111,112 @@
           "request_id"
         ],
         "description": "RFC 9457 problem details"
+      },
+      "PublicSiteSettings": {
+        "type": "object",
+        "required": [
+          "languages"
+        ],
+        "properties": {
+          "google_site_verification": {
+            "type": "string"
+          },
+          "bing_site_verification": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "site_name": {
+                  "type": "string"
+                },
+                "tagline": {
+                  "type": "string"
+                },
+                "home": {
+                  "type": "object",
+                  "description": "Set only when the chosen entry is published",
+                  "required": [
+                    "type",
+                    "slug"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "post",
+                        "page"
+                      ]
+                    },
+                    "slug": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "TermTranslation": {
+        "type": "object",
+        "required": [
+          "id",
+          "lang",
+          "slug",
+          "count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TermArchivePage": {
+        "type": "object",
+        "required": [
+          "data",
+          "next_cursor",
+          "term",
+          "translations"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicEntry"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass this opaque value as cursor to read the next page"
+          },
+          "term": {
+            "$ref": "#/components/schemas/CountedTerm"
+          },
+          "translations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TermTranslation"
+            }
+          }
+        }
       }
     }
   },

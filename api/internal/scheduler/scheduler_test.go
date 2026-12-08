@@ -32,8 +32,9 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	}
 
 	store := content.NewStore(pool, &testdb.Notifier{})
-	if entries, err := store.ListPublished(ctx, "en", "post"); err != nil || len(entries) != 0 {
-		t.Fatalf("scheduled ListPublished len/error = %d/%v, want 0/nil", len(entries), err)
+	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("scheduled ListPublishedKeyset len/error = %d/%v, want 0/nil", len(entries), err)
 	}
 	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due"); err != content.ErrNotFound {
 		t.Fatalf("scheduled GetPublished error = %v, want ErrNotFound", err)

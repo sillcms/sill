@@ -1,6 +1,6 @@
 # API reference
 
-The admin and public JSON API listens on `LISTEN_ADDR` (default `:8795`). Public routes take the read-only `PUBLIC_TOKEN`; admin routes take a user token created with `cms user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`.
+The admin JSON API listens on `LISTEN_ADDR` (default `:8795`). Admin routes take a user token created with `cms user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`. The renderer and other content consumers use the anonymous public content API documented in [public-api.md](public-api.md).
 
 ## Versioning
 
@@ -12,7 +12,7 @@ See [docs/api/versioning.md](../api/versioning.md) for the versioning policy, id
 
 ## OpenAPI
 
-`GET /api/v1/openapi.json` serves the OpenAPI 3.1 description of this listener: the admin API and the `/api/v1/public` build API, with both bearer schemes, problem responses and paging limits. It needs no token. The anonymous content API on the front door has its own description at `/api/public/v1/openapi.json` (see [public-api.md](public-api.md)); the two are separate files because they live on different listeners with different auth, and only the public one is reachable from the site.
+`GET /api/v1/openapi.json` serves the OpenAPI 3.1 description of this admin listener. It needs no token. The content API has its own description at `/api/public/v1/openapi.json` (see [public-api.md](public-api.md)); the two are separate files because they have different routes and authentication.
 
 The sources are `api/openapi/admin.json` and `api/openapi/public.json`. A Go test fails when a registered route is missing from them or they describe a route that does not exist. `scripts/gen-api-types.sh` generates TypeScript types into `web/src/lib/api/`, used by the fetch wrapper in `web/src/lib/api/client.ts`; `scripts/check.sh` fails when the generated files are stale.
 
@@ -71,11 +71,6 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | Route | Token | What |
 |---|---|---|
 | `GET /api/v1/openapi.json` | none | OpenAPI 3.1 description of this API |
-| `GET /api/v1/public/languages` | public | Active languages |
-| `GET /api/v1/public/entries?lang=&type=` | public | Published entries |
-| `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |
-| `GET /api/v1/public/redirects` | public | Managed redirect rules |
-| `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries (optional filters `type`, `lang`, `status`, `q` on title or slug, `translation_group`), create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
 | `PUT /api/v1/admin/entries/:id` | user | Requires `If-Match: "<version>"` from the loaded entry (428 without it, 400 when it is not one strong quoted version, 409 `stale_version` with `current_version` when it is old); returns the new version in `ETag`. `?autosave=1` saves without writing a revision. A changed `translation_group`, or a changed `publish_at` on a published entry, is refused with 422 rather than dropped |
@@ -98,16 +93,12 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
-| `GET /api/v1/public/terms?taxonomy=&lang=` | public | Categories or tags with counts of published entries (`limit` default 50, max 100; `offset`) |
-| `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | public | Published entries in one category or tag, newest first (`limit`, `offset`) |
 | `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |
 | `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
 | `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
-| `GET /api/v1/public/menus/:location/:lang` | public | Navigation menu tree with resolved `href`s; unknown menus are empty |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
-| `GET /api/v1/public/settings` | public | Verification tags and, per language, site name, tagline and the published home entry (`{type, slug}`) |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
 | `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |

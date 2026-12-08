@@ -9,7 +9,7 @@ The CMS is early and not ready for production. This guide deploys the running sy
 | Service | Runs | Network |
 | --- | --- | --- |
 | PostgreSQL | Content, users, sessions, redirect rules and River job tables | Private |
-| `api` | One Go binary from `api/Dockerfile`: migrations at startup, River jobs, the admin/build API on `8795`, media, and the public front door on `8080` | Public only on `8080` |
+| `api` | One Go binary from `api/Dockerfile`: migrations at startup, River jobs, the admin API and internal public content API on `8795`, media, and the public front door on `8080` | Public only on `8080` |
 | `web` | The Astro server-mode renderer from `web/Dockerfile` on `4321` | Private |
 
 A publish queues a River job in PostgreSQL. The job purges cache tags over PostgreSQL LISTEN/NOTIFY, so Railway does not need a build hook, Redis or a CDN purge for normal publishing. Several API replicas can share the same database because every replica hears the purge notification.
@@ -21,14 +21,7 @@ Live mode is the mode this guide deploys. `SITE_RENDER_MODE=static` needs the As
 You need:
 
 - a Railway project and access to this repository,
-- a public hostname for the site, such as `https://cms.example.com`,
-- a long random value for the read-only renderer token.
-
-Generate a suitable token locally:
-
-```sh
-openssl rand -hex 32
-```
+- a public hostname for the site, such as `https://cms.example.com`.
 
 [Configuration](../reference/configuration.md) is the complete environment variable reference. This guide names the variables a Railway deployment must set; use the reference for optional cache, logging, webhook, AI-policy and media settings.
 
@@ -48,7 +41,6 @@ Set these variables on the `api` service:
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `PUBLIC_TOKEN` | the random token generated above |
 | `SITE_URL` | the site's final public origin, for example `https://cms.example.com` |
 | `RENDER_ORIGIN_URL` | `http://web.railway.internal:4321` |
 | `PORT` | `8080` |
@@ -69,12 +61,11 @@ Set these variables on the `web` service before its first build:
 | --- | --- |
 | `CMS_API_URL` | `http://api.railway.internal:8795` |
 | `PORT` | `4321` |
-| `CMS_PUBLIC_TOKEN` | the same random token as `PUBLIC_TOKEN` |
 | `CMS_MEDIA_URL` | `http://api.railway.internal:8080` |
 | `SITE_URL` | the same public origin as on `api` |
 | `MEDIA_PUBLIC_URL` | the same public media origin as on `api`, or leave it unset |
 
-Set `PORT=4321` explicitly so Railway and the Astro server agree on the renderer port. Without it, Railway's injected value can differ from the image default while the API service's `RENDER_ORIGIN_URL` expects `4321`. `SITE_URL`, `CMS_MEDIA_URL` and `MEDIA_PUBLIC_URL` are declared as `ARG` in `web/Dockerfile`, so Railway passes same-named service variables into the Docker build and bakes the values into the renderer image. Changing one of them needs a web service redeploy, not only a restart. `CMS_API_URL`, `CMS_PUBLIC_TOKEN` and the runtime `SITE_*` settings are read when the renderer runs.
+Set `PORT=4321` explicitly so Railway and the Astro server agree on the renderer port. Without it, Railway's injected value can differ from the image default while the API service's `RENDER_ORIGIN_URL` expects `4321`. `SITE_URL`, `CMS_MEDIA_URL` and `MEDIA_PUBLIC_URL` are declared as `ARG` in `web/Dockerfile`, so Railway passes same-named service variables into the Docker build and bakes the values into the renderer image. Changing one of them needs a web service redeploy, not only a restart. `CMS_API_URL` and the runtime `SITE_*` settings are read when the renderer runs.
 
 Set optional public identity and policy variables such as `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_THEME`, `SITE_NOINDEX` and the `SITE_AI_*` values on `web`. Their meanings and defaults are in [Configuration](../reference/configuration.md).
 
@@ -83,7 +74,7 @@ Set optional public identity and policy variables such as `SITE_NAME`, `SITE_DES
 1. Deploy both services. The API applies the CMS and River migrations when its process starts, before it opens its listeners.
 2. On the `api` service, set the health check path to `/readyz` and allow enough time for the first migration run. `/readyz` answers `503` until PostgreSQL is reachable; it never includes the database error in the response.
 3. Add the public Railway or custom domain only to `api`, targeted at port `8080`. Use the same origin, including `https://` and no path, as `SITE_URL`.
-4. Keep port `8795` private. It carries admin and build API routes. Keep `web` private; it holds the read-only renderer token.
+4. Keep port `8795` private. It carries admin API routes and the internal content API used by the renderer. Keep `web` private; it is an internal render origin.
 
 Verify readiness and the public front door, replacing the origin with yours:
 
@@ -131,7 +122,7 @@ Back up both the PostgreSQL database and the uploaded media. Media in the defaul
 
 ### The API service exits during startup
 
-Read the API deploy logs first. Startup fails when `DATABASE_URL` or `PUBLIC_TOKEN` is missing, when `PUBLIC_TOKEN` is shorter than 16 characters or still `change-me-public`, or when migrations cannot finish. Configuration errors are logged without secrets.
+Read the API deploy logs first. Startup fails when `DATABASE_URL` is missing or when migrations cannot finish. Configuration errors are logged without secrets.
 
 ### `/readyz` returns 503
 
@@ -147,7 +138,7 @@ Check the two private URLs first: the API service must use `RENDER_ORIGIN_URL=ht
 
 ### Pages render without current content or media
 
-A `401` in the renderer logs means `CMS_PUBLIC_TOKEN` does not exactly match the API service's `PUBLIC_TOKEN`. Broken resized images can also mean `CMS_MEDIA_URL` was unset or wrong when the web image was built; set it to the API front door's private address and redeploy `web`.
+Broken resized images can mean `CMS_MEDIA_URL` was unset or wrong when the web image was built; set it to the API front door's private address and redeploy `web`.
 
 ### Uploaded media disappear after a deploy
 

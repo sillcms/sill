@@ -112,11 +112,10 @@ func TestAdminTokenListShowsLastUsedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:        pool,
-		Store:       content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
-		Terms:       terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
-		Auth:        store,
-		PublicToken: "public-token-for-tests",
+		Pool:  pool,
+		Store: content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Terms: terms.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx)),
+		Auth:  store,
 	})
 	list := func() map[string]json.RawMessage {
 		t.Helper()

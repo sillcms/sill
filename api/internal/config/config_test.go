@@ -7,7 +7,6 @@ import (
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -40,7 +39,6 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("PAGE_CACHE", "off")
 	t.Setenv("PAGE_CACHE_MAX_MB", "32")
 	t.Setenv("PAGE_CACHE_TTL", "2m30s")
@@ -61,7 +59,6 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 
 func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("SITE_URL", "https://site.example")
 	t.Setenv("CMS_SIGNING_KEY", "c2VlZA==")
 	cfg, err := Load()
@@ -75,7 +72,6 @@ func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 
 func TestLoadReadsMCPPublicURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("MCP_PUBLIC_URL", "https://cms.example.com/mcp")
 	cfg, err := Load()
 	if err != nil {
@@ -90,7 +86,6 @@ func TestLoadRejectsInvalidMCPPublicURL(t *testing.T) {
 	for _, value := range []string{"not-a-url", "/mcp", "ftp://cms.example.com/mcp"} {
 		t.Run(value, func(t *testing.T) {
 			t.Setenv("DATABASE_URL", "postgres://example")
-			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 			t.Setenv("MCP_PUBLIC_URL", value)
 			if _, err := Load(); err == nil {
 				t.Fatalf("Load succeeded with MCP_PUBLIC_URL=%q", value)
@@ -101,7 +96,6 @@ func TestLoadRejectsInvalidMCPPublicURL(t *testing.T) {
 
 func TestLoadRejectsPageCacheTTLBelowOneSecond(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("PAGE_CACHE_TTL", "500ms")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with PAGE_CACHE_TTL below one second")
@@ -110,7 +104,6 @@ func TestLoadRejectsPageCacheTTLBelowOneSecond(t *testing.T) {
 
 func TestLoadRejectsWebhookWithoutHookURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("PUBLISHERS", "webhook")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with webhook publisher and no DEPLOY_HOOK_URL")
@@ -119,7 +112,6 @@ func TestLoadRejectsWebhookWithoutHookURL(t *testing.T) {
 
 func TestLoadRejectsWebhookWithoutHookSecret(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("PUBLISHERS", "webhook")
 	t.Setenv("DEPLOY_HOOK_URL", "https://example.test/hook")
 	if _, err := Load(); err == nil {
@@ -129,7 +121,6 @@ func TestLoadRejectsWebhookWithoutHookSecret(t *testing.T) {
 
 func TestLoadStaticModeSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("SITE_RENDER_MODE", "static")
 	t.Setenv("PUBLISHERS", "static,cache")
 	t.Setenv("STATIC_OUTPUT_DIR", "/tmp/site-output")
@@ -151,7 +142,6 @@ func TestLoadStaticModeSettings(t *testing.T) {
 
 func TestLoadRejectsStaticModeWithoutStaticPublisher(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("SITE_RENDER_MODE", "static")
 	t.Setenv("PUBLISHERS", "cache")
 	if _, err := Load(); err == nil {
@@ -161,7 +151,6 @@ func TestLoadRejectsStaticModeWithoutStaticPublisher(t *testing.T) {
 
 func TestLoadRejectsUnknownRenderMode(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("SITE_RENDER_MODE", "hybrid")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with an unknown SITE_RENDER_MODE")
@@ -170,7 +159,6 @@ func TestLoadRejectsUnknownRenderMode(t *testing.T) {
 
 func TestLoadParsesPublicAPISettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("SITE_URL", "https://www.example.test")
 	t.Setenv("PUBLIC_API_RATE", "12")
 	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.1/32")
@@ -194,7 +182,6 @@ func TestLoadRejectsInvalidPublicAPISettings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("DATABASE_URL", "postgres://example")
-			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 			t.Setenv(name, env)
 			if _, err := Load(); err == nil {
 				t.Fatalf("Load succeeded with %s=%q", name, env)
@@ -205,7 +192,6 @@ func TestLoadRejectsInvalidPublicAPISettings(t *testing.T) {
 
 func TestLoadS3Settings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	t.Setenv("MEDIA_DRIVER", "s3")
 	t.Setenv("MEDIA_S3_ENDPOINT", "https://account.r2.cloudflarestorage.com")
 	t.Setenv("MEDIA_S3_REGION", "auto")
@@ -228,7 +214,6 @@ func TestLoadRejectsIncompleteS3Settings(t *testing.T) {
 	for _, missing := range []string{"MEDIA_S3_BUCKET", "MEDIA_S3_ACCESS_KEY_ID", "MEDIA_S3_SECRET_ACCESS_KEY"} {
 		t.Run(missing, func(t *testing.T) {
 			t.Setenv("DATABASE_URL", "postgres://example")
-			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 			t.Setenv("MEDIA_DRIVER", "s3")
 			t.Setenv("MEDIA_S3_BUCKET", "media-prod")
 			t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "key")
@@ -244,7 +229,6 @@ func TestLoadRejectsIncompleteS3Settings(t *testing.T) {
 func TestLoadRejectsInvalidS3PrefixAndPublicURL(t *testing.T) {
 	base := func() {
 		t.Setenv("DATABASE_URL", "postgres://example")
-		t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 		t.Setenv("MEDIA_DRIVER", "s3")
 		t.Setenv("MEDIA_S3_BUCKET", "media-prod")
 		t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "key")
@@ -262,17 +246,8 @@ func TestLoadRejectsInvalidS3PrefixAndPublicURL(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsExamplePublicToken(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "change-me-public")
-	if _, err := Load(); err == nil {
-		t.Fatal("Load accepted the example PUBLIC_TOKEN")
-	}
-}
-
 func TestLoadTokenMaxLifetime(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)

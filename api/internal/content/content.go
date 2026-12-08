@@ -199,13 +199,6 @@ func (s *Store) Languages(ctx context.Context) ([]Language, error) {
 	return out, rows.Err()
 }
 
-// ListPublished returns published entries; empty lang or typ means all.
-func (s *Store) ListPublished(ctx context.Context, lang, typ string) ([]Entry, error) {
-	return CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
-		ORDER BY published_at DESC, id DESC`, lang, typ))
-}
-
 // TermSummary is a category or tag as embedded in a public entry response.
 type TermSummary struct {
 	ID       uuid.UUID `json:"id"`

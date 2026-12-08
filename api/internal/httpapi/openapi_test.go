@@ -14,7 +14,9 @@ import (
 )
 
 // MCP speaks JSON-RPC and is described by the MCP protocol, not OpenAPI.
-var undocumentedRoutes = []string{"/mcp"}
+// The redirect export serves only the renderer on the private API listener;
+// public.json describes the routes available through the front door.
+var undocumentedRoutes = []string{"/mcp", "/api/public/v1/redirects"}
 
 var fiberParam = regexp.MustCompile(`:([A-Za-z_]+)`)
 
