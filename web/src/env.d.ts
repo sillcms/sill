@@ -14,3 +14,10 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Astro's JSX types do not know the focusgroup attribute yet.
+declare namespace astroHTML.JSX {
+  interface HTMLAttributes {
+    focusgroup?: string | undefined | null;
+  }
+}

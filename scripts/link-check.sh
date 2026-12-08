@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Builds the site with OUTPUT=static against seeded content in two languages and checks
+# its links, canonicals, hreflang, sitemaps and robots.txt.
+# Usage: scripts/link-check.sh (local docker postgres) or LINK_CHECK_DATABASE_URL=postgres://... scripts/link-check.sh
+# The database is wiped: point it at a throwaway one, never at real content.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -z "${LINK_CHECK_DATABASE_URL:-}" ]; then
+  db="cms_linkcheck_$(pwd | cksum | cut -d' ' -f1)"
+  docker exec go-laravel-postgres-1 psql -U cms -d cms -qc "CREATE DATABASE $db" >/dev/null 2>&1 || true
+  LINK_CHECK_DATABASE_URL="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
+fi
+export DATABASE_URL="$LINK_CHECK_DATABASE_URL" PGOPTIONS="-c client_min_messages=warning"
+api_port="${LINK_CHECK_API_PORT:-18795}"
+site_url="https://link-check.example/"
+public_token="link-check-public-token-0123456789"
+work=$(mktemp -d)
+# Set LINK_CHECK_OUT_DIR to keep the built site for a closer look after a failure.
+site="${LINK_CHECK_OUT_DIR:-$work/site}"
+api_pid=""
+cleanup() {
+  if [ -n "$api_pid" ]; then kill "$api_pid" 2>/dev/null || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null
+
+(cd api && go build -o "$work/server" ./cmd/server && go build -o "$work/cms" ./cmd/cms)
+admin_token=$("$work/cms" user create --email link-check@example.test --name "Link check" --role administrator |
+  sed -n 's/^token: //p')
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code, url_prefix) VALUES ('de', 'de')" >/dev/null
+
+(
+  cd "$work"
+  LISTEN_ADDR="127.0.0.1:$api_port" SITE_LISTEN_ADDR="127.0.0.1:$((api_port + 1))" \
+    PUBLIC_TOKEN="$public_token" SITE_URL="$site_url" MEDIA_DIR="$work/media" \
+    LOG_REQUESTS=false exec ./server
+) >"$work/api.log" 2>&1 &
+api_pid=$!
+api_url="http://127.0.0.1:$api_port"
+for _ in $(seq 1 60); do
+  if curl -fs "$api_url/healthz" >/dev/null; then break; fi
+  if ! kill -0 "$api_pid" 2>/dev/null; then cat "$work/api.log"; exit 1; fi
+  sleep 0.5
+done
+curl -fs "$api_url/healthz" >/dev/null || { cat "$work/api.log"; exit 1; }
+
+CMS_API_URL="$api_url" CMS_ADMIN_TOKEN="$admin_token" bun scripts/link-check-seed.ts
+
+(
+  cd web
+  bun install --frozen-lockfile >/dev/null
+  OUTPUT=static ASTRO_OUT_DIR="$site" SITE_URL="$site_url" CMS_API_URL="$api_url" \
+    CMS_PUBLIC_TOKEN="$public_token" CMS_MEDIA_URL="http://127.0.0.1:$((api_port + 1))" \
+    ASTRO_TELEMETRY_DISABLED=1 bun run build >"$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
+)
+
+# The pages scripts/link-check-seed.ts guarantees, comma-joined per translation group.
+bun scripts/link-check.ts "$site" "$site_url" /,/de/ /about/,/de/ueber-uns/ /blog/hello/,/de/blog/hallo/ /blog/,/de/blog/ /contact/
