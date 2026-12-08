@@ -9,7 +9,7 @@ import (
 
 func registerRevisionRoutes(_ fiber.Router, adm fiber.Router, d Deps) {
 	adm.Get("/entries/:id/revisions", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -20,44 +20,44 @@ func registerRevisionRoutes(_ fiber.Router, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Get("/entries/:id/revisions/:rev", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
 		if err := canAccessRevisionEntry(c, d, id, false); err != nil {
 			return err
 		}
-		rev, err := uuid.Parse(c.Params("rev"))
+		rev, err := uuidParam(c, "rev")
 		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid revision id")
+			return err
 		}
 		r, err := d.Store.GetRevision(c.Context(), id, rev)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": r})
+		return sendData(c, fiber.StatusOK, r)
 	})
 	adm.Post("/entries/:id/revisions/:rev/restore", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
 		if err := canAccessRevisionEntry(c, d, id, true); err != nil {
 			return err
 		}
-		rev, err := uuid.Parse(c.Params("rev"))
+		rev, err := uuidParam(c, "rev")
 		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid revision id")
+			return err
 		}
 		u, _ := auth.UserFromContext(c)
 		e, err := d.Store.RestoreRevision(c.Context(), id, rev, u)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": e})
+		return sendData(c, fiber.StatusOK, e)
 	})
 }
 

@@ -13,7 +13,7 @@ func registerMenuRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": menu})
+		return sendData(c, fiber.StatusOK, menu)
 	})
 
 	adm.Get("/menus", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
@@ -21,10 +21,10 @@ func registerMenuRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Get("/menus/:id", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -32,21 +32,21 @@ func registerMenuRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": menu})
+		return sendData(c, fiber.StatusOK, menu)
 	})
 	adm.Put("/menus/:location/:lang", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
-		var in menus.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[menus.Input](c)
+		if err != nil {
+			return err
 		}
 		menu, err := d.Menus.Put(c.Context(), c.Params("location"), c.Params("lang"), in)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": menu})
+		return sendData(c, fiber.StatusOK, menu)
 	})
 	adm.Delete("/menus/:id", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}

@@ -15,7 +15,7 @@ func registerSettingsRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": s})
+		return sendData(c, fiber.StatusOK, s)
 	})
 
 	adm.Get("/settings", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
@@ -23,7 +23,7 @@ func registerSettingsRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": s})
+		return sendData(c, fiber.StatusOK, s)
 	})
 	adm.Put("/settings", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
 		in, err := settings.DecodeInput(bytes.NewReader(c.Body()))
@@ -34,6 +34,6 @@ func registerSettingsRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": s})
+		return sendData(c, fiber.StatusOK, s)
 	})
 }

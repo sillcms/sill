@@ -51,3 +51,33 @@ func TestAdminListsClampLimitAndOffset(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminMediaListClampsLimit(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+		SELECT gen_random_uuid(), 'k-' || n, 'f.png', 'image/png', 1, 'x' FROM generate_series(1, 120) AS n`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/media?limit=500", roleToken(t, pool, "administrator"), "")
+	if status != http.StatusOK {
+		t.Fatalf("limit=500 status = %d body %s, want 200", status, body)
+	}
+	var out struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 100 {
+		t.Errorf("limit=500 = %d rows, want 100", len(out.Data))
+	}
+}
+
+func TestAdminTermsListRejectsBadPagingAs400(t *testing.T) {
+	app, _ := newApp(t)
+	for _, q := range []string{"limit=abc", "offset=-1"} {
+		if status, body := request(t, app, http.MethodGet, "/api/v1/admin/terms?"+q, adminToken, ""); status != http.StatusBadRequest {
+			t.Errorf("%s status = %d body %s, want 400", q, status, body)
+		}
+	}
+}

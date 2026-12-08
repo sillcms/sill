@@ -17,21 +17,21 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Post("/webhooks", auth.Require(auth.CapWebhooksManage), func(c fiber.Ctx) error {
-		var in webhooks.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[webhooks.Input](c)
+		if err != nil {
+			return err
 		}
 		e, err := d.Webhooks.Create(c.Context(), in)
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": e})
+		return sendData(c, fiber.StatusCreated, e)
 	})
 	adm.Delete("/webhooks/:id", auth.Require(auth.CapWebhooksManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}

@@ -77,7 +77,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": langs})
+		return sendData(c, fiber.StatusOK, langs)
 	})
 	get("/entries", func(c fiber.Ctx) error {
 		lang := c.Query("lang")
@@ -169,7 +169,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		data := makePublicEntry(entry, translations, termList, langs, site)
-		return c.JSON(fiber.Map{"data": data})
+		return sendData(c, fiber.StatusOK, data)
 	})
 	get("/terms", func(c fiber.Ctx) error {
 		lang := c.Query("lang")
@@ -191,7 +191,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
 		limit, err := publicAPILimit(c)
@@ -235,7 +235,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": term})
+		return sendData(c, fiber.StatusOK, term)
 	})
 	get("/menus/:location/:lang", func(c fiber.Ctx) error {
 		langs, err := d.Store.Languages(c.Context())
@@ -249,7 +249,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": menu})
+		return sendData(c, fiber.StatusOK, menu)
 	})
 	get("/openapi.json", func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")

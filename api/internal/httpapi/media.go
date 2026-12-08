@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"errors"
-	"strconv"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -33,16 +32,17 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": item})
+		return sendData(c, fiber.StatusCreated, item)
 	})
 	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
-		var body struct {
+		type uploadInput struct {
 			Filename    string `json:"filename"`
 			ContentType string `json:"content_type"`
 			Size        int64  `json:"size"`
 		}
-		if err := c.Bind().Body(&body); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		body, err := bindBody[uploadInput](c)
+		if err != nil {
+			return err
 		}
 		if body.Filename == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "filename is required")
@@ -61,7 +61,7 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		return c.Status(fiber.StatusCreated).JSON(grant)
 	})
 	adm.Post("/media/uploads/:id/complete", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -73,49 +73,40 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": item})
+		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Get("/media", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
-		limit, offset := 50, 0
-		var err error
-		if raw := c.Query("limit"); raw != "" {
-			limit, err = strconv.Atoi(raw)
-			if err != nil || limit < 1 || limit > 100 {
-				return fiber.NewError(fiber.StatusBadRequest, "limit must be between 1 and 100")
-			}
-		}
-		if raw := c.Query("offset"); raw != "" {
-			offset, err = strconv.Atoi(raw)
-			if err != nil || offset < 0 {
-				return fiber.NewError(fiber.StatusBadRequest, "offset must be zero or greater")
-			}
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
 		}
 		items, err := d.Media.List(c.Context(), limit, offset)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": items})
+		return sendData(c, fiber.StatusOK, items)
 	})
 	adm.Patch("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		var body struct {
+		type altInput struct {
 			Alt string `json:"alt"`
 		}
-		if err := c.Bind().Body(&body); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		body, err := bindBody[altInput](c)
+		if err != nil {
+			return err
 		}
 		u, _ := auth.UserFromContext(c)
 		item, err := d.Media.UpdateAlt(c.Context(), id, body.Alt, u)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": item})
+		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Delete("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}

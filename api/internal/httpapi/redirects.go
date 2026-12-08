@@ -13,20 +13,21 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	pub.Post("/not-found", func(c fiber.Ctx) error {
-		var body struct {
+		type notFoundInput struct {
 			Path string `json:"path"`
 		}
-		if err := c.Bind().Body(&body); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		body, err := bindBody[notFoundInput](c)
+		if err != nil {
+			return err
 		}
 		nf, err := d.Redirects.RecordNotFound(c.Context(), body.Path)
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": nf})
+		return sendData(c, fiber.StatusCreated, nf)
 	})
 
 	adm.Get("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
@@ -38,36 +39,36 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Post("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
-		var in redirects.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[redirects.Input](c)
+		if err != nil {
+			return err
 		}
 		r, err := d.Redirects.Create(c.Context(), in)
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": r})
+		return sendData(c, fiber.StatusCreated, r)
 	})
 	adm.Put("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		var in redirects.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[redirects.Input](c)
+		if err != nil {
+			return err
 		}
 		r, err := d.Redirects.Update(c.Context(), id, in)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": r})
+		return sendData(c, fiber.StatusOK, r)
 	})
 	adm.Delete("/redirects/:id", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -81,6 +82,6 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 }

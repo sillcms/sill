@@ -39,7 +39,7 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	pub.Get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
 		limit, offset, err := termListPage(c)
@@ -69,11 +69,11 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": term})
+		return sendData(c, fiber.StatusOK, term)
 	})
 
 	adm.Get("/terms", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
-		limit, offset, err := termListPage(c)
+		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
@@ -81,36 +81,36 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Post("/terms", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
-		var in terms.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[terms.Input](c)
+		if err != nil {
+			return err
 		}
 		term, err := d.Terms.Create(c.Context(), in)
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"data": term})
+		return sendData(c, fiber.StatusCreated, term)
 	})
 	adm.Put("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		var in terms.Input
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[terms.Input](c)
+		if err != nil {
+			return err
 		}
 		term, err := d.Terms.Update(c.Context(), id, in)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": term})
+		return sendData(c, fiber.StatusOK, term)
 	})
 	adm.Delete("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -121,7 +121,7 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 	})
 
 	adm.Get("/entries/:id/terms", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
@@ -137,18 +137,19 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Put("/entries/:id/terms", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
-		id, err := idParam(c)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		var in struct {
+		type entryTermsInput struct {
 			TermIDs []uuid.UUID `json:"term_ids"`
 		}
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[entryTermsInput](c)
+		if err != nil {
+			return err
 		}
 		if in.TermIDs == nil {
 			return terms.ValidationError{Msg: "term_ids is required", Field: "term_ids"}
@@ -168,6 +169,6 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": list})
+		return sendData(c, fiber.StatusOK, list)
 	})
 }

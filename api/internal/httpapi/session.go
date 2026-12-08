@@ -27,12 +27,13 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		var in struct {
+		type loginInput struct {
 			Email    string `json:"email"`
 			Password string `json:"password"`
 		}
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[loginInput](c)
+		if err != nil {
+			return err
 		}
 		email := strings.ToLower(strings.TrimSpace(in.Email))
 		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
@@ -50,24 +51,25 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		}
 		perEmail.Reset(email)
 		setSessionCookie(c, d, plaintext, time.Now().Add(auth.SessionLifetime))
-		return c.JSON(fiber.Map{"data": u})
+		return sendData(c, fiber.StatusOK, u)
 	})
 
 	app.Post(sessionCookiePath+"/password-reset", func(c fiber.Ctx) error {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
-		var in struct {
+		type resetInput struct {
 			Token    string `json:"token"`
 			Password string `json:"password"`
 		}
-		if err := c.Bind().Body(&in); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		in, err := bindBody[resetInput](c)
+		if err != nil {
+			return err
 		}
 		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
 			return err
 		}
-		err := d.Auth.ResetPassword(c.Context(), in.Token, in.Password)
+		err = d.Auth.ResetPassword(c.Context(), in.Token, in.Password)
 		if errors.Is(err, auth.ErrInvalidResetToken) {
 			return fiber.NewError(fiber.StatusBadRequest, "this reset link is invalid or has expired")
 		}
@@ -81,7 +83,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 func registerSessionRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/session", func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		return c.JSON(fiber.Map{"data": u})
+		return sendData(c, fiber.StatusOK, u)
 	})
 	adm.Delete("/session", func(c fiber.Ctx) error {
 		if sess, ok := auth.SessionFromContext(c); ok {
