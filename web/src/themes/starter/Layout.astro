@@ -8,8 +8,6 @@ import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../.
 import { isStaticOutput } from "../../lib/mode";
 import { blogPath, homePath, searchPath } from "../../lib/paths";
 import { siteNameFor, verificationMeta } from "../../lib/site";
-import { themeCss } from "../../lib/theme";
-import { tokens } from "./tokens";
 import "./layout.css";
 
 interface Props {
@@ -36,7 +34,6 @@ const hasNavHref = (links: NavLink[], href: string): boolean =>
   links.some((link) => link.href === href || hasNavHref(link.children, href));
 if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
-const theme = themeCss(tokens);
 const speculationRules = JSON.stringify({
   prefetch: [{ tag: "cms-prefetch", where: { href_matches: "/*" }, eagerness: "eager" }],
   prerender: [{ tag: "cms-prerender", where: { href_matches: "/*" }, eagerness: "moderate" }],
@@ -58,7 +55,7 @@ const speculationRules = JSON.stringify({
         }
       } catch {}
     </script>
-    <style is:global set:html={theme}></style>
+    <link rel="stylesheet" href="/theme/starter.css" />
     <script type="speculationrules" set:html={speculationRules}></script>
     <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
     {verificationMeta(settings).map((meta) => <meta name={meta.name} content={meta.content} />)}
