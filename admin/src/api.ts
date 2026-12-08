@@ -7,11 +7,14 @@ export type User = {
   role: string;
 };
 
+export type FieldProblem = { field: string; message: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly field?: string,
+    readonly errors: FieldProblem[] = [],
   ) {
     super(message);
   }
@@ -27,16 +30,16 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     let detail = 'Something went wrong. Please try again.';
-    let field: string | undefined;
+    let errors: FieldProblem[] = [];
     try {
       const problem = await res.json();
       detail = problem.detail || detail;
-      field = problem.errors?.[0]?.field;
+      if (Array.isArray(problem.errors)) errors = problem.errors;
     } catch {
       // not a problem+json body; keep the generic message
     }
     if (res.status === 429) detail = 'Too many attempts. Wait a few minutes and try again.';
-    throw new ApiError(res.status, detail, field);
+    throw new ApiError(res.status, detail, errors[0]?.field, errors);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

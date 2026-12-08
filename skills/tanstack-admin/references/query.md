@@ -6,7 +6,7 @@ Version: `@tanstack/react-query` 5.108.6. API details were checked against the T
 
 `admin/src/main.tsx` creates one `QueryClient` with default options and hands it to both `QueryClientProvider` and the router context, so loaders and components share one cache. On logout, `_app.tsx` calls `queryClient.clear()` so the next user never sees the previous user's data.
 
-Defaults that matter here (Query's own, unchanged in `main.tsx`): queries retry 3 times with a delay that doubles from 1 second, a query is stale as soon as it loads (`staleTime: 0`), and stale queries refetch on window focus and reconnect. `sessionQuery` overrides two of them: `retry: false`, because a 401 will not fix itself, and `staleTime: 60_000`.
+Defaults that matter here (Query's own, unchanged in `main.tsx`): queries retry 3 times with a delay that doubles from 1 second, a query is stale as soon as it loads (`staleTime: 0`), and stale queries refetch on window focus and reconnect. `sessionQuery` overrides two of them: `retry: false`, because a 401 will not fix itself, and `staleTime: 60_000`. Its window-focus refetch is also how an expired session is noticed when the editor comes back to the tab.
 
 ### Retry rules (pattern)
 
@@ -23,32 +23,107 @@ defaultOptions: {
 
 This retries network errors and 5xx twice and never retries a 4xx. Mutations do not retry by default; leave it that way, since a write that timed out may have succeeded.
 
-### Refetch the user on 403 (pattern)
+### The client setup (pattern)
 
-Errors from every query and mutation pass through the cache's `onError`, so one handler covers the whole app:
+One `createQueryClient()` in `src/query-client.ts` holds the retry rule, the session recheck and the write error toast, and `main.tsx` calls it instead of `new QueryClient()`. Errors from every query and mutation pass through the cache's `onError`, so one handler covers the whole app:
 
 ```ts
+import { type Mutation, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { ApiError, sessionQuery } from './api';
+import { showToast } from './toast';
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      // false: the mutation shows its own error, as a form's role="alert" summary does.
+      errorToast?: false;
+      errorMessage?: string;
+    };
+  }
+}
+
 export function createQueryClient() {
   const queryClient: QueryClient = new QueryClient({
-    queryCache: new QueryCache({ onError: refetchSessionOn403 }),
-    mutationCache: new MutationCache({ onError: refetchSessionOn403 }),
+    queryCache: new QueryCache({ onError: recheckSession }),
+    mutationCache: new MutationCache({ onError: onMutationError }),
     defaultOptions: {
       queries: {
-        retry: (failureCount, error) =>
-          !(error instanceof ApiError && error.status < 500) && failureCount < 2,
+        retry: (failureCount, error) => !(error instanceof ApiError && error.status < 500) && failureCount < 2,
       },
     },
   });
-  function refetchSessionOn403(error: Error) {
-    if (error instanceof ApiError && error.status === 403) {
+
+  // 401: the session ended, and the refetched session reads null. 403: the role may have changed.
+  function recheckSession(error: Error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
     }
   }
+
+  function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
+    recheckSession(error);
+    if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
+    if (error instanceof ApiError && error.status === 401) return;
+    showToast(mutation.meta?.errorMessage ?? writeErrorText(error));
+  }
+
   return queryClient;
+}
+
+function writeErrorText(error: Error): string {
+  if (!(error instanceof ApiError)) return 'Could not reach the server.';
+  return error.status < 500 ? error.message : 'The server could not save the change. Try again.';
 }
 ```
 
-The shell reads the user with `useSuspenseQuery(sessionQuery)`, so the refetched role reaches every screen that checks it.
+- **401 and 403 recheck the session.** The shell reads the user with `useSuspenseQuery(sessionQuery)`, so a refetched role reaches every screen that checks it, and a session that reads `null` sends the editor to `/login` ([patterns.md](patterns.md#session-expiry-and-sign-out-pattern)). The session query itself returns `null` on 401 instead of throwing, so this cannot loop.
+- **The toast handler sits on `MutationCache`, not on `defaultOptions.mutations.onError`.** Query merges default options under the mutation's own, so a mutation that sets `onError` (to roll back an optimistic edit, say) replaces the default and its failure would show nothing. Cache callbacks run first and always, and the mutation's own `onError` runs after.
+- **`meta` is typed through `Register`.** The `declare module` block makes `meta: { errorToast: false }` and `errorMessage` checked on every `useMutation`, so a misspelled key is a type error, not a toast that silently still shows.
+- **Which writes opt out.** A form that shows the Problem in its own `role="alert"` summary sets `meta: { errorToast: false }`, otherwise the editor sees the same error twice; `login.tsx` must opt out too, or a wrong password also raises a toast. Background writes whose failure is shown another way (a rolled-back toggle) opt out the same way.
+- **What the toast says.** A 4xx shows the Problem `detail`, which says what the editor can fix. A 5xx shows a fixed sentence, because the editor cannot fix it and a retry is the only advice. A cancelled request (`AbortError`) shows nothing, and neither does a 401, because the session recheck is already moving to `/login`.
+- **One toast per message.** `showToast` drops a message that is already showing, so a bulk action whose ten writes fail the same way shows one toast. The toast module is a few lines with no library:
+
+```tsx
+// src/toast.tsx
+import { useSyncExternalStore } from 'react';
+
+let messages: string[] = [];
+const listeners = new Set<() => void>();
+
+function emit(next: string[]) {
+  messages = next;
+  for (const listener of listeners) listener();
+}
+
+// The message is its own id, so ten failed rows of a bulk action show one toast.
+export function showToast(message: string) {
+  if (!messages.includes(message)) emit([...messages, message]);
+}
+
+export function Toasts() {
+  const list = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => messages,
+  );
+  return (
+    <div role="status" className="toasts">
+      {list.map((message) => (
+        <p key={message}>
+          {message}
+          <button type="button" onClick={() => emit(messages.filter((m) => m !== message))}>
+            Dismiss
+          </button>
+        </p>
+      ))}
+    </div>
+  );
+}
+```
+
+Render `<Toasts />` once, next to `<RouterProvider>` in `main.tsx`. The `role="status"` region is in the page from the start, so screen readers announce each message as it is added.
 
 ## Query keys
 
@@ -114,7 +189,7 @@ The component subscribes to the cache, so later refetches and `setQueryData` cal
 
 ```ts
 const save = useMutation({
-  mutationFn: () => updateEntry(entry.id, { type: entry.type, lang: entry.lang, slug: entry.slug, title }),
+  mutationFn: (values: EntryFormValues) => updateEntry(entry.id, { type: entry.type, lang: entry.lang, ...values }),
   onSuccess: (saved) => {
     queryClient.setQueryData(entryQuery(entry.id).queryKey, saved);
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
@@ -123,6 +198,8 @@ const save = useMutation({
 ```
 
 `invalidateQueries` marks matching queries stale and refetches the ones on screen; the others refetch when next used. Never call it with no filter.
+
+Keep cache writes from a mutation response on detail keys (`setQueryData`) and invalidate lists. Do not append a created item to a cached list: the list's sort order, filters and page size are decided by the server, so a hand-edited list shows the item on the wrong page or under the wrong filter.
 
 ## Optimistic updates
 
@@ -152,6 +229,35 @@ export function useTrashEntry() {
 ```
 
 `cancelQueries` stops an older refetch from overwriting the guess. The `onMutate` return value reaches `onError` as `onMutateResult`, and `context.client` is the `QueryClient`, so the hook needs no `useQueryClient()`. `onSettled` refetches lists and the detail, because the server's answer is the truth either way.
+
+### Every cached page of a list
+
+A list screen has one cache entry per page and filter (`entryKeys.list(filters)`), and the editor may have visited several. An optimistic edit from the list must change all of them, or going back to page 2 shows the trashed entry again until the refetch lands. `getQueriesData` on the list prefix returns every cached page with its key:
+
+```ts
+type EntryList = { data: Entry[] };
+
+export function useTrashFromList() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<void>(`/entries/${id}/status`, { method: 'POST', body: JSON.stringify({ status: 'trash' }) }),
+    onMutate: async (id, { client }) => {
+      await client.cancelQueries({ queryKey: entryKeys.lists() });
+      const pages = client.getQueriesData<EntryList>({ queryKey: entryKeys.lists() });
+      for (const [key, page] of pages) {
+        if (page) client.setQueryData<EntryList>(key, { ...page, data: page.data.filter((e) => e.id !== id) });
+      }
+      return { pages };
+    },
+    onError: (_err, _id, result, { client }) => {
+      for (const [key, page] of result?.pages ?? []) client.setQueryData(key, page);
+    },
+    onSettled: (_data, _err, _id, _result, { client }) => client.invalidateQueries({ queryKey: entryKeys.lists() }),
+  });
+}
+```
+
+The snapshot is every page as it was, so a failure restores them all. Removing a row shortens its page by one and leaves the next page's first row unseen; the invalidation in `onSettled` refetches with the server's offsets and fixes that. This mutation sets its own `onError`, so the failure toast comes from the `MutationCache` handler, not from here.
 
 ## Paging
 
