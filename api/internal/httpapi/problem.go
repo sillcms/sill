@@ -13,6 +13,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/webhooks"
 )
 
 type problemDetails struct {
@@ -84,7 +85,7 @@ func mapError(err error) errorMapping {
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
-	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, media.ErrNotFound), errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound):
+	case errors.Is(err, content.ErrNotFound), errors.Is(err, auth.ErrNotFound), errors.Is(err, redirects.ErrNotFound), errors.Is(err, media.ErrNotFound), errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound), errors.Is(err, webhooks.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, content.ErrConflict), errors.Is(err, auth.ErrConflict), errors.Is(err, redirects.ErrConflict), errors.Is(err, menus.ErrConflict), errors.Is(err, terms.ErrConflict):
 		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "conflict"}
@@ -118,6 +119,10 @@ func validationError(err error) (string, string, bool) {
 	var mediaErr media.ValidationError
 	if errors.As(err, &mediaErr) {
 		return mediaErr.Msg, mediaErr.Field, true
+	}
+	var webhookErr webhooks.ValidationError
+	if errors.As(err, &webhookErr) {
+		return webhookErr.Msg, webhookErr.Field, true
 	}
 	return "", "", false
 }

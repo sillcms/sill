@@ -116,6 +116,7 @@ Read [AGENTS.md](AGENTS.md) before changing code; it holds the rules for people 
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
+| [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
 | [Hosting](docs/guides/hosting.md) | Docker, Railway and Hetzner |
 | [ADR 0001](docs/adr/0001-host-agnostic-rendering-and-cache.md) | Why rendering and caching work this way |
 

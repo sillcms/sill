@@ -23,6 +23,7 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
+	"gocms/api/internal/webhooks"
 )
 
 const publicToken = "public-token-for-tests"
@@ -57,6 +58,7 @@ func newApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Redirects:   redirects.NewStore(pool, testNotifier{}),
 		Menus:       menus.NewStore(pool, testNotifier{}),
 		Terms:       terms.NewStore(pool, testNotifier{}),
+		Webhooks:    webhooks.NewStore(pool),
 		PublicToken: publicToken,
 	})
 	return app, pool

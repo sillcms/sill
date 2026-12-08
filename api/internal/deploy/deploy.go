@@ -12,9 +12,6 @@ package deploy
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +20,6 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -312,17 +308,7 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if p.settings.HookSecret != "" {
-		mac := hmac.New(sha256.New, []byte(p.settings.HookSecret))
-		mac.Write(body)
-		req.Header.Set("X-CMS-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		// The body-only signature can be replayed forever; receivers that check
-		// this one can reject requests whose timestamp is too old.
-		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-		mac = hmac.New(sha256.New, []byte(p.settings.HookSecret))
-		mac.Write([]byte(timestamp + "."))
-		mac.Write(body)
-		req.Header.Set("X-CMS-Timestamp", timestamp)
-		req.Header.Set("X-CMS-Timestamp-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		SignHook(req, p.settings.HookSecret, body, time.Now())
 	}
 	if p.settings.Signer != nil {
 		p.settings.Signer.SignRequest(req)

@@ -55,11 +55,12 @@ const (
 	CapMediaManageAny    Capability = "media:manage_any"
 	CapMenusManage       Capability = "menus:manage"
 	CapTermsManage       Capability = "terms:manage"
+	CapWebhooksManage    Capability = "webhooks:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
 // authors publish their own work, editors publish everyone's work, and
-// administrators also manage users, tokens and deploys.
+// administrators also manage users, tokens, deploys and webhooks.
 var RoleCapabilities = map[Role]map[Capability]bool{
 	RoleContributor: capabilitySet(
 		CapEntriesRead,
@@ -111,6 +112,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapMediaManageAny,
 		CapMenusManage,
 		CapTermsManage,
+		CapWebhooksManage,
 	),
 }
 

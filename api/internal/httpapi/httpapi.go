@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/webhooks"
 	"gocms/api/openapi"
 )
 
@@ -40,6 +41,7 @@ type Deps struct {
 	LogRequests   bool
 	Menus         *menus.Store
 	Terms         *terms.Store
+	Webhooks      *webhooks.Store
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -121,6 +123,7 @@ func New(d Deps) *fiber.App {
 	registerMediaRoutes(pub, adm, d)
 	registerMenuRoutes(pub, adm, d)
 	registerTermRoutes(pub, adm, d)
+	registerWebhookRoutes(adm, d)
 
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)

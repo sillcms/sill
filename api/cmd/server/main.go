@@ -30,6 +30,7 @@ import (
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/webhooks"
 )
 
 func main() {
@@ -86,16 +87,22 @@ func main() {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
+	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob()},
-		Queues:       map[string]river.QueueConfig{"deploy": {MaxWorkers: 1}, scheduler.Queue: {MaxWorkers: 1}},
-		Workers:      workers,
+		Queues: map[string]river.QueueConfig{
+			"deploy":        {MaxWorkers: 1},
+			scheduler.Queue: {MaxWorkers: 1},
+			"webhooks":      {MaxWorkers: 4},
+		},
+		Workers: workers,
 	})
 	if err != nil {
 		fatal("river", err)
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
-	river.AddWorker(workers, scheduler.NewWorker(pool, notifier))
+	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
+	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -160,7 +167,7 @@ func main() {
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	app := httpapi.New(httpapi.Deps{
 		Pool:          pool,
-		Store:         content.NewStore(pool, notifier),
+		Store:         content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
 		Redirects:     redirectStore,
 		Auth:          authStore,
 		Deploys:       notifier,
@@ -171,6 +178,7 @@ func main() {
 		LogRequests:   cfg.LogRequests,
 		Menus:         menuStore,
 		Terms:         terms.NewStore(pool, notifier),
+		Webhooks:      webhooks.NewStore(pool),
 	})
 	if cfg.SiteRenderMode == "static" {
 		app.Hooks().OnListen(func(fiber.ListenData) error {

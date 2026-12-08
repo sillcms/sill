@@ -55,11 +55,11 @@ Roles follow WordPress' capability model:
 - **contributor**: create and edit own drafts; cannot publish
 - **author**: publish and edit own entries
 - **editor**: edit and publish any entry
-- **administrator**: everything, plus users, tokens and deploys
+- **administrator**: everything, plus users, tokens, deploys and webhooks
 
 Authors and contributors only see and change entries whose `author_id` is their user. Editors and
 administrators can work across authors. Every user can list, create and revoke their own API tokens;
-only administrators can manage users and trigger deploys. API tokens are 32 random bytes, hex-encoded
+only administrators can manage users, trigger deploys and register webhooks. API tokens are 32 random bytes, hex-encoded
 with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored. Token lists include
 `last_used_at` (`null` until first use), updated at most once a minute. When `TOKEN_MAX_LIFETIME` is
 set, a new token's `expires_at` is capped to it and older tokens are refused.
@@ -81,6 +81,8 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
 | `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
+| `GET/POST /api/v1/admin/webhooks` | administrator | List outgoing webhook endpoints with their last delivery status, register one with `{"url","events","secret"}` ([webhooks guide](../guides/webhooks.md)) |
+| `DELETE /api/v1/admin/webhooks/:id` | administrator | Remove an endpoint; its queued deliveries are dropped |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
 | `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |

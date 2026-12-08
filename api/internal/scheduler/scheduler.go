@@ -35,10 +35,17 @@ type Worker struct {
 	river.WorkerDefaults[PublishDueArgs]
 	pool   *pgxpool.Pool
 	notify content.PublicChangeNotifier
+	events content.EntryEventNotifier
 }
 
 func NewWorker(pool *pgxpool.Pool, notify content.PublicChangeNotifier) *Worker {
 	return &Worker{pool: pool, notify: notify}
+}
+
+// WithEntryEvents makes the worker announce each entry it publishes to n.
+func (w *Worker) WithEntryEvents(n content.EntryEventNotifier) *Worker {
+	w.events = n
+	return w
 }
 
 func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
@@ -62,6 +69,7 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	}
 	defer rows.Close()
 	var tags []string
+	var published []content.Entry
 	for rows.Next() {
 		before := content.Entry{Status: "scheduled"}
 		var inMenu bool
@@ -72,6 +80,7 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 		}
 		after := before
 		after.Status = "published"
+		published = append(published, after)
 		tags = append(tags, content.TagsForChange(before, after, false)...)
 		tags = append(tags, termTags...)
 		if inMenu {
@@ -85,6 +94,13 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 	if len(tags) > 0 {
 		if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	if w.events != nil {
+		for _, e := range published {
+			if err := w.events.EntryEventTx(ctx, tx, content.EventPublished, e); err != nil {
+				return fmt.Errorf("queue webhooks: %w", err)
+			}
 		}
 	}
 	return tx.Commit(ctx)

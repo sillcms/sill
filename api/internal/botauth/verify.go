@@ -124,11 +124,11 @@ func publicAddressControl(_, address string, _ syscall.RawConn) error {
 	ip = ip.Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() ||
 		(ip.Is6() && !globalUnicast6.Contains(ip)) {
-		return errors.New("agent directory host resolves to a non-public address")
+		return errors.New("host resolves to a non-public address")
 	}
 	for _, prefix := range nonPublicPrefixes {
 		if prefix.Contains(ip) {
-			return errors.New("agent directory host resolves to a non-public address")
+			return errors.New("host resolves to a non-public address")
 		}
 	}
 	return nil

@@ -83,13 +83,53 @@ type PublicChangeNotifier interface {
 	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
 }
 
+// Entry events announced to outgoing webhooks.
+const (
+	EventPublished   = "entry.published"
+	EventUpdated     = "entry.updated"
+	EventUnpublished = "entry.unpublished"
+	EventDeleted     = "entry.deleted"
+)
+
+// EntryEventNotifier is told, inside the same transaction, about a change to
+// a public entry.
+type EntryEventNotifier interface {
+	EntryEventTx(ctx context.Context, tx pgx.Tx, event string, e Entry) error
+}
+
 type Store struct {
 	pool   *pgxpool.Pool
 	notify PublicChangeNotifier
+	events EntryEventNotifier
 }
 
 func NewStore(pool *pgxpool.Pool, notify PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: notify}
+}
+
+// WithEntryEvents makes the store report public entry changes to n.
+func (s *Store) WithEntryEvents(n EntryEventNotifier) *Store {
+	s.events = n
+	return s
+}
+
+// EntryEventFor names the event a write announces, or "" when the entry was
+// not public before or after it, or nothing public changed.
+func EntryEventFor(before, after Entry, deleted bool) string {
+	wasPublic, isPublic := before.Status == "published", after.Status == "published"
+	switch {
+	case deleted && wasPublic:
+		return EventDeleted
+	case deleted:
+		return ""
+	case !wasPublic && isPublic:
+		return EventPublished
+	case wasPublic && !isPublic:
+		return EventUnpublished
+	case wasPublic && (navigationChanged(before, after, false) || listContentChanged(before, after)):
+		return EventUpdated
+	}
+	return ""
 }
 
 const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at`
@@ -359,6 +399,11 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
+		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
+			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
 		}
 	}
 	return e, tx.Commit(ctx)
