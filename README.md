@@ -96,7 +96,7 @@ Pick a theme with `SITE_THEME`. The default, and the fallback, is `starter`.
 | `starter` | A clean blog or small site, and the reference for new themes |
 | `business` | A company site with a hero, services and contact sections, plus a blog |
 
-Templates resolve WordPress-style: a slug-specific file first, then a type-specific file, then the generic template. A theme overrides one page or archive with a file such as `page-about.astro`, without touching routes. Pages use view transitions, speculation rules and container queries, and the dark-mode toggle remembers the reader's choice.
+Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `NotFound`, and the type checks reject a theme that omits one. Templates resolve WordPress-style: a slug-specific file first, then a type-specific file, then the generic template. A theme overrides one page or archive with a file such as `page-about.astro`, without touching routes. Pages use view transitions, speculation rules and container queries, and the dark-mode toggle remembers the reader's choice.
 
 ## Portable platforms
 
