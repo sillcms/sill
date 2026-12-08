@@ -48,13 +48,14 @@ func TestToolsListAnnotations(t *testing.T) {
 		"list_entries": true, "get_entry": true, "list_terms": true, "list_menus": true,
 		"get_menu": true, "list_redirects": true, "list_media": true, "list_revisions": true,
 	}
-	writes := map[string]bool{
-		"create_entry": true, "update_entry": true, "publish_entry": true, "unpublish_entry": true,
-		"set_entry_terms": true, "create_redirect": true, "restore_revision": true, "publish_entry_draft": true,
+	additive := map[string]bool{"create_entry": true, "create_redirect": true}
+	destructive := map[string]bool{
+		"update_entry": true, "publish_entry": true, "unpublish_entry": true,
+		"set_entry_terms": true, "restore_revision": true, "publish_entry_draft": true,
+		"delete_entry": true, "delete_redirect": true,
 	}
-	destructive := map[string]bool{"delete_entry": true, "delete_redirect": true}
-	if len(result.Tools) != len(readOnly)+len(writes)+len(destructive) {
-		t.Fatalf("tool count = %d, want %d", len(result.Tools), len(readOnly)+len(writes)+len(destructive))
+	if len(result.Tools) != len(readOnly)+len(additive)+len(destructive) {
+		t.Fatalf("tool count = %d, want %d", len(result.Tools), len(readOnly)+len(additive)+len(destructive))
 	}
 	seen := map[string]bool{}
 	for _, tool := range result.Tools {
@@ -64,13 +65,13 @@ func TestToolsListAnnotations(t *testing.T) {
 			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 				t.Errorf("%s annotations = %+v, want ReadOnlyHint", tool.Name, tool.Annotations)
 			}
+		case additive[tool.Name]:
+			if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+				t.Errorf("%s annotations = %+v, want DestructiveHint false", tool.Name, tool.Annotations)
+			}
 		case destructive[tool.Name]:
 			if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
-				t.Errorf("%s annotations = %+v, want DestructiveHint", tool.Name, tool.Annotations)
-			}
-		case writes[tool.Name]:
-			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
-				t.Errorf("%s write tool is marked read-only", tool.Name)
+				t.Errorf("%s annotations = %+v, want DestructiveHint true", tool.Name, tool.Annotations)
 			}
 		default:
 			t.Errorf("unexpected tool %s", tool.Name)
@@ -81,11 +82,11 @@ func TestToolsListAnnotations(t *testing.T) {
 	}
 	for name := range seen {
 		delete(readOnly, name)
-		delete(writes, name)
+		delete(additive, name)
 		delete(destructive, name)
 	}
-	if len(readOnly)+len(writes)+len(destructive) != 0 {
-		t.Errorf("missing tools: read-only %v, writes %v, destructive %v", readOnly, writes, destructive)
+	if len(readOnly)+len(additive)+len(destructive) != 0 {
+		t.Errorf("missing tools: read-only %v, additive %v, destructive %v", readOnly, additive, destructive)
 	}
 }
 

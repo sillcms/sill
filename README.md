@@ -65,6 +65,8 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 `SITE_RENDER_MODE=static` builds the same Astro site with `OUTPUT=static` and serves it as plain files for hosts that only serve files.
 
+`MCP_PUBLIC_URL` is the public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`. Empty: the site publishes no MCP discovery files.
+
 ## Features
 
 **Content**: posts and pages in many languages, categories and tags, nested navigation menus per language, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.

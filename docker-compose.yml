@@ -61,6 +61,7 @@ services:
       RENDER_ORIGIN_URL: http://web:4321
       PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       PAGE_CACHE: ${PAGE_CACHE:-memory}
       PAGE_CACHE_MAX_MB: ${PAGE_CACHE_MAX_MB:-256}

@@ -73,11 +73,19 @@ type revisionInput struct {
 	RevisionID string `json:"revision_id,omitempty"`
 }
 
-func registerTools(server *mcp.Server, d Deps) {
+type toolMetadata struct {
+	Name        string               `json:"name"`
+	Description string               `json:"description,omitempty"`
+	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
+}
+
+func registerTools(server *mcp.Server, d Deps) []toolMetadata {
+	var tools []toolMetadata
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	additive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)}
 
-	addTool(server, "list_entries", "List entries visible to the caller. Does not change the public site.", listEntriesSchema, readOnly,
+	addTool(server, &tools, "list_entries", "List entries visible to the caller. Does not change the public site.", listEntriesSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listEntriesInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesRead)
 			if err != nil {
@@ -97,7 +105,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.ListAll(ctx, f)
 		})
 
-	addTool(server, "get_entry", "Read one entry visible to the caller. Does not change the public site.", idSchema, readOnly,
+	addTool(server, &tools, "get_entry", "Read one entry visible to the caller. Does not change the public site.", idSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesRead)
 			if err != nil {
@@ -117,7 +125,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return entry, nil
 		})
 
-	addTool(server, "list_terms", "List categories and tags. Does not change the public site.", listTermsSchema, readOnly,
+	addTool(server, &tools, "list_terms", "List categories and tags. Does not change the public site.", listTermsSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listTermsInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapTermsManage); err != nil {
 				return nil, err
@@ -125,7 +133,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Terms.List(ctx, in.Taxonomy, in.Lang, clampLimit(in.Limit), in.Offset)
 		})
 
-	addTool(server, "list_menus", "List navigation menus. Does not change the public site.", emptySchema, readOnly,
+	addTool(server, &tools, "list_menus", "List navigation menus. Does not change the public site.", emptySchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapMenusManage); err != nil {
 				return nil, err
@@ -133,7 +141,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Menus.List(ctx)
 		})
 
-	addTool(server, "get_menu", "Read one navigation menu. Does not change the public site.", idSchema, readOnly,
+	addTool(server, &tools, "get_menu", "Read one navigation menu. Does not change the public site.", idSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapMenusManage); err != nil {
 				return nil, err
@@ -145,7 +153,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Menus.Get(ctx, id)
 		})
 
-	addTool(server, "list_redirects", "List managed redirects. Does not change the public site.", emptySchema, readOnly,
+	addTool(server, &tools, "list_redirects", "List managed redirects. Does not change the public site.", emptySchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
 				return nil, err
@@ -153,7 +161,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Redirects.List(ctx)
 		})
 
-	addTool(server, "list_media", "List uploaded media. Does not change the public site.", listMediaSchema, readOnly,
+	addTool(server, &tools, "list_media", "List uploaded media. Does not change the public site.", listMediaSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in listMediaInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapMediaUpload); err != nil {
 				return nil, err
@@ -161,7 +169,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Media.List(ctx, clampLimit(in.Limit), in.Offset)
 		})
 
-	addTool(server, "list_revisions", "List revision metadata for one visible entry. Does not change the public site.", revisionListSchema, readOnly,
+	addTool(server, &tools, "list_revisions", "List revision metadata for one visible entry. Does not change the public site.", revisionListSchema, readOnly,
 		func(ctx context.Context, req *mcp.CallToolRequest, in revisionInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesRead)
 			if err != nil {
@@ -177,7 +185,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.ListRevisions(ctx, entry.ID)
 		})
 
-	addTool(server, "create_entry", "Create a draft entry. The public site changes only after the entry is published.", entrySchema, nil,
+	addTool(server, &tools, "create_entry", "Create a draft entry. The public site changes only after the entry is published.", entrySchema, additive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in entryInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesCreate)
 			if err != nil {
@@ -190,7 +198,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.Create(ctx, input, u)
 		})
 
-	addTool(server, "update_entry", "Replace an entry's fields. If the entry is published, the change goes to its working draft and the public site is unchanged until publish_entry_draft. Pass expected_version (the version you read) to refuse the save if someone changed the entry since.", updateEntrySchema, nil,
+	addTool(server, &tools, "update_entry", "Replace an entry's fields. If the entry is published, the change goes to its working draft and the public site is unchanged until publish_entry_draft. Pass expected_version (the version you read) to refuse the save if someone changed the entry since.", updateEntrySchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in updateEntryInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -214,7 +222,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.Save(ctx, id, input, u, content.SaveOptions{IfVersion: in.ExpectedVersion})
 		})
 
-	addTool(server, "publish_entry_draft", "Make a published entry's working draft live, purging affected pages. Pass expected_version to refuse if the entry changed since you read it.", publishDraftSchema, nil,
+	addTool(server, &tools, "publish_entry_draft", "Make a published entry's working draft live, purging affected pages. Pass expected_version to refuse if the entry changed since you read it.", publishDraftSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in publishDraftInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesPublishOwn)
 			if err != nil {
@@ -238,17 +246,17 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.PublishDraft(ctx, id, version, u)
 		})
 
-	addTool(server, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, nil,
+	addTool(server, &tools, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			return setEntryStatus(ctx, req, d, in.ID, "published")
 		})
 
-	addTool(server, "unpublish_entry", "Return a published entry to draft, removing it from the public site and purging affected pages.", idSchema, nil,
+	addTool(server, &tools, "unpublish_entry", "Return a published entry to draft, removing it from the public site and purging affected pages.", idSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			return setEntryStatus(ctx, req, d, in.ID, "draft")
 		})
 
-	addTool(server, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge.", setEntryTermsSchema, nil,
+	addTool(server, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge.", setEntryTermsSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in setEntryTermsInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -274,7 +282,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Terms.EntryTerms(ctx, id)
 		})
 
-	addTool(server, "create_redirect", "Create a redirect rule. The public front door uses it after the publish purge.", redirectSchema, nil,
+	addTool(server, &tools, "create_redirect", "Create a redirect rule. The public front door uses it after the publish purge.", redirectSchema, additive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in redirects.Input) (any, error) {
 			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
 				return nil, err
@@ -282,7 +290,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Redirects.Create(ctx, in)
 		})
 
-	addTool(server, "restore_revision", "Restore one revision into its entry. If the entry is published, it goes to the working draft and the public site is unchanged until publish_entry_draft.", restoreRevisionSchema, nil,
+	addTool(server, &tools, "restore_revision", "Restore one revision into its entry. If the entry is published, it goes to the working draft and the public site is unchanged until publish_entry_draft.", restoreRevisionSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in revisionInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -302,7 +310,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return d.Store.RestoreRevision(ctx, entry.ID, revisionID, u)
 		})
 
-	addTool(server, "delete_entry", "Delete an entry, removing it and its public pages from the site after the publish purge.", idSchema, destructive,
+	addTool(server, &tools, "delete_entry", "Delete an entry, removing it and its public pages from the site after the publish purge.", idSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			u, err := requireCapability(req, auth.CapEntriesDeleteOwn)
 			if err != nil {
@@ -325,7 +333,7 @@ func registerTools(server *mcp.Server, d Deps) {
 			return map[string]bool{"deleted": true}, nil
 		})
 
-	addTool(server, "delete_redirect", "Delete a redirect rule, removing it from the public front door after the publish purge.", idSchema, destructive,
+	addTool(server, &tools, "delete_redirect", "Delete a redirect rule, removing it from the public front door after the publish purge.", idSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (any, error) {
 			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
 				return nil, err
@@ -339,9 +347,11 @@ func registerTools(server *mcp.Server, d Deps) {
 			}
 			return map[string]bool{"deleted": true}, nil
 		})
+	return tools
 }
 
-func addTool[In any](server *mcp.Server, name, description string, inputSchema any, annotations *mcp.ToolAnnotations, handler func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
+func addTool[In any](server *mcp.Server, tools *[]toolMetadata, name, description string, inputSchema any, annotations *mcp.ToolAnnotations, handler func(context.Context, *mcp.CallToolRequest, In) (any, error)) {
+	*tools = append(*tools, toolMetadata{Name: name, Description: description, Annotations: annotations})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        name,
 		Description: description,

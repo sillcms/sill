@@ -19,6 +19,11 @@ import (
 	"gocms/api/internal/terms"
 )
 
+const (
+	implementationName    = "gocms"
+	implementationVersion = "v1"
+)
+
 type Deps struct {
 	Auth      *cmsauth.Store
 	Store     *content.Store
@@ -60,11 +65,16 @@ func NewHandler(d Deps) http.Handler {
 }
 
 func newServer(d Deps) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "gocms", Version: "v1"}, &mcp.ServerOptions{
+	server, _ := newMCPServer(d)
+	return server
+}
+
+func newMCPServer(d Deps) (*mcp.Server, []toolMetadata) {
+	server := mcp.NewServer(&mcp.Implementation{Name: implementationName, Version: implementationVersion}, &mcp.ServerOptions{
 		Instructions: "Manage Go CMS content with the caller's admin API capabilities.",
 	})
-	registerTools(server, d)
-	return server
+	tools := registerTools(server, d)
+	return server, tools
 }
 
 func userFromRequest(req *mcp.CallToolRequest) (*cmsauth.User, error) {

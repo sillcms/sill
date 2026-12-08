@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -64,6 +66,7 @@ type NotFoundRecorder interface {
 type Config struct {
 	Origin         string
 	APIOrigin      string
+	MCPPublicURL   string
 	Cache          Store
 	Redirects      RedirectLookup
 	NotFound       NotFoundRecorder
@@ -125,6 +128,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	apiOrigin, err := url.Parse(apiOriginText)
 	if err != nil || apiOrigin.Host == "" || (apiOrigin.Scheme != "http" && apiOrigin.Scheme != "https") {
 		return nil, errors.New("CMS_API_URL must be an absolute http(s) URL")
+	}
+	if cfg.MCPPublicURL != "" {
+		mcpURL, err := url.Parse(cfg.MCPPublicURL)
+		if err != nil || mcpURL.Host == "" || (mcpURL.Scheme != "http" && mcpURL.Scheme != "https") {
+			return nil, errors.New("MCP_PUBLIC_URL must be an absolute http(s) URL")
+		}
 	}
 	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
 	if err != nil {
@@ -209,6 +218,13 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		door.verifyBot(c)
 		return c.Next()
 	})
+	if cfg.MCPPublicURL != "" {
+		mcpDiscovery := adaptor.HTTPHandler(mcpserver.NewDiscoveryHandler(cfg.MCPPublicURL))
+		for _, path := range []string{"/.well-known/mcp", "/.well-known/mcp/server-card.json"} {
+			app.Get(path, mcpDiscovery)
+			app.Head(path, mcpDiscovery)
+		}
+	}
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {

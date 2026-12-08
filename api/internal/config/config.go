@@ -46,6 +46,7 @@ type Config struct {
 	StaticBuildCmd     string
 	StaticBuildTimeout time.Duration
 	CMSAPIURL          string
+	MCPPublicURL       string
 	SiteURL            string
 	PublicAPIRate      int
 	TrustedProxies     []string
@@ -85,6 +86,7 @@ func Load() (Config, error) {
 		StaticBuildCmd:     getenv("STATIC_BUILD_CMD", "bun run build"),
 		StaticBuildTimeout: 10 * time.Minute,
 		CMSAPIURL:          getenv("CMS_API_URL", "http://localhost:8795"),
+		MCPPublicURL:       os.Getenv("MCP_PUBLIC_URL"),
 		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
 		PublicAPIRate:      120,
 	}
@@ -254,6 +256,12 @@ func Load() (Config, error) {
 	siteURL, err := url.Parse(c.SiteURL)
 	if err != nil || siteURL.Host == "" || (siteURL.Scheme != "http" && siteURL.Scheme != "https") {
 		return c, errors.New("SITE_URL must be an absolute http(s) URL")
+	}
+	if c.MCPPublicURL != "" {
+		mcpURL, err := url.Parse(c.MCPPublicURL)
+		if err != nil || mcpURL.Host == "" || (mcpURL.Scheme != "http" && mcpURL.Scheme != "https") {
+			return c, errors.New("MCP_PUBLIC_URL must be an absolute http(s) URL")
+		}
 	}
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")

@@ -31,6 +31,7 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `STATIC_BUILD_CMD` | `bun run build` | Command the static publisher runs in `WEB_DIR` |
 | `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
+| `MCP_PUBLIC_URL` | empty | The public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`; empty means the site publishes no MCP discovery files. It must be an absolute `http(s)` URL when set |
 | `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
 | `CMS_PUBLIC_TOKEN` | none | Astro-side copy of the public read token |
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |

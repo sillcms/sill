@@ -30,6 +30,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.StaticBuildCmd != "bun run build" || cfg.StaticBuildTimeout != 10*time.Minute || cfg.CMSAPIURL != "http://localhost:8795" {
 		t.Fatalf("static build defaults = %q %s %q", cfg.StaticBuildCmd, cfg.StaticBuildTimeout, cfg.CMSAPIURL)
 	}
+	if cfg.MCPPublicURL != "" {
+		t.Fatalf("MCPPublicURL default = %q, want empty", cfg.MCPPublicURL)
+	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
 	}
@@ -67,6 +70,32 @@ func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 	}
 	if cfg.SiteURL != "https://site.example" || cfg.CMSSigningKey != "c2VlZA==" {
 		t.Fatalf("bot auth settings did not load: site URL %q, key loaded %v", cfg.SiteURL, cfg.CMSSigningKey == "c2VlZA==")
+	}
+}
+
+func TestLoadReadsMCPPublicURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+	t.Setenv("MCP_PUBLIC_URL", "https://cms.example.com/mcp")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MCPPublicURL != "https://cms.example.com/mcp" {
+		t.Fatalf("MCPPublicURL = %q, want https://cms.example.com/mcp", cfg.MCPPublicURL)
+	}
+}
+
+func TestLoadRejectsInvalidMCPPublicURL(t *testing.T) {
+	for _, value := range []string{"not-a-url", "/mcp", "ftp://cms.example.com/mcp"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLIC_TOKEN", "1234567890123456")
+			t.Setenv("MCP_PUBLIC_URL", value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with MCP_PUBLIC_URL=%q", value)
+			}
+		})
 	}
 }
 
