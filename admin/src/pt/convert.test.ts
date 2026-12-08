@@ -35,6 +35,22 @@ describe('blocks the editor cannot edit', () => {
   });
 });
 
+describe('images', () => {
+  test('the decorative flag stays an editable image attribute', () => {
+    const body = [{ _type: 'image', src: '/media/a.png', alt: '', decorative: true, width: 10, height: 20 }];
+    const doc = throughEditor(body);
+    expect(doc.content?.[0].attrs?.decorative).toBe(true);
+    expect(fromEditor(doc)).toEqual(body);
+  });
+
+  test('an absent decorative flag stays absent', () => {
+    const body = [{ _type: 'image', src: '/media/a.png', alt: 'A', width: 10, height: 20 }];
+    const doc = throughEditor(body);
+    expect(doc.content?.[0].attrs?.decorative).toBeNull();
+    expect(fromEditor(doc)).toEqual(body);
+  });
+});
+
 describe('edits', () => {
   test('text typed into an existing span stays in it', () => {
     const body = bodies['seed home (scripts/link-check-seed.ts)'];

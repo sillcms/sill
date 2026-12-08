@@ -44,7 +44,7 @@ export function applyTextType(editor: Editor, type: BlockType) {
   editor.chain().focus().updateAttributes(NODE.text, type.attrs).run();
 }
 
-export type ImageAttrs = { src: string; alt: string; width: number; height: number };
+export type ImageAttrs = { src: string; alt: string; decorative: boolean | null; width: number; height: number };
 
 export function insertImage(editor: Editor, attrs: ImageAttrs) {
   editor.chain().focus().insertContent({ type: NODE.image, attrs }).run();

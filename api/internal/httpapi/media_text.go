@@ -102,7 +102,7 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 			continue
 		}
 		alt, _ := block["alt"].(string)
-		if alt == "" && text.Alt != "" {
+		if alt == "" && block["decorative"] != true && text.Alt != "" {
 			block["alt"] = text.Alt
 			changed = true
 		}

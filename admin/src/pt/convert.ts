@@ -232,13 +232,14 @@ const textBlock: Converter = {
 
 // ---- images -----------------------------------------------------------------
 
-const IMAGE_MANAGED = ['_type', '_key', 'src', 'alt', 'width', 'height'] as const;
+const IMAGE_MANAGED = ['_type', '_key', 'src', 'alt', 'decorative', 'width', 'height'] as const;
 
 const image: Converter = {
   toEditor(b) {
     const ok =
       typeof b.src === 'string' &&
       (b.alt === undefined || typeof b.alt === 'string') &&
+      (b.decorative === undefined || typeof b.decorative === 'boolean') &&
       Number.isInteger(b.width) &&
       Number.isInteger(b.height) &&
       (b._key === undefined || typeof b._key === 'string');
@@ -246,7 +247,7 @@ const image: Converter = {
     const { rest, order } = split(b, IMAGE_MANAGED);
     return {
       type: NODE.image,
-      attrs: { key: b._key ?? null, src: b.src, alt: b.alt ?? null, width: b.width, height: b.height, rest, order },
+      attrs: { key: b._key ?? null, src: b.src, alt: b.alt ?? null, decorative: b.decorative ?? null, width: b.width, height: b.height, rest, order },
     };
   },
   fromEditor(node) {
@@ -257,6 +258,7 @@ const image: Converter = {
       _key: (a.key as string | null) ?? (created ? keySource() : undefined),
       src: a.src,
       alt: (a.alt as string | null) ?? (created ? '' : undefined),
+      decorative: (a.decorative as boolean | null) ?? undefined,
       width: a.width,
       height: a.height,
       ...((a.rest as Json) ?? {}),
