@@ -137,7 +137,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -186,6 +186,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "scheduled_change",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true lists only entries whose working draft is scheduled to go live; false excludes them"
           }
         ],
         "responses": {
@@ -3698,6 +3706,142 @@
         "description": "Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft."
       }
     },
+    "/api/v1/admin/entries/{id}/draft/schedule": {
+      "post": {
+        "operationId": "scheduleEntryDraft",
+        "summary": "Schedule or reschedule an entry draft change",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "publish_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "publish_at"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The entry's new version, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "description": "Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft."
+      },
+      "delete": {
+        "operationId": "cancelEntryDraftSchedule",
+        "summary": "Cancel an entry draft scheduled change",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "The entry's new version, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "description": "Cancels the working draft's scheduled publication and keeps the draft itself. Needs the publish capability for the entry. 404 when the entry has no working draft or the draft is not scheduled."
+      }
+    },
     "/api/v1/admin/entries/{id}/draft": {
       "delete": {
         "operationId": "discardEntryDraft",
@@ -4225,6 +4369,19 @@
             "type": "string",
             "format": "date-time",
             "description": "When the working draft was last saved; present with has_draft."
+          },
+          "draft_publish_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Admin reads only, present when the working draft is scheduled to go live. The live entry keeps its own publish_at field for a scheduled first publication."
+          },
+          "draft_needs_review": {
+            "type": "boolean",
+            "description": "Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled."
+          },
+          "draft_needs_review_reason": {
+            "type": "string",
+            "description": "Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content."
           }
         },
         "required": [

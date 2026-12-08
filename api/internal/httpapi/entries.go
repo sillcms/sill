@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -70,6 +71,13 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 				return content.ValidationError{Msg: "translation_group must be a UUID", Field: "translation_group"}
 			}
 			f.TranslationGroup = &group
+		}
+		if raw := c.Query("scheduled_change"); raw != "" {
+			scheduled, err := strconv.ParseBool(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "scheduled_change must be true or false", Field: "scheduled_change"}
+			}
+			f.ScheduledChange = &scheduled
 		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID

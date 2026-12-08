@@ -16,12 +16,21 @@ import (
 // does not exist.
 var ErrNoDraft = db.NotFound("the entry has no working draft")
 
+// ErrNoScheduledChange is returned when cancelling a working draft that has no
+// scheduled publication.
+var ErrNoScheduledChange = db.NotFound("the entry has no scheduled change")
+
 // errNotLive sends a save of an entry that is not published to the in-place path.
 var errNotLive = errors.New("entry is not published")
 
 type draft struct {
-	in        Input
-	updatedAt time.Time
+	in                Input
+	updatedAt         time.Time
+	publishAt         *time.Time
+	scheduledVersion  *int
+	scheduledBy       *uuid.UUID
+	needsReview       bool
+	needsReviewReason *string
 }
 
 // GetForEdit returns an entry as the admin edits it: a published entry's
@@ -42,9 +51,10 @@ func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 
 func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, bool, error) {
 	var d draft
-	err := tx.QueryRow(ctx, `SELECT type, slug, lang, title, body, seo, updated_at
+	err := tx.QueryRow(ctx, `SELECT type, slug, lang, title, body, seo, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason
 		FROM entry_drafts WHERE entry_id = $1 `+lock, id).Scan(
-		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt)
+		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt,
+		&d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, false, nil
 	}
@@ -55,19 +65,23 @@ func overlay(e Entry, d draft) Entry {
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
 	e.HasDraft = true
 	e.DraftUpdatedAt = &d.updatedAt
+	e.DraftPublishAt = d.publishAt
+	e.DraftNeedsReview = d.needsReview
+	if d.needsReviewReason != nil {
+		e.DraftNeedsReviewReason = *d.needsReviewReason
+	}
 	return e
 }
 
 // checkKept refuses a save that would change a field a save does not store,
-// rather than dropping it: the translation group is fixed at create, and the
-// schedule of a published entry changes only through SetStatus, since the
-// scheduler acts on scheduled entries alone.
+// rather than dropping it: the translation group is fixed at create, and a
+// published entry is rescheduled through its working draft, not edited in place.
 func checkKept(before Entry, in Input) error {
 	if in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup {
 		return ValidationError{Msg: "translation_group cannot change after the entry is created", Field: "translation_group"}
 	}
 	if before.Status == "published" && in.PublishAt != nil && (before.PublishAt == nil || !in.PublishAt.Equal(*before.PublishAt)) {
-		return ValidationError{Msg: "publish_at of a published entry cannot be saved; schedule it with POST /entries/{id}/status", Field: "publish_at"}
+		return ValidationError{Msg: "publish_at of a published entry cannot be saved; schedule its working draft with POST /entries/{id}/draft/schedule", Field: "publish_at"}
 	}
 	return nil
 }
@@ -125,9 +139,13 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
 				title = EXCLUDED.title, body = EXCLUDED.body, seo = EXCLUDED.seo,
-				updated_at = now(), updated_by = EXCLUDED.updated_by
-			RETURNING updated_at`,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID).Scan(&d.updatedAt); err != nil {
+				updated_at = now(), updated_by = EXCLUDED.updated_by,
+				needs_review = entry_drafts.publish_at IS NOT NULL,
+				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NOT NULL
+					THEN 'the draft changed after it was scheduled' ELSE NULL END
+			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID).Scan(
+			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
 		e, err := bumpVersionTx(ctx, tx, id)
@@ -185,13 +203,21 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if u != nil && !auth.CanEditEntry(u, before.AuthorID, before.Status) {
 			return Entry{}, ErrForbidden
 		}
+		d, ok, err := draftTx(ctx, tx, id, "FOR UPDATE")
+		if err != nil {
+			return Entry{}, err
+		}
+		if ok && d.publishAt != nil && u != nil && !auth.CanPublishEntry(u, before.AuthorID) {
+			return Entry{}, ErrForbidden
+		}
 		if ifVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
-		if _, ok, err := takeDraftTx(ctx, tx, id); err != nil {
-			return Entry{}, err
-		} else if !ok {
+		if !ok {
 			return Entry{}, ErrNoDraft
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1`, id); err != nil {
+			return Entry{}, err
 		}
 		return bumpVersionTx(ctx, tx, id)
 	})
@@ -214,8 +240,9 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry) (Entry, err
 func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {
 	var d draft
 	err := tx.QueryRow(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1
-		RETURNING type, slug, lang, title, body, seo, updated_at`, id).Scan(
-		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt)
+		RETURNING type, slug, lang, title, body, seo, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`, id).Scan(
+		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt,
+		&d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, false, nil
 	}
@@ -238,27 +265,38 @@ func (s *Store) draftFlags(ctx context.Context, list []Entry) ([]Entry, error) {
 	for i, e := range list {
 		ids[i] = e.ID
 	}
-	rows, err := s.pool.Query(ctx, `SELECT entry_id, updated_at FROM entry_drafts WHERE entry_id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT entry_id, updated_at, publish_at, needs_review, needs_review_reason FROM entry_drafts WHERE entry_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	updated := map[uuid.UUID]time.Time{}
+	type flags struct {
+		updatedAt         time.Time
+		publishAt         *time.Time
+		needsReview       bool
+		needsReviewReason *string
+	}
+	byEntry := map[uuid.UUID]flags{}
 	for rows.Next() {
 		var id uuid.UUID
-		var at time.Time
-		if err := rows.Scan(&id, &at); err != nil {
+		var f flags
+		if err := rows.Scan(&id, &f.updatedAt, &f.publishAt, &f.needsReview, &f.needsReviewReason); err != nil {
 			return nil, err
 		}
-		updated[id] = at
+		byEntry[id] = f
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	for i := range list {
-		if at, ok := updated[list[i].ID]; ok {
+		if f, ok := byEntry[list[i].ID]; ok {
 			list[i].HasDraft = true
-			list[i].DraftUpdatedAt = &at
+			list[i].DraftUpdatedAt = &f.updatedAt
+			list[i].DraftPublishAt = f.publishAt
+			list[i].DraftNeedsReview = f.needsReview
+			if f.needsReviewReason != nil {
+				list[i].DraftNeedsReviewReason = *f.needsReviewReason
+			}
 		}
 	}
 	return list, nil

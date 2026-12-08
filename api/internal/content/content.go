@@ -69,9 +69,13 @@ type Entry struct {
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
-	// edits waiting in its working draft.
-	HasDraft       bool       `json:"has_draft,omitempty"`
-	DraftUpdatedAt *time.Time `json:"draft_updated_at,omitempty"`
+	// edits waiting in its working draft. DraftPublishAt, DraftNeedsReview and
+	// DraftNeedsReviewReason describe that draft's scheduled publication.
+	HasDraft               bool       `json:"has_draft,omitempty"`
+	DraftUpdatedAt         *time.Time `json:"draft_updated_at,omitempty"`
+	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
+	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
+	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
 }
 
 // Translation points at another language version of the same entry (for hreflang).
@@ -258,6 +262,7 @@ type ListFilter struct {
 	Status           string
 	Q                string
 	TranslationGroup *uuid.UUID
+	ScheduledChange  *bool
 	Limit            int
 	Offset           int
 }
@@ -310,8 +315,10 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
 		  AND ($5 = '' OR title ILIKE $5 OR slug ILIKE $5)
 		  AND ($6::uuid IS NULL OR translation_group = $6)
-		ORDER BY updated_at DESC, id LIMIT $7 OFFSET $8`,
-		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.Limit, f.Offset))
+		  AND ($7::boolean IS NULL OR EXISTS (SELECT 1 FROM entry_drafts d
+			WHERE d.entry_id = entries.id AND d.publish_at IS NOT NULL) = $7)
+		ORDER BY updated_at DESC, id LIMIT $8 OFFSET $9`,
+		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset))
 	if err != nil {
 		return nil, err
 	}
@@ -471,50 +478,57 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 		if err != nil {
 			return Entry{}, err
 		}
-		if allowed != nil && !allowed(before) {
-			return Entry{}, ErrForbidden
-		}
-		// Menu items are cascaded away with their entry, so membership must be
-		// checked before the mutation for delete to see it.
-		inMenu, err := entryInAnyMenuTx(ctx, tx, id)
-		if err != nil {
-			return Entry{}, err
-		}
-		termTags, err := entryTermTagsTx(ctx, tx, id)
-		if err != nil {
-			return Entry{}, err
-		}
-		e, err := fn(tx)
-		if err != nil {
-			return Entry{}, mapErr(err)
-		}
-		if before.Lang != e.Lang {
-			if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
-				return Entry{}, err
-			}
-		}
-		entryMoved := before.Status == "published" && e.Status == "published" &&
-			(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
-		if entryMoved {
-			oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
-			newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
-			if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
-				return Entry{}, fmt.Errorf("record entry redirect: %w", err)
-			}
-		}
-		if before.Status == "published" || e.Status == "published" {
-			tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
-			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-				return Entry{}, fmt.Errorf("queue publish: %w", err)
-			}
-		}
-		if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
-			if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
-				return Entry{}, fmt.Errorf("queue webhooks: %w", err)
-			}
-		}
-		return e, nil
+		return s.writeLockedTx(ctx, tx, before, deleted, allowed, manageRedirects, fn)
 	})
+}
+
+// writeLockedTx is write with the entries row already locked in tx.
+func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, deleted bool, allowed func(before Entry) bool,
+	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
+	id := before.ID
+	if allowed != nil && !allowed(before) {
+		return Entry{}, ErrForbidden
+	}
+	// Menu items are cascaded away with their entry, so membership must be
+	// checked before the mutation for delete to see it.
+	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	termTags, err := entryTermTagsTx(ctx, tx, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	e, err := fn(tx)
+	if err != nil {
+		return Entry{}, mapErr(err)
+	}
+	if before.Lang != e.Lang {
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+			return Entry{}, err
+		}
+	}
+	entryMoved := before.Status == "published" && e.Status == "published" &&
+		(before.Type != e.Type || before.Slug != e.Slug || before.Lang != e.Lang)
+	if entryMoved {
+		oldRef := redirects.EntryRef{Type: before.Type, Slug: before.Slug, Lang: before.Lang}
+		newRef := redirects.EntryRef{Type: e.Type, Slug: e.Slug, Lang: e.Lang}
+		if err := redirects.RecordEntryMoveTx(ctx, tx, id, oldRef, newRef, manageRedirects); err != nil {
+			return Entry{}, fmt.Errorf("record entry redirect: %w", err)
+		}
+	}
+	if before.Status == "published" || e.Status == "published" {
+		tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return Entry{}, fmt.Errorf("queue publish: %w", err)
+		}
+	}
+	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
+		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
+			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
+		}
+	}
+	return e, nil
 }
 
 // staleOrMissingTx explains why a version-checked update matched no row.

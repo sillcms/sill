@@ -3,9 +3,11 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -37,20 +39,30 @@ type Worker struct {
 	river.WorkerDefaults[PublishDueArgs]
 	pool   *pgxpool.Pool
 	notify deploy.PublicChangeNotifier
+	store  *content.Store
 	events content.EntryEventNotifier
 }
 
 func NewWorker(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Worker {
-	return &Worker{pool: pool, notify: deploy.RequireNotifier(notify)}
+	n := deploy.RequireNotifier(notify)
+	return &Worker{pool: pool, notify: n, store: content.NewStore(pool, n)}
 }
 
 // WithEntryEvents makes the worker announce each entry it publishes to n.
 func (w *Worker) WithEntryEvents(n content.EntryEventNotifier) *Worker {
 	w.events = n
+	w.store.WithEntryEvents(n)
 	return w
 }
 
 func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
+	if err := w.publishDueEntries(ctx); err != nil {
+		return err
+	}
+	return w.applyDueDrafts(ctx)
+}
+
+func (w *Worker) publishDueEntries(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH due AS (
 			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
@@ -98,6 +110,35 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 		}
 		return nil
 	})
+}
+
+func (w *Worker) applyDueDrafts(ctx context.Context) error {
+	rows, err := w.pool.Query(ctx, `SELECT entry_id FROM entry_drafts
+		WHERE publish_at <= now() AND NOT needs_review
+		ORDER BY publish_at, entry_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	var errs []error
+	for _, id := range ids {
+		if err := w.store.ApplyDueDraft(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("apply scheduled change %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func PeriodicJob() *river.PeriodicJob {

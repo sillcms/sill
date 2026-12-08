@@ -31,7 +31,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -845,6 +845,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/draft/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Schedule or reschedule an entry draft change
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         */
+        post: operations["scheduleEntryDraft"];
+        /**
+         * Cancel an entry draft scheduled change
+         * @description Cancels the working draft's scheduled publication and keeps the draft itself. Needs the publish capability for the entry. 404 when the entry has no working draft or the draft is not scheduled.
+         */
+        delete: operations["cancelEntryDraftSchedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/draft": {
         parameters: {
             query?: never;
@@ -937,6 +961,15 @@ export interface components {
              * @description When the working draft was last saved; present with has_draft.
              */
             draft_updated_at?: string;
+            /**
+             * Format: date-time
+             * @description Admin reads only, present when the working draft is scheduled to go live. The live entry keeps its own publish_at field for a scheduled first publication.
+             */
+            draft_publish_at?: string;
+            /** @description Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled. */
+            draft_needs_review?: boolean;
+            /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
+            draft_needs_review_reason?: string;
         };
         EntryInput: {
             /** @enum {string} */
@@ -1442,6 +1475,8 @@ export interface operations {
                 /** @description Case-insensitive substring of the title or slug; % and _ match themselves */
                 q?: string;
                 translation_group?: string;
+                /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
+                scheduled_change?: boolean;
             };
             header?: never;
             path?: never;
@@ -3429,6 +3464,76 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    scheduleEntryDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    publish_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description The entry's new version, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    cancelEntryDraftSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description The entry's new version, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

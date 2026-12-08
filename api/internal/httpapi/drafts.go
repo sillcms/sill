@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -59,6 +60,40 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		e, err := d.Store.PublishDraft(c.Context(), id, version, u)
+		if err != nil {
+			return err
+		}
+		return entryWithETag(c, e)
+	})
+	adm.Post("/entries/:id/draft/schedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type scheduleInput struct {
+			PublishAt *time.Time `json:"publish_at"`
+		}
+		body, err := bindBody[scheduleInput](c)
+		if err != nil {
+			return err
+		}
+		if body.PublishAt == nil {
+			return content.ValidationError{Msg: "publish_at is required", Field: "publish_at"}
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.ScheduleDraft(c.Context(), id, *body.PublishAt, u)
+		if err != nil {
+			return err
+		}
+		return entryWithETag(c, e)
+	})
+	adm.Delete("/entries/:id/draft/schedule", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.CancelScheduledDraft(c.Context(), id, u)
 		if err != nil {
 			return err
 		}

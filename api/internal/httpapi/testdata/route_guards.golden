@@ -1,5 +1,6 @@
 DELETE /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -33,6 +34,7 @@ PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contri
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/draft/publish none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
