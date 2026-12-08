@@ -35,9 +35,9 @@ func mediaApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *storage.Local) {
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:          pool,
-		Store:         content.NewStore(pool, testNotifier{}),
+		Store:         content.NewStore(pool, &testdb.Notifier{}),
 		Auth:          auth.NewStore(pool),
-		Media:         media.NewStore(pool, driver, testNotifier{}),
+		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
 		PublicToken:   publicToken,
 	})
@@ -331,9 +331,9 @@ func signedUploadApp(t *testing.T, driver *memoryUploadDriver) (*fiber.App, *pgx
 	pool := testdb.Open(t)
 	app := httpapi.New(httpapi.Deps{
 		Pool:          pool,
-		Store:         content.NewStore(pool, testNotifier{}),
+		Store:         content.NewStore(pool, &testdb.Notifier{}),
 		Auth:          auth.NewStore(pool),
-		Media:         media.NewStore(pool, driver, testNotifier{}),
+		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
 		PublicToken:   publicToken,
 	})

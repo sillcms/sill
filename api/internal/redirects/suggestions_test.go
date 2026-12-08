@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"gocms/api/internal/testdb"
 )
 
 func insertPublishedEntry(t *testing.T, pool *pgxpool.Pool, typ, slug, lang string) {
@@ -51,7 +52,7 @@ func TestSuggestionsRankedBySlugSimilarity(t *testing.T) {
 	path := "/blog/" + missing + "/"
 	insertNotFoundPath(t, pool, path, 900000001)
 
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	list, err := store.Suggestions(context.Background(), 50)
 	if err != nil {
 		t.Fatalf("Suggestions: %v", err)
@@ -83,7 +84,7 @@ func TestSuggestionsUseTheNotFoundPathLanguage(t *testing.T) {
 	path := "/" + lang + "/blog/" + missing + "/"
 	insertNotFoundPath(t, pool, path, 900000002)
 
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	list, err := store.Suggestions(context.Background(), 50)
 	if err != nil {
 		t.Fatalf("Suggestions: %v", err)

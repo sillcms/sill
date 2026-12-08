@@ -16,15 +16,15 @@ func TestCreateNotifiesListsAndTranslations(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 
 	english, err := store.Create(ctx, validInput(uniqueSlug("english"), "en"))
 	if err != nil {
 		t.Fatalf("create english term: %v", err)
 	}
-	if notifier.calls != 1 || !hasTag(notifier.tags[0], "list:post:en") {
-		t.Fatalf("create tags = %#v, want one call with list:post:en", notifier.tags)
+	if len(notifier.Calls()) != 1 || !hasTag(notifier.Calls()[0], "list:post:en") {
+		t.Fatalf("create tags = %#v, want one call with list:post:en", notifier.Calls())
 	}
 
 	germanInput := validInput(uniqueSlug("german"), "de")
@@ -37,8 +37,8 @@ func TestCreateNotifiesListsAndTranslations(t *testing.T) {
 		t.Fatalf("german group = %s, want %s", german.TranslationGroup, english.TranslationGroup)
 	}
 	for _, want := range []string{"list:post:de", "term:" + english.ID.String()} {
-		if !hasTag(notifier.tags[1], want) {
-			t.Fatalf("translation create tags %#v missing %q", notifier.tags[1], want)
+		if !hasTag(notifier.Calls()[1], want) {
+			t.Fatalf("translation create tags %#v missing %q", notifier.Calls()[1], want)
 		}
 	}
 
@@ -62,7 +62,7 @@ func TestCreateNotifiesListsAndTranslations(t *testing.T) {
 func TestDeleteTermPurgesChildren(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 
 	parent, err := store.Create(ctx, validInput(uniqueSlug("parent"), "en"))
@@ -76,16 +76,16 @@ func TestDeleteTermPurgesChildren(t *testing.T) {
 		t.Fatalf("create child: %v", err)
 	}
 
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	if err := store.Delete(ctx, parent.ID); err != nil {
 		t.Fatalf("delete parent: %v", err)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("delete notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("delete notifier calls = %d, want 1", len(notifier.Calls()))
 	}
 	for _, want := range []string{"term:" + parent.ID.String(), "term:" + child.ID.String(), "list:post:en"} {
-		if !hasTag(notifier.tags[0], want) {
-			t.Fatalf("delete tags %#v missing %q", notifier.tags[0], want)
+		if !hasTag(notifier.Calls()[0], want) {
+			t.Fatalf("delete tags %#v missing %q", notifier.Calls()[0], want)
 		}
 	}
 }
@@ -96,7 +96,7 @@ func TestUpdateMovesTranslationGroup(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 
 	target, err := store.Create(ctx, validInput(uniqueSlug("target"), "en"))
@@ -116,7 +116,7 @@ func TestUpdateMovesTranslationGroup(t *testing.T) {
 
 	update := validInput(moving.Slug, "de")
 	update.TranslationGroup = &target.TranslationGroup
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	moved, err := store.Update(ctx, moving.ID, update)
 	if err != nil {
 		t.Fatalf("move translation group: %v", err)
@@ -124,12 +124,12 @@ func TestUpdateMovesTranslationGroup(t *testing.T) {
 	if moved.TranslationGroup != target.TranslationGroup {
 		t.Fatalf("group after update = %s, want %s", moved.TranslationGroup, target.TranslationGroup)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("group move notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("group move notifier calls = %d, want 1", len(notifier.Calls()))
 	}
 	for _, want := range []string{"term:" + moving.ID.String(), "term:" + target.ID.String(), "term:" + oldSibling.ID.String()} {
-		if !hasTag(notifier.tags[0], want) {
-			t.Fatalf("group move tags %#v missing %q", notifier.tags[0], want)
+		if !hasTag(notifier.Calls()[0], want) {
+			t.Fatalf("group move tags %#v missing %q", notifier.Calls()[0], want)
 		}
 	}
 
@@ -160,7 +160,7 @@ func TestTranslationGroupKeepsOneTaxonomy(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	store := terms.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
 
 	category, err := store.Create(ctx, validInput(uniqueSlug("category"), "en"))
 	if err != nil {
@@ -190,7 +190,7 @@ func TestTaxonomyChangeKeepsGroupToOneTaxonomy(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	store := terms.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
 
 	english, err := store.Create(ctx, validInput(uniqueSlug("english"), "en"))
 	if err != nil {

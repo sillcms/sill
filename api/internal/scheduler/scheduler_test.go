@@ -1,12 +1,10 @@
 package scheduler_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
@@ -15,12 +13,6 @@ import (
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/testdb"
 )
-
-type tagRecorder struct{}
-
-func (tagRecorder) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	return deploy.RecordTagsTx(ctx, tx, tags)
-}
 
 func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	pool := testdb.Open(t)
@@ -37,7 +29,7 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 		t.Fatalf("insert scheduled entries: %v", err)
 	}
 
-	store := content.NewStore(pool, tagRecorder{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	if entries, err := store.ListPublished(ctx, "en", "post"); err != nil || len(entries) != 0 {
 		t.Fatalf("scheduled ListPublished len/error = %d/%v, want 0/nil", len(entries), err)
 	}
@@ -45,7 +37,7 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 		t.Fatalf("scheduled GetPublished error = %v, want ErrNotFound", err)
 	}
 
-	worker := scheduler.NewWorker(pool, tagRecorder{})
+	worker := scheduler.NewWorker(pool, &testdb.Notifier{})
 	job := &river.Job[scheduler.PublishDueArgs]{Args: scheduler.PublishDueArgs{}}
 	if err := worker.Work(ctx, job); err != nil {
 		t.Fatalf("first run: %v", err)
@@ -94,7 +86,7 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 func TestScheduledStatusRequiresPublishAt(t *testing.T) {
 	pool := testdb.Open(t)
 	authorID := testdb.User(t, pool, "administrator")
-	store := content.NewStore(pool, tagRecorder{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	entry, err := store.Create(t.Context(), content.Input{Type: "post", Slug: "schedule-me", Lang: "en", Title: "Schedule", Body: []byte(`[]`)},
 		&auth.User{ID: authorID, Role: "administrator"})
 	if err != nil {
@@ -134,7 +126,7 @@ func TestWorkerPurgesMenuAndTermPages(t *testing.T) {
 		t.Fatalf("insert menu item: %v", err)
 	}
 
-	if err := scheduler.NewWorker(pool, tagRecorder{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
+	if err := scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{}); err != nil {
 		t.Fatalf("work: %v", err)
 	}
 	for _, tag := range []string{"term:" + termID.String(), "site"} {

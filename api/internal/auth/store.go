@@ -62,16 +62,7 @@ func collectUsers(rows pgx.Rows, err error) ([]User, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []User{}
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) { return scanUser(row) })
 }
 
 func scanToken(row pgx.Row) (Token, error) {
@@ -87,16 +78,7 @@ func collectTokens(rows pgx.Rows, err error) ([]Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Token{}
-	for rows.Next() {
-		tok, err := scanToken(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, tok)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Token, error) { return scanToken(row) })
 }
 
 func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (User, error) {

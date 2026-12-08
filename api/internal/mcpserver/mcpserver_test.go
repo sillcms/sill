@@ -1,17 +1,14 @@
 package mcpserver
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"gocms/api/internal/auth"
@@ -99,35 +96,17 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-type recordingNotifier struct {
-	mu   sync.Mutex
-	tags [][]string
-}
-
-func (n *recordingNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.tags = append(n.tags, append([]string(nil), tags...))
-	return nil
-}
-
-func (n *recordingNotifier) batches() [][]string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return append([][]string(nil), n.tags...)
-}
-
 type mcpTestServer struct {
 	url      string
 	auth     *auth.Store
 	entries  *content.Store
-	notifier *recordingNotifier
+	notifier *testdb.Notifier
 }
 
 func newMCPTestServer(t *testing.T) mcpTestServer {
 	t.Helper()
 	pool := testdb.Open(t)
-	notifier := &recordingNotifier{}
+	notifier := &testdb.Notifier{}
 	driver, err := storage.NewLocal(t.TempDir())
 	if err != nil {
 		t.Fatalf("media storage: %v", err)
@@ -258,7 +237,7 @@ func TestAuthorTokenCapabilitiesAndPublishTags(t *testing.T) {
 	if published.Status != "published" {
 		t.Fatalf("published status = %q", published.Status)
 	}
-	batches := server.notifier.batches()
+	batches := server.notifier.Calls()
 	if len(batches) != 1 {
 		t.Fatalf("publish notifier batches = %#v, want one", batches)
 	}
@@ -280,14 +259,14 @@ func TestAuthorTokenCapabilitiesAndPublishTags(t *testing.T) {
 	}
 	liveEdit["expected_version"] = published.Version
 	drafted := toolData[content.Entry](t, callTool(t, session, "update_entry", liveEdit))
-	if !drafted.HasDraft || drafted.Title != "Live edit" || len(server.notifier.batches()) != 1 {
+	if !drafted.HasDraft || drafted.Title != "Live edit" || len(server.notifier.Calls()) != 1 {
 		t.Fatalf("update of a published entry = %+v with %d notifier batches, want a working draft and no purge",
-			drafted, len(server.notifier.batches()))
+			drafted, len(server.notifier.Calls()))
 	}
 	live := toolData[content.Entry](t, callTool(t, session, "publish_entry_draft", map[string]any{"id": created.ID.String()}))
-	if live.Title != "Live edit" || live.HasDraft || len(server.notifier.batches()) != 2 {
+	if live.Title != "Live edit" || live.HasDraft || len(server.notifier.Calls()) != 2 {
 		t.Fatalf("publish_entry_draft = %+v with %d notifier batches, want the edit live and one purge",
-			live, len(server.notifier.batches()))
+			live, len(server.notifier.Calls()))
 	}
 }
 

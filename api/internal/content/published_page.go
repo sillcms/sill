@@ -5,7 +5,7 @@ import "context"
 // ListPublishedPage returns one offset page of published entries, newest
 // first. The id tie-break keeps pages stable when entries share a publish time.
 func (s *Store) ListPublishedPage(ctx context.Context, lang, typ string, limit, offset int) ([]Entry, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+	return CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
 		ORDER BY published_at DESC, id DESC
 		LIMIT $3 OFFSET $4`, lang, typ, limit, offset))

@@ -12,7 +12,7 @@ import (
 
 func TestConcurrentSavesAtSameVersionOneWins(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &tagNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	in := validInput("concurrent-save", "en")
 	entry, err := store.Create(t.Context(), in, editor)
@@ -58,7 +58,7 @@ func TestConcurrentSavesAtSameVersionOneWins(t *testing.T) {
 
 func TestStaleSaveChangesNothing(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &tagNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	in := validInput("stale-save", "en")
 	entry, err := store.Create(t.Context(), in, editor)
@@ -94,7 +94,7 @@ func TestStaleSaveChangesNothing(t *testing.T) {
 
 func TestAutosaveKeepsPublishStateAndWritesNoRevision(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &tagNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	in := validInput("autosave-published", "en")
 	entry, err := store.Create(t.Context(), in, editor)

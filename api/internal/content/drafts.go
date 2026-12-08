@@ -28,7 +28,7 @@ type draft struct {
 // working draft, when there is one, overlaid on the entry.
 func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		e, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -77,7 +77,7 @@ func checkKept(before Entry, in Input) error {
 // its version. It returns errNotLive when the entry is not published.
 func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -140,7 +140,7 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 
 // bumpVersionTx leaves updated_at alone: the public site shows it.
 func bumpVersionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) {
-	return scan(tx.QueryRow(ctx, `UPDATE entries SET version = version + 1 WHERE id = $1 RETURNING `+cols, id))
+	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET version = version + 1 WHERE id = $1 RETURNING `+EntryCols, id))
 }
 
 // PublishDraft makes a published entry's working draft live. ifVersion must
@@ -152,7 +152,7 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 	}
 	manageRedirects := u == nil || u.Has(auth.CapRedirectsManage)
 	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -178,7 +178,7 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 // permission check.
 func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -223,9 +223,9 @@ func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, err
 }
 
 func applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
-	return scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 		body = $6, seo = $7, version = version + 1, updated_at = now()
-		WHERE id = $1 RETURNING `+cols,
+		WHERE id = $1 RETURNING `+EntryCols,
 		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
 }
 

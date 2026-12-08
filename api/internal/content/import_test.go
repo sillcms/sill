@@ -10,7 +10,7 @@ import (
 
 func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := content.NewStore(pool, notifier)
 	publishedAt := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	publishAt := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
@@ -49,7 +49,7 @@ func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	if bySlug["imported-second"].PublishedAt == nil {
 		t.Error("published import without published_at did not receive the import time")
 	}
-	if notifier.calls != 1 {
-		t.Errorf("import called notifier %d times, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Errorf("import called notifier %d times, want 1", len(notifier.Calls()))
 	}
 }

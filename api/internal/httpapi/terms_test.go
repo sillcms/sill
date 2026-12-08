@@ -15,6 +15,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
 )
 
 func termSlug(prefix string) string {
@@ -204,7 +205,7 @@ func TestEntryTermsUseEntryEditPermission(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create other token: %v", err)
 	}
-	entry, err := content.NewStore(pool, testNotifier{}).Create(ctx, content.Input{
+	entry, err := content.NewStore(pool, &testdb.Notifier{}).Create(ctx, content.Input{
 		Type: "post", Slug: termSlug("permission-entry"), Lang: "en", Title: "Permission entry",
 	}, &owner)
 	if err != nil {

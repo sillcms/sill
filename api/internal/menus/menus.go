@@ -209,7 +209,7 @@ func (s *Store) Public(ctx context.Context, location, lang string) (PublicMenu, 
 	if err != nil {
 		return PublicMenu{}, err
 	}
-	langs, err := activeLanguages(ctx, s.pool)
+	langs, err := redirects.ActiveLanguages(ctx, s.pool)
 	if err != nil {
 		return PublicMenu{}, err
 	}
@@ -369,23 +369,6 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 			return nil, err
 		}
 		out[id] = state
-	}
-	return out, rows.Err()
-}
-
-func activeLanguages(ctx context.Context, pool *pgxpool.Pool) ([]redirects.Language, error) {
-	rows, err := pool.Query(ctx, `SELECT code, url_prefix, is_default FROM languages WHERE active`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []redirects.Language{}
-	for rows.Next() {
-		var lang redirects.Language
-		if err := rows.Scan(&lang.Code, &lang.URLPrefix, &lang.IsDefault); err != nil {
-			return nil, err
-		}
-		out = append(out, lang)
 	}
 	return out, rows.Err()
 }

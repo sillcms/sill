@@ -12,7 +12,7 @@ import (
 
 func TestScheduledStatusRejectsPastPublishAt(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	entry, err := store.Create(t.Context(), validInput("schedule-past", "en"), author)
 	if err != nil {
@@ -35,7 +35,7 @@ func TestScheduledStatusRejectsPastPublishAt(t *testing.T) {
 
 func TestUpdateRejectsPastPublishAtForScheduledEntry(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	entry, err := store.Create(t.Context(), validInput("update-schedule-past", "en"), author)
 	if err != nil {

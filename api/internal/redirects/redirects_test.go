@@ -14,29 +14,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/testdb"
 )
 
 var (
 	migrateOnce sync.Once
 	migrateErr  error
 )
-
-type countingNotifier struct {
-	calls int
-	tags  [][]string
-}
-
-func (n *countingNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	for _, tag := range tags {
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
-			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
-			return err
-		}
-	}
-	n.calls++
-	n.tags = append(n.tags, append([]string{}, tags...))
-	return nil
-}
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -195,7 +179,7 @@ func TestShouldRecordNotFoundFiltersScannerProbes(t *testing.T) {
 
 func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	pool := testPool(t)
-	notify := &countingNotifier{}
+	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	source := "/old-" + token() + "/"
 	target := "/new-" + token() + "/"
@@ -207,11 +191,11 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	if r.ID == uuid.Nil || r.SourcePath != source || r.Target != target || r.Status != 301 {
 		t.Fatalf("unexpected redirect: %+v", r)
 	}
-	if notify.calls != 1 {
-		t.Fatalf("notifier calls after create = %d, want 1", notify.calls)
+	if len(notify.Calls()) != 1 {
+		t.Fatalf("notifier calls after create = %d, want 1", len(notify.Calls()))
 	}
-	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "redirects" {
-		t.Fatalf("redirect create tags = %#v, want exactly redirects", notify.tags)
+	if len(notify.Calls()) != 1 || len(notify.Calls()[0]) != 1 || notify.Calls()[0][0] != "redirects" {
+		t.Fatalf("redirect create tags = %#v, want exactly redirects", notify.Calls())
 	}
 	if _, err := store.Create(context.Background(), Input{SourcePath: source, Target: "/elsewhere/", Status: 301}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate create error = %v, want ErrConflict", err)
@@ -224,8 +208,8 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	if updated.Target != "https://example.com/new" || updated.Status != 302 {
 		t.Fatalf("unexpected update: %+v", updated)
 	}
-	if notify.calls != 2 {
-		t.Fatalf("notifier calls after update = %d, want 2", notify.calls)
+	if len(notify.Calls()) != 2 {
+		t.Fatalf("notifier calls after update = %d, want 2", len(notify.Calls()))
 	}
 
 	got, err := store.Get(context.Background(), r.ID)
@@ -249,8 +233,8 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	if err := store.Delete(context.Background(), r.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if notify.calls != 3 {
-		t.Fatalf("notifier calls after delete = %d, want 3", notify.calls)
+	if len(notify.Calls()) != 3 {
+		t.Fatalf("notifier calls after delete = %d, want 3", len(notify.Calls()))
 	}
 	if _, err := store.Get(context.Background(), r.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after delete error = %v, want not found", err)
@@ -259,7 +243,7 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 
 func TestStoreGetBySourcePathMatchesPatterns(t *testing.T) {
 	pool := testPool(t)
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	base := "/db-" + token()
 	for _, in := range []Input{
 		{SourcePath: base + "/exact/", Target: "/exact-wins/", Status: 301},
@@ -289,7 +273,7 @@ func TestStoreGetBySourcePathMatchesPatterns(t *testing.T) {
 
 func TestNotFoundLogUpsert(t *testing.T) {
 	pool := testPool(t)
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	path := "/missing-" + token() + "/"
 
 	first, err := store.RecordNotFound(context.Background(), path)
@@ -329,7 +313,7 @@ func TestNotFoundLogUpsert(t *testing.T) {
 
 func TestNotFoundScannerProbesAreNotRecorded(t *testing.T) {
 	pool := testPool(t)
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	token := token()
 	probes := []string{
 		"/wp-admin/setup-config.php?u=" + token,
@@ -372,7 +356,7 @@ func TestNotFoundLogCap(t *testing.T) {
 		t.Fatalf("seed zero-hit row: %v", err)
 	}
 
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	hitPath := "/cap-hit-" + token() + "/"
 	for i := 0; i < notFoundPruneEvery; i++ {
 		if _, err := store.RecordNotFound(ctx, hitPath); err != nil {

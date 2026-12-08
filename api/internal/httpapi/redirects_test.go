@@ -15,7 +15,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -26,24 +25,13 @@ import (
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
 )
 
 var (
 	migrateOnce sync.Once
 	migrateErr  error
 )
-
-type testNotifier struct{}
-
-func (testNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	for _, tag := range tags {
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
-			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
@@ -64,7 +52,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 	}
 	t.Cleanup(pool.Close)
 
-	notifier := testNotifier{}
+	notifier := &testdb.Notifier{}
 	redirectStore := redirects.NewStore(pool, notifier)
 	settingsStore := settings.NewStore(pool, notifier)
 	return New(Deps{

@@ -78,11 +78,7 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 			after := before
 			after.Status = "published"
 			published = append(published, after)
-			tags = append(tags, content.TagsForChange(before, after, false)...)
-			tags = append(tags, termTags...)
-			if inMenu {
-				tags = append(tags, "site")
-			}
+			tags = append(tags, content.PublicChangeTags(before, after, false, inMenu, false, termTags)...)
 		}
 		if err := rows.Err(); err != nil {
 			return err

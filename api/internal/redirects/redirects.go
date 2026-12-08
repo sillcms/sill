@@ -127,16 +127,7 @@ func collect(rows pgx.Rows, err error) ([]Redirect, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Redirect{}
-	for rows.Next() {
-		r, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Redirect, error) { return scan(row) })
 }
 
 func (s *Store) List(ctx context.Context) ([]Redirect, error) {

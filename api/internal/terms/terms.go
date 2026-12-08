@@ -103,16 +103,7 @@ func collect(rows pgx.Rows, err error) ([]Term, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Term{}
-	for rows.Next() {
-		term, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, term)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Term, error) { return scan(row) })
 }
 
 // List returns admin terms; empty taxonomy or lang means all.
@@ -173,28 +164,13 @@ func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Ter
 // ListEntries returns published entries assigned to the term, newest first.
 func (s *Store) ListEntries(ctx context.Context, termID uuid.UUID, limit, offset int) ([]content.Entry, error) {
 	limit, offset = normalizePagination(limit, offset)
-	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.translation_group, e.author_id,
-		e.status, e.title, e.body, e.seo, e.published_at, e.created_at, e.updated_at, e.version
+	return content.CollectEntries(s.pool.Query(ctx, `SELECT `+content.EntryCols+`
 		FROM entries e
-		JOIN entry_terms et ON et.entry_id = e.id
-		JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
-		WHERE et.term_id = $1 AND e.status = 'published'
+		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
+			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
+			WHERE et.entry_id = e.id AND et.term_id = $1)
 		ORDER BY e.published_at DESC, e.created_at DESC, e.id
-		LIMIT $2 OFFSET $3`, termID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []content.Entry{}
-	for rows.Next() {
-		var e content.Entry
-		if err := rows.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status,
-			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.CreatedAt, &e.UpdatedAt, &e.Version); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		LIMIT $2 OFFSET $3`, termID, limit, offset))
 }
 
 // EntryTerms returns the full terms assigned to an entry for the admin API.

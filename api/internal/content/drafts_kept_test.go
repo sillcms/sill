@@ -24,7 +24,7 @@ func wantFieldError(t *testing.T, err error, field string) {
 // any entry's translation group are refused when they would change.
 func TestSaveRefusesFieldsItWouldNotKeep(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &callNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "kept-"+uuid.NewString()[:8])
 

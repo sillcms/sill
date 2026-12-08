@@ -16,7 +16,7 @@ import (
 
 func TestListEntriesFiltersBeforeTheLimit(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &recordingNotifier{}
+	notifier := &testdb.Notifier{}
 	authStore := auth.NewStore(pool)
 	server := httptest.NewServer(NewHandler(Deps{Auth: authStore, Store: content.NewStore(pool, notifier), MaxBodyBytes: 1 << 20}))
 	t.Cleanup(server.Close)
@@ -61,7 +61,7 @@ func TestListMediaRejectsNegativeOffset(t *testing.T) {
 		t.Fatalf("media storage: %v", err)
 	}
 	authStore := auth.NewStore(pool)
-	server := httptest.NewServer(NewHandler(Deps{Auth: authStore, Media: media.NewStore(pool, driver, &recordingNotifier{}), MaxBodyBytes: 1 << 20}))
+	server := httptest.NewServer(NewHandler(Deps{Auth: authStore, Media: media.NewStore(pool, driver, &testdb.Notifier{}), MaxBodyBytes: 1 << 20}))
 	t.Cleanup(server.Close)
 	token, _ := createToken(t, authStore, auth.RoleAdministrator)
 

@@ -1,28 +1,15 @@
 package menus
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/testdb"
 )
-
-type captureNotifier struct {
-	calls int
-	tags  [][]string
-}
-
-func (n *captureNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	n.calls++
-	n.tags = append(n.tags, append([]string{}, tags...))
-	return nil
-}
 
 func urlPtr(s string) *string { return &s }
 
@@ -115,7 +102,7 @@ func insertEntry(t *testing.T, pool *pgxpool.Pool, typ, slug, lang, status strin
 
 func TestPutGetReplaceAndDelete(t *testing.T) {
 	pool := testdb.Open(t)
-	notify := &captureNotifier{}
+	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	ctx := t.Context()
 	about := insertEntry(t, pool, "page", "about", "en", "published")
@@ -149,8 +136,8 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 	if len(child.Children) != 1 || child.Children[0].ParentID == nil || *child.Children[0].ParentID != child.ID {
 		t.Fatalf("unexpected grandchild: %+v", child.Children)
 	}
-	if notify.calls != 1 || len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "site" {
-		t.Fatalf("notification calls/tags = %d %#v, want one site tag", notify.calls, notify.tags)
+	if len(notify.Calls()) != 1 || len(notify.Calls()[0]) != 1 || notify.Calls()[0][0] != "site" {
+		t.Fatalf("notification calls/tags = %d %#v, want one site tag", len(notify.Calls()), notify.Calls())
 	}
 
 	got, err := store.Get(ctx, created.ID)
@@ -179,8 +166,8 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 	if stillOld.Name != "Header" || len(stillOld.Items) != 2 || len(stillOld.Items[0].Children) != 1 {
 		t.Fatalf("failed replacement was not rolled back: %+v", stillOld)
 	}
-	if notify.calls != 1 {
-		t.Fatalf("failed replacement called notifier %d times, want still 1", notify.calls)
+	if len(notify.Calls()) != 1 {
+		t.Fatalf("failed replacement called notifier %d times, want still 1", len(notify.Calls()))
 	}
 
 	oldRootID := created.Items[0].ID
@@ -206,15 +193,15 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 	if oldRows != 0 {
 		t.Fatal("replacing the menu did not remove an old item")
 	}
-	if notify.calls != 2 {
-		t.Fatalf("notifier calls after replace = %d, want 2", notify.calls)
+	if len(notify.Calls()) != 2 {
+		t.Fatalf("notifier calls after replace = %d, want 2", len(notify.Calls()))
 	}
 
 	if err := store.Delete(ctx, created.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if notify.calls != 3 {
-		t.Fatalf("notifier calls after delete = %d, want 3", notify.calls)
+	if len(notify.Calls()) != 3 {
+		t.Fatalf("notifier calls after delete = %d, want 3", len(notify.Calls()))
 	}
 	if _, err := store.Get(ctx, created.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get deleted error = %v, want ErrNotFound", err)
@@ -230,7 +217,7 @@ func TestPutGetReplaceAndDelete(t *testing.T) {
 
 func TestPublicTreeHidesUnpublishedEntriesAndResolvesHrefs(t *testing.T) {
 	pool := testdb.Open(t)
-	notify := &captureNotifier{}
+	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {

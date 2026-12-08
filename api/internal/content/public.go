@@ -40,7 +40,7 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	entries, err := collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+	entries, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE status = 'published' AND lang = $1 AND ($2 = '' OR type = $2)
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC

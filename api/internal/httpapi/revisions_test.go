@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
 )
 
 func TestRevisionRoutesAndOwnership(t *testing.T) {
@@ -34,7 +35,7 @@ func TestRevisionRoutesAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store := content.NewStore(pool, testNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	in := content.Input{Type: "page", Slug: "revision-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Lang: "en", Title: "Before"}
 	entry, err := store.Create(ctx, in, &owner)
 	if err != nil {

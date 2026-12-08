@@ -14,7 +14,7 @@ import (
 
 func TestListAllFilters(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestListAllFilters(t *testing.T) {
 
 func TestListAllRejectsBadFilters(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	for field, f := range map[string]content.ListFilter{
 		"type":   {Type: "article"},
 		"status": {Status: "deleted"},

@@ -10,34 +10,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/testdb"
 )
 
 var (
 	migrateOnce sync.Once
 	migrateErr  error
 )
-
-type countingNotifier struct {
-	calls int
-	tags  [][]string
-}
-
-func (n *countingNotifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	for _, tag := range tags {
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
-			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
-			return err
-		}
-	}
-	n.calls++
-	n.tags = append(n.tags, append([]string{}, tags...))
-	return nil
-}
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -64,7 +47,7 @@ func token() string { return strings.ReplaceAll(uuid.NewString(), "-", "")[:16] 
 
 func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	pool := testPool(t)
-	notify := &countingNotifier{}
+	notify := &testdb.Notifier{}
 	contentStore := NewStore(pool, notify)
 	oldSlug := "old-" + token()
 	newSlug := "new-" + token()
@@ -99,8 +82,8 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 	if target != "/blog/"+newSlug+"/" || status != 301 {
 		t.Fatalf("automatic redirect = target %q status %d, want /blog/%s/ 301", target, status, newSlug)
 	}
-	if notify.calls != 2 {
-		t.Fatalf("notifier calls = %d, want publish and update notifications", notify.calls)
+	if len(notify.Calls()) != 2 {
+		t.Fatalf("notifier calls = %d, want publish and update notifications", len(notify.Calls()))
 	}
 	for _, want := range []string{
 		"entry:" + entry.ID.String(),
@@ -108,24 +91,24 @@ func TestPublishedSlugUpdateCreatesRedirect(t *testing.T) {
 		"list:post:en",
 		"lang:en",
 	} {
-		if !hasTag(notify.tags[0], want) {
-			t.Fatalf("publish tags %#v missing %q", notify.tags[0], want)
+		if !hasTag(notify.Calls()[0], want) {
+			t.Fatalf("publish tags %#v missing %q", notify.Calls()[0], want)
 		}
-		if !hasTag(notify.tags[1], want) {
-			t.Fatalf("update tags %#v missing %q", notify.tags[1], want)
+		if !hasTag(notify.Calls()[1], want) {
+			t.Fatalf("update tags %#v missing %q", notify.Calls()[1], want)
 		}
 	}
-	if hasTag(notify.tags[0], "redirects") {
-		t.Fatalf("publish tags %#v include redirects before the entry moved", notify.tags[0])
+	if hasTag(notify.Calls()[0], "redirects") {
+		t.Fatalf("publish tags %#v include redirects before the entry moved", notify.Calls()[0])
 	}
-	if !hasTag(notify.tags[1], "redirects") {
-		t.Fatalf("update tags %#v missing redirects after the entry moved", notify.tags[1])
+	if !hasTag(notify.Calls()[1], "redirects") {
+		t.Fatalf("update tags %#v missing redirects after the entry moved", notify.Calls()[1])
 	}
 }
 
 func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
 	pool := testPool(t)
-	notify := &countingNotifier{}
+	notify := &testdb.Notifier{}
 	contentStore := NewStore(pool, notify)
 	slug := "body-update-" + token()
 
@@ -143,10 +126,10 @@ func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("update entry: %v", err)
 	}
-	if notify.calls != 2 {
-		t.Fatalf("notifier calls = %d, want 2", notify.calls)
+	if len(notify.Calls()) != 2 {
+		t.Fatalf("notifier calls = %d, want 2", len(notify.Calls()))
 	}
-	last := notify.tags[len(notify.tags)-1]
+	last := notify.Calls()[len(notify.Calls())-1]
 	for _, want := range []string{"entry:" + entry.ID.String(), "group:" + entry.TranslationGroup.String(), "list:post:en"} {
 		if !hasTag(last, want) {
 			t.Fatalf("body update tags %#v missing %q", last, want)
@@ -161,7 +144,7 @@ func TestPublishedTitleUpdateRefreshesListButNotNavigation(t *testing.T) {
 
 func TestDraftSlugUpdateCreatesNoRedirect(t *testing.T) {
 	pool := testPool(t)
-	notify := &countingNotifier{}
+	notify := &testdb.Notifier{}
 	contentStore := NewStore(pool, notify)
 	oldSlug := "draft-old-" + token()
 	newSlug := "draft-new-" + token()
@@ -189,7 +172,7 @@ func TestDraftSlugUpdateCreatesNoRedirect(t *testing.T) {
 
 func TestCreateTranslationGroupPermissionRule(t *testing.T) {
 	pool := testPool(t)
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	ctx := context.Background()
 	for _, lang := range []string{"de", "fr"} {
 		if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ($1, $1) ON CONFLICT (code) DO NOTHING`, lang); err != nil {

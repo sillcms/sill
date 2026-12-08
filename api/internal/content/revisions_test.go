@@ -1,28 +1,18 @@
 package content_test
 
 import (
-	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
 )
 
-type tagNotifier struct{ tags []string }
-
-func (n *tagNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	n.tags = append([]string(nil), tags...)
-	return nil
-}
-
 func TestUpdateRevisionAndNoOp(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &tagNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	original := validInput("history", "en")
 	entry, err := store.Create(t.Context(), original, editor)
@@ -64,7 +54,7 @@ func TestUpdateRevisionAndNoOp(t *testing.T) {
 
 func TestRevisionLimitAndRestore(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &tagNotifier{}
+	notifier := &testdb.Notifier{}
 	store := content.NewStore(pool, notifier)
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	original := validInput("restore", "en")
@@ -95,7 +85,7 @@ func TestRevisionLimitAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notifier.tags = nil
+	notifier.Reset()
 	restored, err := store.RestoreRevision(t.Context(), entry.ID, target.ID, editor)
 	if err != nil {
 		t.Fatal(err)
@@ -103,15 +93,15 @@ func TestRevisionLimitAndRestore(t *testing.T) {
 	if restored.Title != target.Title || !sameJSON(restored.Body, target.Body) {
 		t.Fatalf("restored title/body = %q/%s, want %q/%s", restored.Title, restored.Body, target.Title, target.Body)
 	}
-	if len(notifier.tags) != 0 || !restored.HasDraft {
-		t.Fatalf("restore of a published entry: tags %v has_draft %v, want no tags and a working draft", notifier.tags, restored.HasDraft)
+	if len(notifier.Tags()) != 0 || !restored.HasDraft {
+		t.Fatalf("restore of a published entry: tags %v has_draft %v, want no tags and a working draft", notifier.Tags(), restored.HasDraft)
 	}
 	if _, err := store.PublishDraft(t.Context(), entry.ID, restored.Version, editor); err != nil {
 		t.Fatal(err)
 	}
 	wantTag := "entry:" + entry.ID.String()
-	if !contains(notifier.tags, wantTag) {
-		t.Fatalf("publish of restored draft tags = %v, want %q", notifier.tags, wantTag)
+	if !contains(notifier.Tags(), wantTag) {
+		t.Fatalf("publish of restored draft tags = %v, want %q", notifier.Tags(), wantTag)
 	}
 }
 

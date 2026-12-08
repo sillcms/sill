@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
 )
 
 func TestCreateTranslationGroupForbiddenThroughAPI(t *testing.T) {
@@ -33,7 +34,7 @@ func TestCreateTranslationGroupForbiddenThroughAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	source, err := content.NewStore(pool, testNotifier{}).Create(ctx, content.Input{
+	source, err := content.NewStore(pool, &testdb.Notifier{}).Create(ctx, content.Input{
 		Type: "page", Slug: "api-group-source-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12], Lang: "en", Title: "Source",
 	}, &owner)
 	if err != nil {

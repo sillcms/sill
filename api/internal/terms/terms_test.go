@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -15,17 +15,6 @@ import (
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
-
-type fakeNotifier struct {
-	calls int
-	tags  [][]string
-}
-
-func (f *fakeNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	f.calls++
-	f.tags = append(f.tags, append([]string{}, tags...))
-	return nil
-}
 
 func uniqueSlug(prefix string) string {
 	return prefix + "-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
@@ -71,7 +60,7 @@ func requireValidationError(t *testing.T, err error) {
 
 func TestCreateUpdateValidationAndConflict(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 	ctx := t.Context()
 
@@ -115,7 +104,7 @@ func TestCreateUpdateValidationAndConflict(t *testing.T) {
 	update := validInput(child.Slug, "en")
 	update.Name = "Renamed category"
 	update.ParentID = &parent.ID
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	updated, err := store.Update(ctx, child.ID, update)
 	if err != nil {
 		t.Fatalf("update child: %v", err)
@@ -123,12 +112,12 @@ func TestCreateUpdateValidationAndConflict(t *testing.T) {
 	if updated.Name != "Renamed category" {
 		t.Fatalf("updated name = %q", updated.Name)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("rename notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("rename notifier calls = %d, want 1", len(notifier.Calls()))
 	}
 	for _, want := range []string{"term:" + child.ID.String(), "list:post:en"} {
-		if !hasTag(notifier.tags[0], want) {
-			t.Fatalf("rename tags %#v missing %q", notifier.tags[0], want)
+		if !hasTag(notifier.Calls()[0], want) {
+			t.Fatalf("rename tags %#v missing %q", notifier.Calls()[0], want)
 		}
 	}
 }
@@ -138,7 +127,7 @@ func TestSetEntryTermsRejectsLanguageMismatchAndNotifiesDiff(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 	contentStore := content.NewStore(pool, notifier)
 	ctx := t.Context()
@@ -157,7 +146,7 @@ func TestSetEntryTermsRejectsLanguageMismatchAndNotifiesDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create german term: %v", err)
 	}
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	entry := createEntry(t, pool, contentStore, uniqueSlug("entry"))
 
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{german.ID}); err == nil {
@@ -171,27 +160,27 @@ func TestSetEntryTermsRejectsLanguageMismatchAndNotifiesDiff(t *testing.T) {
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{english.ID}); err != nil {
 		t.Fatalf("assign draft terms: %v", err)
 	}
-	if notifier.calls != 0 {
-		t.Fatalf("draft assignment notifier calls = %d, want 0", notifier.calls)
+	if len(notifier.Calls()) != 0 {
+		t.Fatalf("draft assignment notifier calls = %d, want 0", len(notifier.Calls()))
 	}
 
 	if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
 		t.Fatalf("publish entry: %v", err)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("publish notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("publish notifier calls = %d, want 1", len(notifier.Calls()))
 	}
-	if !hasTag(notifier.tags[0], "term:"+english.ID.String()) {
-		t.Fatalf("publish tags %#v missing assigned term tag", notifier.tags[0])
+	if !hasTag(notifier.Calls()[0], "term:"+english.ID.String()) {
+		t.Fatalf("publish tags %#v missing assigned term tag", notifier.Calls()[0])
 	}
 
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{otherEnglish.ID}); err != nil {
 		t.Fatalf("replace published entry terms: %v", err)
 	}
-	if notifier.calls != 2 {
-		t.Fatalf("term replacement notifier calls = %d, want 2", notifier.calls)
+	if len(notifier.Calls()) != 2 {
+		t.Fatalf("term replacement notifier calls = %d, want 2", len(notifier.Calls()))
 	}
-	last := notifier.tags[1]
+	last := notifier.Calls()[1]
 	for _, want := range []string{"entry:" + entry.ID.String(), "term:" + english.ID.String(), "term:" + otherEnglish.ID.String()} {
 		if !hasTag(last, want) {
 			t.Fatalf("replacement tags %#v missing %q", last, want)
@@ -209,9 +198,9 @@ func TestSetEntryTermsRejectsLanguageMismatchAndNotifiesDiff(t *testing.T) {
 
 func TestDeleteTermRemovesEntryLinks(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
-	contentStore := content.NewStore(pool, &fakeNotifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 
 	term, err := store.Create(ctx, validInput(uniqueSlug("delete-me"), "en"))
@@ -222,7 +211,7 @@ func TestDeleteTermRemovesEntryLinks(t *testing.T) {
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{term.ID}); err != nil {
 		t.Fatalf("assign term: %v", err)
 	}
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	if err := store.Delete(ctx, term.ID); err != nil {
 		t.Fatalf("delete term: %v", err)
 	}
@@ -233,20 +222,20 @@ func TestDeleteTermRemovesEntryLinks(t *testing.T) {
 	if links != 0 {
 		t.Fatalf("delete left %d entry links, want 0", links)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("delete notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("delete notifier calls = %d, want 1", len(notifier.Calls()))
 	}
 	for _, want := range []string{"term:" + term.ID.String(), "list:post:en"} {
-		if !hasTag(notifier.tags[0], want) {
-			t.Fatalf("delete tags %#v missing %q", notifier.tags[0], want)
+		if !hasTag(notifier.Calls()[0], want) {
+			t.Fatalf("delete tags %#v missing %q", notifier.Calls()[0], want)
 		}
 	}
 }
 
 func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	pool := testdb.Open(t)
-	store := terms.NewStore(pool, &fakeNotifier{})
-	contentStore := content.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 
 	term, err := store.Create(ctx, validInput(uniqueSlug("counted"), "en"))
@@ -283,6 +272,10 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 		t.Fatalf("public count = %d, want only the one published entry", counted.Count)
 	}
 
+	publishAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := pool.Exec(ctx, `UPDATE entries SET publish_at = $2 WHERE id = $1`, published.ID, publishAt); err != nil {
+		t.Fatalf("set publish_at: %v", err)
+	}
 	entries, err := store.ListEntries(ctx, term.ID, 0, 0)
 	if err != nil {
 		t.Fatalf("ListEntries: %v", err)
@@ -292,6 +285,9 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	}
 	if entries[0].Version != live.Version {
 		t.Fatalf("term entry version = %d, want %d", entries[0].Version, live.Version)
+	}
+	if entries[0].PublishAt == nil || !entries[0].PublishAt.Equal(publishAt) {
+		t.Fatalf("term entry publish_at = %v, want %v", entries[0].PublishAt, publishAt)
 	}
 	page, _, err := store.ListEntriesKeyset(ctx, term.ID, 10, nil)
 	if err != nil {
@@ -315,7 +311,7 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := terms.NewStore(pool, notifier)
 	contentStore := content.NewStore(pool, notifier)
 
@@ -354,23 +350,23 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create unlinked term: %v", err)
 	}
-	*notifier = fakeNotifier{}
+	notifier.Reset()
 	if _, err := store.Update(ctx, free.ID, validInput(free.Slug, "de")); err != nil {
 		t.Fatalf("move unlinked term language: %v", err)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("language move notifier calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("language move notifier calls = %d, want 1", len(notifier.Calls()))
 	}
 	for _, want := range []string{"list:post:de", "list:post:en"} {
-		if !hasTag(notifier.tags[0], want) {
-			t.Fatalf("language move tags %#v missing %q", notifier.tags[0], want)
+		if !hasTag(notifier.Calls()[0], want) {
+			t.Fatalf("language move tags %#v missing %q", notifier.Calls()[0], want)
 		}
 	}
 }
 
 func TestUpdateRejectsParentCycle(t *testing.T) {
 	pool := testdb.Open(t)
-	store := terms.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 
 	parent, err := store.Create(ctx, validInput(uniqueSlug("cycle-parent"), "en"))
@@ -406,8 +402,8 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	store := terms.NewStore(pool, &fakeNotifier{})
-	contentStore := content.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
 
 	term, err := store.Create(ctx, validInput(uniqueSlug("guarded"), "en"))
 	if err != nil {
@@ -466,8 +462,8 @@ func TestTermsLangForeignKeyHasIndex(t *testing.T) {
 
 func TestSetEntryTermsRejectsTooManyAndUnknownIDs(t *testing.T) {
 	pool := testdb.Open(t)
-	store := terms.NewStore(pool, &fakeNotifier{})
-	contentStore := content.NewStore(pool, &fakeNotifier{})
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 	entry := createEntry(t, pool, contentStore, uniqueSlug("entry"))
 

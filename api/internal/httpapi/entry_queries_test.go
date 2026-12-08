@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
 )
 
 type queryCounter struct{ n atomic.Int64 }
@@ -71,7 +72,7 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 		t.Fatalf("open traced pool: %v", err)
 	}
 	t.Cleanup(traced.Close)
-	notifier := testNotifier{}
+	notifier := &testdb.Notifier{}
 	app := New(Deps{
 		Pool:        traced,
 		Store:       content.NewStore(traced, notifier),
@@ -132,7 +133,7 @@ func TestPublicEntryDetailQueryCount(t *testing.T) {
 		t.Fatalf("open traced pool: %v", err)
 	}
 	t.Cleanup(traced.Close)
-	notifier := testNotifier{}
+	notifier := &testdb.Notifier{}
 	app := New(Deps{
 		Pool:        traced,
 		Store:       content.NewStore(traced, notifier),

@@ -11,6 +11,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
 )
 
 func TestPublicEntriesPageUsesLimitOffsetAndCounts(t *testing.T) {
@@ -39,7 +40,7 @@ func TestPublicEntriesPageUsesLimitOffsetAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create editor: %v", err)
 	}
-	store := content.NewStore(pool, testNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	var ids []uuid.UUID
 	for range 3 {
 		entry, err := store.Create(ctx, content.Input{Type: "post", Slug: termSlug("paged"), Lang: "en", Title: "Paged"}, &editor)

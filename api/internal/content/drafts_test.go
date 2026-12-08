@@ -1,23 +1,13 @@
 package content_test
 
 import (
-	"context"
 	"errors"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
 )
-
-type callNotifier struct{ calls [][]string }
-
-func (n *callNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	n.calls = append(n.calls, append([]string(nil), tags...))
-	return nil
-}
 
 func publishedEntry(t *testing.T, store *content.Store, editor *auth.User, slug string) (content.Entry, content.Input) {
 	t.Helper()
@@ -35,11 +25,11 @@ func publishedEntry(t *testing.T, store *content.Store, editor *auth.User, slug 
 
 func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 	pool := testdb.Open(t)
-	notify := &callNotifier{}
+	notify := &testdb.Notifier{}
 	store := content.NewStore(pool, notify)
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "draft-notify")
-	notify.calls = nil
+	notify.Reset()
 
 	edit := in
 	edit.Title = "Pending title"
@@ -47,8 +37,8 @@ func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notify.calls) != 0 {
-		t.Fatalf("draft save notified %v, want nothing", notify.calls)
+	if len(notify.Calls()) != 0 {
+		t.Fatalf("draft save notified %v, want nothing", notify.Calls())
 	}
 	row, err := store.Get(t.Context(), live.ID)
 	if err != nil {
@@ -72,8 +62,8 @@ func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 	if published.Title != "Pending title" || published.HasDraft || published.Version != saved.Version+1 {
 		t.Fatalf("published draft = %+v", published)
 	}
-	if len(notify.calls) != 1 || !contains(notify.calls[0], "entry:"+live.ID.String()) || !contains(notify.calls[0], "list:post:en") {
-		t.Fatalf("publish draft notified %v, want once with the entry and list tags", notify.calls)
+	if len(notify.Calls()) != 1 || !contains(notify.Calls()[0], "entry:"+live.ID.String()) || !contains(notify.Calls()[0], "list:post:en") {
+		t.Fatalf("publish draft notified %v, want once with the entry and list tags", notify.Calls())
 	}
 	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "draft-notify")
 	if err != nil || public.Title != "Pending title" {
@@ -93,7 +83,7 @@ func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 
 func TestAutosaveOnWorkingDraftWritesNoRevision(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &callNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "draft-autosave")
 	version := live.Version
@@ -125,7 +115,7 @@ func TestAutosaveOnWorkingDraftWritesNoRevision(t *testing.T) {
 
 func TestUnpublishFoldsWorkingDraftIntoEntry(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &callNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "draft-fold")
 	edit := in
@@ -158,11 +148,11 @@ func TestUnpublishFoldsWorkingDraftIntoEntry(t *testing.T) {
 
 func TestDiscardDraftLeavesEntry(t *testing.T) {
 	pool := testdb.Open(t)
-	notify := &callNotifier{}
+	notify := &testdb.Notifier{}
 	store := content.NewStore(pool, notify)
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "draft-discard")
-	notify.calls = nil
+	notify.Reset()
 	edit := in
 	edit.Title = "Rejected"
 	saved, err := store.Save(t.Context(), live.ID, edit, editor, content.SaveOptions{IfVersion: live.Version})
@@ -173,14 +163,14 @@ func TestDiscardDraftLeavesEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if discarded.Title != "Hello" || discarded.HasDraft || discarded.Version != saved.Version+1 || len(notify.calls) != 0 {
-		t.Fatalf("after discard = %+v, notified %v", discarded, notify.calls)
+	if discarded.Title != "Hello" || discarded.HasDraft || discarded.Version != saved.Version+1 || len(notify.Calls()) != 0 {
+		t.Fatalf("after discard = %+v, notified %v", discarded, notify.Calls())
 	}
 }
 
 func TestDraftSaveRefusesTakenSlug(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &callNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 	live, in := publishedEntry(t, store, editor, "draft-slug-a")
 	if _, err := store.Create(t.Context(), validInput("draft-slug-b", "en"), editor); err != nil {

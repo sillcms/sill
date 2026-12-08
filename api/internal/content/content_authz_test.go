@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/testdb"
 )
 
 func newTestUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) *auth.User {
@@ -25,7 +26,7 @@ func newTestUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) *auth.User {
 // can publish between that check and the write; the store must re-check.
 func TestContributorWriteAfterEditorPublishIsRefused(t *testing.T) {
 	pool := testPool(t)
-	notify := &countingNotifier{}
+	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	ctx := context.Background()
 	contributor := newTestUser(t, pool, auth.RoleContributor)
@@ -46,7 +47,7 @@ func TestContributorWriteAfterEditorPublishIsRefused(t *testing.T) {
 			if _, err := store.SetStatus(ctx, draft.ID, "published"); err != nil {
 				t.Fatalf("editor publish: %v", err)
 			}
-			calls := notify.calls
+			calls := len(notify.Calls())
 
 			if op == "update" {
 				_, err = store.Update(ctx, draft.ID, Input{Type: "post", Slug: draft.Slug, Lang: "en", Title: "changed by C"}, contributor)
@@ -63,7 +64,7 @@ func TestContributorWriteAfterEditorPublishIsRefused(t *testing.T) {
 			if after.Title != "Draft" || after.Status != "published" {
 				t.Fatalf("entry changed: title %q status %q", after.Title, after.Status)
 			}
-			if notify.calls != calls {
+			if len(notify.Calls()) != calls {
 				t.Fatalf("refused %s queued a deploy", op)
 			}
 		})
@@ -72,7 +73,7 @@ func TestContributorWriteAfterEditorPublishIsRefused(t *testing.T) {
 
 func TestContributorRestoreAfterEditorPublishIsRefused(t *testing.T) {
 	pool := testPool(t)
-	store := NewStore(pool, &countingNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	ctx := context.Background()
 	contributor := newTestUser(t, pool, auth.RoleContributor)
 

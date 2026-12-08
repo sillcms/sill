@@ -1,7 +1,6 @@
 package httpapi_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -31,10 +30,6 @@ const publicToken = "public-token-for-tests"
 // adminToken is an administrator's API token, created per app in newApp.
 var adminToken string
 
-type testNotifier struct{}
-
-func (testNotifier) PublicContentChangedTx(context.Context, pgx.Tx, []string) error { return nil }
-
 func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Pool) {
 	t.Helper()
 	pool := testdb.Open(t)
@@ -43,7 +38,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		t.Fatalf("river client: %v", err)
 	}
 	deploys := deploy.NewNotifier(jobs, deploy.Settings{HookURL: "http://example.invalid/deploy-hook"})
-	store := content.NewStore(pool, testNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	authStore := auth.NewStore(pool)
 	plaintext, _, err := authStore.CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "test", nil)
 	if err != nil {
@@ -55,9 +50,9 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		Store:       store,
 		Deploys:     deploys,
 		Auth:        authStore,
-		Redirects:   redirects.NewStore(pool, testNotifier{}),
-		Menus:       menus.NewStore(pool, testNotifier{}),
-		Terms:       terms.NewStore(pool, testNotifier{}),
+		Redirects:   redirects.NewStore(pool, &testdb.Notifier{}),
+		Menus:       menus.NewStore(pool, &testdb.Notifier{}),
+		Terms:       terms.NewStore(pool, &testdb.Notifier{}),
 		Webhooks:    webhooks.NewStore(pool),
 		PublicToken: publicToken,
 	}

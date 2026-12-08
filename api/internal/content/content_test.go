@@ -1,7 +1,6 @@
 package content_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -9,20 +8,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
-
-type fakeNotifier struct{ calls int }
-
-func (f *fakeNotifier) PublicContentChangedTx(context.Context, pgx.Tx, []string) error {
-	f.calls++
-	return nil
-}
 
 func validInput(slug, lang string) content.Input {
 	return content.Input{
@@ -41,7 +32,7 @@ func bodyWithImage(fields string) json.RawMessage {
 
 func TestCreateRefusesMissingAuthor(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 
 	_, err := store.Create(t.Context(), validInput("missing-author", "en"), nil)
 	if !errors.Is(err, content.ErrForbidden) {
@@ -51,7 +42,7 @@ func TestCreateRefusesMissingAuthor(t *testing.T) {
 
 func TestCreateUpdateStatusDelete(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := content.NewStore(pool, notifier)
 	ctx := t.Context()
 
@@ -68,8 +59,8 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 	if created.PublishedAt != nil {
 		t.Fatal("create set published_at for a draft")
 	}
-	if notifier.calls != 0 {
-		t.Fatalf("create draft called notifier %d times", notifier.calls)
+	if len(notifier.Calls()) != 0 {
+		t.Fatalf("create draft called notifier %d times", len(notifier.Calls()))
 	}
 
 	in := validInput("updated-slug", "en")
@@ -84,8 +75,8 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 	if updated.Status != "draft" {
 		t.Fatalf("update changed status to %q", updated.Status)
 	}
-	if notifier.calls != 0 {
-		t.Fatalf("update draft called notifier %d times", notifier.calls)
+	if len(notifier.Calls()) != 0 {
+		t.Fatalf("update draft called notifier %d times", len(notifier.Calls()))
 	}
 
 	published, err := store.SetStatus(ctx, created.ID, "published")
@@ -95,8 +86,8 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 	if published.Status != "published" || published.PublishedAt == nil {
 		t.Fatalf("publish returned status %q published_at %v", published.Status, published.PublishedAt)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("publish called notifier %d times, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("publish called notifier %d times, want 1", len(notifier.Calls()))
 	}
 
 	unpublished, err := store.SetStatus(ctx, created.ID, "draft")
@@ -106,15 +97,15 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 	if unpublished.Status != "draft" {
 		t.Fatalf("unpublish status = %q", unpublished.Status)
 	}
-	if notifier.calls != 2 {
-		t.Fatalf("unpublish called notifier %d times, want 2", notifier.calls)
+	if len(notifier.Calls()) != 2 {
+		t.Fatalf("unpublish called notifier %d times, want 2", len(notifier.Calls()))
 	}
 
 	if err := store.Delete(ctx, created.ID, nil); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if notifier.calls != 2 {
-		t.Fatalf("delete draft called notifier %d times, want 2", notifier.calls)
+	if len(notifier.Calls()) != 2 {
+		t.Fatalf("delete draft called notifier %d times, want 2", len(notifier.Calls()))
 	}
 	if _, err := store.Get(ctx, created.ID); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("get deleted error = %v, want ErrNotFound", err)
@@ -123,7 +114,7 @@ func TestCreateUpdateStatusDelete(t *testing.T) {
 
 func TestSlugValidation(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 
 	badSlugs := []string{"", "Bad", "-bad", "bad-", "bad--slug", "bad_slug", "bad slug", "bad/slug"}
 	for _, slug := range badSlugs {
@@ -137,7 +128,7 @@ func TestSlugValidation(t *testing.T) {
 
 func TestImageBlockValidation(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	author := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
 
 	srcErr := "body[2]: image src must be a /media/ path"
@@ -191,7 +182,7 @@ func TestImageBlockValidation(t *testing.T) {
 
 func TestStoreRejectsBadImageBlock(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	in := validInput("bad-image-block", "en")
 	in.Body = json.RawMessage(`[{"_type":"image","src":"/media/chart.png","alt":"Chart","width":1.5,"height":100}]`)
 
@@ -207,7 +198,7 @@ func TestStoreRejectsBadImageBlock(t *testing.T) {
 
 func TestDuplicateAndUnknownLanguage(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 
 	if _, err := store.Create(ctx, validInput("same-slug", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}); err != nil {
@@ -229,7 +220,7 @@ func TestDuplicateAndUnknownLanguage(t *testing.T) {
 
 func TestPublishedOnlyReads(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 
 	entry, err := store.Create(ctx, validInput("publish-me", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
@@ -270,7 +261,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 
 func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 	pool := testdb.Open(t)
-	store := content.NewStore(pool, &fakeNotifier{})
+	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add languages: %v", err)
@@ -314,7 +305,7 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 
 func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	pool := testdb.Open(t)
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := content.NewStore(pool, notifier)
 	ctx := t.Context()
 
@@ -322,21 +313,21 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if notifier.calls != 0 {
-		t.Fatalf("create draft calls = %d, want 0", notifier.calls)
+	if len(notifier.Calls()) != 0 {
+		t.Fatalf("create draft calls = %d, want 0", len(notifier.Calls()))
 	}
 	if _, err := store.Update(ctx, entry.ID, validInput("notify-me", "en"), nil); err != nil {
 		t.Fatalf("update draft: %v", err)
 	}
-	if notifier.calls != 0 {
-		t.Fatalf("update draft calls = %d, want 0", notifier.calls)
+	if len(notifier.Calls()) != 0 {
+		t.Fatalf("update draft calls = %d, want 0", len(notifier.Calls()))
 	}
 
 	if _, err := store.SetStatus(ctx, entry.ID, "published"); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("publish calls = %d, want 1", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("publish calls = %d, want 1", len(notifier.Calls()))
 	}
 	edit := validInput("notify-me", "en")
 	edit.Title = "Edited while live"
@@ -344,20 +335,20 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update published: %v", err)
 	}
-	if notifier.calls != 1 {
-		t.Fatalf("update published calls = %d, want 1 (the edit waits in the working draft)", notifier.calls)
+	if len(notifier.Calls()) != 1 {
+		t.Fatalf("update published calls = %d, want 1 (the edit waits in the working draft)", len(notifier.Calls()))
 	}
 	if _, err := store.PublishDraft(ctx, entry.ID, drafted.Version, nil); err != nil {
 		t.Fatalf("publish draft: %v", err)
 	}
-	if notifier.calls != 2 {
-		t.Fatalf("publish draft calls = %d, want 2", notifier.calls)
+	if len(notifier.Calls()) != 2 {
+		t.Fatalf("publish draft calls = %d, want 2", len(notifier.Calls()))
 	}
 	if err := store.Delete(ctx, entry.ID, nil); err != nil {
 		t.Fatalf("delete published: %v", err)
 	}
-	if notifier.calls != 3 {
-		t.Fatalf("delete published calls = %d, want 3", notifier.calls)
+	if len(notifier.Calls()) != 3 {
+		t.Fatalf("delete published calls = %d, want 3", len(notifier.Calls()))
 	}
 
 	draft, err := store.Create(ctx, validInput("quiet-draft", "en"), &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor})
@@ -367,8 +358,8 @@ func TestNotifierOnlyWhenEntryWasOrBecomesPublished(t *testing.T) {
 	if err := store.Delete(ctx, draft.ID, nil); err != nil {
 		t.Fatalf("delete draft: %v", err)
 	}
-	if notifier.calls != 3 {
-		t.Fatalf("delete draft calls = %d, want 3", notifier.calls)
+	if len(notifier.Calls()) != 3 {
+		t.Fatalf("delete draft calls = %d, want 3", len(notifier.Calls()))
 	}
 }
 
@@ -378,7 +369,7 @@ func TestUpdateLanguageDetachesEntryTerms(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("add de language: %v", err)
 	}
-	notifier := &fakeNotifier{}
+	notifier := &testdb.Notifier{}
 	store := content.NewStore(pool, notifier)
 	termStore := terms.NewStore(pool, notifier)
 
@@ -437,5 +428,32 @@ func TestTagsForChangeIncludesListForBodyAndSEOEdits(t *testing.T) {
 
 	if tags := content.TagsForChange(before, before, false); slices.Contains(tags, "list:post:en") {
 		t.Fatalf("unchanged entry tags = %#v, do not want list:post:en", tags)
+	}
+}
+
+func TestPublicChangeTagsAddsSiteOnlyForNavigationChanges(t *testing.T) {
+	before := content.Entry{Type: "post", Slug: "hello", Lang: "en", Status: "scheduled", Title: "Hello"}
+	published := before
+	published.Status = "published"
+	tags := content.PublicChangeTags(before, published, false, true, false, []string{"term:t1"})
+	for _, want := range []string{"list:post:en", "term:t1", "site"} {
+		if !slices.Contains(tags, want) {
+			t.Fatalf("publish tags = %#v, want %q", tags, want)
+		}
+	}
+	if slices.Contains(tags, "redirects") {
+		t.Fatalf("publish tags = %#v, do not want redirects", tags)
+	}
+
+	retitled := published
+	retitled.Title = "Hello again"
+	if tags := content.PublicChangeTags(published, retitled, false, true, false, nil); slices.Contains(tags, "site") {
+		t.Fatalf("retitle tags = %#v, do not want site", tags)
+	}
+
+	moved := published
+	moved.Slug = "moved"
+	if tags := content.PublicChangeTags(published, moved, false, false, true, nil); !slices.Contains(tags, "redirects") || slices.Contains(tags, "site") {
+		t.Fatalf("move tags = %#v, want redirects and no site", tags)
 	}
 }

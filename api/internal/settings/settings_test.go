@@ -8,20 +8,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
-
-type captureNotifier struct{ tags [][]string }
-
-func (n *captureNotifier) PublicContentChangedTx(_ context.Context, _ pgx.Tx, tags []string) error {
-	n.tags = append(n.tags, append([]string{}, tags...))
-	return nil
-}
 
 const (
 	googleToken = "abcDEF0123456789_-abcDEF0123456789_-abcDE"
@@ -106,7 +98,7 @@ func addGerman(t *testing.T, pool *pgxpool.Pool) {
 
 func TestPutStoresAndPurgesSite(t *testing.T) {
 	pool := testdb.Open(t)
-	notify := &captureNotifier{}
+	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	ctx := t.Context()
 	home := insertEntry(t, pool, "start", "en", "published")
@@ -118,8 +110,8 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put: %v", err)
 	}
-	if len(notify.tags) != 1 || len(notify.tags[0]) != 1 || notify.tags[0][0] != "site" {
-		t.Fatalf("notified tags = %v, want one site purge", notify.tags)
+	if len(notify.Calls()) != 1 || len(notify.Calls()[0]) != 1 || notify.Calls()[0][0] != "site" {
+		t.Fatalf("notified tags = %v, want one site purge", notify.Calls())
 	}
 	en := got.Languages["en"]
 	if got.DefaultLanguage != "en" || got.GoogleSiteVerification != googleToken || en.SiteName != "My Site" || *en.HomeEntryID != home {
@@ -160,7 +152,7 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
 	pool := testdb.Open(t)
 	addGerman(t, pool)
-	store := NewStore(pool, &captureNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 	german := insertEntry(t, pool, "startseite", "de", "published")
 
@@ -197,7 +189,7 @@ func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
 
 func TestCacheReloadsOnPurge(t *testing.T) {
 	pool := testdb.Open(t)
-	store := NewStore(pool, &captureNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cache, err := NewCache(ctx, store)
@@ -239,7 +231,7 @@ func TestDecodeInputRejectsTrailingData(t *testing.T) {
 
 func TestTimezoneDefaultsToUTCAndIsStored(t *testing.T) {
 	pool := testdb.Open(t)
-	store := NewStore(pool, &captureNotifier{})
+	store := NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
 	got, err := store.Get(ctx)
 	if err != nil {

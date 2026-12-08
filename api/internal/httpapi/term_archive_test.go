@@ -12,6 +12,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/terms"
+	"gocms/api/internal/testdb"
 )
 
 func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
@@ -20,7 +21,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
 		t.Fatalf("ensure de language: %v", err)
 	}
-	termStore := terms.NewStore(pool, testNotifier{})
+	termStore := terms.NewStore(pool, &testdb.Notifier{})
 	english, err := termStore.Create(ctx, terms.Input{Taxonomy: "category", Lang: "en", Slug: termSlug("archive"), Name: "Archive"})
 	if err != nil {
 		t.Fatalf("create english term: %v", err)
@@ -44,7 +45,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create editor: %v", err)
 	}
-	entries := content.NewStore(pool, testNotifier{})
+	entries := content.NewStore(pool, &testdb.Notifier{})
 	entry, err := entries.Create(ctx, content.Input{Type: "post", Slug: termSlug("archived"), Lang: "en", Title: "Archived"}, &editor)
 	if err != nil {
 		t.Fatalf("create entry: %v", err)

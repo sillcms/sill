@@ -18,29 +18,15 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
-	rows, err := s.pool.Query(ctx, `SELECT e.id, e.type, e.slug, e.lang, e.translation_group, e.author_id,
-		e.status, e.title, e.body, e.seo, e.published_at, e.publish_at, e.created_at, e.updated_at, e.version
+	out, err := content.CollectEntries(s.pool.Query(ctx, `SELECT `+content.EntryCols+`
 		FROM entries e
-		JOIN entry_terms et ON et.entry_id = e.id
-		JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
-		WHERE et.term_id = $1 AND e.status = 'published'
+		WHERE e.status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et
+			JOIN terms t ON t.id = et.term_id AND t.lang = e.lang
+			WHERE et.entry_id = e.id AND et.term_id = $1)
 		AND ($2::timestamptz IS NULL OR (e.published_at, e.id) < ($2::timestamptz, $3::uuid))
 		ORDER BY e.published_at DESC, e.id DESC
-		LIMIT $4`, termID, publishedAt, id, limit+1)
+		LIMIT $4`, termID, publishedAt, id, limit+1))
 	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	out := []content.Entry{}
-	for rows.Next() {
-		var e content.Entry
-		if err := rows.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status,
-			&e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version); err != nil {
-			return nil, false, err
-		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
 	more := len(out) > limit

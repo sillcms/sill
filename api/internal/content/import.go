@@ -79,11 +79,11 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
 	}
-	e, err := scan(tx.QueryRow(ctx, `INSERT INTO entries
+	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
 		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11)
-		RETURNING `+cols,
+		RETURNING `+EntryCols,
 		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt))
 	return e, mapErr(err)
 }

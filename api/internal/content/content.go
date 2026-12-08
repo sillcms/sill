@@ -148,9 +148,13 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 	return ""
 }
 
-const cols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at, version`
+// EntryCols lists the entries columns ScanEntry reads, in order. They are
+// unqualified, so a query using them must have entries as its only source of
+// these column names.
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, title, body, seo, published_at, publish_at, created_at, updated_at, version`
 
-func scan(row pgx.Row) (Entry, error) {
+// ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
+func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
 		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version)
@@ -160,20 +164,12 @@ func scan(row pgx.Row) (Entry, error) {
 	return e, err
 }
 
-func collect(rows pgx.Rows, err error) ([]Entry, error) {
+// CollectEntries reads every row of a query selecting EntryCols.
+func CollectEntries(rows pgx.Rows, err error) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Entry{}
-	for rows.Next() {
-		e, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) { return ScanEntry(row) })
 }
 
 // ---- public reads: published only ----
@@ -198,7 +194,7 @@ func (s *Store) Languages(ctx context.Context) ([]Language, error) {
 
 // ListPublished returns published entries; empty lang or typ means all.
 func (s *Store) ListPublished(ctx context.Context, lang, typ string) ([]Entry, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+	return CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE status = 'published' AND ($1 = '' OR lang = $1) AND ($2 = '' OR type = $2)
 		ORDER BY published_at DESC, id DESC`, lang, typ))
 }
@@ -216,7 +212,7 @@ type TermSummary struct {
 func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, []TermSummary, error) {
 	var e Entry
 	termList := []TermSummary{}
-	err := s.pool.QueryRow(ctx, `SELECT `+cols+`,
+	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
@@ -309,7 +305,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	if f.Q != "" {
 		pattern = "%" + likeEscaper.Replace(f.Q) + "%"
 	}
-	list, err := collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
+	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE ($1::uuid IS NULL OR author_id = $1)
 		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
 		  AND ($5 = '' OR title ILIKE $5 OR slug ILIKE $5)
@@ -323,7 +319,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
-	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+	return ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 }
 
 func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry, error) {
@@ -338,7 +334,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
-		existing, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
+		existing, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries
 			WHERE translation_group = $1 ORDER BY created_at LIMIT 1`, *in.TranslationGroup))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, ValidationError{Msg: "translation_group does not exist", Field: "translation_group"}
@@ -351,8 +347,8 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := scan(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+cols,
+	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+EntryCols,
 		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt))
 	return e, mapErr(err)
 }
@@ -387,7 +383,7 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
 	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1`, id))
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -401,9 +397,9 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
-		e, err := scan(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
+		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at), version = version + 1, updated_at = now()
-			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+cols,
+			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
@@ -438,10 +434,10 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
 	return s.write(ctx, id, false, nil, false, func(tx pgx.Tx) (Entry, error) {
-		e, err := scan(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
+		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
-			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+cols, id, status, publishAt))
+			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, id, status, publishAt))
 		if err != nil || status == "published" {
 			return e, err
 		}
@@ -458,7 +454,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 		return u == nil || auth.CanDeleteEntry(u, before.AuthorID, before.Status)
 	}
 	_, err := s.write(ctx, id, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
-		return scan(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+cols, id))
+		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
 	})
 	return err
 }
@@ -471,7 +467,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
-		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
 		}
@@ -507,13 +503,7 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 			}
 		}
 		if before.Status == "published" || e.Status == "published" {
-			tags := append(TagsForChange(before, e, deleted), termTags...)
-			if inMenu && navigationChanged(before, e, deleted) {
-				tags = append(tags, "site")
-			}
-			if entryMoved {
-				tags = append(tags, "redirects")
-			}
+			tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
 			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 				return Entry{}, fmt.Errorf("queue publish: %w", err)
 			}
@@ -586,6 +576,20 @@ func TagsForChange(before, after Entry, deleted bool) []string {
 	if !navigationChanged(before, after, deleted) && listContentChanged(before, after) {
 		// Index pages and agent indexes show titles, excerpts and descriptions.
 		tags = append(tags, "list:"+after.Type+":"+after.Lang)
+	}
+	return tags
+}
+
+// PublicChangeTags returns every cache tag a write to a public entry purges:
+// TagsForChange, the term archives in termTags, "site" when an entry in a menu
+// moves in or out of navigation, and "redirects" when moved added a redirect.
+func PublicChangeTags(before, after Entry, deleted, inMenu, moved bool, termTags []string) []string {
+	tags := append(TagsForChange(before, after, deleted), termTags...)
+	if inMenu && navigationChanged(before, after, deleted) {
+		tags = append(tags, "site")
+	}
+	if moved {
+		tags = append(tags, "redirects")
 	}
 	return tags
 }
