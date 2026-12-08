@@ -11,10 +11,9 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `LISTEN_ADDR` | `:8795` | Admin/public JSON API listener |
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
-| `SITE_URL` | `http://localhost:8080` | Public origin of the site; Web Bot Auth signs requests with this origin's key-directory URL, and the renderer uses it for canonical URLs |
+| `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
 | `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
 | `PUBLIC_TOKEN` | required, 16+ chars | Read-only token used by Astro for the private `/api/v1/public` build API |
-| `SITE_URL` | `http://localhost:8080` | Absolute public site origin used for absolute URLs in content and the untokened public API |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |

@@ -1,6 +1,6 @@
 # Hosting
 
-The CMS needs only containers and PostgreSQL, so it runs on Railway, a Hetzner server or any Docker host. Expose only the front door publicly.
+The CMS needs only containers and PostgreSQL, so it runs on Railway, a Hetzner server or any Docker host. Expose only the front door publicly. Use [Deploy to Railway](deploy-railway.md) or [Deploy to a plain Docker host](deploy-docker.md) for a step-by-step setup.
 
 ## Static mode
 

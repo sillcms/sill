@@ -2,16 +2,20 @@
 
 A CMS backup has two parts: a PostgreSQL database dump and the uploaded media files. The database contains entries, terms, menus, users, API token hashes, redirects, media metadata, revisions, publish state and River job tables. Uploaded file bytes live outside the database: in `MEDIA_DIR` when `MEDIA_DRIVER=local`, or in the S3-compatible bucket when `MEDIA_DRIVER=s3`.
 
-The scripts use `pg_dump`, `pg_restore` and `psql`. Install PostgreSQL client tools of the same major version as the server or newer. Keep database URLs in the environment or in `.env`; they contain passwords and the scripts never print them or put them on a command line, where they would be visible in the process list.
+The scripts use `pg_dump`, `pg_restore` and `psql`. Install PostgreSQL client tools of the same major version as the server or newer. The scripts read database URLs from the environment. Those URLs contain passwords, and the scripts never print them or put them on a command line, where they would be visible in the process list.
 
 ## Run a backup
 
-Load the environment and choose a directory for backup files:
+Export `DATABASE_URL` for the database being backed up. For the compose deployment, derive it from `POSTGRES_PASSWORD` without executing the rest of `.env`:
 
 ```sh
-set -a
-. ./.env
-set +a
+POSTGRES_PASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)
+export DATABASE_URL="postgres://cms:${POSTGRES_PASSWORD}@127.0.0.1:5442/cms?sslmode=disable"
+```
+
+For another deployment, set `DATABASE_URL` to a reachable PostgreSQL URL instead. When `MEDIA_DRIVER` or `MEDIA_DIR` differ from the defaults, export those settings too; the backup script uses them for its media reminder. Then choose a directory for backup files:
+
+```sh
 mkdir -p backups
 scripts/backup.sh backups
 ```
