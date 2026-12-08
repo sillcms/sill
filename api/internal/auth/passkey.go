@@ -277,7 +277,7 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 	}
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(body)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+		return nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	sd, err := s.consumePasskeyChallenge(ctx, passkeyCeremonyRegister, parsed.Response.CollectedClientData.Challenge, &userID, &sessionID)
 	if err != nil {
@@ -292,7 +292,7 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 	}
 	cred, err := svc.wa.CreateCredential(&passkeyAccount{handle: h}, *sd, parsed)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+		return nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	if !cred.Flags.UserVerified {
 		return nil, ErrPasskeyVerification
@@ -386,7 +386,7 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+		return uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	sd, err := s.consumePasskeyChallenge(ctx, passkeyCeremonyLogin, parsed.Response.CollectedClientData.Challenge, nil, nil)
 	if err != nil {
@@ -426,7 +426,7 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
 			return foundUserID(found), recErr
 		}
-		return foundUserID(found), fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+		return foundUserID(found), fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	if !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
