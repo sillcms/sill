@@ -1,3 +1,16 @@
+# Site settings the renderer reads. The api service runs static builds and the web
+# service renders server mode, so both get the same values from here.
+x-site-env: &site-env
+  SITE_URL: ${SITE_URL:-http://localhost:8080}
+  SITE_NAME: ${SITE_NAME:-Go CMS}
+  SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
+  SITE_LOGO_URL: ${SITE_LOGO_URL:-}
+  SITE_NOINDEX: ${SITE_NOINDEX:-}
+  SITE_THEME: ${SITE_THEME:-}
+  SITE_AI_SEARCH: ${SITE_AI_SEARCH:-}
+  SITE_AI_INPUT: ${SITE_AI_INPUT:-}
+  SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}
+
 services:
   postgres:
     image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -40,12 +53,12 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      <<: *site-env
       DATABASE_URL: postgres://cms:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/cms?sslmode=disable
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
       PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
-      SITE_URL: ${SITE_URL:-http://localhost:8080}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       PAGE_CACHE: ${PAGE_CACHE:-memory}
@@ -54,7 +67,6 @@ services:
       DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
       DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
       DEPLOY_HOOK_SECRET: ${DEPLOY_HOOK_SECRET:-}
-      SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
       MEDIA_DRIVER: ${MEDIA_DRIVER:-local}
       MEDIA_MAX_MB: ${MEDIA_MAX_MB:-10}
       MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}
@@ -83,20 +95,17 @@ services:
     build:
       context: ./web
       args:
+        # The server build bakes SITE_URL in through astro.config.mjs.
+        <<: *site-env
         CMS_MEDIA_URL: http://api:8080
         MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
     depends_on:
       api:
         condition: service_healthy
     environment:
+      <<: *site-env
       CMS_API_URL: http://api:8795
       CMS_PUBLIC_TOKEN: ${PUBLIC_TOKEN:?set PUBLIC_TOKEN in .env to a long random value}
-      SITE_AI_SEARCH: ${SITE_AI_SEARCH:-}
-      SITE_AI_INPUT: ${SITE_AI_INPUT:-}
-      SITE_AI_TRAIN: ${SITE_AI_TRAIN:-}
-      SITE_NAME: ${SITE_NAME:-Go CMS}
-      SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
-      SITE_LOGO_URL: ${SITE_LOGO_URL:-}
     ports:
       - "127.0.0.1:4321:4321"
 

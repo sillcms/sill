@@ -43,6 +43,16 @@ jobs:
             | (.value.ports // [])[] | select((.host_ip // "") | IN("127.0.0.1", "::1") | not)
             | select(($s == "api" and .published == "8080" and .target == 8080) | not) | "\($s):\(.published)"')
           if [ -n "$exposed" ]; then echo "published beyond loopback: $exposed"; exit 1; fi
+      - name: Compose gives static builds and server mode the same site settings
+        env:
+          POSTGRES_PASSWORD: ci
+          PUBLIC_TOKEN: ci-public-token-0123456789
+          SITE_NAME: Acme
+        run: |
+          diff=$(docker compose --profile app config --format json | jq -r '.services.api.environment as $api
+            | .services.web.environment | to_entries[] | select(.key | startswith("SITE_"))
+            | select($api[.key] != .value) | .key')
+          if [ -n "$diff" ]; then echo "api and web disagree on: $diff"; exit 1; fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: api/go.mod

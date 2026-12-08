@@ -56,3 +56,5 @@ All settings are environment variables. `.env.example` lists them with safe loca
 | `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
+
+The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`, `SITE_NOINDEX`, `SITE_THEME` and `SITE_AI_*` both in server mode (the `web` service) and in static builds (run by the `api` service, which passes only an allow-list of exact names to the build). `docker-compose.yml` sets them once in `x-site-env` and gives that block to both services, so both modes render the same site.

@@ -3,7 +3,7 @@ import node from "@astrojs/node";
 
 const output = process.env.OUTPUT === "static" ? "static" : "server";
 const outDir = process.env.ASTRO_OUT_DIR ?? "./dist";
-const siteURL = new URL(process.env.SITE_URL ?? "http://localhost:4321");
+const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 // Where the renderer reads uploaded media from: the front door, which serves /media/.
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
 const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";

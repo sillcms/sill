@@ -150,6 +150,7 @@ var buildEnvNames = map[string]bool{
 	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true,
 	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
 	"SITE_NOINDEX": true, "SITE_THEME": true,
+	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
 }
 
 func staticBuildEnviron(environ []string) []string {
