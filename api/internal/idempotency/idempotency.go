@@ -121,12 +121,14 @@ func (s *Store) Begin(ctx context.Context, userID uuid.UUID, method, path, key s
 // the caller no longer holds the lease.
 func (s *Store) Complete(ctx context.Context, userID uuid.UUID, method, path, key string, leaseToken uuid.UUID, response StoredResponse, replayable bool) (bool, error) {
 	body := response.Body
+	location := response.Location
 	if !replayable {
 		body = nil
+		location = ""
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET status = $6, content_type = $7, response_body = $8, replayable = $9, location = $10
 		WHERE user_id = $1 AND method = $2 AND path = $3 AND key = $4 AND lease_token = $5`,
-		userID, method, path, key, leaseToken, response.Status, response.ContentType, body, replayable, response.Location)
+		userID, method, path, key, leaseToken, response.Status, response.ContentType, body, replayable, location)
 	if err != nil {
 		return false, fmt.Errorf("store idempotent response: %w", err)
 	}
