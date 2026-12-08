@@ -486,6 +486,69 @@ func foundUserID(acct *passkeyAccount) uuid.UUID {
 	return acct.userID
 }
 
+const passkeyViewCols = `id, name, created_at, last_used_at, backup_eligible, backup_state, transports`
+
+func scanPasskey(row pgx.Row) (*Passkey, error) {
+	var p Passkey
+	err := row.Scan(&p.ID, &p.Name, &p.CreatedAt, &p.LastUsedAt, &p.BackupEligible, &p.BackupState, &p.Transports)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrPasskeyNotFound
+	}
+	return &p, err
+}
+
+// ListPasskeys returns the user's passkeys for this relying party, oldest first.
+func (s *Store) ListPasskeys(ctx context.Context, userID uuid.UUID) ([]Passkey, error) {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+passkeyViewCols+` FROM passkey_credentials
+		WHERE user_id = $1 AND rp_id = $2 ORDER BY created_at, id`, userID, svc.rpID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Passkey, error) {
+		p, err := scanPasskey(row)
+		if err != nil {
+			return Passkey{}, err
+		}
+		return *p, nil
+	})
+}
+
+// RenamePasskey changes the display name of one of the user's passkeys.
+func (s *Store) RenamePasskey(ctx context.Context, userID, passkeyID uuid.UUID, name string) (*Passkey, error) {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return nil, err
+	}
+	name, err = normalizePasskeyName(name)
+	if err != nil {
+		return nil, err
+	}
+	return scanPasskey(s.pool.QueryRow(ctx, `UPDATE passkey_credentials SET name = $4
+		WHERE id = $1 AND user_id = $2 AND rp_id = $3
+		RETURNING `+passkeyViewCols, passkeyID, userID, svc.rpID, name))
+}
+
+// DeletePasskey removes one of the user's passkeys.
+func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID uuid.UUID) error {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return err
+	}
+	res, err := s.pool.Exec(ctx, `DELETE FROM passkey_credentials
+		WHERE id = $1 AND user_id = $2 AND rp_id = $3`, passkeyID, userID, svc.rpID)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrPasskeyNotFound
+	}
+	return nil
+}
+
 // CompletePasskeyLogin creates the same verified browser session a password
 // sign-in uses; a user-verified passkey is itself the second factor.
 func (s *Store) CompletePasskeyLogin(ctx context.Context, userID uuid.UUID, meta LoginMetadata) (LoginResult, error) {

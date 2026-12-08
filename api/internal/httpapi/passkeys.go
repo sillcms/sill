@@ -64,6 +64,21 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, result.User)
 	})
 
+	app.Get(base, func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		u, _, err := passkeyUser(c, d)
+		if err != nil {
+			return err
+		}
+		passkeys, err := d.Auth.ListPasskeys(c.Context(), u.ID)
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		return sendData(c, fiber.StatusOK, passkeys)
+	})
+
 	app.Post(base+"/register/begin", func(c fiber.Ctx) error {
 		if !d.PasskeysEnabled {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
@@ -130,6 +145,77 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		return sendData(c, fiber.StatusCreated, passkey)
+	})
+
+	app.Patch(base+"/:id", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		u, _, err := passkeyUser(c, d)
+		if err != nil {
+			return err
+		}
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type renameInput struct {
+			Name string `json:"name"`
+		}
+		in, err := bindBody[renameInput](c)
+		if err != nil {
+			return err
+		}
+		passkey, err := d.Auth.RenamePasskey(c.Context(), u.ID, id, in.Name)
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		return sendData(c, fiber.StatusOK, passkey)
+	})
+
+	app.Delete(base+"/:id", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		u, _, err := passkeyUser(c, d)
+		if err != nil {
+			return err
+		}
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type deleteInput struct {
+			Password string `json:"password"`
+		}
+		in, err := bindBody[deleteInput](c)
+		if err != nil {
+			return err
+		}
+		if in.Password == "" {
+			return auth.ValidationError{Msg: "password is required", Field: "password"}
+		}
+		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
+			return err
+		}
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
+		}
+		perUser.Reset(u.ID.String())
+		if err := d.Auth.DeletePasskey(c.Context(), u.ID, id); err != nil {
+			return passkeyHTTPError(err)
+		}
+		return c.SendStatus(fiber.StatusNoContent)
 	})
 }
 

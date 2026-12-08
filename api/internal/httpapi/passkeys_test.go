@@ -41,6 +41,7 @@ func readResponseBody(t *testing.T, resp *http.Response) []byte {
 }
 
 type registeredPasskey struct {
+	id         string
 	credential *testPasskeyCredential
 	handle     []byte
 }
@@ -57,8 +58,17 @@ func registerPasskeyForTest(t *testing.T, app *fiber.App, cookie, name string) r
 	attestation := createTestAttestation(t, newTestAuthenticator(t), credential, beginBody)
 	finish := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/passkeys/register/finish", cookie, true,
 		`{"name":"`+name+`","credential":`+attestation+`}`)
+	finishBody := readResponseBody(t, finish)
 	if finish.StatusCode != http.StatusCreated {
-		t.Fatalf("finish registration status = %d %s, want 201", finish.StatusCode, readResponseBody(t, finish))
+		t.Fatalf("finish registration status = %d %s, want 201", finish.StatusCode, finishBody)
+	}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(finishBody, &created); err != nil {
+		t.Fatalf("parse registration response %s: %v", finishBody, err)
 	}
 	var opts testCreationOptions
 	if err := json.Unmarshal(beginBody, &opts); err != nil {
@@ -68,7 +78,7 @@ func registerPasskeyForTest(t *testing.T, app *fiber.App, cookie, name string) r
 	if err != nil {
 		t.Fatalf("decode user handle: %v", err)
 	}
-	return registeredPasskey{credential: credential, handle: handle}
+	return registeredPasskey{id: created.Data.ID, credential: credential, handle: handle}
 }
 
 func passkeyLoginChallenge(t *testing.T, app *fiber.App) []byte {
@@ -223,17 +233,114 @@ func TestPasskeySignIn(t *testing.T) {
 	}
 }
 
+func TestPasskeyManagement(t *testing.T) {
+	app, pool := passkeyApp(t)
+	personWithPassword(t, pool, "passkey-manage@example.test")
+	loginResp := login(t, app, "passkey-manage@example.test", sessionPassword)
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want 200", loginResp.StatusCode)
+	}
+	cookie := sessionCookie(t, loginResp).Value
+	registered := registerPasskeyForTest(t, app, cookie, "Laptop")
+	base := "/api/v1/admin/security/passkeys"
+
+	if status, _ := request(t, app, http.MethodGet, base, adminToken, ""); status != http.StatusForbidden {
+		t.Fatalf("list with bearer token status = %d, want 403", status)
+	}
+	if resp := cookieRequest(t, app, http.MethodGet, base, "", false, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("list without session status = %d, want 401", resp.StatusCode)
+	}
+	listResp := cookieRequest(t, app, http.MethodGet, base, cookie, false, "")
+	listBody := readResponseBody(t, listResp)
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d %s, want 200", listResp.StatusCode, listBody)
+	}
+	var list struct {
+		Data []struct {
+			ID         string   `json:"id"`
+			Name       string   `json:"name"`
+			Transports []string `json:"transports"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(listBody, &list); err != nil {
+		t.Fatalf("parse list response %s: %v", listBody, err)
+	}
+	if len(list.Data) != 1 || list.Data[0].ID != registered.id || list.Data[0].Name != "Laptop" {
+		t.Fatalf("passkey list = %+v, want the registered Laptop passkey", list.Data)
+	}
+
+	passkeyPath := base + "/" + registered.id
+	if resp := cookieRequest(t, app, http.MethodPatch, passkeyPath, cookie, false, `{"name":"Renamed"}`); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("rename without CSRF status = %d, want 403", resp.StatusCode)
+	}
+	if resp := cookieRequest(t, app, http.MethodPatch, passkeyPath, cookie, true, `{"name":"`+strings.Repeat("n", 65)+`"}`); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("rename with long name status = %d, want 422", resp.StatusCode)
+	}
+	personWithPassword(t, pool, "passkey-other@example.test")
+	otherCookie := sessionCookie(t, login(t, app, "passkey-other@example.test", sessionPassword)).Value
+	if resp := cookieRequest(t, app, http.MethodPatch, passkeyPath, otherCookie, true, `{"name":"Not yours"}`); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("rename another user's passkey status = %d, want 404", resp.StatusCode)
+	}
+	rename := cookieRequest(t, app, http.MethodPatch, passkeyPath, cookie, true, `{"name":"Work phone"}`)
+	renameBody := readResponseBody(t, rename)
+	if rename.StatusCode != http.StatusOK || !strings.Contains(string(renameBody), `"Work phone"`) {
+		t.Fatalf("rename status = %d body %s, want 200 with the new name", rename.StatusCode, renameBody)
+	}
+
+	if resp := cookieRequest(t, app, http.MethodDelete, passkeyPath, cookie, false, `{"password":"`+sessionPassword+`"}`); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("delete without CSRF status = %d, want 403", resp.StatusCode)
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, passkeyPath, cookie, true, `{}`); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("delete without password status = %d, want 422", resp.StatusCode)
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, passkeyPath, cookie, true, `{"password":"wrong password!!"}`); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("delete with wrong password status = %d, want 401", resp.StatusCode)
+	}
+	var userID string
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = 'passkey-manage@example.test'`).Scan(&userID); err != nil {
+		t.Fatalf("read user id: %v", err)
+	}
+	failures, err := auth.NewStore(pool).CountFailedTwoFactorAttempts(t.Context(), uuid.MustParse(userID), 15*time.Minute)
+	if err != nil {
+		t.Fatalf("count reauthentication failures: %v", err)
+	}
+	if failures != 1 {
+		t.Fatalf("two-factor failure count after wrong delete password = %d, want 1", failures)
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, passkeyPath, otherCookie, true, `{"password":"`+sessionPassword+`"}`); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete another user's passkey status = %d, want 404", resp.StatusCode)
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, passkeyPath, cookie, true, `{"password":"`+sessionPassword+`"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204", resp.StatusCode)
+	}
+	var remaining int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM passkey_credentials WHERE id = $1`, registered.id).Scan(&remaining); err != nil {
+		t.Fatalf("count remaining passkeys: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("remaining passkey rows = %d, want 0", remaining)
+	}
+}
+
 func TestPasskeyRoutesAbsentWhenDisabled(t *testing.T) {
 	app, _ := newApp(t)
-	for _, path := range []string{
-		"/api/v1/admin/security/passkeys/register/begin",
-		"/api/v1/admin/security/passkeys/register/finish",
-		"/api/v1/admin/session/passkey/begin",
-		"/api/v1/admin/session/passkey/finish",
-	} {
-		resp := cookieRequest(t, app, http.MethodPost, path, "", true, `{}`)
+	id := uuid.NewString()
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/admin/security/passkeys/register/begin"},
+		{http.MethodPost, "/api/v1/admin/security/passkeys/register/finish"},
+		{http.MethodPost, "/api/v1/admin/session/passkey/begin"},
+		{http.MethodPost, "/api/v1/admin/session/passkey/finish"},
+		{http.MethodGet, "/api/v1/admin/security/passkeys"},
+		{http.MethodPatch, "/api/v1/admin/security/passkeys/" + id},
+		{http.MethodDelete, "/api/v1/admin/security/passkeys/" + id},
+	}
+	for _, route := range routes {
+		resp := cookieRequest(t, app, route.method, route.path, "", true, `{}`)
 		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("disabled %s status = %d, want 404", path, resp.StatusCode)
+			t.Fatalf("disabled %s %s status = %d, want 404", route.method, route.path, resp.StatusCode)
 		}
 	}
 }
