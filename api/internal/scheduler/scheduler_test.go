@@ -245,6 +245,43 @@ func TestWorkerAppliesDueDraftChange(t *testing.T) {
 	}
 }
 
+func TestWorkerApplyingSourceDraftFlagsTranslations(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("ensure de language: %v", err)
+	}
+	notify := &testdb.Notifier{}
+	store := content.NewStore(pool, notify)
+	scheduled := scheduledDraftFixture(t, pool, store, "translated-source")
+	if scheduled.AuthorID == nil {
+		t.Fatal("fixture entry has no author")
+	}
+	translationID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, author_id)
+		VALUES ($1, 'post', 'translated-target', 'de', $2, 'published', 'Übersetzung', $3)`,
+		translationID, scheduled.TranslationGroup, *scheduled.AuthorID); err != nil {
+		t.Fatalf("insert translation: %v", err)
+	}
+
+	var beforeVersion int
+	if err := pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, translationID).Scan(&beforeVersion); err != nil {
+		t.Fatalf("read translation version before apply: %v", err)
+	}
+	makeDraftDue(t, pool, scheduled.ID)
+	if err := scheduler.NewWorker(pool, notify).Work(t.Context(), &river.Job[scheduler.PublishDueArgs]{}); err != nil {
+		t.Fatalf("work: %v", err)
+	}
+	var sourceChanged bool
+	var version int
+	if err := pool.QueryRow(t.Context(), `SELECT source_changed, version FROM entries WHERE id = $1`, translationID).Scan(&sourceChanged, &version); err != nil {
+		t.Fatalf("read translation: %v", err)
+	}
+	if !sourceChanged || version != beforeVersion+1 {
+		t.Fatalf("translation after applying the source draft = source_changed %v version %d, want true/%d", sourceChanged, version, beforeVersion+1)
+	}
+}
+
 func TestWorkerMarksConflictingDraftChangeNeedsReview(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}
