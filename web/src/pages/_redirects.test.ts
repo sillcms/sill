@@ -15,10 +15,12 @@ test("redirectLine writes safe redirects", () => {
   expect(redirectLine(redirect("/old/", "/new/"))).toBe("/old/ /new/ 301");
   expect(redirectLine(redirect("/old/", "https://example.test/x", 302))).toBe("/old/ https://example.test/x 302");
   expect(redirectLine(redirect("/wiki/Special:Random", "/"))).toBe("/wiki/Special:Random / 301");
+  expect(redirectLine(redirect("/old/*", "/new/:splat"))).toBe("/old/* /new/:splat 301");
+  expect(redirectLine(redirect("/*", "/"))).toBe("/* / 301");
 });
 
-test("redirectLine drops sources the host would read as wildcards, placeholders or force flags", () => {
-  for (const source of ["/*", "/old/*/x", "/blog/:slug", "/old!"]) {
+test("redirectLine drops sources the host would read as nested wildcards, placeholders or force flags", () => {
+  for (const source of ["/old/*/x", "/blog/:slug", "/old!"]) {
     expect(redirectLine(redirect(source, "/"))).toBeNull();
   }
 });
@@ -33,6 +35,16 @@ test("redirectLine drops sources and targets that are not site paths", () => {
     ["/old/", "javascript:alert(1)"],
     ["/old\u0000/", "/"],
     ["/old/", "/new\u0085/"],
+  ]) {
+    expect(redirectLine(redirect(source, target))).toBeNull();
+  }
+});
+
+test("redirectLine drops splat targets that cannot expand safely", () => {
+  for (const [source, target] of [
+    ["/old/", "/new/:splat"],
+    ["/old/*", "/new/?x=:splat"],
+    ["/old/*", "https://:splat.example.test/"],
   ]) {
     expect(redirectLine(redirect(source, target))).toBeNull();
   }

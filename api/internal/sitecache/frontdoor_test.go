@@ -350,6 +350,34 @@ func TestRedirectAppliesBeforeCache(t *testing.T) {
 	}
 }
 
+func TestFrontDoorDoesNotRedirectToSamePath(t *testing.T) {
+	var renders atomic.Int64
+	table := &fakeRedirectTable{items: []redirects.Redirect{
+		{SourcePath: "/blog/*", Target: "/blog/x", Status: 301},
+	}}
+	redirectCache, err := NewRedirectCache(context.Background(), table)
+	if err != nil {
+		t.Fatalf("NewRedirectCache: %v", err)
+	}
+	origin := httptest.NewServer(htmlOrigin(&renders, ""))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{
+		Origin:    origin.URL,
+		Cache:     NewMemoryStore(1 << 20),
+		Redirects: redirectCache,
+		NotFound:  &fakeNotFound{},
+		Timeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	status, header, body := request(t, app, http.MethodGet, "/blog/x", nil)
+	if status != http.StatusOK || header.Get("Location") != "" || !strings.Contains(string(body), "render 1") {
+		t.Fatalf("self redirect response = %d location %q body %q, want the origin page", status, header.Get("Location"), body)
+	}
+}
+
 func TestErrorResponsesAreNeverCached(t *testing.T) {
 	var renders atomic.Int64
 	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

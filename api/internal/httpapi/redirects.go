@@ -41,6 +41,17 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
+	adm.Get("/redirects/suggestions", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
+		limit, err := listLimit(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Redirects.Suggestions(c.Context(), limit)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list})
+	})
 	adm.Post("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
 		in, err := bindBody[redirects.Input](c)
 		if err != nil {

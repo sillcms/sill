@@ -150,6 +150,12 @@ func TestRedirectAPI(t *testing.T) {
 		t.Fatalf("invalid create status = %d, want 422", status)
 	}
 
+	loopStatus, loopBody := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", admin,
+		map[string]any{"source_path": "/*", "target": "/", "status": 301})
+	if loopStatus != fiber.StatusUnprocessableEntity || !strings.Contains(string(loopBody), `"field":"target"`) {
+		t.Fatalf("self-redirect create = %d %s, want 422 naming target", loopStatus, loopBody)
+	}
+
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/redirects", admin,
 		map[string]any{"source_path": source, "target": "/api-new/", "status": 301})
 	if status != fiber.StatusCreated {
@@ -219,6 +225,39 @@ func TestRedirectAPI(t *testing.T) {
 	status, _ = apiRequest(t, app, http.MethodGet, "/api/v1/public/redirects", "", nil)
 	if status != fiber.StatusUnauthorized {
 		t.Fatalf("unauthenticated public list status = %d, want 401", status)
+	}
+}
+
+func TestRedirectSuggestionsAPIClampsLimit(t *testing.T) {
+	app, pool := testApp(t)
+	authStore := auth.NewStore(pool)
+	editor, err := authStore.CreateUser(context.Background(), uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	admin, _, err := authStore.CreateToken(context.Background(), editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	seed := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	if _, err := pool.Exec(context.Background(), `INSERT INTO not_found_log (path, hits)
+		SELECT '/suggest-'||$1||'-'||gs||'/', 1000000000000-gs FROM generate_series(1, 105) gs`, seed); err != nil {
+		t.Fatalf("seed not-found suggestions: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/redirects/suggestions?limit=1000", admin, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("suggestions status = %d body %s, want 200", status, raw)
+	}
+	list := decodeData[[]redirects.Suggestion](t, raw)
+	if len(list) != 100 {
+		t.Fatalf("suggestions len = %d, want clamped limit 100", len(list))
+	}
+	if list[0].Path != "/suggest-"+seed+"-1/" {
+		t.Fatalf("first suggestion path = %q, want most-hit seeded path", list[0].Path)
+	}
+	if list[0].SuggestedTargets == nil {
+		t.Fatal("suggested targets encoded as null, want an array")
 	}
 }
 

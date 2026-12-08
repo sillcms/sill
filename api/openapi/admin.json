@@ -1593,6 +1593,55 @@
         }
       }
     },
+    "/api/v1/admin/redirects/suggestions": {
+      "get": {
+        "operationId": "listRedirectSuggestions",
+        "summary": "Suggest targets for not-found paths",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RedirectSuggestion"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/redirects/{id}": {
       "put": {
         "operationId": "updateRedirect",
@@ -4402,6 +4451,39 @@
           "source_path",
           "target",
           "status"
+        ]
+      },
+      "RedirectSuggestion": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "suggested_targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "path",
+          "hits",
+          "first_seen",
+          "last_seen",
+          "suggested_targets"
         ]
       },
       "NotFound": {

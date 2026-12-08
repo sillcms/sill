@@ -55,6 +55,12 @@ type Input struct {
 	Status     int    `json:"status"`
 }
 
+// IsPatternSource reports whether source is a pattern matching every path under
+// the prefix before its final asterisk.
+func IsPatternSource(source string) bool {
+	return strings.HasSuffix(source, "/*")
+}
+
 type NotFound struct {
 	Path      string    `json:"path"`
 	Hits      int64     `json:"hits"`
@@ -147,9 +153,25 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
 }
 
-// GetBySourcePath returns the managed redirect for one exact site path.
+// GetBySourcePath returns the managed redirect for one site path, expanding
+// the longest matching pattern when no exact redirect exists.
 func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
-	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE source_path = $1`, path))
+	r, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects
+		WHERE source_path = $1
+		OR (source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1))
+		ORDER BY (source_path = $1) DESC, length(source_path) DESC LIMIT 1`, path))
+	if err != nil {
+		return Redirect{}, err
+	}
+	if IsPatternSource(r.SourcePath) {
+		prefix := strings.TrimSuffix(r.SourcePath, "*")
+		target, valid := ExpandPatternTarget(r.Target, strings.TrimPrefix(path, prefix))
+		if !valid {
+			return Redirect{}, ErrNotFound
+		}
+		r.Target = target
+	}
+	return r, nil
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Redirect, error) {
@@ -347,16 +369,51 @@ func (in Input) validate() error {
 	if !validSitePath(in.SourcePath) {
 		return ValidationError{Msg: "source_path must be a site path starting with /", Field: "source_path"}
 	}
-	if hasStaticRedirectSyntax(in.SourcePath) {
-		return ValidationError{Msg: "source_path must not contain *, a :name segment or a trailing !", Field: "source_path"}
+	if !validSourceSyntax(in.SourcePath) {
+		return ValidationError{Msg: "source_path must be a site path, optionally ending in /*", Field: "source_path"}
 	}
-	if !ValidTarget(in.Target) {
+	if !validInputTarget(in.SourcePath, in.Target) {
 		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL", Field: "target"}
 	}
 	if !validStatus[in.Status] {
 		return ValidationError{Msg: "status must be one of 301, 302, 307, 410 or 451", Field: "status"}
 	}
+	if sendsLocation(in.Status) && targetMatchedBySource(in.SourcePath, in.Target) {
+		return ValidationError{Msg: "target must not be matched by source_path", Field: "target"}
+	}
 	return nil
+}
+
+func sendsLocation(status int) bool {
+	return status == 301 || status == 302 || status == 307
+}
+
+func targetMatchedBySource(source, target string) bool {
+	targetPath, local := localTargetPath(target)
+	if !local {
+		return false
+	}
+	if IsPatternSource(source) {
+		return strings.HasPrefix(targetPath, strings.TrimSuffix(source, "*"))
+	}
+	return targetPath == source
+}
+
+// TargetMatchesPath reports whether target is the same site path as path,
+// ignoring a query or fragment because the front door matches only the path.
+func TargetMatchesPath(target, path string) bool {
+	targetPath, local := localTargetPath(target)
+	return local && targetPath == path
+}
+
+func localTargetPath(target string) (string, bool) {
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+		return "", false
+	}
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		target = target[:i]
+	}
+	return target, true
 }
 
 // ValidTarget reports whether target is a site path or an absolute http(s) URL.
@@ -375,11 +432,59 @@ func validSitePath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.HasPrefix(path, "/\\") && !hasSpaceOrControl(path)
 }
 
-// hasStaticRedirectSyntax reports characters Netlify and Cloudflare _redirects
-// files read as wildcards, placeholders or force flags, while the front door
-// matches the path literally.
-func hasStaticRedirectSyntax(path string) bool {
-	return strings.Contains(path, "*") || strings.Contains(path, "/:") || strings.HasSuffix(path, "!")
+func validSourceSyntax(path string) bool {
+	if strings.Contains(path, "/:") || strings.HasSuffix(path, "!") {
+		return false
+	}
+	if !strings.Contains(path, "*") {
+		return true
+	}
+	return strings.Count(path, "*") == 1 && IsPatternSource(path)
+}
+
+func validInputTarget(source, target string) bool {
+	if !strings.Contains(target, ":splat") {
+		return ValidTarget(target)
+	}
+	if !IsPatternSource(source) || !splatOnlyInPath(target) {
+		return false
+	}
+	return ValidTarget(strings.ReplaceAll(target, ":splat", "splat"))
+}
+
+func splatOnlyInPath(target string) bool {
+	total := strings.Count(target, ":splat")
+	pathStart := 0
+	if !strings.HasPrefix(target, "/") {
+		schemeEnd := strings.Index(target, "://")
+		if schemeEnd < 0 {
+			return false
+		}
+		authority := target[schemeEnd+3:]
+		slash := strings.IndexByte(authority, '/')
+		if slash < 0 {
+			return false
+		}
+		pathStart = schemeEnd + 3 + slash
+	}
+	pathEnd := len(target)
+	if i := strings.IndexAny(target[pathStart:], "?#"); i >= 0 {
+		pathEnd = pathStart + i
+	}
+	return strings.Count(target[pathStart:pathEnd], ":splat") == total
+}
+
+// ExpandPatternTarget carries a pattern match's remaining path into target.
+// The expanded target is validated because the request path controls it.
+func ExpandPatternTarget(target, splat string) (string, bool) {
+	if !strings.Contains(target, ":splat") {
+		return target, true
+	}
+	expanded := strings.ReplaceAll(target, ":splat", splat)
+	if !ValidTarget(expanded) {
+		return "", false
+	}
+	return expanded, true
 }
 
 func hasSpaceOrControl(s string) bool {

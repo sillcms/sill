@@ -509,8 +509,8 @@ var setEntryTermsSchema = schema(map[string]any{
 }, "id", "term_ids")
 
 var redirectSchema = schema(map[string]any{
-	"source_path": stringSchema("site path beginning with /"),
-	"target":      stringSchema("site path or absolute http(s) URL"),
+	"source_path": stringSchema("site path beginning with /, optionally ending in /* for a pattern"),
+	"target":      stringSchema("site path or absolute http(s) URL; a pattern target may use :splat in its path"),
 	"status":      map[string]any{"type": "integer", "enum": []int{301, 302, 307, 410, 451}},
 }, "source_path", "target", "status")
 

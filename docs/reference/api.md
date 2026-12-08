@@ -92,8 +92,9 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
 | `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
 | `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
-| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects |
+| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
+| `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
 | `GET /api/v1/public/terms?taxonomy=&lang=` | public | Categories or tags with counts of published entries (`limit` default 50, max 100; `offset`) |
 | `GET /api/v1/public/terms/:taxonomy/:lang/:slug/entries` | public | Published entries in one category or tag, newest first (`limit`, `offset`) |
 | `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |

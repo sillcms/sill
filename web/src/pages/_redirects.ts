@@ -9,13 +9,35 @@ const unavailableStatuses = new Set([410, 451]);
 // Mirrors the API's validSitePath and hasSpaceOrControl checks.
 const tokenSafe = (value: string) => !/[\s\u0000-\u001f\u007f-\u009f]/.test(value);
 const sitePath = (value: string) => value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\");
-// Hosts read *, :name segments and a trailing ! as syntax; the front door matches them literally.
-const hostSyntax = (value: string) => /\*|\/:|!$/.test(value);
+const patternSource = (value: string) => value.endsWith("/*") && value.indexOf("*") === value.length - 1;
+// Hosts read *, :name segments and a trailing ! as syntax; the API allows only a trailing /*.
+const hostSyntax = (value: string) => /\/:|!$/.test(value) || (value.includes("*") && !patternSource(value));
 const sourceSafe = (value: string) => tokenSafe(value) && sitePath(value) && !hostSyntax(value);
-const targetSafe = (value: string) => tokenSafe(value) && (sitePath(value) || /^https?:\/\/[^/]/i.test(value));
+const occurrences = (value: string, token: string) => value.split(token).length - 1;
+const splatInPathOnly = (target: string) => {
+  const total = occurrences(target, ":splat");
+  let pathStart = 0;
+  if (!target.startsWith("/")) {
+    const schemeEnd = target.indexOf("://");
+    if (schemeEnd < 0) return false;
+    const slash = target.indexOf("/", schemeEnd + 3);
+    if (slash < 0) return false;
+    pathStart = slash;
+  }
+  let pathEnd = target.length;
+  for (const marker of ["?", "#"]) {
+    const at = target.indexOf(marker, pathStart);
+    if (at >= 0) pathEnd = Math.min(pathEnd, at);
+  }
+  return occurrences(target.slice(pathStart, pathEnd), ":splat") === total;
+};
+const targetSafe = (source: string, value: string) =>
+  tokenSafe(value) &&
+  (sitePath(value) || /^https?:\/\/[^/]/i.test(value)) &&
+  (!value.includes(":splat") || (patternSource(source) && splatInPathOnly(value)));
 
 export const redirectLine = (r: Redirect) =>
-  redirectStatuses.has(r.status) && sourceSafe(r.source_path) && targetSafe(r.target)
+  redirectStatuses.has(r.status) && sourceSafe(r.source_path) && targetSafe(r.source_path, r.target)
     ? `${r.source_path} ${r.target} ${r.status}`
     : null;
 

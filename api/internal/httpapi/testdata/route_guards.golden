@@ -20,6 +20,7 @@ GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403
 GET /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/not-found none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed

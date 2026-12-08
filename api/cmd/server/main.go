@@ -109,18 +109,14 @@ func main() {
 	}
 
 	redirectStore := redirects.NewStore(pool, notifier)
-	var redirectLookup sitecache.RedirectLookup = redirectStore
-	var redirectCache *sitecache.RedirectCache
-	if cfg.PageCache == "memory" {
-		redirectCache, err = sitecache.NewRedirectCache(ctx, redirectStore)
-		if err != nil {
-			fatal("redirect cache", err)
-		}
-		redirectLookup = redirectCache
-		go redirectCache.Run(ctx, func(err error) {
-			slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
-		})
+	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
+	if err != nil {
+		fatal("redirect cache", err)
 	}
+	var redirectLookup sitecache.RedirectLookup = redirectCache
+	go redirectCache.Run(ctx, func(err error) {
+		slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
+	})
 
 	settingsStore := sitesettings.NewStore(pool, notifier)
 	var publicSettings sitesettings.PublicSource = settingsStore
@@ -138,19 +134,17 @@ func main() {
 		fatal("page cache", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
-	if cfg.PageCache == "memory" {
-		listener := &sitecache.NotifyListener{
-			Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
-			OnError: func(err error) {
-				slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
-			},
-		}
-		go func() {
-			if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
-				slog.Error("page cache listener stopped", "event", "cache.purge_listener_stopped", "err", err)
-			}
-		}()
+	listener := &sitecache.NotifyListener{
+		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
+		OnError: func(err error) {
+			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
+		},
 	}
+	go func() {
+		if err := listener.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("page cache listener stopped", "event", "cache.purge_listener_stopped", "err", err)
+		}
+	}()
 
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)

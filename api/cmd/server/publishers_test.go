@@ -38,17 +38,38 @@ func TestNewPublishersStaticMemoryDoesNotDuplicateConfiguredCache(t *testing.T) 
 	}
 }
 
-func TestNewPublishersStaticWithoutMemoryCacheUsesOnlyConfiguredPublishers(t *testing.T) {
+func TestNewPublishersStaticWithoutMemoryCacheStillReloadsRedirects(t *testing.T) {
 	publishers := newPublishers(config.Config{
 		SiteRenderMode: "static",
 		PageCache:      "off",
 		Publishers:     []string{"static"},
 	}, nil, deploy.Settings{})
 
-	if len(publishers) != 1 {
-		t.Fatalf("publishers len = %d, want only static", len(publishers))
+	if len(publishers) != 2 {
+		t.Fatalf("publishers len = %d, want cache plus static", len(publishers))
 	}
-	if _, ok := publishers[0].(*deploy.StaticPublisher); !ok {
-		t.Fatalf("publisher = %T, want *deploy.StaticPublisher", publishers[0])
+	if _, ok := publishers[0].(sitecache.CachePublisher); !ok {
+		t.Fatalf("first publisher = %T, want sitecache.CachePublisher", publishers[0])
+	}
+	if _, ok := publishers[1].(*deploy.StaticPublisher); !ok {
+		t.Fatalf("second publisher = %T, want *deploy.StaticPublisher", publishers[1])
+	}
+}
+
+func TestNewPublishersLiveWebhookWithoutPageCacheStillReloadsRedirects(t *testing.T) {
+	publishers := newPublishers(config.Config{
+		SiteRenderMode: "live",
+		PageCache:      "off",
+		Publishers:     []string{"webhook"},
+	}, nil, deploy.Settings{})
+
+	if len(publishers) != 2 {
+		t.Fatalf("publishers len = %d, want cache plus webhook", len(publishers))
+	}
+	if _, ok := publishers[0].(sitecache.CachePublisher); !ok {
+		t.Fatalf("first publisher = %T, want sitecache.CachePublisher", publishers[0])
+	}
+	if _, ok := publishers[1].(*deploy.WebhookPublisher); !ok {
+		t.Fatalf("second publisher = %T, want *deploy.WebhookPublisher", publishers[1])
 	}
 }

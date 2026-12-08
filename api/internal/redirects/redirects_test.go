@@ -111,7 +111,16 @@ func TestInputValidation(t *testing.T) {
 		{"hostless URL target", Input{SourcePath: "/old/", Target: "https://", Status: 301}, false},
 		{"target with space", Input{SourcePath: "/old/", Target: "/new path/", Status: 301}, false},
 		{"bad status", Input{SourcePath: "/old/", Target: "/new/", Status: 308}, false},
-		{"wildcard source", Input{SourcePath: "/*", Target: "/", Status: 301}, false},
+		{"catch-all pattern source", Input{SourcePath: "/*", Target: "/", Status: 301}, false},
+		{"exact self redirect", Input{SourcePath: "/old/", Target: "/old/", Status: 301}, false},
+		{"exact self redirect with query", Input{SourcePath: "/old/", Target: "/old/?x=1", Status: 301}, false},
+		{"pattern target matched by source", Input{SourcePath: "/blog/*", Target: "/blog/x", Status: 301}, false},
+		{"identity splat target", Input{SourcePath: "/blog/*", Target: "/blog/:splat", Status: 301}, false},
+		{"pattern source", Input{SourcePath: "/old/*", Target: "/new/:splat", Status: 301}, true},
+		{"pattern target without splat", Input{SourcePath: "/old/*", Target: "/new/", Status: 301}, true},
+		{"splat target on exact source", Input{SourcePath: "/old/", Target: "/new/:splat", Status: 301}, false},
+		{"splat target in query", Input{SourcePath: "/old/*", Target: "/new/?x=:splat", Status: 301}, false},
+		{"splat target in host", Input{SourcePath: "/old/*", Target: "https://:splat.example.com/", Status: 301}, false},
 		{"embedded wildcard source", Input{SourcePath: "/old/*/x", Target: "/", Status: 301}, false},
 		{"placeholder source", Input{SourcePath: "/blog/:slug", Target: "/", Status: 301}, false},
 		{"force-flag source", Input{SourcePath: "/old!", Target: "/", Status: 301}, false},
@@ -128,6 +137,17 @@ func TestInputValidation(t *testing.T) {
 				t.Fatal("validate() expected an error")
 			}
 		})
+	}
+}
+
+func TestInputValidationSelfRedirectNamesTarget(t *testing.T) {
+	err := (Input{SourcePath: "/*", Target: "/", Status: 301}).validate()
+	var validation ValidationError
+	if !errors.As(err, &validation) {
+		t.Fatalf("validate() error = %v, want ValidationError", err)
+	}
+	if validation.Field != "target" {
+		t.Fatalf("validation field = %q, want target", validation.Field)
 	}
 }
 
@@ -234,6 +254,36 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	}
 	if _, err := store.Get(context.Background(), r.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("get after delete error = %v, want not found", err)
+	}
+}
+
+func TestStoreGetBySourcePathMatchesPatterns(t *testing.T) {
+	pool := testPool(t)
+	store := NewStore(pool, &countingNotifier{})
+	base := "/db-" + token()
+	for _, in := range []Input{
+		{SourcePath: base + "/exact/", Target: "/exact-wins/", Status: 301},
+		{SourcePath: base + "/*", Target: "/new/:splat", Status: 301},
+		{SourcePath: base + "/deep/*", Target: "/deep/:splat", Status: 302},
+	} {
+		if _, err := store.Create(context.Background(), in); err != nil {
+			t.Fatalf("create %s: %v", in.SourcePath, err)
+		}
+	}
+	tests := []struct {
+		path   string
+		target string
+		status int
+	}{
+		{base + "/exact/", "/exact-wins/", 301},
+		{base + "/missing/", "/new/missing/", 301},
+		{base + "/deep/missing/", "/deep/missing/", 302},
+	}
+	for _, tt := range tests {
+		got, err := store.GetBySourcePath(context.Background(), tt.path)
+		if err != nil || got.Target != tt.target || got.Status != tt.status {
+			t.Errorf("GetBySourcePath(%q) = %+v, %v; want target %q status %d", tt.path, got, err, tt.target, tt.status)
+		}
 	}
 }
 

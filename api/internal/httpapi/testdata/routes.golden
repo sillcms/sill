@@ -22,6 +22,7 @@ GET /api/v1/admin 1
 GET /api/v1/admin/session 1
 GET /api/v1/public/redirects 1
 GET /api/v1/admin/redirects 2
+GET /api/v1/admin/redirects/suggestions 2
 GET /api/v1/admin/not-found 2
 GET /api/v1/admin/entries/:id/revisions 2
 GET /api/v1/admin/entries/:id/revisions/:rev 2
