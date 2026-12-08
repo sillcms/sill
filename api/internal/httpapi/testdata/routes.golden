@@ -1,6 +1,9 @@
 GET / 2
 GET /healthz 1
 GET /readyz 1
+GET /.well-known/oauth-protected-resource 1
+GET /.well-known/oauth-authorization-server 1
+GET /oauth/authorize 3
 GET /mcp 1
 GET /api/v1/openapi.json 1
 GET /api/public/v1 1
@@ -40,6 +43,7 @@ GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/:id/tokens 2
+GET /api/v1/admin/oauth/grants 2
 GET /api/v1/admin/tokens 2
 HEAD / 2
 HEAD /mcp 1
@@ -58,6 +62,8 @@ HEAD /api/public/v1/openapi.json 1
 HEAD /api/public/v1 1
 HEAD /api/v1/admin 1
 POST / 2
+POST /oauth/authorize 3
+POST /oauth/token 2
 POST /mcp 1
 POST /api/public/v1 1
 POST /api/public/v1 1
@@ -110,6 +116,7 @@ DELETE /api/v1/admin/webhooks/:id 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
+DELETE /api/v1/admin/oauth/grants/:clientID 2
 DELETE /api/v1/admin/tokens/:id 2
 CONNECT / 2
 CONNECT /mcp 1

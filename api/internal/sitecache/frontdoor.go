@@ -64,27 +64,29 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	Origin         string
-	APIOrigin      string
-	SiteURL        string
-	MCPPublicURL   string
-	Cache          Store
-	Redirects      RedirectLookup
-	NotFound       NotFoundRecorder
-	HTTPClient     *http.Client
-	Timeout        time.Duration
-	CacheTTL       time.Duration
-	Now            func() time.Time
-	Media          storage.Driver
-	StaticDir      string
-	PublicAPIRate  int
-	PublicAPIOff   bool
-	TrustedProxies []string
-	LogRequests    bool
-	ReadyCheck     health.Check
-	BotAuthKey     *botauth.Key
-	BotVerifier    *botauth.Verifier
-	MeterProvider  metric.MeterProvider
+	Origin       string
+	APIOrigin    string
+	SiteURL      string
+	MCPPublicURL string
+	Cache        Store
+	Redirects    RedirectLookup
+	NotFound     NotFoundRecorder
+	HTTPClient   *http.Client
+	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
+	OAuthAPITransport http.RoundTripper
+	Timeout           time.Duration
+	CacheTTL          time.Duration
+	Now               func() time.Time
+	Media             storage.Driver
+	StaticDir         string
+	PublicAPIRate     int
+	PublicAPIOff      bool
+	TrustedProxies    []string
+	LogRequests       bool
+	ReadyCheck        health.Check
+	BotAuthKey        *botauth.Key
+	BotVerifier       *botauth.Verifier
+	MeterProvider     metric.MeterProvider
 }
 
 type frontDoor struct {
@@ -94,6 +96,8 @@ type frontDoor struct {
 	redirects        RedirectLookup
 	notFound         NotFoundRecorder
 	client           *http.Client
+	oauthClient      *http.Client
+	oauthInProcess   bool
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
@@ -159,6 +163,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	// The renderer's redirects (such as Astro adding a trailing slash) go to the
 	// visitor; following them here would serve one page at two URLs.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	oauthClient := client
+	if cfg.OAuthAPITransport != nil {
+		copied := *client
+		copied.Transport = cfg.OAuthAPITransport
+		oauthClient = &copied
+	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -192,7 +202,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: notFound,
-		client: client, timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
+		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
@@ -244,6 +255,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	for _, path := range []string{"/.well-known/agent.json", "/.well-known/agent-skills/index.json", "/.well-known/agent-skills/gocms-content/SKILL.md"} {
 		app.Get(path, agentCatalog)
 		app.Head(path, agentCatalog)
+	}
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token"} {
+		app.All(path, door.handleOAuthAPI)
 	}
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
@@ -835,10 +849,10 @@ func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath stri
 
 func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
 	if d.metrics == nil {
-		return d.fetchPathFrom(d.origin, c, method, requestPath)
+		return d.fetchPathFrom(d.origin, c, method, requestPath, false)
 	}
 	start := time.Now()
-	resp, err := d.fetchPathFrom(d.origin, c, method, requestPath)
+	resp, err := d.fetchPathFrom(d.origin, c, method, requestPath, false)
 	if err == nil {
 		d.metrics.recordRender(requestContext(c), time.Since(start))
 	}
@@ -846,10 +860,19 @@ func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originR
 }
 
 func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
-	return d.fetchPathFrom(d.apiOrigin, c, method, requestPath)
+	return d.fetchPathFrom(d.apiOrigin, c, method, requestPath, false)
 }
 
-func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string) (*originResponse, error) {
+func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
+	logging.SetCacheStatus(c, "bypass")
+	resp, err := d.fetchPathFrom(d.apiOrigin, c, c.Method(), c.Path(), true)
+	if err != nil {
+		return badGateway(c)
+	}
+	return writeOriginResponse(c, resp, c.Method() == http.MethodHead)
+}
+
+func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestPath string, preserveCredentials bool) (*originResponse, error) {
 	target := *origin
 	// requestPath is still percent-encoded; setting it as Path alone would
 	// encode it a second time (%D7 would reach the renderer as %25D7).
@@ -875,8 +898,11 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	if err != nil {
 		return nil, err
 	}
+	if preserveCredentials && d.oauthInProcess {
+		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientKey(c, d.trustedProxies)))
+	}
 	copyRequestHeaders(req, c)
-	if method == http.MethodGet || method == http.MethodHead {
+	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead) {
 		// A page render may be shared with every visitor, so it must not depend on
 		// who asked: no credentials, and no conditional or partial requests.
 		for _, name := range []string{"Cookie", "Authorization", "If-None-Match", "If-Modified-Since", "Range"} {
@@ -889,7 +915,11 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		req.Header.Set("X-Forwarded-For", ip)
 	}
 
-	resp, err := d.client.Do(req)
+	client := d.client
+	if preserveCredentials {
+		client = d.oauthClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

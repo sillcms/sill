@@ -1,15 +1,68 @@
 package httpapi_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/testdb"
 )
+
+func createOAuthAccessToken(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, scopes []string) string {
+	t.Helper()
+	clientID := "http-test-" + uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'HTTP test', $2)`, clientID, []string{"https://agent.example/callback"}); err != nil {
+		t.Fatalf("create OAuth client: %v", err)
+	}
+	plaintext := "oauth-access-" + uuid.NewString()
+	hash := sha256.Sum256([]byte(plaintext))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_access_tokens (token_hash, user_id, client_id, scopes, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 hour')`, hash[:], userID, clientID, scopes); err != nil {
+		t.Fatalf("create OAuth access token: %v", err)
+	}
+	return plaintext
+}
+
+func TestScopedOAuthTokenCannotCreatePersonalToken(t *testing.T) {
+	app, pool := newApp(t)
+	userID := testdb.User(t, pool, "editor")
+	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapTokensManageOwn)})
+	if status, body := request(t, app, http.MethodPost, "/api/v1/admin/tokens", token, `{"name":"escaped scope"}`); status != http.StatusForbidden {
+		t.Fatalf("OAuth token created personal token: %d %s, want 403", status, body)
+	}
+}
+
+func TestRevokeAllTokensAlsoRevokesOAuthTokens(t *testing.T) {
+	app, pool := newApp(t)
+	userID := testdb.User(t, pool, "editor")
+	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
+	var clientID string
+	if err := pool.QueryRow(t.Context(), `SELECT client_id FROM oauth_access_tokens WHERE user_id = $1`, userID).Scan(&clientID); err != nil {
+		t.Fatalf("find OAuth client: %v", err)
+	}
+	refreshHash := sha256.Sum256([]byte("refresh-" + uuid.NewString()))
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_refresh_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')`, refreshHash[:], uuid.New(), userID, clientID, []string{string(auth.CapEntriesRead)}); err != nil {
+		t.Fatalf("create OAuth refresh token: %v", err)
+	}
+	path := "/api/v1/admin/users/" + userID.String() + "/tokens"
+	if status, body := request(t, app, http.MethodDelete, path, adminToken, ""); status != http.StatusNoContent {
+		t.Fatalf("revoke all = %d %s, want 204", status, body)
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM oauth_access_tokens WHERE user_id = $1) + (SELECT count(*) FROM oauth_refresh_tokens WHERE user_id = $1)`, userID).Scan(&count); err != nil {
+		t.Fatalf("count OAuth tokens: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("OAuth tokens after revoke-all = %d, want 0", count)
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/entries", token, ""); status != http.StatusUnauthorized {
+		t.Fatalf("OAuth access after revoke-all = %d, want 401", status)
+	}
+}
 
 func TestAdminManagesAnotherUsersTokens(t *testing.T) {
 	app, pool := newApp(t)

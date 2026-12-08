@@ -88,6 +88,7 @@ func TestSessionLoginAndLogout(t *testing.T) {
 		t.Fatalf("login status = %d, want 200", resp.StatusCode)
 	}
 	c := sessionCookie(t, resp)
+	assertSessionCookiePaths(t, resp, "/", "/api/v1/admin")
 	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure {
 		t.Fatalf("cookie HttpOnly=%v SameSite=%v Secure=%v, want HttpOnly, Lax and not Secure over http", c.HttpOnly, c.SameSite, c.Secure)
 	}
@@ -103,9 +104,24 @@ func TestSessionLoginAndLogout(t *testing.T) {
 
 	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/session", c.Value, true, ""); r.StatusCode != http.StatusNoContent {
 		t.Fatalf("logout = %d, want 204", r.StatusCode)
+	} else {
+		assertSessionCookiePaths(t, r, "/", "/api/v1/admin")
 	}
 	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", c.Value, false, ""); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("GET session after logout = %d, want 401", r.StatusCode)
+	}
+}
+
+func assertSessionCookiePaths(t *testing.T, resp *http.Response, want ...string) {
+	t.Helper()
+	var got []string
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == auth.SessionCookieName {
+			got = append(got, cookie.Path)
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("%s cookie paths = %v, want %v (raw Set-Cookie %v)", auth.SessionCookieName, got, want, resp.Header.Values("Set-Cookie"))
 	}
 }
 
@@ -508,6 +524,7 @@ func TestSessionRotationRefreshesCookie(t *testing.T) {
 	if newCookie.Value == oldCookie.Value {
 		t.Fatal("session cookie did not rotate")
 	}
+	assertSessionCookiePaths(t, resp, "/", "/api/v1/admin")
 	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", newCookie.Value, false, ""); r.StatusCode != http.StatusOK {
 		t.Fatalf("rotated cookie = %d, want 200", r.StatusCode)
 	}

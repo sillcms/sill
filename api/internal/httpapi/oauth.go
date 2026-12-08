@@ -1,0 +1,126 @@
+package httpapi
+
+import (
+	"html/template"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/sitecache"
+)
+
+func registerOAuthRoutes(app *fiber.App, d Deps) {
+	issuer := strings.TrimSuffix(d.SiteURL, "/")
+	perIP := auth.NewRateLimiter(30, 15*time.Minute)
+	app.Get("/.well-known/oauth-protected-resource", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"resource":              issuer + "/api/v1/admin",
+			"authorization_servers": []string{issuer},
+			"scopes_supported":      auth.ScopeNames(),
+		})
+	})
+	app.Get("/.well-known/oauth-authorization-server", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"issuer":                                issuer,
+			"authorization_endpoint":                issuer + "/oauth/authorize",
+			"token_endpoint":                        issuer + "/oauth/token",
+			"response_types_supported":              []string{"code"},
+			"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+			"code_challenge_methods_supported":      []string{"S256"},
+			"token_endpoint_auth_methods_supported": []string{"none"},
+			"scopes_supported":                      auth.ScopeNames(),
+		})
+	})
+	limited := func(c fiber.Ctx) error {
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+			return err
+		}
+		return c.Next()
+	}
+	app.Get("/oauth/authorize", limited, auth.FormMiddleware(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}), func(c fiber.Ctx) error { return oauthConsent(c, d) })
+	app.Post("/oauth/authorize", limited, auth.FormMiddleware(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		sess, _ := auth.SessionFromContext(c)
+		scopes := strings.Fields(c.FormValue("scope"))
+		if err := d.Auth.ConsumeOAuthState(c.Context(), u, sess.ID, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"), c.FormValue("csrf_token")); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+		}
+		if c.FormValue("decision") != "allow" {
+			return oauthRedirect(c, c.FormValue("redirect_uri"), c.FormValue("state"), "", "access_denied")
+		}
+		code, err := d.Auth.CreateAuthorizationCode(c.Context(), u, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"))
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+		}
+		return oauthRedirect(c, c.FormValue("redirect_uri"), c.FormValue("state"), code, "")
+	})
+	app.Post("/oauth/token", limited, func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		c.Set("Pragma", "no-cache")
+		var grant auth.OAuthGrant
+		var err error
+		switch c.FormValue("grant_type") {
+		case "authorization_code":
+			grant, err = d.Auth.ExchangeAuthorizationCode(c.Context(), c.FormValue("code"), c.FormValue("client_id"), c.FormValue("redirect_uri"), c.FormValue("code_verifier"))
+		case "refresh_token":
+			grant, err = d.Auth.RotateRefreshToken(c.Context(), c.FormValue("refresh_token"), c.FormValue("client_id"))
+		default:
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "unsupported_grant_type"})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_grant"})
+		}
+		return c.JSON(fiber.Map{
+			"access_token": grant.AccessToken, "refresh_token": grant.RefreshToken,
+			"token_type": "Bearer", "expires_in": grant.ExpiresIn, "scope": strings.Join(grant.Scopes, " "),
+		})
+	})
+}
+
+var consentPage = template.Must(template.New("oauth-consent").Parse(`<!doctype html><html><body><main><h1>Authorize {{.ClientName}}</h1><p>Redirect host: {{.RedirectHost}}</p><p>Requested scopes: {{.Scope}}</p><form method="post"><input type="hidden" name="client_id" value="{{.ClientID}}"><input type="hidden" name="redirect_uri" value="{{.RedirectURI}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="code_challenge" value="{{.Challenge}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form></main></body></html>`))
+
+func oauthConsent(c fiber.Ctx, d Deps) error {
+	if c.Query("response_type") != "code" || c.Query("code_challenge_method") != "S256" || c.Query("state") == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+	}
+	u, _ := auth.UserFromContext(c)
+	sess, _ := auth.SessionFromContext(c)
+	csrf, err := d.Auth.BeginOAuthAuthorization(c.Context(), u, sess.ID, c.Query("client_id"), c.Query("redirect_uri"), strings.Fields(c.Query("scope")), c.Query("code_challenge"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+	}
+	clientName, err := d.Auth.OAuthClientName(c.Context(), c.Query("client_id"))
+	if err != nil {
+		return err
+	}
+	redirect, err := url.Parse(c.Query("redirect_uri"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+	}
+	c.Set("X-Frame-Options", "DENY")
+	c.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+	return consentPage.Execute(c.Response().BodyWriter(), struct {
+		ClientID, ClientName, RedirectURI, RedirectHost, Scope, State, Challenge, CSRFToken string
+	}{c.Query("client_id"), clientName, c.Query("redirect_uri"), redirect.Host, c.Query("scope"), c.Query("state"), c.Query("code_challenge"), csrf})
+}
+
+func oauthRedirect(c fiber.Ctx, redirectURI, state, code, oauthError string) error {
+	target, err := url.Parse(redirectURI)
+	if err != nil || !target.IsAbs() || (target.Scheme != "https" && target.Scheme != "http") {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
+	}
+	query := target.Query()
+	query.Set("state", state)
+	if oauthError != "" {
+		query.Set("error", oauthError)
+	} else {
+		query.Set("code", code)
+	}
+	target.RawQuery = query.Encode()
+	return c.Redirect().To(target.String())
+}

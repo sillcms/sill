@@ -179,10 +179,6 @@ func main() {
 	if cfg.SiteRenderMode == "static" {
 		siteConfig.StaticDir = cfg.StaticOutputDir
 	}
-	siteApp, err := sitecache.NewApp(siteConfig)
-	if err != nil {
-		fatal("site front door", err)
-	}
 	trustedProxies, err := sitecache.ParseTrustedProxies(cfg.TrustedProxies)
 	if err != nil {
 		fatal("trusted proxies", err)
@@ -209,6 +205,11 @@ func main() {
 		Settings:       settingsStore,
 		SiteSettings:   publicSettings,
 	})
+	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
+	siteApp, err := sitecache.NewApp(siteConfig)
+	if err != nil {
+		fatal("site front door", err)
+	}
 	if cfg.SiteRenderMode == "static" {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {

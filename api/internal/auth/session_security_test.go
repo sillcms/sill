@@ -249,6 +249,31 @@ func TestSessionRotationAndGraceToken(t *testing.T) {
 	}
 }
 
+func TestSessionGraceDecryptionFailureIsRejected(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	if err := store.EnableSessionRotation("test-only session secret"); err != nil {
+		t.Fatalf("enable rotation: %v", err)
+	}
+	u := userWithPassword(t, ctx, store)
+	oldToken, _, _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE admin_sessions SET token_created_at = now() - interval '16 minutes'`); err != nil {
+		t.Fatalf("age token: %v", err)
+	}
+	if _, _, err := store.ResolveSession(ctx, oldToken); err != nil {
+		t.Fatalf("resolve due token: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE session_token_grace SET successor = 'not a sealed token'`); err != nil {
+		t.Fatalf("corrupt grace successor: %v", err)
+	}
+	if _, _, err := store.ResolveSession(ctx, oldToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("undecryptable grace token err = %v, want ErrInvalidToken", err)
+	}
+}
+
 func TestSessionSealer(t *testing.T) {
 	sealer, err := auth.NewSealer(auth.RotationKey("test-only session secret"))
 	if err != nil {

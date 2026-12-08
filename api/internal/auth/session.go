@@ -301,11 +301,14 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	}
 	u.Role = Role(role)
 	sess.grace = true
-	if s.sessionSealer != nil {
-		if next, err := s.sessionSealer.Open(sealed, oldHash); err == nil && HashToken(next) == sess.tokenHash {
-			sess.RefreshedToken = next
-		}
+	if s.sessionSealer == nil {
+		return nil, nil, ErrInvalidToken
 	}
+	next, err := s.sessionSealer.Open(sealed, oldHash)
+	if err != nil || HashToken(next) != sess.tokenHash {
+		return nil, nil, ErrInvalidToken
+	}
+	sess.RefreshedToken = next
 	if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
 		WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
 		return nil, nil, err
@@ -516,8 +519,8 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 	return plaintext, u, nil
 }
 
-// ResetPassword spends a reset token, sets the new password and ends every
-// session of the user, so a stolen session does not outlive the reset.
+// ResetPassword spends a reset token, sets the new password and revokes every
+// session and OAuth grant of the user.
 func (s *Store) ResetPassword(ctx context.Context, token, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err
@@ -545,6 +548,12 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
 		return nil

@@ -102,6 +102,21 @@ type createdToken struct {
 }
 
 func registerTokenRoutes(adm fiber.Router, d Deps) {
+	adm.Get("/oauth/grants", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		grants, err := d.Auth.ListOAuthGrants(c.Context(), u.ID)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, grants)
+	})
+	adm.Delete("/oauth/grants/:clientID", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		if err := d.Auth.RevokeOAuthGrant(c.Context(), u.ID, c.Params("clientID")); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
 	adm.Get("/tokens", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		tokens, err := d.Auth.ListTokens(c.Context(), u.ID)
@@ -123,6 +138,9 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 			}
 		}
 		u, _ := auth.UserFromContext(c)
+		if u.Scopes != nil {
+			return fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot create personal tokens")
+		}
 		plaintext, tok, err := d.Auth.CreateToken(c.Context(), u.ID, in.Name, in.ExpiresAt)
 		if err != nil {
 			return err

@@ -62,6 +62,22 @@ func TestRoleCapabilities(t *testing.T) {
 	}
 }
 
+func TestOAuthScopesCannotExpandRole(t *testing.T) {
+	u := &auth.User{Role: auth.RoleContributor, Scopes: map[auth.Capability]bool{
+		auth.CapEntriesRead: true,
+		auth.CapUsersManage: true,
+	}}
+	if !u.Has(auth.CapEntriesRead) {
+		t.Fatal("requested role capability was denied")
+	}
+	if u.Has(auth.CapUsersManage) {
+		t.Fatal("scope expanded the user's role")
+	}
+	if u.Has(auth.CapEntriesCreate) {
+		t.Fatal("unrequested role capability was granted")
+	}
+}
+
 func TestTokenGenerationAndHashing(t *testing.T) {
 	first, err := auth.GenerateToken()
 	if err != nil {

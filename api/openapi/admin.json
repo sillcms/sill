@@ -56,10 +56,185 @@
       "name": "settings"
     },
     {
+      "name": "oauth"
+    },
+    {
       "name": "security"
     }
   ],
   "paths": {
+    "/.well-known/oauth-protected-resource": {
+      "get": {
+        "operationId": "getOAuthProtectedResourceMetadata",
+        "summary": "OAuth protected resource metadata",
+        "description": "Returns RFC 9728 metadata for the admin API resource.",
+        "tags": ["oauth"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Protected resource metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["resource", "authorization_servers", "scopes_supported"],
+                  "properties": {
+                    "resource": {"type": "string", "format": "uri", "description": "Canonical admin API resource identifier"},
+                    "authorization_servers": {"type": "array", "items": {"type": "string", "format": "uri"}},
+                    "scopes_supported": {"type": "array", "items": {"type": "string"}}
+                  }
+                }
+              }
+            }
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "operationId": "getOAuthAuthorizationServerMetadata",
+        "summary": "OAuth authorization server metadata",
+        "description": "Returns RFC 8414 metadata for this OAuth 2.1 authorization server.",
+        "tags": ["oauth"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Authorization server metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["issuer", "authorization_endpoint", "token_endpoint", "response_types_supported", "grant_types_supported", "code_challenge_methods_supported", "token_endpoint_auth_methods_supported", "scopes_supported"],
+                  "properties": {
+                    "issuer": {"type": "string", "format": "uri"},
+                    "authorization_endpoint": {"type": "string", "format": "uri"},
+                    "token_endpoint": {"type": "string", "format": "uri"},
+                    "response_types_supported": {"type": "array", "items": {"type": "string", "enum": ["code"]}},
+                    "grant_types_supported": {"type": "array", "items": {"type": "string", "enum": ["authorization_code", "refresh_token"]}},
+                    "code_challenge_methods_supported": {"type": "array", "items": {"type": "string", "enum": ["S256"]}},
+                    "token_endpoint_auth_methods_supported": {"type": "array", "items": {"type": "string", "enum": ["none"]}},
+                    "scopes_supported": {"type": "array", "items": {"type": "string"}}
+                  }
+                }
+              }
+            }
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "operationId": "beginOAuthAuthorization",
+        "summary": "Show the OAuth consent page",
+        "tags": ["oauth"],
+        "security": [{"userToken": []}, {"sessionCookie": []}],
+        "parameters": [
+          {"name": "response_type", "in": "query", "required": true, "schema": {"type": "string", "const": "code"}},
+          {"name": "client_id", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "redirect_uri", "in": "query", "required": true, "schema": {"type": "string", "format": "uri"}},
+          {"name": "scope", "in": "query", "required": true, "description": "Space-delimited capability scopes", "schema": {"type": "string"}},
+          {"name": "state", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "code_challenge", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "code_challenge_method", "in": "query", "required": true, "schema": {"type": "string", "const": "S256"}}
+        ],
+        "responses": {
+          "200": {"description": "HTML consent page", "content": {"text/html": {"schema": {"type": "string"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "operationId": "completeOAuthAuthorization",
+        "summary": "Approve or deny OAuth access",
+        "tags": ["oauth"],
+        "security": [{"userToken": []}, {"sessionCookie": []}],
+        "parameters": [
+          {"name": "X-CMS-CSRF", "in": "header", "required": false, "description": "Required when cms_session authenticates the request; omitted for bearer authentication", "schema": {"type": "string", "minLength": 1}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["client_id", "redirect_uri", "scope", "state", "code_challenge", "decision"],
+                "properties": {
+                  "client_id": {"type": "string"},
+                  "redirect_uri": {"type": "string", "format": "uri"},
+                  "scope": {"type": "string", "description": "Space-delimited capability scopes"},
+                  "state": {"type": "string"},
+                  "code_challenge": {"type": "string"},
+                  "decision": {"type": "string", "enum": ["allow", "deny"]}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {"description": "Redirect to redirect_uri with state and either code or error=access_denied", "headers": {"Location": {"required": true, "schema": {"type": "string", "format": "uri"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "operationId": "exchangeOAuthToken",
+        "summary": "Exchange an authorization code or refresh token",
+        "tags": ["oauth"],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["grant_type", "code", "client_id", "redirect_uri", "code_verifier"],
+                    "properties": {
+                      "grant_type": {"type": "string", "const": "authorization_code"},
+                      "code": {"type": "string"},
+                      "client_id": {"type": "string"},
+                      "redirect_uri": {"type": "string", "format": "uri"},
+                      "code_verifier": {"type": "string"}
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["grant_type", "refresh_token", "client_id"],
+                    "properties": {
+                      "grant_type": {"type": "string", "const": "refresh_token"},
+                      "refresh_token": {"type": "string"},
+                      "client_id": {"type": "string"}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OAuth token response",
+            "content": {"application/json": {"schema": {"type": "object", "required": ["access_token", "refresh_token", "token_type", "expires_in", "scope"], "properties": {
+              "access_token": {"type": "string"},
+              "refresh_token": {"type": "string"},
+              "token_type": {"type": "string", "const": "Bearer"},
+              "expires_in": {"type": "integer", "minimum": 1, "description": "Access token lifetime in seconds"},
+              "scope": {"type": "string", "description": "Space-delimited granted scopes"}
+            }}}}
+          },
+          "400": {"description": "OAuth error", "content": {"application/json": {"schema": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string", "enum": ["invalid_grant", "unsupported_grant_type"]}}}}}},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/api/v1/admin/deploys": {
       "get": {
         "operationId": "listDeploys",
@@ -2429,6 +2604,34 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
+        }
+      }
+    },
+    "/api/v1/admin/oauth/grants": {
+      "get": {
+        "operationId": "listOAuthGrants",
+        "summary": "List approved OAuth agents",
+        "tags": ["tokens"],
+        "responses": {
+          "200": {"description": "OK"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/oauth/grants/{clientID}": {
+      "delete": {
+        "operationId": "revokeOAuthGrant",
+        "summary": "Revoke an approved OAuth agent",
+        "tags": ["tokens"],
+        "parameters": [{"name": "clientID", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "204": {"description": "Revoked"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },

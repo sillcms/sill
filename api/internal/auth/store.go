@@ -16,12 +16,13 @@ import (
 )
 
 type User struct {
-	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
-	Name      string    `json:"name"`
-	Role      Role      `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        uuid.UUID           `json:"id"`
+	Email     string              `json:"email"`
+	Name      string              `json:"name"`
+	Role      Role                `json:"role"`
+	CreatedAt time.Time           `json:"created_at"`
+	UpdatedAt time.Time           `json:"updated_at"`
+	Scopes    map[Capability]bool `json:"-"`
 }
 
 type Token struct {
@@ -124,6 +125,12 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
+		var previous Role
+		if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNotFound
+		} else if err != nil {
+			return User{}, err
+		}
 		if role != RoleAdministrator {
 			if err := keepAnAdministrator(ctx, tx, id); err != nil {
 				return User{}, err
@@ -142,8 +149,31 @@ func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (Us
 				return User{}, err
 			}
 		}
+		if roleRank(role) < roleRank(previous) {
+			if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
+				return User{}, err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
+				return User{}, err
+			}
+		}
 		return u, nil
 	})
+}
+
+func roleRank(role Role) int {
+	switch role {
+	case RoleAdministrator:
+		return 4
+	case RoleEditor:
+		return 3
+	case RoleAuthor:
+		return 2
+	case RoleContributor:
+		return 1
+	default:
+		return 0
+	}
 }
 
 func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
@@ -254,7 +284,9 @@ func (s *Store) RevokeToken(ctx context.Context, userID, tokenID uuid.UUID) erro
 // RevokeAllTokens deletes every token the user holds.
 func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
 	var exists bool
-	err := s.pool.QueryRow(ctx, `WITH revoked AS (DELETE FROM api_tokens WHERE user_id = $1)
+	err := s.pool.QueryRow(ctx, `WITH revoked_api AS (DELETE FROM api_tokens WHERE user_id = $1),
+		revoked_access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
+		revoked_refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1)
 		SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists)
 	if err != nil {
 		return err

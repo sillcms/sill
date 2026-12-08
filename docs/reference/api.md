@@ -66,10 +66,50 @@ with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored
 `last_used_at` (`null` until first use), updated at most once a minute. When `TOKEN_MAX_LIFETIME` is
 set, a new token's `expires_at` is capped to it and older tokens are refused.
 
+## Agent sign-in with OAuth
+
+Agents use the OAuth 2.1 authorization-code flow with Proof Key for Code Exchange (PKCE). The OAuth
+client must already exist in `oauth_clients`, and its exact callback URL must be present in that
+client's `redirect_uris` list. The CMS does not accept a client secret; agents are public clients.
+
+1. Discover the protected resource at `GET /.well-known/oauth-protected-resource` and the
+   authorization server at `GET /.well-known/oauth-authorization-server`. Use the returned endpoint
+   URLs and choose only values advertised in `scopes_supported`.
+2. Generate a PKCE verifier of 43–128 characters, its `S256` challenge, and an unpredictable `state`.
+3. Sign in to the CMS, then open `/oauth/authorize` with `response_type=code`, `client_id`, the
+   registered `redirect_uri`, a space-delimited `scope`, `state`, `code_challenge`, and
+   `code_challenge_method=S256`. The user reviews the scopes and approves or denies access.
+4. Verify that the callback's `state` matches the value sent in step 3. An approval returns `code`;
+   a denial returns `error=access_denied`.
+5. Exchange the code at `POST /oauth/token` as `application/x-www-form-urlencoded` with
+   `grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, and `code_verifier`.
+6. Send the returned access token as `Authorization: Bearer <access_token>`. Access tokens last 15
+   minutes. To continue after expiry, post `grant_type=refresh_token`, `refresh_token`, and
+   `client_id` to `/oauth/token`; refresh tokens last 30 days and rotate on every successful use.
+
+An OAuth token grants only the intersection of the requested scopes and the signed-in user's role.
+Requesting a known scope that the user lacks fails the authorization request; a token can never add
+a capability to the user's role. Reusing an authorization code or a rotated refresh token fails with
+`invalid_grant`.
+
+The supported scopes are the capability names used by the admin API:
+
+| Area | Scopes |
+| --- | --- |
+| Entries | `entries:read`, `entries:create`, `entries:edit_own`, `entries:publish_own`, `entries:delete_own`, `entries:edit_any`, `entries:publish_any`, `entries:delete_any` |
+| Media | `media:upload`, `media:manage_any` |
+| Taxonomy and navigation | `terms:manage`, `menus:manage`, `redirects:manage` |
+| Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any` |
+| Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage` |
+
 ## API
 
 | Route | Token | What |
 |---|---|---|
+| `GET /.well-known/oauth-protected-resource` | none | RFC 9728 protected resource metadata for the admin API |
+| `GET /.well-known/oauth-authorization-server` | none | RFC 8414 authorization server metadata |
+| `GET/POST /oauth/authorize` | session | Start and approve or deny an OAuth authorization-code request |
+| `POST /oauth/token` | none | Exchange an authorization code or rotate a refresh token |
 | `GET /api/v1/openapi.json` | none | OpenAPI 3.1 description of this API |
 | `GET/POST /api/v1/admin/entries` | user | List visible entries (optional filters `type`, `lang`, `status`, `q` on title or slug, `translation_group`), create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |

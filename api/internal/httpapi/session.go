@@ -20,7 +20,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	perEmail := auth.NewRateLimiter(10, 15*time.Minute)
 
-	app.Post(auth.SessionCookiePath+"/session", func(c fiber.Ctx) error {
+	app.Post("/api/v1/admin/session", func(c fiber.Ctx) error {
 		// Without the header a third-party page could log the browser into an
 		// account of its choosing.
 		if c.Get(auth.CSRFHeader) == "" {
@@ -54,10 +54,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		}
 		perEmail.Reset(email)
 		setSessionCookie(c, d, plaintext, expiresAt)
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		return sendData(c, fiber.StatusOK, u)
 	})
 
-	app.Post(auth.SessionCookiePath+"/password-reset", func(c fiber.Ctx) error {
+	app.Post("/api/v1/admin/password-reset", func(c fiber.Ctx) error {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
 		}
@@ -95,6 +96,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			}
 		}
 		setSessionCookie(c, d, "", time.Unix(0, 0))
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 	adm.Get("/sessions", func(c fiber.Ctx) error {
@@ -205,5 +207,9 @@ func allow(c fiber.Ctx, checks ...rateLimitState) error {
 // A TLS-terminating proxy hands the API plain HTTP, so an https SITE_URL marks
 // the cookie Secure even when this hop is not.
 func setSessionCookie(c fiber.Ctx, d Deps, value string, expires time.Time) {
-	auth.SetSessionCookie(c, value, expires, c.Scheme() == "https" || strings.HasPrefix(d.SiteURL, "https://"))
+	auth.SetSessionCookie(c, value, expires, secureSessionCookie(c, d))
+}
+
+func secureSessionCookie(c fiber.Ctx, d Deps) bool {
+	return c.Scheme() == "https" || strings.HasPrefix(d.SiteURL, "https://")
 }

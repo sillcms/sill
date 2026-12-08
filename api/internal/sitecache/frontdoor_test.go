@@ -75,6 +75,46 @@ func newTestDoor(t *testing.T, origin http.Handler, cache Store, redirectMap map
 	return app, notFound
 }
 
+func TestOAuthEndpointsProxyToAPI(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/token" || r.URL.Query().Get("source") != "agent" {
+			t.Errorf("API request target = %s, want /oauth/token?source=agent", r.URL.String())
+		}
+		if r.Header.Get("Cookie") != "cms_session=session-value" {
+			t.Errorf("API Cookie = %q, want session cookie", r.Header.Get("Cookie"))
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read API body: %v", err)
+		}
+		if string(body) != "grant_type=nonsense" {
+			t.Errorf("API body = %q, want form body", body)
+		}
+		w.Header().Add("Set-Cookie", "first=1; Path=/")
+		w.Header().Add("Set-Cookie", "second=2; Path=/oauth")
+		w.WriteHeader(http.StatusBadRequest)
+		if _, err := w.Write([]byte(`{"error":"unsupported_grant_type"}`)); err != nil {
+			t.Errorf("write API response: %v", err)
+		}
+	}))
+	defer api.Close()
+	app, err := NewApp(Config{Origin: "http://renderer.invalid", APIOrigin: api.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/oauth/token?source=agent", strings.NewReader("grant_type=nonsense"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", "cms_session=session-value")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("POST OAuth endpoint: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest || len(resp.Header.Values("Set-Cookie")) != 2 {
+		t.Fatalf("proxied response = %d Set-Cookie %v, want 400 and both cookies", resp.StatusCode, resp.Header.Values("Set-Cookie"))
+	}
+}
+
 func request(t *testing.T, app *fiber.App, method, path string, headers map[string]string) (int, http.Header, []byte) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, nil)

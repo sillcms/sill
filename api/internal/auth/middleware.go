@@ -40,7 +40,14 @@ func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 		}
 		u, tok, err := store.ResolveToken(c.Context(), plaintext)
 		if errors.Is(err, ErrInvalidToken) {
-			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			u, err = store.ResolveOAuthToken(c.Context(), plaintext)
+			if errors.Is(err, ErrInvalidToken) {
+				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+			}
+			if err == nil {
+				c.Locals(userLocalsKey, u)
+				return c.Next()
+			}
 		}
 		if err != nil {
 			return err
@@ -51,13 +58,28 @@ func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 	}
 }
 
+// FormMiddleware authenticates a session cookie without requiring the API's
+// custom CSRF header. The handler must validate a one-time form token.
+func FormMiddleware(store *Store, cfg MiddlewareConfig) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		return authenticateSession(c, store, cfg)
+	}
+}
+
 func sessionAuth(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error {
-	cookie := c.Cookies(SessionCookieName)
-	if cookie == "" {
+	if c.Cookies(SessionCookieName) == "" {
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
 	if !SafeMethod(c.Method()) && c.Get(CSRFHeader) == "" {
 		return fiber.NewError(fiber.StatusForbidden, "missing "+CSRFHeader+" header")
+	}
+	return authenticateSession(c, store, cfg)
+}
+
+func authenticateSession(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error {
+	cookie := c.Cookies(SessionCookieName)
+	if cookie == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
 	u, sess, err := store.ResolveSession(c.Context(), cookie)
 	if errors.Is(err, ErrInvalidToken) {
@@ -67,7 +89,9 @@ func sessionAuth(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error {
 		return err
 	}
 	if sess.RefreshedToken != "" {
-		SetSessionCookie(c, sess.RefreshedToken, sess.ExpiresAt, cfg.SecureCookie || c.Scheme() == "https")
+		secure := cfg.SecureCookie || c.Scheme() == "https"
+		SetSessionCookie(c, sess.RefreshedToken, sess.ExpiresAt, secure)
+		ExpireLegacySessionCookie(c, secure)
 	}
 	c.Locals(userLocalsKey, u)
 	c.Locals(sessionLocalsKey, sess)

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/google/uuid"
@@ -149,7 +150,19 @@ func (u *User) Has(c Capability) bool {
 	if u == nil {
 		return false
 	}
-	return RoleCapabilities[u.Role][c]
+	if !RoleCapabilities[u.Role][c] {
+		return false
+	}
+	return u.Scopes == nil || u.Scopes[c]
+}
+
+func ScopeNames() []string {
+	scopes := make([]string, 0, len(RoleCapabilities[RoleAdministrator]))
+	for capability := range RoleCapabilities[RoleAdministrator] {
+		scopes = append(scopes, string(capability))
+	}
+	sort.Strings(scopes)
+	return scopes
 }
 
 func ownsEntry(u *User, authorID *uuid.UUID) bool {
