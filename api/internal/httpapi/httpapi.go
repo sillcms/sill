@@ -129,11 +129,7 @@ func New(d Deps) *fiber.App {
 		return c.JSON(fiber.Map{"data": list})
 	})
 	pub.Get("/entries/:type/:lang/:slug", func(c fiber.Ctx) error {
-		e, tr, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
-		if err != nil {
-			return err
-		}
-		termList, err := d.Terms.SummariesForEntry(c.Context(), e.ID)
+		e, tr, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
 		}

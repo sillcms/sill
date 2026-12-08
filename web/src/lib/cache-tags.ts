@@ -2,8 +2,9 @@
 // the exact contract is unit-testable with Bun.
 import type { Entry, Term, TermTranslation } from "./cms";
 
-export function entryCacheTags(entry: Pick<Entry, "id" | "translation_group" | "lang">): string[] {
-  return [`entry:${entry.id}`, `group:${entry.translation_group}`, `lang:${entry.lang}`, "site"];
+// Term tags let renaming or deleting a term purge the entry pages showing it.
+export function entryCacheTags(entry: Pick<Entry, "id" | "translation_group" | "lang">, terms: Pick<Term, "id">[] = []): string[] {
+  return [`entry:${entry.id}`, `group:${entry.translation_group}`, `lang:${entry.lang}`, "site", ...terms.map((t) => `term:${t.id}`)];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

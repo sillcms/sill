@@ -28,6 +28,7 @@ export type Term = {
   count?: number;
 };
 export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
+export type EntryTerm = Pick<Term, "id" | "taxonomy" | "slug" | "name">;
 // The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
 export type Redirect = {
@@ -118,11 +119,11 @@ export async function publishedEntry(
   type: "post" | "page",
   lang: string,
   slug: string,
-): Promise<{ entry: Entry; translations: TranslationRef[] } | null> {
-  const result = await getOptional<{ data: Entry; translations: TranslationRef[] }>(
+): Promise<{ entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] } | null> {
+  const result = await getOptional<{ data: Entry; translations: TranslationRef[]; terms: EntryTerm[] | null }>(
     `/api/v1/public/entries/${esc(type)}/${esc(lang)}/${esc(slug)}`,
   );
-  return result ? { entry: result.data, translations: result.translations } : null;
+  return result ? { entry: result.data, translations: result.translations, terms: result.terms ?? [] } : null;
 }
 
 export type HomeRef = { type: "post" | "page"; slug: string };

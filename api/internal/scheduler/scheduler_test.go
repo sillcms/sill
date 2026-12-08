@@ -41,7 +41,7 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	if entries, err := store.ListPublished(ctx, "en", "post"); err != nil || len(entries) != 0 {
 		t.Fatalf("scheduled ListPublished len/error = %d/%v, want 0/nil", len(entries), err)
 	}
-	if _, _, err := store.GetPublished(ctx, "post", "en", "due"); err != content.ErrNotFound {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due"); err != content.ErrNotFound {
 		t.Fatalf("scheduled GetPublished error = %v, want ErrNotFound", err)
 	}
 

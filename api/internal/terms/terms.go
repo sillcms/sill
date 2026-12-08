@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
@@ -19,7 +20,15 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("a term with this taxonomy, language and slug already exists")
+
+	errGroupConflict = conflictError("the translation group already has a term in this language")
 )
+
+// conflictError is an ErrConflict with its own message for API callers.
+type conflictError string
+
+func (e conflictError) Error() string      { return string(e) }
+func (conflictError) Is(target error) bool { return target == ErrConflict }
 
 // ValidationError is safe to show to API callers. Field names the input field
 // the message belongs to, or is empty when no single field is known.
@@ -44,12 +53,7 @@ type Term struct {
 }
 
 // Summary is the term shape embedded in a public entry response.
-type Summary struct {
-	ID       uuid.UUID `json:"id"`
-	Taxonomy string    `json:"taxonomy"`
-	Slug     string    `json:"slug"`
-	Name     string    `json:"name"`
-}
+type Summary = content.TermSummary
 
 // CountedTerm is a public term with its number of published entries.
 type CountedTerm struct {
@@ -201,41 +205,22 @@ func (s *Store) EntryTerms(ctx context.Context, entryID uuid.UUID) ([]Term, erro
 		WHERE et.entry_id = $1 ORDER BY t.taxonomy, t.name`, entryID))
 }
 
-// SummariesForEntry returns the compact terms embedded in public entry responses.
-func (s *Store) SummariesForEntry(ctx context.Context, entryID uuid.UUID) ([]Summary, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.name
-		FROM terms t
-		JOIN entry_terms et ON et.term_id = t.id
-		JOIN entries e ON e.id = et.entry_id AND e.lang = t.lang
-		WHERE et.entry_id = $1 ORDER BY t.taxonomy, t.name`, entryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Summary{}
-	for rows.Next() {
-		var summary Summary
-		if err := rows.Scan(&summary.ID, &summary.Taxonomy, &summary.Slug, &summary.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, summary)
-	}
-	return out, rows.Err()
-}
-
 func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 	if err := in.validate(); err != nil {
 		return Term{}, err
-	}
-	group := uuid.New()
-	if in.TranslationGroup != nil {
-		group = *in.TranslationGroup
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Term{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	group := uuid.New()
+	if in.TranslationGroup != nil {
+		if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
+			return Term{}, err
+		}
+		group = *in.TranslationGroup
+	}
 	if err := validateParentTx(ctx, tx, nil, in); err != nil {
 		return Term{}, err
 	}
@@ -245,6 +230,19 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		uuid.New(), in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, group, in.ParentID))
 	if err != nil {
 		return Term{}, mapErr(err)
+	}
+	if s.notify != nil {
+		// Sitemaps carry list:post:<lang> for every language; translations'
+		// archives link the new term as an hreflang alternate.
+		tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+			WHERE translation_group = $1 AND id <> $2 ORDER BY id`, group, term.ID)
+		if err != nil {
+			return Term{}, err
+		}
+		tags = append(tags, "list:post:"+term.Lang)
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return Term{}, fmt.Errorf("queue publish: %w", err)
+		}
 	}
 	return term, tx.Commit(ctx)
 }
@@ -273,17 +271,47 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 			return Term{}, ValidationError{Msg: "cannot change taxonomy or language while entries or child terms are linked"}
 		}
 	}
+	group := before.TranslationGroup
+	if in.TranslationGroup != nil && *in.TranslationGroup != before.TranslationGroup {
+		if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
+			return Term{}, err
+		}
+		group = *in.TranslationGroup
+	} else if before.Taxonomy != in.Taxonomy {
+		if err := lockGroupTx(ctx, tx, group); err != nil {
+			return Term{}, err
+		}
+		var otherTaxonomy bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM terms
+			WHERE translation_group = $1 AND id <> $2 AND taxonomy <> $3)`, group, id, in.Taxonomy).Scan(&otherTaxonomy); err != nil {
+			return Term{}, err
+		}
+		if otherTaxonomy {
+			return Term{}, ValidationError{Msg: "translation_group belongs to another taxonomy", Field: "translation_group"}
+		}
+	}
 	if err := validateParentTx(ctx, tx, &id, in); err != nil {
 		return Term{}, err
 	}
 	after, err := scan(tx.QueryRow(ctx, `UPDATE terms SET taxonomy = $2, lang = $3, slug = $4,
-		name = $5, description = $6, parent_id = $7, updated_at = now()
+		name = $5, description = $6, parent_id = $7, translation_group = $8, updated_at = now()
 		WHERE id = $1 RETURNING `+cols,
-		id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.ParentID))
+		id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.ParentID, group))
 	if err != nil {
 		return Term{}, mapErr(err)
 	}
-	if tags := tagsForUpdate(before, after); len(tags) > 0 && s.notify != nil {
+	tags := tagsForUpdate(before, after)
+	if before.TranslationGroup != after.TranslationGroup {
+		// Archives in both groups list this term among their translations.
+		siblings, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+			WHERE translation_group = ANY($1) AND id <> $2 ORDER BY id`,
+			[]uuid.UUID{before.TranslationGroup, after.TranslationGroup}, id)
+		if err != nil {
+			return Term{}, err
+		}
+		tags = append(tags, siblings...)
+	}
+	if len(tags) > 0 && s.notify != nil {
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Term{}, fmt.Errorf("queue publish: %w", err)
 		}
@@ -302,11 +330,17 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
+	// Children lose their parent through ON DELETE SET NULL.
+	children, err := termTagsTx(ctx, tx, `SELECT id FROM terms WHERE parent_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
 		return err
 	}
 	if s.notify != nil {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"term:" + id.String(), "list:post:" + term.Lang}); err != nil {
+		tags := append([]string{"term:" + id.String(), "list:post:" + term.Lang}, children...)
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return fmt.Errorf("queue publish: %w", err)
 		}
 	}
@@ -411,7 +445,8 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 
 func tagsForUpdate(before, after Term) []string {
 	changed := before.Taxonomy != after.Taxonomy || before.Lang != after.Lang || before.Slug != after.Slug ||
-		before.Name != after.Name || before.Description != after.Description || !sameUUIDPtr(before.ParentID, after.ParentID)
+		before.Name != after.Name || before.Description != after.Description || !sameUUIDPtr(before.ParentID, after.ParentID) ||
+		before.TranslationGroup != after.TranslationGroup
 	if !changed {
 		return nil
 	}
@@ -430,6 +465,49 @@ func sameUUIDPtr(a, b *uuid.UUID) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// termTagsTx returns a term:<id> cache tag for each term id the query selects.
+func termTagsTx(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tags := []string{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		tags = append(tags, "term:"+id.String())
+	}
+	return tags, rows.Err()
+}
+
+// lockGroupTx serialises writes that check a translation group's taxonomy, so
+// two concurrent writes cannot each pass the check and mix taxonomies.
+func lockGroupTx(ctx context.Context, tx pgx.Tx, group uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, group)
+	return err
+}
+
+func validateGroupTx(ctx context.Context, tx pgx.Tx, group uuid.UUID, taxonomy string) error {
+	if err := lockGroupTx(ctx, tx, group); err != nil {
+		return err
+	}
+	var exists, otherTaxonomy bool
+	if err := tx.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(taxonomy <> $2), false)
+		FROM terms WHERE translation_group = $1`, group, taxonomy).Scan(&exists, &otherTaxonomy); err != nil {
+		return err
+	}
+	if !exists {
+		return ValidationError{Msg: "translation_group does not exist", Field: "translation_group"}
+	}
+	if otherTaxonomy {
+		return ValidationError{Msg: "translation_group belongs to another taxonomy", Field: "translation_group"}
+	}
+	return nil
 }
 
 func validateParentTx(ctx context.Context, tx pgx.Tx, selfID *uuid.UUID, in Input) error {
@@ -532,10 +610,13 @@ func mapErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	var pgErr interface{ SQLState() string }
+	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		switch pgErr.SQLState() {
+		switch pgErr.Code {
 		case "23505":
+			if pgErr.ConstraintName == "terms_translation_group_lang" {
+				return errGroupConflict
+			}
 			return ErrConflict
 		case "23503":
 			return ValidationError{Msg: "unknown language", Field: "lang"}

@@ -229,7 +229,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
 		t.Fatalf("draft ListPublished len/error = %d/%v, want 0/nil", len(list), err)
 	}
-	if _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("draft GetPublished error = %v, want ErrNotFound", err)
 	}
 
@@ -243,7 +243,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if len(list) != 1 || list[0].ID != entry.ID {
 		t.Fatalf("published list = %#v, want the entry", list)
 	}
-	if got, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); err != nil || got.ID != entry.ID {
+	if got, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); err != nil || got.ID != entry.ID {
 		t.Fatalf("published GetPublished id/error = %v/%v", got.ID, err)
 	}
 
@@ -253,7 +253,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list, err := store.ListPublished(ctx, "en", "post"); err != nil || len(list) != 0 {
 		t.Fatalf("private ListPublished len/error = %d/%v, want 0/nil", len(list), err)
 	}
-	if _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("private GetPublished error = %v, want ErrNotFound", err)
 	}
 }
@@ -290,7 +290,7 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 		}
 	}
 
-	_, translations, err := store.GetPublished(ctx, "post", "en", "hello")
+	_, translations, _, err := store.GetPublished(ctx, "post", "en", "hello")
 	if err != nil {
 		t.Fatalf("GetPublished: %v", err)
 	}

@@ -100,11 +100,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		entry, translations, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
-		if err != nil {
-			return err
-		}
-		termList, err := d.Terms.SummariesForEntry(c.Context(), entry.ID)
+		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
 		if err != nil {
 			return err
 		}

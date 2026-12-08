@@ -115,6 +115,7 @@ func TestCreateUpdateValidationAndConflict(t *testing.T) {
 	update := validInput(child.Slug, "en")
 	update.Name = "Renamed category"
 	update.ParentID = &parent.ID
+	*notifier = fakeNotifier{}
 	updated, err := store.Update(ctx, child.ID, update)
 	if err != nil {
 		t.Fatalf("update child: %v", err)
@@ -156,6 +157,7 @@ func TestSetEntryTermsRejectsLanguageMismatchAndNotifiesDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create german term: %v", err)
 	}
+	*notifier = fakeNotifier{}
 	entry := createEntry(t, pool, contentStore, uniqueSlug("entry"))
 
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{german.ID}); err == nil {
@@ -220,6 +222,7 @@ func TestDeleteTermRemovesEntryLinks(t *testing.T) {
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{term.ID}); err != nil {
 		t.Fatalf("assign term: %v", err)
 	}
+	*notifier = fakeNotifier{}
 	if err := store.Delete(ctx, term.ID); err != nil {
 		t.Fatalf("delete term: %v", err)
 	}
@@ -286,9 +289,9 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if len(entries) != 1 || entries[0].ID != published.ID {
 		t.Fatalf("term entries = %#v, want only published entry %s", entries, published.ID)
 	}
-	summaries, err := store.SummariesForEntry(ctx, published.ID)
+	_, _, summaries, err := contentStore.GetPublished(ctx, published.Type, published.Lang, published.Slug)
 	if err != nil {
-		t.Fatalf("SummariesForEntry: %v", err)
+		t.Fatalf("GetPublished: %v", err)
 	}
 	if len(summaries) != 1 || summaries[0].ID != term.ID || summaries[0].Slug != term.Slug || summaries[0].Name != term.Name {
 		t.Fatalf("entry term summaries = %#v, want term %s", summaries, term.ID)
@@ -340,6 +343,7 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create unlinked term: %v", err)
 	}
+	*notifier = fakeNotifier{}
 	if _, err := store.Update(ctx, free.ID, validInput(free.Slug, "de")); err != nil {
 		t.Fatalf("move unlinked term language: %v", err)
 	}
@@ -425,9 +429,9 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("mismatched entries = %#v, want none", entries)
 	}
-	summaries, err := store.SummariesForEntry(ctx, entry.ID)
+	_, _, summaries, err := contentStore.GetPublished(ctx, entry.Type, "de", entry.Slug)
 	if err != nil {
-		t.Fatalf("SummariesForEntry: %v", err)
+		t.Fatalf("GetPublished: %v", err)
 	}
 	if len(summaries) != 0 {
 		t.Fatalf("mismatched summaries = %#v, want none", summaries)

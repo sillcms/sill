@@ -12,7 +12,7 @@ import BlogIndex from "../components/BlogIndex.astro";
 import NotFound from "../components/NotFound.astro";
 import PortableText from "../components/PortableText.astro";
 import { heroImageSrc, mediaAvailable, mediaOrigin } from "../lib/media";
-import { entries, entriesPage, languages, publishedEntry, siteSettings, termArchive, terms, type Entry, type Language, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
+import { entries, entriesPage, languages, publishedEntry, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
@@ -90,6 +90,7 @@ if (isStaticOutput) {
 
 let entry: Entry | undefined;
 let translations: TranslationRef[] = [];
+let entryTerms: EntryTerm[] = [];
 let posts: Entry[] = [];
 let listCounts: Record<string, number> = {};
 let archive: TermArchive | null = null;
@@ -108,6 +109,7 @@ if (resolution.kind === "entry") {
     const result = await publishedEntry(wanted.type, wanted.lang, wanted.slug);
     entry = result?.entry;
     translations = result?.translations ?? [];
+    entryTerms = result?.terms ?? [];
   }
   if (!entry) missing = true;
 } else if (resolution.kind === "blog") {
@@ -133,7 +135,7 @@ if (resolution.kind === "entry") {
 }
 
 if (entry) {
-  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry)));
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry, entryTerms)));
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (archive) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(termCacheTags(archive.term, archive.translations)));

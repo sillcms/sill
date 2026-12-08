@@ -187,29 +187,51 @@ func (s *Store) ListPublished(ctx context.Context, lang, typ string) ([]Entry, e
 		ORDER BY published_at DESC, id DESC`, lang, typ))
 }
 
-func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, error) {
-	e, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM entries
-		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug))
+// TermSummary is a category or tag as embedded in a public entry response.
+type TermSummary struct {
+	ID       uuid.UUID `json:"id"`
+	Taxonomy string    `json:"taxonomy"`
+	Slug     string    `json:"slug"`
+	Name     string    `json:"name"`
+}
+
+// GetPublished returns a published entry with its published translations and
+// its terms in the entry's language.
+func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, []TermSummary, error) {
+	var e Entry
+	termList := []TermSummary{}
+	err := s.pool.QueryRow(ctx, `SELECT `+cols+`,
+		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
+			ORDER BY t.taxonomy, t.name)
+			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
+			WHERE et.entry_id = entries.id), '[]'::json)
+		FROM entries
+		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug).Scan(
+		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.Title,
+		&e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &termList)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return e, nil, nil, ErrNotFound
+	}
 	if err != nil {
-		return e, nil, err
+		return e, nil, nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT lang, slug FROM entries
 		WHERE translation_group = $1 AND status = 'published' AND id <> $2
 		  AND lang IN (SELECT code FROM languages WHERE active) ORDER BY lang`,
 		e.TranslationGroup, e.ID)
 	if err != nil {
-		return e, nil, err
+		return e, nil, nil, err
 	}
 	defer rows.Close()
 	tr := []Translation{}
 	for rows.Next() {
 		var t Translation
 		if err := rows.Scan(&t.Lang, &t.Slug); err != nil {
-			return e, nil, err
+			return e, nil, nil, err
 		}
 		tr = append(tr, t)
 	}
-	return e, tr, rows.Err()
+	return e, tr, termList, rows.Err()
 }
 
 // ---- admin ----
