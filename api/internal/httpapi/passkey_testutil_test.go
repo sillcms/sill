@@ -51,6 +51,9 @@ type testCreationOptions struct {
 	Data struct {
 		PublicKey struct {
 			Challenge string `json:"challenge"`
+			User      struct {
+				ID string `json:"id"`
+			} `json:"user"`
 		} `json:"publicKey"`
 	} `json:"data"`
 }

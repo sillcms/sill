@@ -335,7 +335,7 @@ func (s *Store) RegenerateRecoveryCodes(ctx context.Context, userID uuid.UUID) (
 func (s *Store) CountFailedTwoFactorAttempts(ctx context.Context, userID uuid.UUID, window time.Duration) (int, error) {
 	var count int
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM login_history
-		WHERE user_id = $1 AND NOT success AND method IN ('totp', 'recovery_code', 'reauth_password', 'reauth_totp')
+		WHERE user_id = $1 AND NOT success AND method IN ('totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey')
 		AND created_at > now() - make_interval(secs => $2)`, userID, window.Seconds()).Scan(&count)
 	return count, err
 }

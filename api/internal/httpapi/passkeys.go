@@ -8,13 +8,61 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/sitecache"
 )
 
 // registerPasskeyRoutes must run before the authenticated admin group is
 // created: passkey registration is deliberately browser-session-only.
 func registerPasskeyRoutes(app *fiber.App, d Deps) {
 	perUser := auth.NewRateLimiter(10, 15*time.Minute)
+	perIP := auth.NewRateLimiter(20, 15*time.Minute)
 	base := "/api/v1/admin/security/passkeys"
+
+	app.Post("/api/v1/admin/session/passkey/begin", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		ip := rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))
+		if err := allow(c, ip); err != nil {
+			return err
+		}
+		assertion, err := d.Auth.BeginPasskeyLogin(c.Context())
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		return sendData(c, fiber.StatusOK, assertion)
+	})
+
+	app.Post("/api/v1/admin/session/passkey/finish", func(c fiber.Ctx) error {
+		if !d.PasskeysEnabled {
+			return fiber.NewError(fiber.StatusNotFound, "not found")
+		}
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		ip := rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))
+		if err := allow(c, ip); err != nil {
+			return err
+		}
+		if len(c.Body()) == 0 {
+			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
+		}
+		userID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), reauthenticationMetadata(c, d))
+		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
+			return tooManyTwoFactorAttempts(c)
+		}
+		if err != nil {
+			return passkeyHTTPError(err)
+		}
+		perUser.Reset(userID.String())
+		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, reauthenticationMetadata(c, d))
+		if err != nil {
+			return err
+		}
+		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+		return sendData(c, fiber.StatusOK, result.User)
+	})
 
 	app.Post(base+"/register/begin", func(c fiber.Ctx) error {
 		if !d.PasskeysEnabled {

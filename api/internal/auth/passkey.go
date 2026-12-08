@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -36,6 +37,7 @@ var (
 	ErrPasskeyDuplicate    = errors.New("passkey already registered")
 	ErrPasskeyNotFound     = db.NotFound("passkey not found")
 	ErrPasskeyCloned       = errors.New("passkey refused: possible cloned authenticator")
+	ErrPasskeyLoginLimited = errors.New("too many passkey attempts")
 )
 
 type passkeyCeremonies struct {
@@ -87,6 +89,8 @@ type storedPasskeyCredential struct {
 }
 
 type passkeyAccount struct {
+	userID      uuid.UUID
+	email       string
 	handle      []byte
 	name        string
 	displayName string
@@ -324,4 +328,192 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		return nil, err
 	}
 	return &p, nil
+}
+
+// BeginPasskeyLogin starts a discoverable, usernameless passkey sign-in.
+func (s *Store) BeginPasskeyLogin(ctx context.Context) (*protocol.CredentialAssertion, error) {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return nil, err
+	}
+	assertion, sd, err := svc.wa.BeginDiscoverableLogin()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.savePasskeyChallenge(ctx, passkeyCeremonyLogin, nil, nil, sd); err != nil {
+		return nil, err
+	}
+	return assertion, nil
+}
+
+func (s *Store) passkeyAccountByHandle(ctx context.Context, userHandle []byte) (*passkeyAccount, error) {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return nil, err
+	}
+	var acct passkeyAccount
+	err = s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name
+		FROM passkey_handles h JOIN users u ON u.id = h.user_id
+		WHERE h.rp_id = $1 AND h.handle = $2`, svc.rpID, userHandle).
+		Scan(&acct.userID, &acct.email, &acct.displayName)
+	if err != nil {
+		return nil, err
+	}
+	acct.handle = userHandle
+	acct.name = acct.email
+	creds, err := s.passkeyCredentials(ctx, acct.userID)
+	if err != nil {
+		return nil, err
+	}
+	acct.creds = creds
+	return &acct, nil
+}
+
+func (s *Store) recordPasskeyFailure(ctx context.Context, acct *passkeyAccount, meta LoginMetadata) error {
+	if acct == nil || acct.userID == uuid.Nil {
+		return nil
+	}
+	return s.recordLogin(ctx, &acct.userID, acct.email, false, "passkey", cleanLoginMetadata(meta))
+}
+
+// FinishPasskeyLogin verifies a discoverable assertion and returns its owner. A
+// non-nil user ID with an error means the failure belongs to that user's
+// per-user attempt limit.
+func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginMetadata) (uuid.UUID, error) {
+	svc, err := s.passkeyService()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+	}
+	sd, err := s.consumePasskeyChallenge(ctx, passkeyCeremonyLogin, parsed.Response.CollectedClientData.Challenge, nil, nil)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	var found *passkeyAccount
+	var lookupErr error
+	lookup := func(_, userHandle []byte) (webauthn.User, error) {
+		acct, err := s.passkeyAccountByHandle(ctx, userHandle)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				lookupErr = err
+			}
+			return nil, ErrPasskeyVerification
+		}
+		failures, err := s.CountFailedTwoFactorAttempts(ctx, acct.userID, 15*time.Minute)
+		if err != nil {
+			lookupErr = err
+			return nil, ErrPasskeyVerification
+		}
+		if failures >= 10 {
+			lookupErr = ErrPasskeyLoginLimited
+			found = acct
+			return nil, ErrPasskeyVerification
+		}
+		found = acct
+		return acct, nil
+	}
+	_, cred, err := svc.wa.ValidatePasskeyLogin(lookup, *sd, parsed)
+	if lookupErr != nil {
+		if errors.Is(lookupErr, ErrPasskeyLoginLimited) {
+			return found.userID, lookupErr
+		}
+		return uuid.Nil, lookupErr
+	}
+	if err != nil || found == nil {
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return foundUserID(found), recErr
+		}
+		return foundUserID(found), fmt.Errorf("%w: %v", ErrPasskeyVerification, err)
+	}
+	if !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return found.userID, recErr
+		}
+		return found.userID, ErrPasskeyVerification
+	}
+	var stored *storedPasskeyCredential
+	for i := range found.creds {
+		if bytes.Equal(found.creds[i].cred.ID, cred.ID) {
+			stored = &found.creds[i]
+		}
+	}
+	if stored == nil {
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return found.userID, recErr
+		}
+		return found.userID, ErrPasskeyVerification
+	}
+	if stored.cred.Authenticator.CloneWarning {
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return found.userID, recErr
+		}
+		return found.userID, ErrPasskeyCloned
+	}
+	if cred.Authenticator.CloneWarning {
+		if _, err := s.pool.Exec(ctx, `UPDATE passkey_credentials SET clone_warning = true WHERE id = $1`, stored.rowID); err != nil {
+			return found.userID, err
+		}
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return found.userID, recErr
+		}
+		return found.userID, ErrPasskeyCloned
+	}
+	// Compare-and-set on the counter: two sign-ins racing with one counter value can't both pass.
+	res, err := s.pool.Exec(ctx, `UPDATE passkey_credentials
+		SET sign_count = $2, flags = $3, backup_state = $4, last_used_at = now()
+		WHERE id = $1 AND sign_count = $5 AND NOT clone_warning`,
+		stored.rowID, int64(cred.Authenticator.SignCount), int16(cred.Flags.ProtocolValue()), cred.Flags.BackupState,
+		int64(stored.cred.Authenticator.SignCount))
+	if err != nil {
+		return found.userID, err
+	}
+	if res.RowsAffected() != 1 {
+		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
+			return found.userID, recErr
+		}
+		return found.userID, ErrPasskeyVerification
+	}
+	return found.userID, nil
+}
+
+func foundUserID(acct *passkeyAccount) uuid.UUID {
+	if acct == nil {
+		return uuid.Nil
+	}
+	return acct.userID
+}
+
+// CompletePasskeyLogin creates the same verified browser session a password
+// sign-in uses; a user-verified passkey is itself the second factor.
+func (s *Store) CompletePasskeyLogin(ctx context.Context, userID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
+	meta = cleanLoginMetadata(meta)
+	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
+	if err != nil {
+		return LoginResult{}, err
+	}
+	plaintext, err := randomHex()
+	if err != nil {
+		return LoginResult{}, err
+	}
+	tokenHash := HashToken(plaintext)
+	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
+		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
+			return time.Time{}, err
+		}
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, tokenHash, meta, "verified")
+		if err != nil {
+			return time.Time{}, err
+		}
+		if err := recordLogin(ctx, tx, &u.ID, u.Email, true, "passkey", meta); err != nil {
+			return time.Time{}, err
+		}
+		return expiresAt, nil
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: expiresAt}, nil
 }

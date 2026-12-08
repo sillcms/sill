@@ -188,11 +188,7 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, ErrInvalidCredentials
 			}
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
-			WHERE s.user_id = $1
-			AND (s.expires_at <= now()
-				OR s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)
-				OR s.created_at + make_interval(secs => p.absolute_seconds) <= now())`, u.ID); err != nil {
+		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
 			return outcome{}, err
 		}
 		var totpEnabled, roleRequired bool
@@ -214,15 +210,7 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 			state = "pending_enrollment"
 			secondFactor = SecondFactorEnrollment
 		}
-		var expiresAt time.Time
-		err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
-			SELECT $1, $2, $3,
-				CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
-					ELSE now() + make_interval(secs => $7) END,
-				$4, $5, $6
-			FROM session_policy p
-			RETURNING expires_at`, uuid.New(), u.ID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
-			secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, tokenHash, meta, state)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -237,6 +225,28 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
+}
+
+func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
+		WHERE s.user_id = $1
+		AND (s.expires_at <= now()
+			OR s.last_seen_at <= now() - make_interval(secs => p.idle_seconds)
+			OR s.created_at + make_interval(secs => p.absolute_seconds) <= now())`, userID)
+	return err
+}
+
+func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+	var expiresAt time.Time
+	err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
+		SELECT $1, $2, $3,
+			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
+				ELSE now() + make_interval(secs => $7) END,
+			$4, $5, $6
+		FROM session_policy p
+		RETURNING expires_at`, uuid.New(), userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
+		secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
+	return expiresAt, err
 }
 
 type execer interface {
