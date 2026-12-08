@@ -81,6 +81,19 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("archive translations = %+v, want [%+v]", archive.Translations, want)
 	}
 
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/de/"+german.Slug+"/entries", public, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("german archive status = %d body %s, want 200", status, raw)
+	}
+	archive.Translations = nil
+	if err := json.Unmarshal(raw, &archive); err != nil {
+		t.Fatalf("decode german archive: %v", err)
+	}
+	want = terms.Translation{ID: english.ID, Lang: "en", Slug: english.Slug, Count: 1}
+	if len(archive.Translations) != 1 || archive.Translations[0] != want {
+		t.Fatalf("german archive translations = %+v, want [%+v]", archive.Translations, want)
+	}
+
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/public/terms/category/en/"+termSlug("missing")+"/entries", public, nil)
 	if status != fiber.StatusNotFound {
 		t.Fatalf("unknown term archive status = %d body %s, want 404", status, raw)

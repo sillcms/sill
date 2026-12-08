@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry, Language, Term } from "./cms";
-import { languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
+import { blogIndexAlternates, languageSitemapCacheTags, languageSitemapXml, sitemapIndexXml, urlSetXml } from "./sitemap";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -103,6 +103,19 @@ test("languageSitemapXml lists term archives with entries and their translations
   expect(xml).toContain('hreflang="x-default" href="https://example.test/category/news/"');
   expect(xml).not.toContain("<loc>https://example.test/de/category/neuigkeiten/</loc>");
   expect(xml).not.toContain("/category/empty/");
+});
+
+test("blogIndexAlternates lists every language's blog index and x-default, as the sitemap does", () => {
+  const alternates = blogIndexAlternates(langs, "https://example.test");
+  expect(alternates).toEqual([
+    { hreflang: "en", href: "https://example.test/blog/" },
+    { hreflang: "de", href: "https://example.test/de/blog/" },
+    { hreflang: "x-default", href: "https://example.test/blog/" },
+  ]);
+  const xml = languageSitemapXml([], langs, "https://example.test", "de");
+  for (const alternate of alternates) {
+    expect(xml).toContain(`hreflang="${alternate.hreflang}" href="${alternate.href}"`);
+  }
 });
 
 // Purge tags written by content.TagsForChange in api/internal/content/content.go.

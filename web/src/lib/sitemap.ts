@@ -39,7 +39,8 @@ export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[],
   return links;
 }
 
-function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl {
+// Shared by the sitemap and the blog index page head so the two always agree.
+export function blogIndexAlternates(langs: Language[], site: string | URL): SitemapAlternate[] {
   const alternates = langs.map((candidate) => ({
     hreflang: candidate.code,
     href: absolute(blogPath(candidate.code, langs), site),
@@ -47,6 +48,11 @@ function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, l
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const defaultHref = alternates.find((candidate) => candidate.hreflang === defaultLang)?.href;
   if (defaultHref) alternates.push({ hreflang: "x-default", href: defaultHref });
+  return alternates;
+}
+
+function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl {
+  const alternates = blogIndexAlternates(langs, site);
   const lastmod = entries
     .filter((entry) => entry.type === "post" && entry.lang === lang && !hasNoindex(entry))
     .map((entry) => entry.updated_at)

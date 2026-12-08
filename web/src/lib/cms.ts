@@ -27,7 +27,7 @@ export type Term = {
   translation_group: string;
   count?: number;
 };
-export type TermTranslation = { id: string; lang: string; slug: string };
+export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
 export type Redirect = {
   id: string;

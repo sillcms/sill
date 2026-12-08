@@ -82,14 +82,20 @@ type Translation struct {
 	ID   uuid.UUID `json:"id"`
 	Lang string    `json:"lang"`
 	Slug string    `json:"slug"`
+	// Count is the number of published entries in the archive, as in ListPublic.
+	Count int64 `json:"count"`
 }
 
 // Translations returns the other terms of the same taxonomy in the term's
 // translation group. It deliberately spans languages.
 func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, lang, slug FROM terms
-		WHERE translation_group = $1 AND taxonomy = $2 AND id <> $3
-		ORDER BY lang`, term.TranslationGroup, term.Taxonomy, term.ID)
+	rows, err := s.pool.Query(ctx, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint
+		FROM terms t
+		LEFT JOIN entry_terms et ON et.term_id = t.id
+		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+		WHERE t.translation_group = $1 AND t.taxonomy = $2 AND t.id <> $3
+		GROUP BY t.id
+		ORDER BY t.lang`, term.TranslationGroup, term.Taxonomy, term.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +103,7 @@ func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, err
 	out := []Translation{}
 	for rows.Next() {
 		var t Translation
-		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug); err != nil {
+		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug, &t.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

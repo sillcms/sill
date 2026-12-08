@@ -16,11 +16,20 @@ test("termPath puts the taxonomy after the language prefix", () => {
 test("termVersions lists translations in language order and drops unknown languages", () => {
   const versions = termVersions(
     { taxonomy: "tag", lang: "de", slug: "neu" },
-    [{ lang: "fr", slug: "nouveau" }, { lang: "en", slug: "new" }],
+    [{ lang: "fr", slug: "nouveau", count: 1 }, { lang: "en", slug: "new", count: 1 }],
     langs,
   );
   expect(versions).toEqual([
     { lang: "en", href: "/tag/new/", current: false },
     { lang: "de", href: "/de/tag/neu/", current: true },
   ]);
+});
+
+test("termVersions leaves out translations with no published entries but keeps the current archive", () => {
+  const versions = termVersions(
+    { taxonomy: "category", lang: "en", slug: "news" },
+    [{ lang: "de", slug: "neuigkeiten", count: 0 }],
+    langs,
+  );
+  expect(versions).toEqual([{ lang: "en", href: "/category/news/", current: true }]);
 });
