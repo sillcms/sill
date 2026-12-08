@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/idempotency"
 	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -59,8 +60,18 @@ func upload(t *testing.T, app *fiber.App, token, filename string, data []byte) (
 
 func uploadWithText(t *testing.T, app *fiber.App, token, filename string, data []byte, alt, caption string) (int, []byte) {
 	t.Helper()
+	return uploadWithMultipart(t, app, token, filename, data, alt, caption, "", "")
+}
+
+func uploadWithMultipart(t *testing.T, app *fiber.App, token, filename string, data []byte, alt, caption, boundary, key string) (int, []byte) {
+	t.Helper()
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
+	if boundary != "" {
+		if err := w.SetBoundary(boundary); err != nil {
+			t.Fatal(err)
+		}
+	}
 	part, err := w.CreateFormFile("file", filename)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +83,9 @@ func uploadWithText(t *testing.T, app *fiber.App, token, filename string, data [
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/media", &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+token)
+	if key != "" {
+		req.Header.Set(idempotency.Header, key)
+	}
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +102,31 @@ func pngBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestMediaIdempotentRetryIgnoresMultipartBoundary(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	author := roleToken(t, pool, "author")
+	data := pngBytes(t)
+
+	status, first := uploadWithMultipart(t, app, author, "retry.png", data, "retry alt", "retry caption", "first-upload-boundary", "media-retry")
+	if status != http.StatusCreated {
+		t.Fatalf("first upload = %d %s, want 201", status, first)
+	}
+	status, second := uploadWithMultipart(t, app, author, "retry.png", data, "retry alt", "retry caption", "second-upload-boundary", "media-retry")
+	if status != http.StatusCreated {
+		t.Fatalf("retried upload = %d %s, want the stored 201 response", status, second)
+	}
+	if string(second) != string(first) {
+		t.Fatalf("retried upload body = %s, want stored response %s", second, first)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media`).Scan(&rows); err != nil {
+		t.Fatalf("count media: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("media rows = %d, want 1", rows)
+	}
 }
 
 func TestMediaAPI(t *testing.T) {
