@@ -44,6 +44,10 @@ Write directives and examples, not essays. Explain the why for rules that matter
 
 Know which kind of skill you are writing. A capability skill supplies something the base model does not do consistently, such as a repository-specific command or file operation. A preference skill encodes this repository's chosen workflow and boundaries. Capability skills need periodic re-evaluation as models improve; preference skills need updating when the repository's practice changes.
 
+## Retiring a skill
+
+A capability skill whose evals pass without the skill gets deleted. Do not keep it because it is already written: every loaded skill costs context and can steer a capable model away from a better answer. Build to delete by keeping each capability skill small, self-contained and separate from durable preference rules.
+
 ## Origin
 
 These skills are adapted from the agent skills in [emdash-cms/emdash](https://github.com/emdash-cms/emdash), which are MIT licensed (copyright 2026 Cloudflare Inc.; license text in [EMDASH-LICENSE.txt](EMDASH-LICENSE.txt)). `adversarial-reviewer`, the two references under `writing-cms-docs/references/`, `acceptance/tester/SKILL.md` and the journeys in `acceptance/journeys/` are close copies with product names changed. `reviewing-changes`, `writing-cms-docs`, `browser-verification` and `ux-acceptance-coordinator` are rewritten for this Go and Astro stack.
