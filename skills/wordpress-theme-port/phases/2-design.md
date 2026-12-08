@@ -14,4 +14,4 @@ List the routes, shared layout, components, component states, CMS data, and lice
 
 For fonts and images, record whether the asset is user-provided, bundled under a compatible license, remotely hosted under acceptable terms, or replaced. Preserve responsive image dimensions and prevent layout shift.
 
-End with a route-to-template table and a short list of deliberate deviations. Do not begin custom taxonomies, widgets, search, comments, settings, custom-type, or plugin work: those capabilities are not shipped.
+End with a route-to-template table and a short list of deliberate deviations. Do not begin custom taxonomies, widgets, comments, settings, custom-type, or plugin work: those capabilities are not shipped.
