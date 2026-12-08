@@ -169,7 +169,8 @@ export function check(site: Site, siteURL: URL, expected: string[][] = []): stri
   for (const page of site.pages.values()) {
     if (page.path !== "/404.html" && !page.noindex && !listed.has(page.path)) problems.push(`${page.path}: not in any sitemap`);
   }
-  return problems;
+  // Page order follows the file system, which differs between machines.
+  return problems.sort();
 }
 
 function walk(dir: string, root: string, out: Set<string>) {

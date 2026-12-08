@@ -98,7 +98,7 @@ describe("link check", () => {
   test("reports sitemap gaps", async () => {
     const files = goodSite();
     files["/sitemap-en.xml"] = "<urlset><url><loc>https://site.test/</loc></url><url><loc>https://site.test/missing/</loc></url></urlset>";
-    expect(await problems(files)).toEqual(["/sitemap-en.xml: url https://site.test/missing/ 404", "/about/: not in any sitemap"]);
+    expect(await problems(files)).toEqual(["/about/: not in any sitemap", "/sitemap-en.xml: url https://site.test/missing/ 404"]);
   });
 
   test("a noindex page may stay out of the sitemap but must not be in it", async () => {
@@ -138,5 +138,19 @@ describe("link check", () => {
       "/: has translations but no hreflang links",
       "/de/: has translations but no hreflang links",
     ]);
+  });
+
+  test("reports problems in the same order whatever order the pages were read in", async () => {
+    const files = goodSite();
+    files["/de/index.html"] = page("/de/", "");
+    const dir = mkdtempSync(join(tmpdir(), "link-check-"));
+    dirs.push(dir);
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), body);
+    }
+    const site = await loadSite(dir);
+    const reversed = { ...site, pages: new Map([...site.pages].reverse()) };
+    expect(check(reversed, siteURL)).toEqual(check(site, siteURL));
   });
 });
