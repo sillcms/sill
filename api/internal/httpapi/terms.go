@@ -83,7 +83,7 @@ func registerTermRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/terms", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+	adm.Post("/terms", auth.Require(auth.CapTermsManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[terms.Input](c)
 		if err != nil {
 			return err

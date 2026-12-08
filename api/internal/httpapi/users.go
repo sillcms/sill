@@ -23,7 +23,7 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, users)
 	})
-	adm.Post("/users", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	adm.Post("/users", auth.Require(auth.CapUsersManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		type userInput struct {
 			Email string `json:"email"`
 			Name  string `json:"name"`
@@ -110,7 +110,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, tokens)
 	})
-	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
+	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
 		type tokenInput struct {
 			Name      string     `json:"name"`
 			ExpiresAt *time.Time `json:"expires_at"`

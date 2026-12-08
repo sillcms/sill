@@ -36,6 +36,60 @@ func (s *Store) ListEntriesKeyset(ctx context.Context, termID uuid.UUID, limit i
 	return out, more, nil
 }
 
+// PublicCursor is the position after one term in taxonomy/name order.
+type PublicCursor struct {
+	Taxonomy string
+	Name     string
+	ID       uuid.UUID
+}
+
+// ListPublicKeyset returns one page of terms in one language with counts of
+// published entries, ordered by taxonomy, name and id, and whether another
+// page follows it.
+func (s *Store) ListPublicKeyset(ctx context.Context, taxonomy, lang string, limit int, cursor *PublicCursor) ([]CountedTerm, bool, error) {
+	if err := validateTaxonomyFilter(taxonomy); err != nil {
+		return nil, false, err
+	}
+	limit, _ = normalizePagination(limit, 0)
+	var taxonomyAfter, nameAfter any
+	var idAfter any
+	if cursor != nil {
+		taxonomyAfter = cursor.Taxonomy
+		nameAfter = cursor.Name
+		idAfter = cursor.ID
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+tcols+`, count(e.id)::bigint
+		FROM terms t
+		LEFT JOIN entry_terms et ON et.term_id = t.id
+		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+		WHERE t.lang = $1 AND ($2 = '' OR t.taxonomy = $2)
+		AND ($3::text IS NULL OR (t.taxonomy, t.name, t.id) > ($3::text, $4::text, $5::uuid))
+		GROUP BY t.id
+		ORDER BY t.taxonomy, t.name, t.id
+		LIMIT $6`, lang, taxonomy, taxonomyAfter, nameAfter, idAfter, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := []CountedTerm{}
+	for rows.Next() {
+		var term CountedTerm
+		if err := rows.Scan(&term.ID, &term.Taxonomy, &term.Lang, &term.Slug, &term.Name, &term.Description,
+			&term.TranslationGroup, &term.ParentID, &term.CreatedAt, &term.UpdatedAt, &term.Count); err != nil {
+			return nil, false, err
+		}
+		out = append(out, term)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	return out, more, nil
+}
+
 // SummariesForEntries returns compact assigned terms keyed by entry ID.
 func (s *Store) SummariesForEntries(ctx context.Context, entryIDs []uuid.UUID) (map[uuid.UUID][]Summary, error) {
 	out := make(map[uuid.UUID][]Summary, len(entryIDs))

@@ -58,7 +58,7 @@ func TestErrorHandlerProblemDetails(t *testing.T) {
 			if err != nil {
 				t.Fatalf("request: %v", err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			raw, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatalf("read body: %v", err)
@@ -123,7 +123,7 @@ func TestValidationErrorWithoutFieldOmitsErrorsMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -158,7 +158,7 @@ func TestRequestIDOnSuccessAndValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("request: %v", err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("status = %d, want 200", resp.StatusCode)
 			}
@@ -185,7 +185,7 @@ func TestAPIErrorUsesProblemDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
@@ -201,6 +201,41 @@ func TestAPIErrorUsesProblemDetails(t *testing.T) {
 	}
 }
 
+func TestRouterErrorsUseProblemDetails(t *testing.T) {
+	app := New(Deps{})
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		want   int
+	}{
+		{"missing api route", http.MethodGet, "/api/v1/no-such-route", fiber.StatusNotFound},
+		{"missing public route", http.MethodGet, "/api/public/v1/no-such-route", fiber.StatusNotFound},
+		{"method not allowed", http.MethodPost, "/api/v1/openapi.json", fiber.StatusMethodNotAllowed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := app.Test(httptest.NewRequest(tc.method, tc.path, nil))
+			if err != nil {
+				t.Fatalf("request: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+			if got := resp.Header.Get(fiber.HeaderContentType); got != "application/problem+json" {
+				t.Fatalf("content type = %q, want application/problem+json", got)
+			}
+			var problem problemDetails
+			if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
+				t.Fatalf("decode problem: %v", err)
+			}
+			if problem.Status != tc.want || problem.Type != "about:blank" || problem.RequestID == "" {
+				t.Fatalf("problem = %+v, want status %d as RFC 9457 with a request id", problem, tc.want)
+			}
+		})
+	}
+}
+
 func TestProblemEchoesSafeRequestID(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
 	app.Use(requestIDMiddleware)
@@ -212,7 +247,7 @@ func TestProblemEchoesSafeRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var problem problemDetails
 	if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
 		t.Fatalf("decode problem: %v", err)
@@ -234,7 +269,7 @@ func TestInternalErrorLogIncludesRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	log := logger.String()
 	if !strings.Contains(log, "logged-request-1") || !strings.Contains(log, "secret failure") {
 		t.Fatalf("internal error log = %q, want request id and cause", log)
@@ -269,7 +304,7 @@ func TestRequestLogAndProblemShareGeneratedRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var problem problemDetails
 	if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
 		t.Fatalf("decode: %v", err)

@@ -1,0 +1,28 @@
+package httpapi
+
+import (
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/idempotency"
+)
+
+type idempotentRoute struct {
+	method string
+	path   string
+}
+
+// noReplayCreateRoutes lists create routes whose successful response carries a
+// one-time secret and therefore must not be stored for replay.
+var noReplayCreateRoutes = map[idempotentRoute]struct{}{
+	{method: fiber.MethodPost, path: "/api/v1/admin/media/uploads"}: {},
+	{method: fiber.MethodPost, path: "/api/v1/admin/tokens"}:        {},
+}
+
+func noReplayCreateRoute(method, path string) bool {
+	_, ok := noReplayCreateRoutes[idempotentRoute{method: method, path: path}]
+	return ok
+}
+
+func idempotentCreate(d Deps) fiber.Handler {
+	return idempotency.Middleware(idempotency.NewStore(d.Pool), noReplayCreateRoute)
+}

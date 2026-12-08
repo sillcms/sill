@@ -36,10 +36,11 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		email := strings.ToLower(strings.TrimSpace(in.Email))
-		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
-			return err
+		ip := rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))
+		if !ip.decision.Allowed {
+			return allow(c, ip)
 		}
-		if err := allow(c, perEmail, email); err != nil {
+		if err := allow(c, ip, rateLimit(perEmail, email)); err != nil {
 			return err
 		}
 		plaintext, u, err := d.Auth.Login(c.Context(), email, in.Password)
@@ -66,7 +67,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := allow(c, perIP, sitecache.ClientKey(c, d.TrustedProxies)); err != nil {
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
 			return err
 		}
 		err = d.Auth.ResetPassword(c.Context(), in.Token, in.Password)
@@ -96,12 +97,34 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
-func allow(c fiber.Ctx, l *auth.RateLimiter, key string) error {
-	ok, wait := l.Allow(key)
-	if ok {
+type rateLimitState struct {
+	max      int
+	decision auth.RateLimitDecision
+}
+
+func rateLimit(l *auth.RateLimiter, key string) rateLimitState {
+	return rateLimitState{max: l.Max, decision: l.Decide(key)}
+}
+
+func allow(c fiber.Ctx, checks ...rateLimitState) error {
+	report := checks[0]
+	blocked := -1
+	for i, check := range checks {
+		if check.decision.Remaining < report.decision.Remaining ||
+			(check.decision.Remaining == report.decision.Remaining && check.max < report.max) {
+			report = check
+		}
+		if !check.decision.Allowed {
+			blocked = i
+		}
+	}
+	c.Set("RateLimit-Limit", strconv.Itoa(report.max))
+	c.Set("RateLimit-Remaining", strconv.Itoa(report.decision.Remaining))
+	c.Set("RateLimit-Reset", strconv.Itoa(int(math.Ceil(report.decision.ResetAfter.Seconds()))))
+	if blocked == -1 {
 		return nil
 	}
-	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(checks[blocked].decision.RetryAfter.Seconds()))))
 	return fiber.NewError(fiber.StatusTooManyRequests, "too many attempts, try again later")
 }
 

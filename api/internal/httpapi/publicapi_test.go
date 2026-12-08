@@ -233,6 +233,54 @@ func TestPublicAPITermEntriesPaginate(t *testing.T) {
 	}
 }
 
+func TestPublicAPITermsPaginateWithCursor(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	for i := range 120 {
+		if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+			VALUES ($1, 'tag', $2, $3, $4, $5)`, uuid.New(), lang, fmt.Sprintf("term-%03d", i), fmt.Sprintf("Term %03d", i), uuid.New()); err != nil {
+			t.Fatalf("insert term: %v", err)
+		}
+	}
+
+	path := "/api/public/v1/terms?lang=" + lang + "&taxonomy=tag&limit=100"
+	status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("first page status = %d, body %s", status, raw)
+	}
+	first := decodePublicAPIBody(t, raw)
+	if got := len(first["data"].([]any)); got != 100 {
+		t.Fatalf("first page len = %d, want 100", got)
+	}
+	cursor, _ := first["next_cursor"].(string)
+	if cursor == "" {
+		t.Fatalf("missing next_cursor in %v", first)
+	}
+	seen := map[string]bool{}
+	for _, item := range first["data"].([]any) {
+		seen[item.(map[string]any)["slug"].(string)] = true
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, path+"&cursor="+cursor, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("second page status = %d, body %s", status, raw)
+	}
+	second := decodePublicAPIBody(t, raw)
+	data := second["data"].([]any)
+	if got := len(data); got != 20 {
+		t.Fatalf("second page len = %d, want 20", got)
+	}
+	if second["next_cursor"] != nil {
+		t.Fatalf("second next_cursor = %v", second["next_cursor"])
+	}
+	for _, item := range data {
+		slug := item.(map[string]any)["slug"].(string)
+		if seen[slug] {
+			t.Fatalf("duplicate term across pages: %s", slug)
+		}
+	}
+}
+
 func TestPublicAPIRequiresKnownLanguage(t *testing.T) {
 	app, _ := testApp(t)
 	for _, path := range []string{
@@ -241,11 +289,23 @@ func TestPublicAPIRequiresKnownLanguage(t *testing.T) {
 		"/api/public/v1/terms",
 		"/api/public/v1/terms?lang=missing-language",
 		"/api/public/v1/entries?lang=en&cursor=not-a-cursor",
+		"/api/public/v1/terms?lang=en&cursor=not-a-cursor",
 	} {
 		status, raw := apiRequest(t, app, http.MethodGet, path, "", nil)
 		if status != http.StatusUnprocessableEntity {
 			t.Fatalf("GET %s status = %d, want 422, body %s", path, status, raw)
 		}
+	}
+}
+
+func TestPublicAPITermsRejectsOffset(t *testing.T) {
+	app, _ := testApp(t)
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/terms?lang=en&offset=50", "", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("terms with offset status = %d body %s, want 400", status, raw)
+	}
+	if !strings.Contains(string(raw), "offset") {
+		t.Fatalf("terms with offset response = %s, want the problem to name offset", raw)
 	}
 }
 
@@ -279,7 +339,7 @@ func TestPublicAPITermsMenuLanguagesAndDiscovery(t *testing.T) {
 	}
 	for path, want := range map[string]wantShape{
 		"/api/public/v1/languages":                         {keys: []string{"data"}},
-		"/api/public/v1/terms?lang=" + lang:                {keys: []string{"data"}},
+		"/api/public/v1/terms?lang=" + lang:                {keys: []string{"data", "next_cursor"}},
 		"/api/public/v1/terms/tag/" + lang + "/go":         {keys: []string{"id", "taxonomy", "lang", "slug", "name", "description"}, inData: true},
 		"/api/public/v1/menus/main/" + lang:                {keys: []string{"location", "lang", "items"}, inData: true},
 		"/api/public/v1/terms/tag/" + lang + "/go/entries": {keys: []string{"data", "next_cursor"}},

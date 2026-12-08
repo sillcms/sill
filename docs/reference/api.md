@@ -8,6 +8,8 @@ The API version is the `/api/v1` path segment. Additive changes — new fields, 
 
 The `error` member of an error response is deprecated. It remains for one release with the same text as `detail` so existing clients keep working; read `detail` instead.
 
+See [docs/api/versioning.md](../api/versioning.md) for the versioning policy, idempotent retries and rate-limit headers.
+
 ## OpenAPI
 
 `GET /api/v1/openapi.json` serves the OpenAPI 3.1 description of this listener: the admin API and the `/api/v1/public` build API, with both bearer schemes, problem responses and paging limits. It needs no token. The anonymous content API on the front door has its own description at `/api/public/v1/openapi.json` (see [public-api.md](public-api.md)); the two are separate files because they live on different listeners with different auth, and only the public one is reachable from the site.

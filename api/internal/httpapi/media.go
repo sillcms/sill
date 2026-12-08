@@ -10,7 +10,7 @@ import (
 )
 
 func registerMediaRoutes(_, adm fiber.Router, d Deps) {
-	adm.Post("/media", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+	adm.Post("/media", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
 		file, err := c.FormFile("file")
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "file is required")
@@ -34,7 +34,7 @@ func registerMediaRoutes(_, adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, item)
 	})
-	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
 		type uploadInput struct {
 			Filename    string `json:"filename"`
 			ContentType string `json:"content_type"`

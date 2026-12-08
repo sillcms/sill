@@ -95,7 +95,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return entryWithETag(c, e)
 	})
-	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[content.Input](c)
 		if err != nil {
 			return err

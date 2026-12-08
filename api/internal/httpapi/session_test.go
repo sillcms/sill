@@ -165,20 +165,33 @@ func TestLoginRateLimits(t *testing.T) {
 	app, pool := newApp(t)
 	personWithPassword(t, pool, "target@example.test")
 	for i := range 10 {
-		if r := login(t, app, "target@example.test", "wrong password!!"); r.StatusCode != http.StatusUnauthorized {
+		r := login(t, app, "target@example.test", "wrong password!!")
+		if r.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("attempt %d = %d, want 401", i+1, r.StatusCode)
+		}
+		if i == 0 {
+			if r.Header.Get("RateLimit-Limit") != "10" || r.Header.Get("RateLimit-Remaining") != "9" || r.Header.Get("RateLimit-Reset") == "" {
+				t.Fatalf("first attempt rate headers = %s/%s/%s, want 10/9/<seconds>", r.Header.Get("RateLimit-Limit"), r.Header.Get("RateLimit-Remaining"), r.Header.Get("RateLimit-Reset"))
+			}
 		}
 	}
 	r := login(t, app, "target@example.test", sessionPassword)
 	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
 		t.Fatalf("11th attempt for one email = %d (Retry-After %q), want 429 with Retry-After", r.StatusCode, r.Header.Get("Retry-After"))
 	}
+	if r.Header.Get("RateLimit-Limit") != "10" || r.Header.Get("RateLimit-Remaining") != "0" || r.Header.Get("RateLimit-Reset") == "" {
+		t.Fatalf("429 rate headers = %s/%s/%s, want 10/0/<seconds>", r.Header.Get("RateLimit-Limit"), r.Header.Get("RateLimit-Remaining"), r.Header.Get("RateLimit-Reset"))
+	}
 
 	// The same client address has now made 11 attempts; nine more fill its
 	// limit of 20 even though each uses a fresh email.
 	for i := range 9 {
-		if r := login(t, app, "other"+string(rune('a'+i))+"@example.test", "x"); r.StatusCode != http.StatusUnauthorized {
+		r := login(t, app, "other"+string(rune('a'+i))+"@example.test", "x")
+		if r.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("other email attempt %d = %d, want 401", i+1, r.StatusCode)
+		}
+		if i == 8 && (r.Header.Get("RateLimit-Limit") != "20" || r.Header.Get("RateLimit-Remaining") != "0") {
+			t.Fatalf("20th attempt rate headers = %s/%s, want the nearly exhausted per-address 20/0", r.Header.Get("RateLimit-Limit"), r.Header.Get("RateLimit-Remaining"))
 		}
 	}
 	if r := login(t, app, "fresh@example.test", "x"); r.StatusCode != http.StatusTooManyRequests {

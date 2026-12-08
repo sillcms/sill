@@ -24,9 +24,17 @@ func NewRateLimiter(maxAttempts int, window time.Duration) *RateLimiter {
 	return &RateLimiter{Max: maxAttempts, Window: window, buckets: map[string]*bucket{}}
 }
 
-// Allow counts one attempt for key. When the key is over its limit it returns
-// false and how long until the window resets.
-func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
+// RateLimitDecision is the state of one fixed window after counting an attempt.
+type RateLimitDecision struct {
+	Allowed    bool
+	Remaining  int
+	ResetAfter time.Duration
+	RetryAfter time.Duration
+}
+
+// Decide counts one attempt for key and reports the limiter state after that
+// attempt.
+func (l *RateLimiter) Decide(key string) RateLimitDecision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -42,11 +50,22 @@ func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 		b = &bucket{reset: now.Add(l.Window)}
 		l.buckets[key] = b
 	}
+	decision := RateLimitDecision{ResetAfter: max(0, b.reset.Sub(now))}
 	if b.count >= l.Max {
-		return false, b.reset.Sub(now)
+		decision.RetryAfter = decision.ResetAfter
+		return decision
 	}
 	b.count++
-	return true, 0
+	decision.Allowed = true
+	decision.Remaining = l.Max - b.count
+	return decision
+}
+
+// Allow counts one attempt for key. When the key is over its limit it returns
+// false and how long until the window resets.
+func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
+	decision := l.Decide(key)
+	return decision.Allowed, decision.RetryAfter
 }
 
 // Reset forgets the attempts counted for key.

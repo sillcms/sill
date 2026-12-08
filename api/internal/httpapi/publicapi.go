@@ -176,6 +176,9 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, data)
 	})
 	get("/terms", func(c fiber.Ctx) error {
+		if c.Request().URI().QueryArgs().Has("offset") {
+			return fiber.NewError(fiber.StatusBadRequest, "offset is not supported; use cursor")
+		}
 		lang := c.Query("lang")
 		if lang == "" {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "lang is required")
@@ -187,15 +190,19 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, lang) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
-		limit, offset, err := termListPage(c)
+		limit, err := publicAPILimit(c)
 		if err != nil {
 			return err
 		}
-		list, err := d.Terms.ListPublic(c.Context(), c.Query("taxonomy"), lang, limit, offset)
+		cursor, err := publicTermCursor(c.Query("cursor"))
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		list, more, err := d.Terms.ListPublicKeyset(c.Context(), c.Query("taxonomy"), lang, limit, cursor)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list, "next_cursor": nextTermCursor(list, more)})
 	})
 	get("/terms/:taxonomy/:lang/:slug/entries", func(c fiber.Ctx) error {
 		limit, err := publicAPILimit(c)
@@ -338,6 +345,34 @@ func nextCursor(entries []content.Entry, more bool) *string {
 	}
 	raw := last.PublishedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID.String()
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	return &encoded
+}
+
+func publicTermCursor(raw string) (*terms.PublicCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	var cursor terms.PublicCursor
+	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.ID == uuid.Nil {
+		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid cursor")
+	}
+	return &cursor, nil
+}
+
+func nextTermCursor(list []terms.CountedTerm, more bool) *string {
+	if !more || len(list) == 0 {
+		return nil
+	}
+	last := list[len(list)-1]
+	raw, err := json.Marshal(terms.PublicCursor{Taxonomy: last.Taxonomy, Name: last.Name, ID: last.ID})
+	if err != nil {
+		return nil
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(raw)
 	return &encoded
 }
 

@@ -281,6 +281,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description Malformed request, such as a paging parameter this endpoint does not support */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Not found */
         NotFound: {
             headers: {
@@ -531,7 +540,8 @@ export interface operations {
                 lang: string;
                 taxonomy?: "category" | "tag";
                 limit?: number;
-                offset?: number;
+                /** @description Opaque cursor from the previous response's next_cursor field */
+                cursor?: components["parameters"]["CursorQuery"];
             };
             header?: never;
             path?: never;
@@ -547,9 +557,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["CountedTerm"][];
+                        /** @description Pass this opaque value as cursor to read the next page */
+                        next_cursor: string | null;
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
         };

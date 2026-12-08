@@ -17,7 +17,7 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+	adm.Post("/deploys", auth.Require(auth.CapDeploysManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		if err := d.Deploys.Trigger(c.Context()); err != nil {
 			if errors.Is(err, deploy.ErrHookNotConfigured) {
 				return fiber.NewError(fiber.StatusConflict, err.Error())

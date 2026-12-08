@@ -19,7 +19,7 @@ func registerWebhookRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/webhooks", auth.Require(auth.CapWebhooksManage), func(c fiber.Ctx) error {
+	adm.Post("/webhooks", auth.Require(auth.CapWebhooksManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[webhooks.Input](c)
 		if err != nil {
 			return err

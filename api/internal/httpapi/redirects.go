@@ -52,7 +52,7 @@ func registerRedirectRoutes(pub, adm fiber.Router, d Deps) {
 		}
 		return c.JSON(fiber.Map{"data": list})
 	})
-	adm.Post("/redirects", auth.Require(auth.CapRedirectsManage), func(c fiber.Ctx) error {
+	adm.Post("/redirects", auth.Require(auth.CapRedirectsManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[redirects.Input](c)
 		if err != nil {
 			return err

@@ -390,14 +390,7 @@
             }
           },
           {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            }
+            "$ref": "#/components/parameters/CursorQuery"
           }
         ],
         "responses": {
@@ -408,7 +401,8 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "next_cursor"
                   ],
                   "properties": {
                     "data": {
@@ -416,11 +410,21 @@
                       "items": {
                         "$ref": "#/components/schemas/CountedTerm"
                       }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Pass this opaque value as cursor to read the next page"
                     }
                   }
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -581,6 +585,16 @@
       }
     },
     "responses": {
+      "BadRequest": {
+        "description": "Malformed request, such as a paging parameter this endpoint does not support",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
       "NotFound": {
         "description": "Not found",
         "content": {
