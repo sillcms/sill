@@ -1,0 +1,241 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { join, relative, sep } from "node:path";
+import { createServer as createProbeServer } from "node:net";
+import { afterAll, beforeAll, expect, test } from "vitest";
+
+const webRoot = new URL("..", import.meta.url).pathname;
+const apiPrefix = "/api/public/v1";
+
+const languages = [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }];
+const entries = [
+  {
+    id: "00000000-0000-4000-8000-000000000001",
+    type: "page",
+    slug: "home",
+    lang: "en",
+    translation_group: "00000000-0000-4000-8000-000000000011",
+    title: "Fixture home",
+    body: [
+      {
+        _type: "block",
+        _key: "home",
+        style: "normal",
+        children: [{ _type: "span", text: "Fixture home body" }],
+        markDefs: [],
+      },
+    ],
+    seo: {},
+    published_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    translations: [],
+    terms: [],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000002",
+    type: "post",
+    slug: "hello",
+    lang: "en",
+    translation_group: "00000000-0000-4000-8000-000000000012",
+    title: "Fixture post",
+    body: [
+      {
+        _type: "block",
+        _key: "post",
+        style: "normal",
+        children: [{ _type: "span", text: "Fixture post body" }],
+        markDefs: [],
+      },
+    ],
+    seo: {},
+    published_at: "2026-01-02T00:00:00Z",
+    updated_at: "2026-01-02T00:00:00Z",
+    translations: [],
+    terms: [],
+  },
+];
+const settings = {
+  languages: {
+    en: { site_name: "Fixture", home: { type: "page", slug: "home" } },
+  },
+};
+
+function json(res: import("node:http").ServerResponse, data: unknown, status = 200) {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+}
+
+function mockCMS(): Server {
+  return createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://cms.test");
+    const path = url.pathname;
+    if (path === `${apiPrefix}/languages`) return json(res, { data: languages });
+    if (path === `${apiPrefix}/settings`) return json(res, { data: settings });
+    if (path === `${apiPrefix}/entries`) {
+      const type = url.searchParams.get("type") ?? "";
+      const lang = url.searchParams.get("lang") ?? "";
+      const data = entries.filter((entry) => (!type || entry.type === type) && (!lang || entry.lang === lang));
+      return json(res, { data, next_cursor: null, counts: { en: data.filter((entry) => entry.type === "post").length } });
+    }
+    if (path.startsWith(`${apiPrefix}/entries/`)) {
+      const [type, lang, slug] = path.slice(`${apiPrefix}/entries/`.length).split("/").map(decodeURIComponent);
+      const entry = entries.find((candidate) => candidate.type === type && candidate.lang === lang && candidate.slug === slug);
+      return entry ? json(res, { data: entry }) : json(res, { error: "not found" }, 404);
+    }
+    if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
+    if (path.startsWith(`${apiPrefix}/menus/`)) return json(res, { error: "not found" }, 404);
+    if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
+    return json(res, { error: "not found" }, 404);
+  });
+}
+
+function walkFiles(dir: string, suffix: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walkFiles(full, suffix));
+    else if (full.endsWith(suffix)) out.push(full);
+  }
+  return out;
+}
+
+function astroSources(): string[] {
+  return walkFiles(join(webRoot, "src"), ".astro");
+}
+
+export function inlineHTMLProblems(html: string, label: string): string[] {
+  const problems: string[] = [];
+  for (const match of html.matchAll(/<(style|script)\b[^>]*>/gi)) {
+    const tag = match[0];
+    const kind = match[1]!.toLowerCase();
+    if (kind === "style") problems.push(`${label}: <style> element`);
+    if (kind === "script" && !/\bsrc\s*=/i.test(tag) && !/\btype\s*=\s*(["'])application\/ld\+json\1/i.test(tag)) {
+      problems.push(`${label}: <script> without src`);
+    }
+  }
+  for (const match of html.matchAll(/<[a-z][^>]*>/gi)) {
+    const tag = match[0];
+    if (/\sstyle\s*=/i.test(tag)) problems.push(`${label}: style attribute in ${tag.slice(0, 80)}`);
+    const handler = /\son[a-z]+\s*=/i.exec(tag);
+    if (handler) problems.push(`${label}: inline event handler ${handler[0].trim()} in ${tag.slice(0, 80)}`);
+  }
+  return problems;
+}
+
+function sourceProblems(): string[] {
+  const problems: string[] = [];
+  for (const file of astroSources()) {
+    const source = readFileSync(file, "utf8");
+    const label = relative(webRoot, file).split(sep).join("/");
+    if (source.includes("is:inline")) problems.push(`${label}: is:inline`);
+    if (/<style[\s>]/i.test(source)) problems.push(`${label}: <style element`);
+    if (/\sstyle\s*=/i.test(source)) problems.push(`${label}: style attribute`);
+  }
+  return problems;
+}
+
+async function build(output: "server" | "static", outDir: string, apiURL: string): Promise<void> {
+  const child = spawn("bun", ["run", "build"], {
+    cwd: webRoot,
+    env: {
+      ...process.env,
+      OUTPUT: output,
+      ASTRO_OUT_DIR: outDir,
+      ASTRO_TELEMETRY_DISABLED: "1",
+      CMS_API_URL: apiURL,
+      CMS_MEDIA_URL: apiURL,
+      SITE_URL: "https://inline-guard.test/",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  if (status !== 0) {
+    throw new Error(`${output} build failed\n${stdout}\n${stderr}`);
+  }
+}
+
+async function freePort(): Promise<number> {
+  const probe = createProbeServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const address = probe.address();
+  if (!address || typeof address === "string") throw new Error("no free port");
+  const port = address.port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+async function waitForServer(url: string, child: ChildProcessWithoutNullStreams): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (child.exitCode !== null) throw new Error(`renderer exited with ${child.exitCode}`);
+    try {
+      const response = await fetch(url);
+      if (response.status) return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw lastError instanceof Error ? lastError : new Error("renderer did not start");
+}
+
+let api: Server;
+let apiURL = "";
+let work = "";
+
+beforeAll(async () => {
+  work = mkdtempSync(join(webRoot, ".inline-guard-"));
+  api = mockCMS();
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  const address = api.address();
+  if (!address || typeof address === "string") throw new Error("mock CMS did not bind");
+  apiURL = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => api.close(() => resolve()));
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("Astro sources do not author inline JavaScript or CSS", () => {
+  expect(sourceProblems()).toEqual([]);
+});
+
+test("server-rendered and statically built pages contain no inline JavaScript or CSS", async () => {
+  const serverOut = join(work, "server");
+  const staticOut = join(work, "static");
+  await build("server", serverOut, apiURL);
+  await build("static", staticOut, apiURL);
+
+  const port = await freePort();
+  const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
+    cwd: webRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      CMS_API_URL: apiURL,
+      SITE_URL: "https://inline-guard.test/",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let serverHTML = "";
+  try {
+    await waitForServer(`http://127.0.0.1:${port}/`, renderer);
+    const response = await fetch(`http://127.0.0.1:${port}/`);
+    serverHTML = await response.text();
+  } finally {
+    renderer.kill();
+  }
+
+  const problems = inlineHTMLProblems(serverHTML, "server /");
+  for (const file of walkFiles(staticOut, ".html")) {
+    const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
+    problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
+  }
+  expect(problems).toEqual([]);
+});

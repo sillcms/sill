@@ -23,6 +23,7 @@ fi
   bunx tsc --noEmit -p tsconfig.json
   bunx astro check
   if ls src/**/*.test.ts >/dev/null 2>&1 || find src -name '*.test.ts' | grep -q .; then bun test; fi
+  bunx vitest run
 )
 (
   cd admin
