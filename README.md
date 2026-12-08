@@ -42,13 +42,13 @@ docker compose --profile app up -d --build
 
 **No rebuilds on publish.** A static site generator rebuilds pages when one changes. WordPress stacks plugins and caches to stay fast. In Sill the Go binary is the public front door, with a built-in page cache. Every page carries cache tags, and a publish purges only the tags it touched. Cached pages keep serving if the renderer is down.
 
-**A small attack surface.** The Astro renderer and the admin API are not reachable from the internet, and the front door serves only `GET` and `HEAD`. The renderer holds a read-only token, so a flaw in a theme cannot change content. Every admin call checks the caller's role and capabilities.
+**A small attack surface.** The Astro renderer and the admin API are not reachable from the internet. The front door serves only `GET` and `HEAD`, except the OAuth endpoints agents sign in with (`POST /oauth/authorize` and `/oauth/token`), which it forwards to the API. The renderer holds a read-only token, so a flaw in a theme cannot change content. Every admin call checks the caller's role and capabilities.
 
 **Structured content, not serialized HTML.** Entry bodies are [Portable Text](https://www.portabletext.org/), structured JSON that becomes HTML only when a page renders. The same content can feed a web page, an email or another API.
 
 **Languages in the core.** Every entry has a language and a translation group. URLs get a language prefix, pages get `hreflang` links, sitemaps and RSS feeds are split per language, and an editor sees which translations are out of date. No translation plugin is needed.
 
-**Built for agents.** An [MCP server](docs/guides/mcp.md) exposes the content tools to Claude Code, Codex and other clients. Agents sign in with OAuth 2.1 and PKCE, scoped to CMS capabilities. The site publishes an API catalog, OpenAPI documents and an agent card, and the repository carries [agent skills](skills/README.md) for building and reviewing the CMS itself.
+**Built for agents.** An [MCP server](docs/guides/mcp.md) exposes the content tools to Claude Code, Codex and other clients, authenticated with a per-user API token. Agents can also sign in to the admin API with OAuth 2.1 and PKCE, scoped to CMS capabilities. The site publishes an API catalog, OpenAPI documents and an agent card, and the repository carries [agent skills](skills/README.md) for building and reviewing the CMS itself.
 
 **Runs anywhere.** Sill needs PostgreSQL and a container host: Railway, a Hetzner server or any Docker host. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
 
@@ -77,12 +77,12 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | --- | --- |
 | **Content** | Posts and pages in many languages, Portable Text bodies, drafts with autosave, scheduled publishing and scheduled changes to live entries, revisions with restore, categories and tags, nested menus per language, full-text search per language |
 | **Admin** | React admin app with session sign-in, an entries list with filters and a block editor |
-| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role; session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed |
+| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role (API only, and off until `TWO_FACTOR_ENABLED=true`); session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed |
 | **SEO** | Per-language sitemaps with `hreflang`, canonical URLs, Open Graph and Twitter cards, SEO per category and tag, RSS per language, managed redirects (301, 302, 307, 410, 451) with patterns, automatic 301s when a URL changes, and a 404 log with redirect suggestions |
 | **Delivery** | Page cache with purge by tag, ETags and stale-if-error; pluggable publishers (`cache`, `webhook`, `static`); outgoing webhooks; readiness checks and cache and render metrics |
-| **Media** | Uploads with metadata stripping and size limits, local or S3-compatible storage, translatable alt text and captions |
+| **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
 | **Themes** | `starter` and `business`, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
-| **Agents** | MCP server, OAuth 2.1 agent sign-in, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
+| **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
 | **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `cms` CLI for users and JSON Lines import and export |
 
 Coming next: passkeys, single sign-on, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
