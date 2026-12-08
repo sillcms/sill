@@ -1,4 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
+import type { components } from '../../web/src/lib/api/admin-schema';
+
+export type PasswordRequirements = components['schemas']['PasswordRequirements'];
 
 export type User = {
   id: string;
@@ -52,6 +55,12 @@ export const sessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: async () => (await api<{ data: User }>('/session')).data,
   retry: false,
+  staleTime: 60_000,
+});
+
+export const passwordRequirementsQuery = queryOptions({
+  queryKey: ['password-requirements'],
+  queryFn: async ({ signal }) => (await api<{ data: PasswordRequirements }>('/password-reset/requirements', { signal })).data,
   staleTime: 60_000,
 });
 

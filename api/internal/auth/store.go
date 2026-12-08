@@ -37,14 +37,24 @@ type Token struct {
 type Store struct {
 	pool *pgxpool.Pool
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
-	sessionSealer *Sealer
+	sessionSealer         *Sealer
+	passwordBreachChecker BreachChecker
 	// MaxTokenLifetime, when positive, caps the expiry of new tokens and
 	// stops any token older than it from authenticating.
 	MaxTokenLifetime time.Duration
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+	return &Store{pool: pool, passwordBreachChecker: NewPwnedPasswordsChecker()}
+}
+
+// SetPasswordBreachChecker replaces the breach corpus checker. Nil restores
+// the Pwned Passwords checker.
+func (s *Store) SetPasswordBreachChecker(checker BreachChecker) {
+	if checker == nil {
+		checker = NewPwnedPasswordsChecker()
+	}
+	s.passwordBreachChecker = checker
 }
 
 // EnableSessionRotation turns on token rotation with a key derived from secret.

@@ -94,7 +94,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 
 **Content**: posts and pages in many languages, categories and tags, nested navigation menus per language, Portable Text bodies, SEO fields, drafts, scheduled publishing, revision history with restore, media uploads.
 
-**Users**: administrator, editor, author and contributor roles with WordPress-style capabilities; per-user API tokens, stored hashed.
+**Users**: administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with a configurable length and breach-check policy; per-user API tokens, stored hashed.
 
 **SEO**: per-language sitemaps with `hreflang`, `robots.txt`, canonical URLs, breadcrumbs, managed redirects (301, 302, 307, 410, 451), automatic 301s when a published URL changes, and a not-found log.
 

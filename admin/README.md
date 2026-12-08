@@ -21,6 +21,8 @@ cd api && go run ./cmd/cms user reset-link --admin-url http://localhost:5173 per
 ```
 
 The link works once and expires after an hour. Setting a password ends the person's other sessions.
+New passwords are hashed with argon2id; an existing bcrypt hash still verifies once and is replaced on
+that successful login.
 
 ## Sessions
 
@@ -33,6 +35,10 @@ The link works once and expires after an hour. Setting a password ends the perso
 - `GET /api/v1/admin/login-history` lists successful and failed password sign-ins for the signed-in person.
 - `GET/PUT /api/v1/admin/security/session-policy` reads or replaces `idle_timeout_seconds` (60-31536000)
   and `absolute_lifetime_seconds` (300-31536000); the idle timeout cannot exceed the absolute lifetime.
+- `GET/PUT /api/v1/admin/security/password-policy` reads or replaces `min_length` (8-128, default 12)
+  and `breach_check`. When `breach_check` is true, a reset checks the password against Pwned Passwords
+  with k-anonymity: only the first five characters of its SHA-1 lookup key leave the API. A listed
+  password is refused, and the reset fails when the service cannot be checked.
 - Session tokens rotate every 15 minutes. A two-minute grace period accepts the previous cookie for requests
   already in flight; the database stores only encrypted successor tokens.
 - Every request that changes state with the cookie must send `X-CMS-CSRF: 1`; `src/api.ts` does this.

@@ -58,6 +58,18 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, u)
 	})
 
+	app.Get("/api/v1/admin/password-reset/requirements", func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetPasswordPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		type requirements struct {
+			MinLength int `json:"min_length"`
+			MaxLength int `json:"max_length"`
+		}
+		return sendData(c, fiber.StatusOK, requirements{MinLength: policy.MinLength, MaxLength: auth.MaxPasswordLength})
+	})
+
 	app.Post("/api/v1/admin/password-reset", func(c fiber.Ctx) error {
 		if c.Get(auth.CSRFHeader) == "" {
 			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
@@ -166,6 +178,28 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		policy, err := d.Auth.PutSessionPolicy(c.Context(), in.IdleTimeoutSeconds, in.AbsoluteLifetimeSeconds)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
+	adm.Get("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		policy, err := d.Auth.GetPasswordPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, policy)
+	})
+	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		type policyInput struct {
+			MinLength   int  `json:"min_length"`
+			BreachCheck bool `json:"breach_check"`
+		}
+		in, err := bindBody[policyInput](c)
+		if err != nil {
+			return err
+		}
+		policy, err := d.Auth.PutPasswordPolicy(c.Context(), in.MinLength, in.BreachCheck)
 		if err != nil {
 			return err
 		}

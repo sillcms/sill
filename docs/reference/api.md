@@ -135,6 +135,7 @@ The supported scopes are the capability names used by the admin API:
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
 | `GET /api/v1/admin/login-history` | user | List successful and failed password sign-ins for the signed-in user (`limit` default 50, max 100; `offset`) |
 | `GET/PUT /api/v1/admin/security/session-policy` | administrator | Read or replace session lifetimes in seconds (`idle_timeout_seconds` 60-31536000, `absolute_lifetime_seconds` 300-31536000, idle not above absolute) |
+| `GET/PUT /api/v1/admin/security/password-policy` | administrator | Read or replace new-password rules: `min_length` 8-128 (default 12) and `breach_check`. With `breach_check` on, reset passwords are checked against Pwned Passwords by k-anonymity; listed passwords are refused and a failed check refuses the reset |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |

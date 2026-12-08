@@ -2,11 +2,16 @@ package auth_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/bcrypt"
 
 	"gocms/api/internal/auth"
 )
@@ -34,6 +39,15 @@ func userWithPassword(t *testing.T, ctx context.Context, store *auth.Store) auth
 	return u
 }
 
+func argon2HashForTest(password string, timeCost, memory uint32, threads uint8) string {
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, 32)
+	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s",
+		memory, timeCost, threads,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key))
+}
+
 func TestLoginChecksPassword(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
@@ -56,6 +70,69 @@ func TestLoginChecksPassword(t *testing.T) {
 	var stored int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_sessions WHERE token_hash = $1`, []byte(sessionID)).Scan(&stored); err != nil || stored != 0 {
 		t.Fatalf("plaintext session id found in table (%d, %v)", stored, err)
+	}
+}
+
+func TestLoginUpgradesBcryptPassword(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u, err := store.CreateUser(ctx, "legacy@example.test", "Legacy", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	legacy, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatalf("hash legacy password: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, u.ID, string(legacy)); err != nil {
+		t.Fatalf("store legacy hash: %v", err)
+	}
+
+	if _, _, err := login(store, ctx, u.Email, "wrong password!!"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("wrong legacy password err = %v, want ErrInvalidCredentials", err)
+	}
+	if _, _, err := login(store, ctx, u.Email, testPassword); err != nil {
+		t.Fatalf("login with legacy bcrypt password: %v", err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, u.ID).Scan(&stored); err != nil {
+		t.Fatalf("read upgraded hash: %v", err)
+	}
+	if strings.HasPrefix(stored, "$2") {
+		t.Fatal("successful login left the bcrypt hash in place")
+	}
+	if !strings.HasPrefix(stored, "$argon2id$v=19$m=65536,t=1,p=4$") {
+		t.Fatalf("upgraded hash = %q, want a current-parameter argon2id PHC string", stored)
+	}
+	if _, _, err := login(store, ctx, u.Email, testPassword); err != nil {
+		t.Fatalf("login with upgraded hash: %v", err)
+	}
+}
+
+func TestLoginUpgradesWeakerArgon2idParameters(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u, err := store.CreateUser(ctx, "weak-argon@example.test", "Weak Argon", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	weak := argon2HashForTest(testPassword, 2, 1024, 1)
+	if _, err := pool.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, u.ID, weak); err != nil {
+		t.Fatalf("store weak argon2id hash: %v", err)
+	}
+
+	if _, _, err := login(store, ctx, u.Email, testPassword); err != nil {
+		t.Fatalf("login with weak-parameter argon2id password: %v", err)
+	}
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, u.ID).Scan(&stored); err != nil {
+		t.Fatalf("read upgraded hash: %v", err)
+	}
+	if stored == weak || !strings.HasPrefix(stored, "$argon2id$v=19$m=65536,t=1,p=4$") {
+		t.Fatalf("stored hash = %q, want an upgrade to current parameters", stored)
+	}
+	if _, _, err := login(store, ctx, u.Email, testPassword); err != nil {
+		t.Fatalf("login with parameter-upgraded hash: %v", err)
 	}
 }
 

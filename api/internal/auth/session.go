@@ -7,15 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"golang.org/x/crypto/bcrypt"
-
 	"gocms/api/internal/db"
 )
 
@@ -27,10 +24,6 @@ const (
 	SessionRotationInterval = 15 * time.Minute
 	// SessionRotationGrace lets requests already in flight finish after a rotation.
 	SessionRotationGrace = 2 * time.Minute
-
-	minPasswordLength = 12
-	// bcrypt ignores everything after 72 bytes.
-	maxPasswordBytes = 72
 )
 
 var (
@@ -99,13 +92,6 @@ const (
 	maxSessionLifetimeSeconds     = 31536000
 )
 
-// dummyHash lets a login for an unknown email cost the same bcrypt work as a
-// wrong password, so response time does not reveal which emails exist.
-var dummyHash = sync.OnceValue(func() []byte {
-	h, _ := bcrypt.GenerateFromPassword([]byte("not a real password"), bcrypt.DefaultCost)
-	return h
-})
-
 func randomHex() (string, error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -120,13 +106,6 @@ func validHex64(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
-}
-
-func validatePassword(password string) error {
-	if len(password) < minPasswordLength || len(password) > maxPasswordBytes {
-		return ValidationError{Msg: "password must be 12 to 72 characters", Field: "password"}
-	}
-	return nil
 }
 
 func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
@@ -156,20 +135,24 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 		return "", User{}, time.Time{}, err
 	}
 	u.Role = Role(role)
-	if hash == nil {
-		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
-		if err := s.recordLogin(ctx, nil, email, false, meta); err != nil {
-			return "", User{}, time.Time{}, err
+	if !verifyLoginPassword(password, hash) {
+		var userID *uuid.UUID
+		if hash != nil {
+			userID = &u.ID
 		}
-		return "", User{}, time.Time{}, ErrInvalidCredentials
-	}
-	if bcrypt.CompareHashAndPassword([]byte(*hash), []byte(password)) != nil {
-		if err := s.recordLogin(ctx, &u.ID, email, false, meta); err != nil {
+		if err := s.recordLogin(ctx, userID, email, false, meta); err != nil {
 			return "", User{}, time.Time{}, err
 		}
 		return "", User{}, time.Time{}, ErrInvalidCredentials
 	}
 
+	var upgradedHash string
+	if passwordNeedsRehash(*hash) {
+		upgradedHash, err = hashPassword(password)
+		if err != nil {
+			return "", User{}, time.Time{}, err
+		}
+	}
 	plaintext, err := randomHex()
 	if err != nil {
 		return "", User{}, time.Time{}, err
@@ -179,6 +162,18 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 		expiresAt time.Time
 	}
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+		if upgradedHash != "" {
+			// A concurrent reset may already have replaced the legacy hash; the
+			// predicate keeps this login from overwriting the newer one.
+			tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now()
+				WHERE id = $1 AND password_hash = $3`, u.ID, upgradedHash, *hash)
+			if err != nil {
+				return outcome{}, err
+			}
+			if tag.RowsAffected() == 0 {
+				return outcome{}, ErrInvalidCredentials
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
 			WHERE s.user_id = $1
 			AND (s.expires_at <= now()
@@ -522,17 +517,25 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 // ResetPassword spends a reset token, sets the new password and revokes every
 // session and OAuth grant of the user.
 func (s *Store) ResetPassword(ctx context.Context, token, password string) error {
-	if err := validatePassword(password); err != nil {
-		return err
-	}
 	if !validHex64(token) {
 		return ErrInvalidResetToken
 	}
-	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	tokenHash := HashToken(token)
+	var live bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM password_reset_tokens
+		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())`, tokenHash[:]).Scan(&live); err != nil {
+		return err
+	}
+	if !live {
+		return ErrInvalidResetToken
+	}
+	if err := s.validateNewPassword(ctx, password); err != nil {
+		return err
+	}
+	hashed, err := hashPassword(password)
 	if err != nil {
 		return err
 	}
-	tokenHash := HashToken(token)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var userID uuid.UUID
 		err := tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
@@ -544,7 +547,7 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, string(hashed)); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, hashed); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {

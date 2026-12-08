@@ -504,6 +504,35 @@ func TestSessionPolicyEndpoint(t *testing.T) {
 	}
 }
 
+func TestPasswordPolicyEndpoint(t *testing.T) {
+	app, _ := newApp(t)
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/security/password-policy", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("get password policy = %d %s, want 200", status, body)
+	}
+	if !strings.Contains(string(body), `"min_length":12`) || !strings.Contains(string(body), `"breach_check":false`) {
+		t.Fatalf("default password policy body = %s", body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/password-policy", adminToken,
+		`{"min_length":16,"breach_check":true}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"min_length":16`) || !strings.Contains(string(body), `"breach_check":true`) {
+		t.Fatalf("put password policy = %d %s, want 200 with the new policy", status, body)
+	}
+	status, _ = request(t, app, http.MethodPut, "/api/v1/admin/security/password-policy", adminToken,
+		`{"min_length":7,"breach_check":true}`)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid password policy = %d, want 422", status)
+	}
+
+	status, body = request(t, app, http.MethodGet, "/api/v1/admin/password-reset/requirements", "", "")
+	if status != http.StatusOK {
+		t.Fatalf("get password requirements = %d %s, want 200", status, body)
+	}
+	if !strings.Contains(string(body), `"min_length":16`) || !strings.Contains(string(body), `"max_length":128`) {
+		t.Fatalf("password requirements body = %s", body)
+	}
+}
+
 func TestSessionRotationRefreshesCookie(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) {
 		if err := d.Auth.EnableSessionRotation("test-only session secret"); err != nil {

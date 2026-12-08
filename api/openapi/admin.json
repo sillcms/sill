@@ -1860,8 +1860,9 @@
                   },
                   "password": {
                     "type": "string",
-                    "minLength": 12,
-                    "maxLength": 72
+                    "minLength": 8,
+                    "maxLength": 128,
+                    "description": "Must satisfy the active password policy; minLength here is the lowest configurable minimum"
                   }
                 }
               }
@@ -1883,6 +1884,39 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/password-reset/requirements": {
+      "get": {
+        "operationId": "getPasswordRequirements",
+        "summary": "Read the public length requirements for a new password",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PasswordRequirements"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -3894,6 +3928,96 @@
           }
         }
       }
+    },
+    "/api/v1/admin/security/password-policy": {
+      "get": {
+        "operationId": "getPasswordPolicy",
+        "summary": "Read password policy",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PasswordPolicy"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putPasswordPolicy",
+        "summary": "Replace password policy",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordPolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PasswordPolicy"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5594,6 +5718,70 @@
           }
         },
         "description": "idle_timeout_seconds must not exceed absolute_lifetime_seconds"
+      },
+      "PasswordRequirements": {
+        "type": "object",
+        "required": [
+          "min_length",
+          "max_length"
+        ],
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128,
+            "description": "Minimum length in characters required by the active password policy"
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 128,
+            "description": "Maximum length in characters accepted by the server"
+          }
+        }
+      },
+      "PasswordPolicy": {
+        "type": "object",
+        "required": [
+          "min_length",
+          "breach_check",
+          "updated_at"
+        ],
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128,
+            "description": "Minimum length in characters for a new password"
+          },
+          "breach_check": {
+            "type": "boolean",
+            "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PasswordPolicyInput": {
+        "type": "object",
+        "required": [
+          "min_length",
+          "breach_check"
+        ],
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128,
+            "description": "Minimum length in characters for a new password"
+          },
+          "breach_check": {
+            "type": "boolean",
+            "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          }
+        }
       }
     }
   }
