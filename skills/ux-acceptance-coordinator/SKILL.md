@@ -1,6 +1,11 @@
 ---
 name: ux-acceptance-coordinator
-description: Coordinate black-box, agent-driven UX acceptance journeys against a disposable CMS instance. Use when preparing, dispatching, verifying or reporting a browser journey performed by a separate tester agent that has no repository context. Do not use for deterministic tests or ordinary code review.
+description: >-
+  Coordinate black-box, agent-driven UX acceptance journeys against a disposable CMS instance. Use
+  when preparing, dispatching, verifying or reporting a browser journey performed by a separate tester
+  agent that has no repository context. Do NOT use for deterministic regression tests (triaging-bugs),
+  ordinary code review (reviewing-changes), or browser verification you perform yourself
+  (browser-verification).
 ---
 
 # Coordinate UX acceptance testing

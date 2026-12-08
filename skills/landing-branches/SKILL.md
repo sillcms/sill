@@ -1,6 +1,11 @@
 ---
 name: landing-branches
-description: Land a finished task branch on main when other branches landed first. Resolve merge conflicts in this repo's shared files, then fix whatever the done check reports, without changing what either side meant. Use when `land` or `git merge main` reports conflicts, or when a branch that passed alone fails scripts/check.sh after merging.
+description: >-
+  Land a finished task branch on main when other branches landed first. Resolve merge conflicts in
+  this repo's shared files, then fix whatever the done check reports, without changing what either
+  side meant. Use when `land` or `git merge main` reports conflicts, or when a branch that passed
+  alone fails scripts/check.sh after merging. Do NOT use for initial implementation, ordinary review
+  of a change (reviewing-changes), or reproducing an unrelated bug (triaging-bugs).
 ---
 
 # Land a branch

@@ -1,9 +1,14 @@
 ---
 name: go-performance
-description: |
-  Use when Go code in `api/` already works and has to get faster or use less memory: writing, running and comparing benchmarks (b.Loop, -benchmem, benchstat), reading CPU and heap profiles, removing allocations (preallocation, strings.Builder, sync.Pool, escape analysis), GOGC/GOMEMLIMIT and PGO, lock contention, buffered I/O, outbound HTTP client reuse, pgx query and pool cost, compiled regexps and request collapsing (singleflight).
-  Trigger on latency, throughput, allocations, GC pressure, ns/op or allocs/op, pprof or benchstat output, the front door or page cache hot path, or a request to optimize Go code.
-  Do NOT use for crashes, hangs or leaks (triaging-bugs), general Go rules (go-expert), or performance work in the Astro site.
+description: >-
+  Use when Go code in `api/` already works and has to get faster or use less memory: writing, running
+  and comparing benchmarks (b.Loop, -benchmem, benchstat), reading CPU and heap profiles, removing
+  allocations (preallocation, strings.Builder, sync.Pool, escape analysis), GOGC/GOMEMLIMIT and PGO,
+  lock contention, buffered I/O, outbound HTTP client reuse, pgx query and pool cost, compiled regexps
+  and request collapsing (singleflight). Trigger on latency, throughput, allocations, GC pressure,
+  ns/op or allocs/op, pprof or benchstat output, the front door or page cache hot path, or a request
+  to optimize Go code. Do NOT use for crashes, hangs or leaks (triaging-bugs), general Go rules
+  (go-expert), Go version capability questions (modern-go), or performance work in the Astro site.
 ---
 
 # Go performance

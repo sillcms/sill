@@ -1,6 +1,10 @@
 ---
 name: judging-alternatives
-description: Compare two independent solutions to the same task (for example one from Devin and one from Codex) and recommend which to land, both, or neither. Use after building-alternatives has produced a second solution. Read-only apart from temporary diagnostic tests you delete.
+description: >-
+  Compare two independent solutions to the same task (for example one from Devin and one from Codex)
+  and recommend which to land, both, or neither. Use after building-alternatives has produced a second
+  solution. Read-only apart from temporary diagnostic tests you delete. Do NOT use for building either
+  alternative (building-alternatives) or for ordinary review of a single change (reviewing-changes).
 ---
 
 # Judge two solutions
