@@ -283,6 +283,10 @@
                           "url": {
                             "type": "string",
                             "format": "uri"
+                          },
+                          "published_at": {
+                            "type": "string",
+                            "format": "date-time"
                           }
                         }
                       }

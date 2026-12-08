@@ -38,6 +38,12 @@ test("resolves language blog indexes", () => {
   expect(resolveRequestPath("/de/blog/", langs)).toEqual({ kind: "blog", lang: "de", page: 1 });
 });
 
+test("resolves search pages per language", () => {
+  expect(resolveRequestPath("/search/", langs)).toEqual({ kind: "search", lang: "en" });
+  expect(resolveRequestPath("/de/search/", langs)).toEqual({ kind: "search", lang: "de" });
+  expect(resolveRequestPath("/he/search", langs)).toEqual({ kind: "search", lang: "he" });
+});
+
 test("resolves posts and pages to exact public API lookups", () => {
   expect(resolveRequestPath("/blog/hello-world/", langs)).toEqual({ kind: "entry", type: "post", lang: "en", slug: "hello-world" });
   expect(resolveRequestPath("/he/blog/shalom/", langs)).toEqual({ kind: "entry", type: "post", lang: "he", slug: "shalom" });

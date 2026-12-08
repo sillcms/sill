@@ -23,7 +23,7 @@ An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `tit
 
 ## Search
 
-`GET /api/public/v1/search?q=&lang=` runs PostgreSQL full-text search over published entries in one active language and returns `{"data":[...]}`. Each hit has `type`, `slug`, `title`, `excerpt`, `rank` and an absolute `url`. Title words rank above body words. The `excerpt` is a plain-text fragment of the body around the match, with no highlight markup; a page that wants highlighting marks the query words itself.
+`GET /api/public/v1/search?q=&lang=` runs PostgreSQL full-text search over published entries in one active language and returns `{"data":[...]}`. Each hit has `type`, `slug`, `title`, `excerpt`, `rank`, an absolute `url` and `published_at` when one is set. Title words rank above body words. The `excerpt` is a plain-text fragment of the body around the match, with no highlight markup; a page that wants highlighting marks the query words itself.
 
 - `q` is required. It is trimmed and limited to 200 characters and 12 words; an empty, longer, NUL-containing or invalid UTF-8 value returns 422, and more than 12 words returns 422 with an error on field `q`. It is parsed with `websearch_to_tsquery`, so `"quoted phrase"`, `or` and a leading `-` work and no input is a syntax error.
 - `lang` is required and must be an active language; otherwise 422.

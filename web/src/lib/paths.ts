@@ -35,6 +35,10 @@ export function blogPath(lang: string, langs: Language[]): string {
   return `/${prefixFor(lang, langs)}blog/`;
 }
 
+export function searchPath(lang: string, langs: Language[]): string {
+  return `/${prefixFor(lang, langs)}search/`;
+}
+
 // One static route per entry; a "home" page that another entry replaced as home gets none.
 export function staticEntryPaths<T extends PathEntry>(entries: T[], langs: Language[], settings: SiteSettings | undefined) {
   return entries

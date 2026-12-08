@@ -18,12 +18,13 @@ import (
 
 type searchResponse struct {
 	Data []struct {
-		Type    string  `json:"type"`
-		Slug    string  `json:"slug"`
-		Title   string  `json:"title"`
-		Excerpt string  `json:"excerpt"`
-		Rank    float64 `json:"rank"`
-		URL     string  `json:"url"`
+		Type        string     `json:"type"`
+		Slug        string     `json:"slug"`
+		Title       string     `json:"title"`
+		Excerpt     string     `json:"excerpt"`
+		Rank        float64    `json:"rank"`
+		URL         string     `json:"url"`
+		PublishedAt *time.Time `json:"published_at"`
 	} `json:"data"`
 }
 
@@ -85,7 +86,7 @@ func TestPublicSearchRanksTitleAboveBody(t *testing.T) {
 	}
 	hit := got.Data[1]
 	if hit.Type != "post" || hit.Title != "Unrelated heading" || !strings.Contains(hit.Excerpt, word) ||
-		!strings.HasPrefix(hit.URL, "http") || !strings.Contains(hit.URL, bodySlug) {
+		!strings.HasPrefix(hit.URL, "http") || !strings.Contains(hit.URL, bodySlug) || hit.PublishedAt == nil {
 		t.Fatalf("hit = %+v", hit)
 	}
 	if strings.Contains(hit.Excerpt, "<b>") {

@@ -10,9 +10,10 @@ import { homeFor } from "./site";
 export type EntryResolution = { kind: "entry"; type: "post" | "page"; lang: string; slug: string };
 export type BlogResolution = { kind: "blog"; lang: string; page: number };
 export type TermResolution = { kind: "term"; taxonomy: "category" | "tag"; lang: string; slug: string; page: number };
+export type SearchResolution = { kind: "search"; lang: string };
 export type RedirectResolution = { kind: "redirect"; location: string };
 export type NotFoundResolution = { kind: "not-found" };
-export type PathResolution = EntryResolution | BlogResolution | TermResolution | RedirectResolution | NotFoundResolution;
+export type PathResolution = EntryResolution | BlogResolution | TermResolution | SearchResolution | RedirectResolution | NotFoundResolution;
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // No leading zeros, so every page has one URL; six digits keeps offsets sane.
@@ -60,6 +61,7 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
       : { kind: "entry", type, lang: activeLang.code, slug };
 
   if (rest.length === 0) return { kind: "entry", lang: activeLang.code, ...homeFor(settings, activeLang.code) };
+  if (rest.length === 1 && rest[0] === "search") return { kind: "search", lang: activeLang.code };
   if (rest[0] === "blog") {
     if (rest.length === 1) return { kind: "blog", lang: activeLang.code, page: 1 };
     if (rest.length === 2 && slugPattern.test(rest[1])) {

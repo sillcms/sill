@@ -491,6 +491,8 @@ export interface operations {
                             rank: number;
                             /** Format: uri */
                             url: string;
+                            /** Format: date-time */
+                            published_at?: string;
                         }[];
                     };
                 };

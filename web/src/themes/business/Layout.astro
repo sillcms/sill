@@ -4,8 +4,9 @@ import LanguageSwitcher from "../../components/LanguageSwitcher.astro";
 import { feedPath } from "../../lib/feed";
 import MenuList from "../../components/MenuList.astro";
 import type { LanguageLink } from "../../lib/language-links";
-import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks } from "../../lib/menus";
-import { blogPath, homePath } from "../../lib/paths";
+import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../../lib/menus";
+import { isStaticOutput } from "../../lib/mode";
+import { blogPath, homePath, searchPath } from "../../lib/paths";
 import { siteNameFor, verificationMeta } from "../../lib/site";
 import { themeCss } from "../../lib/theme";
 import { tokens } from "./tokens";
@@ -30,6 +31,10 @@ const headerLinks = navLinks(headerMenu, [
   { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
   { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
 ]);
+const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [] };
+const hasNavHref = (links: NavLink[], href: string): boolean =>
+  links.some((link) => link.href === href || hasNavHref(link.children, href));
+if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
 const footerLinks = navLinks(footerMenu, []);
 const theme = themeCss(tokens);
 const speculationRules = JSON.stringify({

@@ -6,10 +6,11 @@
 // through the CMS public API.
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
-import { entries, entriesPage, languages, publishedEntry, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
+import SearchResults from "../components/SearchResults.astro";
+import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
 import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
-import { blogPath, entryPath, homePath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
+import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
 import { archiveAlternates, archiveVersions } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
@@ -89,9 +90,16 @@ let entryTerms: EntryTerm[] = [];
 let posts: Entry[] = [];
 let listCounts: Record<string, number> = {};
 let archive: TermArchive | null = null;
+let searchResult: SearchResult | undefined;
+let searchQuery = "";
 let missing = resolution.kind === "not-found";
 
-if (resolution.kind === "entry") {
+if (resolution.kind === "search") {
+  if (!isStaticOutput) {
+    searchQuery = (Astro.url.searchParams.get("q") ?? "").trim();
+    if (searchQuery) searchResult = await searchEntries(resolution.lang, searchQuery);
+  }
+} else if (resolution.kind === "entry") {
   const wanted = resolution as EntryResolution;
   if (isStaticOutput) {
     entry = all.find((candidate) => candidate.type === wanted.type && candidate.lang === wanted.lang && candidate.slug === wanted.slug);
@@ -129,7 +137,11 @@ if (resolution.kind === "entry") {
   return Astro.redirect(resolution.location, 301);
 }
 
-if (entry) {
+if (resolution.kind === "search") {
+  Astro.response.headers.set("Cache-Control", "no-store");
+  // The front door caches a 200 search page for every visitor; a busy or refused search must not be one.
+  if (searchResult && !searchResult.ok) Astro.response.status = searchResult.reason === "busy" ? 503 : 422;
+} else if (entry) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry, entryTerms)));
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (archive) {
@@ -164,6 +176,8 @@ const languageLinks = entry
         listCounts,
         resolution.page,
       )
+    : resolution.kind === "search"
+    ? langs.map((lang) => ({ lang: lang.code, href: searchPath(lang.code, langs), current: lang.code === resolution.lang }))
     : langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: false }));
 
 const absolute = (path: string) => new URL(path, Astro.site ?? Astro.url).href;
@@ -210,6 +224,12 @@ const ThemeNotFound = theme.NotFound;
       prev={listNav.prev}
       next={listNav.next}
     />
+  </ThemeLayout>
+) : resolution.kind === "search" ? (
+  <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
+    <title slot="head">Search</title>
+    {searchQuery && <meta slot="head" name="robots" content="noindex" />}
+    <SearchResults lang={resolution.lang} langs={langs} settings={settings} query={searchQuery} result={searchResult} />
   </ThemeLayout>
 ) : resolution.kind === "blog" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>

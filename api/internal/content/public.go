@@ -57,11 +57,12 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 
 // SearchHit is one published entry matching a search query.
 type SearchHit struct {
-	Type    string  `json:"type"`
-	Slug    string  `json:"slug"`
-	Title   string  `json:"title"`
-	Excerpt string  `json:"excerpt"`
-	Rank    float32 `json:"rank"`
+	Type        string     `json:"type"`
+	Slug        string     `json:"slug"`
+	Title       string     `json:"title"`
+	Excerpt     string     `json:"excerpt"`
+	Rank        float32    `json:"rank"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
 }
 
 // SearchPublished returns the published, indexable entries in one language
@@ -94,7 +95,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 			SELECT h.type, h.slug, h.title,
 				ts_headline(q.cfg, entry_plain_text(h.body), q.query,
 					'StartSel="",StopSel="",MaxWords=35,MinWords=15,MaxFragments=1'),
-				h.rank
+				h.rank, h.published_at
 			FROM hits h, q
 			ORDER BY h.rank DESC, h.published_at DESC, h.id`, lang, query, limit)
 		if err != nil {
@@ -104,7 +105,7 @@ func (s *Store) searchPublished(ctx context.Context, lang, query string, limit i
 		out := []SearchHit{}
 		for rows.Next() {
 			var h SearchHit
-			if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank); err != nil {
+			if err := rows.Scan(&h.Type, &h.Slug, &h.Title, &h.Excerpt, &h.Rank, &h.PublishedAt); err != nil {
 				return nil, err
 			}
 			out = append(out, h)

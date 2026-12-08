@@ -1,0 +1,105 @@
+---
+import type { Language, SearchResult, SiteSettings } from "../lib/cms";
+import { entryPath, searchPath } from "../lib/paths";
+
+interface Props {
+  lang: string;
+  langs: Language[];
+  settings: SiteSettings;
+  query: string;
+  result?: SearchResult;
+}
+const { lang, langs, settings, query, result } = Astro.props;
+const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
+const hits = result?.ok ? result.hits : [];
+---
+<section class="search-page">
+  <header class="page-heading">
+    <p class="eyebrow">Search</p>
+    <h1>Search</h1>
+  </header>
+  <form class="search-form" method="get" action={searchPath(lang, langs)} role="search">
+    <label class="search-field">
+      <span>Search terms</span>
+      <input type="search" name="q" value={query} autocomplete="off" />
+    </label>
+    <button type="submit">Search</button>
+  </form>
+  {!query ? (
+    <p class="muted">Enter search terms to find published pages and posts.</p>
+  ) : !result ? null : result.ok ? (
+    hits.length === 0 ? (
+      <p class="muted">No results for “{query}”.</p>
+    ) : (
+      <ol class="post-list">
+        {hits.map((hit) => (
+          <li class="post-card">
+            <a class="post-card-link" href={entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings)}>
+              <div class="post-card-layout">
+                <div class="post-card-text">
+                  <h2>{hit.title}</h2>
+                  {hit.excerpt && <p>{hit.excerpt}</p>}
+                </div>
+                {hit.published_at && (
+                  <time datetime={hit.published_at}>{dateFormat.format(new Date(hit.published_at))}</time>
+                )}
+              </div>
+            </a>
+          </li>
+        ))}
+      </ol>
+    )
+  ) : result.reason === "invalid" ? (
+    <p class="muted" role="alert">Search is limited to 12 words and 200 characters. Shorten the query and try again.</p>
+  ) : (
+    <p class="muted" role="alert">Search is busy right now. Wait a moment and try again.</p>
+  )}
+</section>
+<style>
+  .search-form {
+    display: flex;
+    align-items: end;
+    gap: var(--space-3);
+    margin-block-end: var(--space-6);
+  }
+
+  .search-field {
+    display: grid;
+    flex: 1;
+    gap: var(--space-2);
+    max-inline-size: 36rem;
+  }
+
+  .search-field span {
+    font-weight: 700;
+  }
+
+  .search-field input {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-1);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    inline-size: 100%;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .search-form button {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+    min-block-size: 2.5rem;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  @media (max-width: 34rem) {
+    .search-form {
+      align-items: stretch;
+      flex-direction: column;
+    }
+  }
+</style>

@@ -411,6 +411,15 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			return writeRedirect(c, redirect)
 		}
 	}
+	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
+		// The renderer gets the normalised query too, so the page always matches
+		// the key it is cached under; without a q it is the plain search form.
+		query := normalSearchPageQuery(c)
+		c.Request().URI().SetQueryString(query)
+		if query != "" {
+			return d.handleSearchPage(c, method)
+		}
+	}
 
 	// HEAD has the same representation headers as GET. Render it as GET so a
 	// HEAD miss can fill the page cache, then suppress the body below.

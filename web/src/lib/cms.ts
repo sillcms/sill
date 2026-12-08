@@ -15,6 +15,16 @@ export type Entry = {
   published_at?: string;
   updated_at: string;
 };
+export type SearchHit = {
+  type: "post" | "page";
+  slug: string;
+  title: string;
+  excerpt: string;
+  rank: number;
+  url: string;
+  published_at?: string;
+};
+export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string };
 export type Taxonomy = "category" | "tag";
 export type Term = {
@@ -58,11 +68,13 @@ export type PTBlock = {
   language?: string;
 };
 
+import { ApiError, createClient, type PublicPaths } from "./api/client";
 import { isStaticOutput } from "./mode";
 
 export { entryPath } from "./paths";
 
 const base = process.env.CMS_API_URL ?? import.meta.env?.CMS_API_URL ?? "http://localhost:8795";
+const publicAPIBase = new URL("/api/public/v1", base).href;
 const token = process.env.CMS_PUBLIC_TOKEN ?? import.meta.env?.CMS_PUBLIC_TOKEN ?? "";
 
 async function request(path: string): Promise<Response> {
@@ -95,6 +107,20 @@ export const entriesPage = async (lang: string, type: string, limit: number, off
 export const menu = async (location: string, lang: string) =>
   (await getOptional<{ data: Menu }>(`/api/v1/public/menus/${esc(location)}/${esc(lang)}`))?.data ?? null;
 export const redirects = async () => (await get<{ data: Redirect[] }>("/api/v1/public/redirects")).data;
+
+export async function searchEntries(lang: string, query: string, limit = 20, fetcher?: typeof fetch): Promise<SearchResult> {
+  const api = createClient<PublicPaths>({ baseUrl: publicAPIBase, fetch: fetcher ?? fetch });
+  try {
+    const result = await api("get", "/search", { query: { q: query, lang, limit } });
+    return { ok: true, hits: result.data };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.status === 422) return { ok: false, reason: "invalid" };
+      if (error.status === 429 || error.status === 503) return { ok: false, reason: "busy" };
+    }
+    throw error;
+  }
+}
 
 const termPageSize = 100;
 

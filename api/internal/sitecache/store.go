@@ -106,8 +106,9 @@ const maxPurgedTags = 10000
 // the byte bound evicts them. Keys with a query string (resized images, public
 // API queries) get a quarter of the budget, so a flood of distinct queries
 // cannot evict pages and the total stays within maxBytes. Site searches take a
-// quarter of that share as their own lane: anyone can mint new search
-// keys, and they must not evict resized images or other API responses.
+// quarter of that share as their own lane, shared with search page renders:
+// anyone can mint new search keys, and they must not evict resized images or
+// other API responses.
 type MemoryStore struct {
 	mu         sync.Mutex
 	pages      memoryLane
@@ -157,7 +158,7 @@ func (s *MemoryStore) Set(_ context.Context, key string, entry Entry) error {
 	defer s.mu.Unlock()
 	entry = entry.clone()
 	lane := &s.pages
-	if strings.HasPrefix(key, publicAPISearchPath+"?") {
+	if strings.HasPrefix(key, publicAPISearchPath+"?") || isSearchPageKey(key) {
 		lane = &s.searches
 	} else if strings.Contains(key, "?") {
 		lane = &s.queries
