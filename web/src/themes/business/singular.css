@@ -1,0 +1,181 @@
+:where(html[data-theme="business"]) {
+  .business-hero {
+    overflow: hidden;
+    border-block-end: 1px solid var(--color-border);
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 12%, transparent), transparent 44%),
+      var(--color-surface);
+    padding-block: clamp(3rem, 8vw, 6.5rem) var(--space-7);
+  }
+
+  .business-hero-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-6);
+    inline-size: min(100% - var(--space-6), 74rem);
+    margin-inline: auto;
+  }
+
+  .business-hero-copy {
+    max-inline-size: 47rem;
+  }
+
+  .business-hero h1 {
+    margin-block: 0 var(--space-5);
+    font-size: clamp(2.4rem, 1.65rem + 3.8vw, 5rem);
+    letter-spacing: -0.045em;
+  }
+
+  .business-hero-actions {
+    margin: 0;
+  }
+
+  .business-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    font-weight: 750;
+    padding: var(--space-3) var(--space-5);
+    text-decoration: none;
+  }
+
+  .business-cta-arrow {
+    display: inline-block;
+  }
+
+  &:root[dir="rtl"] .business-cta-arrow {
+    transform: scaleX(-1);
+  }
+
+  .business-cta:hover {
+    box-shadow: 0 0.55rem 1.4rem color-mix(in srgb, var(--color-accent) 32%, transparent);
+    text-decoration: none;
+  }
+
+  .business-hero-image {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 1200 / 630;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-2);
+    box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.16);
+    object-fit: cover;
+  }
+
+  .business-home-section {
+    padding-block: var(--space-7);
+  }
+
+  .business-home-section:nth-of-type(odd) {
+    background: var(--color-surface);
+  }
+
+  .business-home-section:nth-of-type(even) {
+    background: var(--color-bg);
+  }
+
+  .business-home-section-inner {
+    inline-size: min(100% - var(--space-6), 68rem);
+    margin-inline: auto;
+  }
+
+  .business-home-section-inner > :first-child {
+    margin-block-start: 0;
+  }
+
+  .business-home-section-inner > :last-child {
+    margin-block-end: 0;
+  }
+
+  .business-home-section-inner h2,
+  .business-home-section-inner h3,
+  .business-home-section-inner h4 {
+    font-size: clamp(1.7rem, 1.35rem + 1.5vw, 2.6rem);
+    letter-spacing: -0.025em;
+  }
+
+  .business-home-section-inner blockquote {
+    color: var(--color-text);
+    font-size: clamp(1.2rem, 1rem + 1vw, 1.65rem);
+    font-weight: 650;
+  }
+
+  .business-home-section-inner picture {
+    display: block;
+    margin-block: var(--space-5);
+  }
+
+  .business-home-section-inner picture img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    border-radius: var(--radius-2);
+  }
+
+  .business-article {
+    inline-size: min(100% - var(--space-6), 46rem);
+    margin-inline: auto;
+    padding-block: var(--space-7);
+  }
+
+  .business-article-header {
+    margin-block-end: var(--space-6);
+  }
+
+  .business-article-header time {
+    display: block;
+    color: var(--color-muted);
+    font-size: 0.94rem;
+    margin-block-end: var(--space-2);
+  }
+
+  .business-article h1 {
+    margin-block: 0;
+    font-size: clamp(2.25rem, 1.65rem + 2.5vw, 3.7rem);
+    letter-spacing: -0.035em;
+  }
+
+  .business-article h2 {
+    font-size: clamp(1.55rem, 1.3rem + 1vw, 2.15rem);
+    margin-block: var(--space-6) var(--space-3);
+  }
+
+  .business-article h3 {
+    font-size: clamp(1.25rem, 1.1rem + 0.7vw, 1.65rem);
+    margin-block: var(--space-5) var(--space-2);
+  }
+
+  .business-article-image {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 1200 / 630;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-2);
+    margin-block-end: var(--space-6);
+    object-fit: cover;
+  }
+
+  .business-article picture {
+    display: block;
+    margin-block: var(--space-5);
+  }
+
+  .business-article picture img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    border-radius: var(--radius-2);
+  }
+
+  @media (min-width: 58rem) {
+    .business-hero-inner:has(.business-hero-image) {
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    }
+  }
+}
