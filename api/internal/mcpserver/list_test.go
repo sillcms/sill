@@ -43,6 +43,15 @@ func TestListEntriesFiltersBeforeTheLimit(t *testing.T) {
 	if len(first) != 2 || len(second) != 2 || first[1].ID == second[0].ID {
 		t.Fatalf("list_entries offset did not page: first %d, second %d", len(first), len(second))
 	}
+
+	found := toolData[[]content.Entry](t, callTool(t, session, "list_entries", map[string]any{"q": "OLD PAGE"}))
+	if len(found) != 1 || found[0].Slug != "old-page" {
+		t.Fatalf("list_entries q=OLD PAGE = %d entries, want only old-page", len(found))
+	}
+	group := toolData[[]content.Entry](t, callTool(t, session, "list_entries", map[string]any{"translation_group": found[0].TranslationGroup.String()}))
+	if len(group) != 1 || group[0].ID != found[0].ID {
+		t.Fatalf("list_entries translation_group = %d entries, want only old-page", len(group))
+	}
 }
 
 func TestListMediaRejectsNegativeOffset(t *testing.T) {

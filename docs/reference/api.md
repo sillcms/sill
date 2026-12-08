@@ -74,7 +74,7 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `GET /api/v1/public/entries/:type/:lang/:slug` | public | One published entry + its translations |
 | `GET /api/v1/public/redirects` | public | Managed redirect rules |
 | `POST /api/v1/public/not-found` | public | Record one not-found hit as `{"path":"/..."}` |
-| `GET/POST /api/v1/admin/entries` | user | List visible entries, create (always starts as draft, author is the caller) |
+| `GET/POST /api/v1/admin/entries` | user | List visible entries (optional filters `type`, `lang`, `status`, `q` on title or slug, `translation_group`), create (always starts as draft, author is the caller) |
 | `GET/PUT/DELETE /api/v1/admin/entries/:id` | user | Read, update, delete within ownership and role rules |
 | `PUT /api/v1/admin/entries/:id` | user | Requires `If-Match: "<version>"` from the loaded entry (428 without it, 400 when it is not one strong quoted version, 409 `stale_version` with `current_version` when it is old); returns the new version in `ETag`. `?autosave=1` saves without writing a revision. A changed `translation_group`, or a changed `publish_at` on a published entry, is refused with 422 rather than dropped |
 | `POST /api/v1/admin/entries/:id/draft/publish` | user | On a published entry, PUT and revision restore save to a working draft the public site never reads; this makes the draft live (`If-Match` required, publish rights, queues a deploy). Unpublishing folds the draft into the entry |
@@ -105,7 +105,7 @@ set, a new token's `expires_at` is capped to it and older tokens are refused.
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/public/settings` | public | Verification tags and, per language, site name, tagline and the published home entry (`{type, slug}`) |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
-| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
+| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |

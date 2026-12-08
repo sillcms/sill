@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -251,29 +252,70 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 
 // ---- admin ----
 
-// ListFilter narrows an admin entry list. Empty strings and a nil AuthorID
-// match everything; Limit is clamped to 1..100 (default 50).
+// ListFilter narrows an admin entry list. Empty strings and nil pointers
+// match everything; Limit is clamped to 1..100 (default 50). Q matches title
+// or slug as a case-insensitive substring, with % and _ taken literally.
 type ListFilter struct {
-	AuthorID *uuid.UUID
-	Type     string
-	Lang     string
-	Status   string
-	Limit    int
-	Offset   int
+	AuthorID         *uuid.UUID
+	Type             string
+	Lang             string
+	Status           string
+	Q                string
+	TranslationGroup *uuid.UUID
+	Limit            int
+	Offset           int
+}
+
+// MaxListQuery is the longest q an admin entry list accepts, in characters.
+const MaxListQuery = 200
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
+	switch {
+	case f.Type != "" && f.Type != "post" && f.Type != "page":
+		return ValidationError{Msg: "type must be post or page", Field: "type"}
+	case f.Status != "" && !statuses[f.Status]:
+		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+	case utf8.RuneCountInString(f.Q) > MaxListQuery:
+		return ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", MaxListQuery), Field: "q"}
+	case !utf8.ValidString(f.Q) || strings.ContainsRune(f.Q, 0):
+		return ValidationError{Msg: "q must be valid text", Field: "q"}
+	}
+	if f.Lang == "" {
+		return nil
+	}
+	var known bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1)`, f.Lang).Scan(&known); err != nil {
+		return err
+	}
+	if !known {
+		return ValidationError{Msg: "unknown lang", Field: "lang"}
+	}
+	return nil
 }
 
 // ListAll returns recent entries matching the filter, newest edit first.
 func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
+	if err := s.checkListFilter(ctx, f); err != nil {
+		return nil, err
+	}
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
+	pattern := ""
+	if f.Q != "" {
+		pattern = "%" + likeEscaper.Replace(f.Q) + "%"
+	}
 	list, err := collect(s.pool.Query(ctx, `SELECT `+cols+` FROM entries
 		WHERE ($1::uuid IS NULL OR author_id = $1)
 		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
-		ORDER BY updated_at DESC, id LIMIT $5 OFFSET $6`,
-		f.AuthorID, f.Type, f.Lang, f.Status, f.Limit, f.Offset))
+		  AND ($5 = '' OR title ILIKE $5 OR slug ILIKE $5)
+		  AND ($6::uuid IS NULL OR translation_group = $6)
+		ORDER BY updated_at DESC, id LIMIT $7 OFFSET $8`,
+		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.Limit, f.Offset))
 	if err != nil {
 		return nil, err
 	}

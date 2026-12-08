@@ -37,8 +37,10 @@ func (e ValidationError) Error() string { return e.Msg }
 func (e ValidationError) ValidationField() string { return e.Field }
 
 const (
-	MaxSiteName = 200
-	MaxTagline  = 300
+	MaxSiteName     = 200
+	MaxTagline      = 300
+	MaxTimezone     = 64
+	DefaultTimezone = "UTC"
 )
 
 // Settings is the admin view. DefaultLanguage is read-only here: it is the
@@ -47,6 +49,7 @@ type Settings struct {
 	DefaultLanguage        string                      `json:"default_language"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
+	Timezone               string                      `json:"timezone"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
@@ -58,10 +61,11 @@ type LanguageSettings struct {
 }
 
 // Input replaces all settings. Languages missing from the map lose their
-// per-language values.
+// per-language values, and an empty Timezone means DefaultTimezone.
 type Input struct {
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
+	Timezone               string                      `json:"timezone"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 }
 
@@ -117,6 +121,13 @@ func (in *Input) normalize() error {
 	if in.BingSiteVerification != "" && !bingRe.MatchString(in.BingSiteVerification) {
 		return ValidationError{Msg: "bing_site_verification must be the 32-character msvalidate.01 value", Field: "bing_site_verification"}
 	}
+	in.Timezone = strings.TrimSpace(in.Timezone)
+	if in.Timezone == "" {
+		in.Timezone = DefaultTimezone
+	}
+	if err := checkTimezone(in.Timezone); err != nil {
+		return err
+	}
 	for lang, ls := range in.Languages {
 		if !langRe.MatchString(lang) {
 			return ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "languages"}
@@ -130,6 +141,18 @@ func (in *Input) normalize() error {
 			return err
 		}
 		in.Languages[lang] = ls
+	}
+	return nil
+}
+
+// checkTimezone accepts IANA zone names only; time.LoadLocation alone would
+// also take "Local", which means whatever zone the server runs in.
+func checkTimezone(name string) error {
+	if len(name) > MaxTimezone || name == "Local" {
+		return ValidationError{Msg: "timezone must be an IANA time zone name such as Europe/Berlin", Field: "timezone"}
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return ValidationError{Msg: "timezone must be an IANA time zone name such as Europe/Berlin", Field: "timezone"}
 	}
 	return nil
 }
@@ -167,9 +190,9 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	var google, bing *string
 	err := q.QueryRow(ctx, `SELECT
 			COALESCE((SELECT code FROM languages WHERE is_default), ''),
-			s.google_site_verification, s.bing_site_verification, s.updated_at
-		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`).
-		Scan(&out.DefaultLanguage, &google, &bing, &out.UpdatedAt)
+			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1), s.updated_at
+		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
+		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -212,11 +235,11 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 		return Settings{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
-		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification)
-			VALUES (true, $1, $2)
+		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone)
+			VALUES (true, $1, $2, $3)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
-				bing_site_verification = EXCLUDED.bing_site_verification, updated_at = now()`,
-			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification)); err != nil {
+				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone, updated_at = now()`,
+			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {

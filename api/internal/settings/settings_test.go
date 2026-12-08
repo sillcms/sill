@@ -67,6 +67,10 @@ func TestNormalizeRejectsBadValues(t *testing.T) {
 		{"long tagline", Input{Languages: lang(LanguageSettings{Tagline: strings.Repeat("t", MaxTagline+1)})}, false},
 		{"control character", Input{Languages: lang(LanguageSettings{SiteName: "Site\x00"})}, false},
 		{"bad language key", Input{Languages: map[string]LanguageSettings{"EN; DROP": {}}}, false},
+		{"iana timezone", Input{Timezone: "Asia/Jerusalem"}, true},
+		{"unknown timezone", Input{Timezone: "Mars/Olympus_Mons"}, false},
+		{"server local timezone", Input{Timezone: "Local"}, false},
+		{"timezone path", Input{Timezone: "../../etc/passwd"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,5 +234,38 @@ func TestDecodeInputRejectsTrailingData(t *testing.T) {
 	}
 	if _, err := DecodeInput(strings.NewReader("{}\n")); err != nil {
 		t.Errorf("DecodeInput with a trailing newline = %v, want ok", err)
+	}
+}
+
+func TestTimezoneDefaultsToUTCAndIsStored(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &captureNotifier{})
+	ctx := t.Context()
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Timezone != "UTC" {
+		t.Fatalf("timezone with no settings row = %q, want UTC", got.Timezone)
+	}
+
+	if _, err := store.Put(ctx, Input{Timezone: " Asia/Jerusalem "}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if got, err = store.Get(ctx); err != nil || got.Timezone != "Asia/Jerusalem" {
+		t.Fatalf("timezone after put = %q, %v; want Asia/Jerusalem", got.Timezone, err)
+	}
+
+	_, err = store.Put(ctx, Input{Timezone: "Europe/Atlantis"})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "timezone" {
+		t.Fatalf("put unknown timezone = %v, want timezone ValidationError", err)
+	}
+
+	if _, err := store.Put(ctx, Input{}); err != nil {
+		t.Fatalf("put empty: %v", err)
+	}
+	if got, err = store.Get(ctx); err != nil || got.Timezone != "UTC" {
+		t.Fatalf("timezone after put without one = %q, %v; want UTC", got.Timezone, err)
 	}
 }

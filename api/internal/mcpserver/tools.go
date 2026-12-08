@@ -19,6 +19,8 @@ type listEntriesInput struct {
 	Type   string `json:"type,omitempty"`
 	Lang   string `json:"lang,omitempty"`
 	Status string `json:"status,omitempty"`
+	Q      string `json:"q,omitempty"`
+	Group  string `json:"translation_group,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	Offset int    `json:"offset,omitempty"`
 }
@@ -81,7 +83,14 @@ func registerTools(server *mcp.Server, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			f := content.ListFilter{Type: in.Type, Lang: in.Lang, Status: in.Status, Limit: clampLimit(in.Limit), Offset: max(in.Offset, 0)}
+			f := content.ListFilter{Type: in.Type, Lang: in.Lang, Status: in.Status, Q: in.Q, Limit: clampLimit(in.Limit), Offset: max(in.Offset, 0)}
+			if in.Group != "" {
+				group, err := parseUUID(in.Group)
+				if err != nil {
+					return nil, err
+				}
+				f.TranslationGroup = &group
+			}
 			if !u.Has(auth.CapEntriesEditAny) {
 				f.AuthorID = &u.ID
 			}
@@ -434,11 +443,13 @@ var idSchema = schema(map[string]any{
 }, "id")
 
 var listEntriesSchema = schema(map[string]any{
-	"type":   map[string]any{"type": "string", "enum": []string{"post", "page"}, "description": "optional entry type filter"},
-	"lang":   stringSchema("optional language filter"),
-	"status": map[string]any{"type": "string", "enum": []string{"draft", "scheduled", "published", "private", "trash"}, "description": "optional status filter"},
-	"limit":  map[string]any{"type": "integer", "description": "maximum entries to return; clamped to 100, default 50"},
-	"offset": map[string]any{"type": "integer", "description": "entries to skip; default 0"},
+	"type":              map[string]any{"type": "string", "enum": []string{"post", "page"}, "description": "optional entry type filter"},
+	"lang":              stringSchema("optional language filter"),
+	"status":            map[string]any{"type": "string", "enum": []string{"draft", "scheduled", "published", "private", "trash"}, "description": "optional status filter"},
+	"q":                 stringSchema("optional case-insensitive text matched against title and slug"),
+	"translation_group": stringSchema("optional translation group id: lists the entry and its translations"),
+	"limit":             map[string]any{"type": "integer", "description": "maximum entries to return; clamped to 100, default 50"},
+	"offset":            map[string]any{"type": "integer", "description": "entries to skip; default 0"},
 })
 
 var listTermsSchema = schema(map[string]any{

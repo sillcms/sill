@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -57,7 +58,15 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		f := content.ListFilter{Limit: limit, Offset: offset}
+		f := content.ListFilter{Type: c.Query("type"), Lang: c.Query("lang"), Status: c.Query("status"), Q: c.Query("q"),
+			Limit: limit, Offset: offset}
+		if raw := c.Query("translation_group"); raw != "" {
+			group, err := uuid.Parse(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "translation_group must be a UUID", Field: "translation_group"}
+			}
+			f.TranslationGroup = &group
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}

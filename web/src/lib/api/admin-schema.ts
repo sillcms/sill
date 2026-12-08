@@ -31,7 +31,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -1146,6 +1146,8 @@ export interface components {
             default_language: string;
             google_site_verification: string;
             bing_site_verification: string;
+            /** @description IANA time zone name the admin shows and schedules times in */
+            timezone: string;
             languages: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -1157,6 +1159,8 @@ export interface components {
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
             bing_site_verification?: string;
+            /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
+            timezone?: string;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -1344,6 +1348,13 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                type?: components["parameters"]["TypeQuery"];
+                /** @description Language code of a configured language, active or not */
+                lang?: string;
+                status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                /** @description Case-insensitive substring of the title or slug; % and _ match themselves */
+                q?: string;
+                translation_group?: string;
             };
             header?: never;
             path?: never;
@@ -1365,6 +1376,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
