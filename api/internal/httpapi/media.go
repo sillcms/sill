@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -81,7 +82,10 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		var items []media.Item
-		if lang := c.Query("lang"); lang == "" {
+		lang := c.Query("lang")
+		if q := strings.TrimSpace(c.Query("q")); q != "" {
+			items, err = d.Media.Search(c.Context(), q, lang, limit, offset)
+		} else if lang == "" {
 			items, err = d.Media.List(c.Context(), limit, offset)
 		} else {
 			items, err = d.Media.ListLocalized(c.Context(), limit, offset, lang)

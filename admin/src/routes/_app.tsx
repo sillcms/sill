@@ -32,7 +32,8 @@ function AppShell() {
       <header className="shell-header">
         <span className="brand">CMS</span>
         <nav aria-label="Main" className="shell-nav">
-          <Link to="/entries">Entries</Link> {canManageRedirects(user.role) && <Link to="/redirects">Redirects</Link>}
+          <Link to="/entries">Entries</Link>
+          <Link to="/media">Media</Link> {canManageRedirects(user.role) && <Link to="/redirects">Redirects</Link>}
         </nav>
         <div className="shell-user">
           <span>

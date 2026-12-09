@@ -1,0 +1,108 @@
+/// <reference types="bun" />
+import { QueryClient } from '@tanstack/react-query';
+import { describe, expect, test } from 'bun:test';
+import { ApiError, type Fetcher } from './api';
+import { type Media, mediaListQuery, updateAlt, uploadMedia } from './media';
+import { mustAt } from './test-utils';
+
+type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
+
+function fakeFetch(responses: Record<string, () => Response>) {
+  const calls: Call[] = [];
+  const fetcher: Fetcher = async (url, init) => {
+    calls.push({ url, method: init.method, headers: new Headers(init.headers), body: init.body });
+    const respond = responses[`${init.method ?? 'GET'} ${url}`];
+    if (!respond) throw new Error(`unexpected ${init.method} ${url}`);
+    return respond();
+  };
+  return { calls, fetcher };
+}
+
+function json(status: number, body: unknown) {
+  return () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const item: Media = {
+  id: 'm1',
+  filename: 'a.png',
+  mime: 'image/png',
+  size: 3,
+  width: 1,
+  height: 1,
+  alt: '',
+  caption: '',
+  sha256: '',
+  uploaded_by: null,
+  created_at: '2026-12-09T10:00:00Z',
+  url: '/media/a.png',
+};
+const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
+
+describe('uploadMedia', () => {
+  test('with signed uploads it puts the file at the grant and completes the upload', async () => {
+    const { calls, fetcher } = fakeFetch({
+      'POST /api/v1/admin/media/uploads': json(201, {
+        id: 'g1',
+        upload_url: 'https://bucket.test/pending/x',
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png' },
+      }),
+      'PUT https://bucket.test/pending/x': () => new Response(null, { status: 200 }),
+      'POST /api/v1/admin/media/uploads/g1/complete': json(200, { data: item }),
+    });
+    expect(await uploadMedia(file, fetcher)).toEqual(item);
+    expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ filename: 'a.png', content_type: 'image/png', size: 3 });
+    const put = mustAt(calls, 1);
+    expect(put.body).toBe(file);
+    expect(put.headers.get('Content-Type')).toBe('image/png');
+    expect(calls).toHaveLength(3);
+  });
+
+  test('when storage cannot sign uploads it falls back to a multipart upload', async () => {
+    const { calls, fetcher } = fakeFetch({
+      'POST /api/v1/admin/media/uploads': json(501, { detail: 'signed uploads require MEDIA_DRIVER=s3' }),
+      'POST /api/v1/admin/media': json(201, { data: item }),
+    });
+    expect(await uploadMedia(file, fetcher)).toEqual(item);
+    const multipart = mustAt(calls, 1);
+    if (!(multipart.body instanceof FormData)) throw new Error('want a FormData body');
+    expect(multipart.body.get('file')).toBeInstanceOf(File);
+    expect(multipart.headers.get('Content-Type')).toBeNull();
+    expect(multipart.headers.get('X-CMS-CSRF')).toBe('1');
+  });
+
+  test('a refused file surfaces the server message and is not retried', async () => {
+    const { calls, fetcher } = fakeFetch({
+      'POST /api/v1/admin/media/uploads': json(422, { detail: 'unsupported file type' }),
+    });
+    const err = await uploadMedia(file, fetcher).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 422, message: 'unsupported file type' });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a failed storage put stops before completing', async () => {
+    const { calls, fetcher } = fakeFetch({
+      'POST /api/v1/admin/media/uploads': json(201, { id: 'g1', upload_url: 'https://bucket.test/x', method: 'PUT', headers: {} }),
+      'PUT https://bucket.test/x': () => new Response(null, { status: 403 }),
+    });
+    const err = await uploadMedia(file, fetcher).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403 });
+    expect(calls).toHaveLength(2);
+  });
+});
+
+test('the list asks the server for the page and the search text', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=50&q=boat': json(200, { data: [item] }),
+  });
+  const data = await new QueryClient().fetchQuery(mediaListQuery({ page: 2, q: 'boat' }, fetcher));
+  expect(data).toEqual([item]);
+  expect(calls).toHaveLength(1);
+});
+
+test('updateAlt patches only the alt text', async () => {
+  const { calls, fetcher } = fakeFetch({ 'PATCH /api/v1/admin/media/m1': json(200, { data: { ...item, alt: 'A boat' } }) });
+  expect((await updateAlt('m1', 'A boat', fetcher)).alt).toBe('A boat');
+  expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'A boat' });
+});
