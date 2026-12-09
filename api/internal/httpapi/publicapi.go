@@ -86,7 +86,20 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		// The build needs only the rule; who added it and its hits stay in the admin API.
+		type buildRedirect struct {
+			ID         uuid.UUID `json:"id"`
+			SourcePath string    `json:"source_path"`
+			Target     string    `json:"target"`
+			Status     int       `json:"status"`
+			CreatedAt  time.Time `json:"created_at"`
+			UpdatedAt  time.Time `json:"updated_at"`
+		}
+		out := make([]buildRedirect, len(list))
+		for i, r := range list {
+			out[i] = buildRedirect{ID: r.ID, SourcePath: r.SourcePath, Target: r.Target, Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		}
+		return sendData(c, fiber.StatusOK, out)
 	})
 	get("/settings", func(c fiber.Ctx) error {
 		s, err := d.SiteSettings.Public(c.Context())

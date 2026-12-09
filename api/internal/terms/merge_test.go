@@ -102,7 +102,7 @@ func TestUpdateSlugRespectsManagedRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create term: %v", err)
 	}
-	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: "/tag/" + to + "/", Target: "/elsewhere/", Status: 301}); err != nil {
+	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: "/tag/" + to + "/", Target: "/elsewhere/", Status: 301}, nil); err != nil {
 		t.Fatalf("create managed redirect: %v", err)
 	}
 	if _, _, err := store.Update(ctx, term.ID, tagInput(to, "en"), false); err == nil {
@@ -145,7 +145,7 @@ func TestUpdateSlugRespectsRedirectPatterns(t *testing.T) {
 		t.Fatalf("create term: %v", err)
 	}
 	for _, source := range []string{"/tag/" + blocked + "/*", "/tag/" + from + "/*"} {
-		if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: source, Target: "/away/", Status: 301}); err != nil {
+		if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: source, Target: "/away/", Status: 301}, nil); err != nil {
 			t.Fatalf("create pattern %s: %v", source, err)
 		}
 	}

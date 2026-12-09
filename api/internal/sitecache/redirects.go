@@ -2,8 +2,6 @@ package sitecache
 
 import (
 	"context"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,14 +19,8 @@ type RedirectCache struct {
 	source         RedirectTable
 	ReloadInterval time.Duration
 
-	mu       sync.RWMutex
-	byPath   map[string]redirects.Redirect
-	patterns []redirectPattern
-}
-
-type redirectPattern struct {
-	prefix   string
-	redirect redirects.Redirect
+	mu    sync.RWMutex
+	table *redirects.Table
 }
 
 // NewRedirectCache loads the initial snapshot before the front door starts.
@@ -45,27 +37,9 @@ func (c *RedirectCache) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	byPath := make(map[string]redirects.Redirect, len(list))
-	patterns := []redirectPattern{}
-	for _, redirect := range list {
-		if redirects.IsPatternSource(redirect.SourcePath) {
-			patterns = append(patterns, redirectPattern{
-				prefix:   strings.TrimSuffix(redirect.SourcePath, "*"),
-				redirect: redirect,
-			})
-			continue
-		}
-		byPath[redirect.SourcePath] = redirect
-	}
-	sort.SliceStable(patterns, func(i, j int) bool {
-		if len(patterns[i].prefix) == len(patterns[j].prefix) {
-			return patterns[i].prefix < patterns[j].prefix
-		}
-		return len(patterns[i].prefix) > len(patterns[j].prefix)
-	})
+	table := redirects.NewTable(list)
 	c.mu.Lock()
-	c.byPath = byPath
-	c.patterns = patterns
+	c.table = table
 	c.mu.Unlock()
 	return nil
 }
@@ -73,34 +47,14 @@ func (c *RedirectCache) Reload(ctx context.Context) error {
 // GetBySourcePath implements RedirectLookup without touching the database.
 func (c *RedirectCache) GetBySourcePath(_ context.Context, path string) (redirects.Redirect, error) {
 	c.mu.RLock()
-	redirect, ok := c.byPath[path]
-	if !ok {
-		for _, pattern := range c.patterns {
-			if strings.HasPrefix(path, pattern.prefix) {
-				splat := strings.TrimPrefix(path, pattern.prefix)
-				target, valid := redirects.ExpandPatternTarget(pattern.redirect.Target, splat)
-				if !valid {
-					break
-				}
-				redirect = pattern.redirect
-				redirect.Target = target
-				ok = true
-				break
-			}
-		}
-	}
+	table := c.table
 	c.mu.RUnlock()
+	redirect, target, ok := table.Lookup(path)
 	if !ok {
 		return redirects.Redirect{}, redirects.ErrNotFound
 	}
-	if sendsLocation(redirect.Status) && redirects.TargetMatchesPath(redirect.Target, path) {
-		return redirects.Redirect{}, redirects.ErrNotFound
-	}
+	redirect.Target = target
 	return redirect, nil
-}
-
-func sendsLocation(status int) bool {
-	return status == 301 || status == 302 || status == 307
 }
 
 // Run reloads as a safety net in case a PostgreSQL notification is missed.
