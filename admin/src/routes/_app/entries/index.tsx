@@ -10,10 +10,10 @@ import {
   type EntryStatus,
   PAGE_SIZE,
   setStatus,
-  settingsQuery,
   STATUSES,
   TYPES,
 } from '../../../entries';
+import { languageList, languagesQuery } from '../../../languages';
 import { showToast } from '../../../toast';
 
 const EntrySearch = z.object({
@@ -43,13 +43,14 @@ function EntriesPage() {
     ...entryListQuery(search),
     placeholderData: keepPreviousData,
   });
-  const settings = useQuery(settingsQuery);
+  const siteLanguages = useQuery(languagesQuery);
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  const languages = settings.data
-    ? Object.keys(settings.data.languages).sort()
-    : [...new Set((data?.data ?? []).map((e) => e.lang).concat(search.lang ?? []))].sort();
+  const languages = languageList(
+    siteLanguages.data,
+    (data?.data ?? []).map((e) => e.lang).concat(search.lang ?? []),
+  );
 
   function setFilter(patch: Partial<typeof search>) {
     void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
