@@ -22,6 +22,10 @@ describe("createClient", () => {
 
     await api("get", "/api/v1/admin/terms", { query: { taxonomy: "tag", limit: 10, offset: undefined } });
     expect(mustAt(calls, 1).url).toBe("http://cms.test/api/v1/admin/terms?taxonomy=tag&limit=10");
+
+    const site = createClient<PublicPaths>({ baseUrl: "http://cms.test", fetch });
+    // @ts-expect-error lang is a required query parameter
+    await site("get", "/entries", { query: { lang: undefined } });
   });
 
   test("sends a JSON body", async () => {

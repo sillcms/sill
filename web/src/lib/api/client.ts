@@ -15,7 +15,9 @@ type Success<Op> = Op extends { responses: infer R }
   ? { [S in keyof R]: S extends 200 | 201 | 202 | 204 ? JsonOf<R[S]> : never }[keyof R]
   : never;
 
-type OptionalUndefined<T> = T extends object ? { [K in keyof T]: T[K] | undefined } : T;
+// Optional query keys also take an explicit undefined (skipped when the URL is built); required keys stay required.
+type OptionalKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? K : never }[keyof T];
+type OptionalUndefined<T> = T extends object ? { [K in keyof T]: K extends OptionalKeys<T> ? T[K] | undefined : T[K] } : T;
 
 export type RequestOptions<Op> = {
   path?: Params<Op, "path">;
