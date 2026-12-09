@@ -727,7 +727,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get a term */
+        get: operations["getTerm"];
         /**
          * Update a term
          * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
@@ -1495,6 +1496,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -1515,6 +1518,16 @@ export interface components {
             updated_at: string;
             seo: components["schemas"]["TermSeo"];
         };
+        TermDetail: components["schemas"]["Term"] & {
+            search_appearance: components["schemas"]["TermSearchAppearance"];
+        };
+        /** @description Which search fields the term sets itself; a title or description it leaves blank uses the archive templates */
+        TermSearchAppearance: {
+            own_title: boolean;
+            own_description: boolean;
+            /** @description The term's own seo.robots contains noindex; the taxonomy default is not included */
+            noindex: boolean;
+        };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
             count: number;
@@ -1528,6 +1541,7 @@ export interface components {
             entry_count: number;
             /** @description Languages of the term's translation group, its own included */
             languages: string[];
+            search_appearance: components["schemas"]["TermSearchAppearance"];
         };
         TermIDsInput: {
             term_ids: string[];
@@ -3816,7 +3830,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["TermDetail"];
                     };
                 };
             };
@@ -3917,6 +3931,35 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TermDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     updateTerm: {
         parameters: {
             query?: never;
@@ -3939,7 +3982,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["TermDetail"];
                         redirect: components["schemas"]["TermRedirect"] | null;
                     };
                 };

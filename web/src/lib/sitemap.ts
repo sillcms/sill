@@ -64,7 +64,8 @@ function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, l
 }
 
 // Term archives with no published entries are left out as thin pages, and so
-// are their hreflang references; so are archives of a noindex taxonomy.
+// are noindex archives (own robots or taxonomy default) and the hreflang
+// references to both.
 function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings): SitemapUrl[] {
   const listed = terms.filter(
     (term) => (term.count ?? 0) > 0 && langs.some((candidate) => candidate.code === term.lang) && !termNoindex(term, settings?.seo_templates),
