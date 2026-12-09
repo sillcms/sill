@@ -35,7 +35,12 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
   const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-CMS-CSRF': '1', ...init.headers },
+    // A FormData body needs the browser to write its multipart boundary.
+    headers: {
+      ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      'X-CMS-CSRF': '1',
+      ...init.headers,
+    },
   });
   if (!res.ok) {
     let detail = 'Something went wrong. Please try again.';
