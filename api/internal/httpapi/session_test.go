@@ -508,6 +508,7 @@ func TestOAuthTokenCannotUseOwnAccountSessionRoutes(t *testing.T) {
 		{http.MethodDelete, "/api/v1/admin/sessions"},
 		{http.MethodDelete, "/api/v1/admin/sessions/" + sessionID},
 		{http.MethodGet, "/api/v1/admin/login-history"},
+		{http.MethodDelete, "/api/v1/admin/session"},
 	}
 	for _, r := range routes {
 		if status, body := request(t, app, r.method, r.path, token, ""); status != http.StatusForbidden {
