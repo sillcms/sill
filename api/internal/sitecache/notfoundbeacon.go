@@ -87,6 +87,9 @@ func (d *frontDoor) beaconPathMissing(c fiber.Ctx, path string) bool {
 	if entry, ok, err := d.cache.Get(ctx, path); err == nil && ok && fresh(entry, d.now()) {
 		return entry.Status == http.StatusNotFound
 	}
+	// fetchPath forwards the request's query string; the check is for the bare
+	// path, and a query such as ?q= would make the renderer run a search.
+	c.Request().URI().SetQueryString("")
 	// Its own render group: the response is fetched with the beacon's headers
 	// and must not be handed to a visitor's request for the page.
 	resp, err := d.group.Do("beacon "+path, func() (*originResponse, error) {

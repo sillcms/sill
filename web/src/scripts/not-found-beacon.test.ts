@@ -8,8 +8,8 @@ test("the body carries the missing path and the referrer", () => {
   });
 });
 
-test("the referrer keeps only its origin and path, at most 512 characters", () => {
+test("the referrer keeps only its origin and path, at most 500 characters", () => {
   expect(beaconReferrer("https://news.example/item?id=1&utm=x#top")).toBe("https://news.example/item");
-  expect(beaconReferrer(`https://news.example/${"a".repeat(2000)}`)).toHaveLength(512);
+  expect(beaconReferrer(`https://news.example/${"a".repeat(2000)}`)).toHaveLength(500);
   expect(beaconReferrer("")).toBe("");
 });

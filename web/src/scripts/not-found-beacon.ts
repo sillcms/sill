@@ -1,9 +1,10 @@
 // The not-found log keeps only the referrer's origin and path, and the front
-// door refuses a beacon over 1 KiB, so a long referrer is cut down first.
+// door refuses a beacon over 1 KiB, so a long referrer is cut to the 500
+// characters the log stores.
 export function beaconReferrer(referrer: string): string {
   try {
     const url = new URL(referrer);
-    return (url.origin + url.pathname).slice(0, 512);
+    return (url.origin + url.pathname).slice(0, 500);
   } catch {
     return "";
   }

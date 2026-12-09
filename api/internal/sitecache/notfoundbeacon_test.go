@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +70,32 @@ func TestNotFoundBeaconSkipsPathsThatExist(t *testing.T) {
 	}
 	if len(notFound.paths) != 0 {
 		t.Fatalf("recorded paths = %v, want none for paths that exist", notFound.paths)
+	}
+}
+
+func TestNotFoundBeaconChecksTheBarePath(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		queries = append(queries, r.URL.RawQuery)
+		mu.Unlock()
+		http.NotFound(w, r)
+	})
+	app, notFound := newTestDoor(t, origin, nil, nil)
+	req := httptest.NewRequest(http.MethodPost, notFoundBeaconPath+"?q=needle", strings.NewReader(`{"path":"/search/"}`))
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatalf("POST beacon: %v", err)
+	}
+	_ = resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(queries) != 1 || queries[0] != "" {
+		t.Fatalf("renderer queries = %q, want one request without a query", queries)
+	}
+	if !notFound.recorded("/search/") {
+		t.Fatal("missing path was not recorded")
 	}
 }
 
