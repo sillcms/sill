@@ -104,6 +104,9 @@ type SiteBehavior struct {
 	MaintenanceMode bool
 	// RobotsTxt replaces the renderer's /robots.txt when not empty.
 	RobotsTxt string
+	// Static serves the build in StaticDir instead of the renderer. Without
+	// SiteBehavior, a configured StaticDir is always served.
+	Static bool
 }
 
 type frontDoor struct {
@@ -285,11 +288,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Head("/media/*", door.serveMedia)
 	}
 	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
-	// A static export has no renderer to draw drafts with.
-	if static == nil {
-		app.Get("/preview/:token", door.servePreview)
-		app.Head("/preview/:token", door.servePreview)
-	}
+	app.Get("/preview/:token", door.servePreview)
+	app.Head("/preview/:token", door.servePreview)
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not
@@ -440,6 +440,20 @@ func mediaNotModified(c fiber.Ctx, etag string, lastModified time.Time) bool {
 	return err == nil && !lastModified.Truncate(time.Second).After(since)
 }
 
+// servesStatic reports whether the static build answers the request rather
+// than the renderer. Until the first build exists the renderer keeps serving,
+// so switching a running site to static does not take it down.
+func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
+	if d.static == nil {
+		return false
+	}
+	if d.siteBehavior == nil {
+		return true
+	}
+	b, err := d.siteBehavior(requestContext(c))
+	return err != nil || b.Static && d.static.built()
+}
+
 func (d *frontDoor) handle(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	method := c.Method()
@@ -458,7 +472,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			}
 		}
 	}
-	if d.static != nil {
+	if d.servesStatic(c) {
 		path := c.Path()
 		if d.redirects != nil {
 			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)

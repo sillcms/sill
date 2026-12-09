@@ -2296,6 +2296,11 @@ export interface components {
             robots_txt: string;
             /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
             scheduled_publishing: boolean;
+            /**
+             * @description How the public site is served: live renders through the front door, static serves the latest static build. Follows the server environment until saved; reads live while the server has no static publisher
+             * @enum {string}
+             */
+            render_mode: "live" | "static";
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2327,6 +2332,11 @@ export interface components {
             robots_txt?: string;
             /** @description Missing means true */
             scheduled_publishing?: boolean;
+            /**
+             * @description live or static; empty or missing follows the server environment. static needs the static publisher. A change republishes the site and is logged with the administrator who made it
+             * @enum {string}
+             */
+            render_mode?: "" | "live" | "static";
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };

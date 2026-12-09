@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -146,6 +147,8 @@ func main() {
 	})
 
 	settingsStore := sitesettings.NewStore(pool, notifier)
+	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
+	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	var publicSettings sitesettings.PublicSource = settingsStore
 	// The front door reads maintenance mode and robots.txt from this cache on
 	// every request, so it exists even when the page cache is off.
@@ -199,10 +202,13 @@ func main() {
 		BotAuthKey:     signingKey,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
-			return sitecache.SiteBehavior{MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt}, err
+			return sitecache.SiteBehavior{
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				Static: p.RenderMode == sitesettings.RenderStatic,
+			}, err
 		},
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		siteConfig.StaticDir = cfg.StaticOutputDir
 	}
 	trustedProxies, err := sitecache.ParseTrustedProxies(cfg.TrustedProxies)
@@ -253,8 +259,11 @@ func main() {
 	if err != nil {
 		fatal("site front door", err)
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
+			if p, err := settingsCache.Public(ctx); err != nil || p.RenderMode != sitesettings.RenderStatic {
+				return nil
+			}
 			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {
 				if err := notifier.Trigger(ctx); err != nil {
 					slog.Error("queue initial static build", "event", "deploy.queue_failed", "err", err)

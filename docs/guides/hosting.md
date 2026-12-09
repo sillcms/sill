@@ -20,6 +20,8 @@ The default `STATIC_BUILD_CMD` is `bun run build`. Change it when the host needs
 
 With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replica mounts: one replica runs each build, and the others serve it from the shared folder. One build runs at a time across replicas. On separate local disks, run static mode as a single instance. When no `current` build exists, the server queues one as soon as its API listener is ready.
 
+`SITE_RENDER_MODE` is the starting mode. Once `PUBLISHERS` includes `static`, an administrator can switch between `live` and `static` with the `render_mode` site setting (`PUT /api/v1/admin/settings`), and that saved choice wins over the environment. Switching to static queues a build and keeps the site rendering live until the first build exists. Switching to live only works on a host that also runs the Astro renderer at `RENDER_ORIGIN_URL`.
+
 Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/builds/`, then `current` switches to it atomically. The newest three builds are kept. A failed or timed-out build removes its partial output, leaves the previous `current` untouched, and is recorded as failed in the deploys list.
 
 ## Docker

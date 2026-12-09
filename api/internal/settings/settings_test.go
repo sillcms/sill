@@ -126,7 +126,7 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 	ctx := t.Context()
 	home := insertEntry(t, pool, "start", "en", "published")
 
-	got, err := store.Put(ctx, Input{
+	got, err := store.Put(ctx, uuid.Nil, Input{
 		GoogleSiteVerification: googleToken,
 		Languages:              map[string]LanguageSettings{"en": {SiteName: "  My Site ", Tagline: "Notes", HomeEntryID: &home}},
 	})
@@ -160,7 +160,7 @@ func TestPutStoresAndPurgesSite(t *testing.T) {
 		t.Fatalf("draft home entry exposed publicly: %+v", pub.Languages["en"].Home)
 	}
 
-	if _, err := store.Put(ctx, Input{}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
 	cleared, err := store.Get(ctx)
@@ -179,7 +179,7 @@ func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
 	ctx := t.Context()
 	german := insertEntry(t, pool, "startseite", "de", "published")
 
-	_, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &german}}})
+	_, err := store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Site", HomeEntryID: &german}}})
 	var v ValidationError
 	if !errors.As(err, &v) || v.Field != "home_entry_id" {
 		t.Fatalf("put with a German home for English = %v, want home_entry_id validation error", err)
@@ -191,10 +191,10 @@ func TestHomeEntryMustBeInSameLanguage(t *testing.T) {
 		t.Fatalf("direct insert of a German home for English = %v, want foreign key violation", err)
 	}
 
-	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"de": {SiteName: "Seite", HomeEntryID: &german}}}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"de": {SiteName: "Seite", HomeEntryID: &german}}}); err != nil {
 		t.Fatalf("put with a German home for German: %v", err)
 	}
-	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"zz": {SiteName: "Site"}}}); !errors.As(err, &v) || v.Field != "languages" {
+	if _, err := store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"zz": {SiteName: "Site"}}}); !errors.As(err, &v) || v.Field != "languages" {
 		t.Fatalf("put for an unknown language = %v, want languages validation error", err)
 	}
 
@@ -223,7 +223,7 @@ func TestCacheReloadsOnPurge(t *testing.T) {
 	listener := &sitecache.NotifyListener{Pool: pool, Store: sitecache.NewMemoryStore(1 << 20), Channel: channel, Settings: cache}
 	go func() { _ = listener.Run(ctx) }()
 
-	if _, err := store.Put(ctx, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Renamed"}}}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{Languages: map[string]LanguageSettings{"en": {SiteName: "Renamed"}}}); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	if p, _ := cache.Public(ctx); p.Languages["en"].SiteName != "" {
@@ -302,20 +302,20 @@ func TestTimezoneDefaultsToUTCAndIsStored(t *testing.T) {
 		t.Fatalf("timezone with no settings row = %q, want UTC", got.Timezone)
 	}
 
-	if _, err := store.Put(ctx, Input{Timezone: " Asia/Jerusalem "}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{Timezone: " Asia/Jerusalem "}); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	if got, err = store.Get(ctx); err != nil || got.Timezone != "Asia/Jerusalem" {
 		t.Fatalf("timezone after put = %q, %v; want Asia/Jerusalem", got.Timezone, err)
 	}
 
-	_, err = store.Put(ctx, Input{Timezone: "Europe/Atlantis"})
+	_, err = store.Put(ctx, uuid.Nil, Input{Timezone: "Europe/Atlantis"})
 	var v ValidationError
 	if !errors.As(err, &v) || v.Field != "timezone" {
 		t.Fatalf("put unknown timezone = %v, want timezone ValidationError", err)
 	}
 
-	if _, err := store.Put(ctx, Input{}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
 		t.Fatalf("put empty: %v", err)
 	}
 	if got, err = store.Get(ctx); err != nil || got.Timezone != "UTC" {
@@ -344,7 +344,7 @@ func TestSEODefaultsRoundTrip(t *testing.T) {
 		Post:     SEOTypeTemplates{Title: "%title% | %site%", Description: "%description%", Noindex: true},
 		Page:     SEOTypeTemplates{Title: "%title% · %site%", Noindex: true},
 	}
-	got, err := store.Put(ctx, Input{
+	got, err := store.Put(ctx, uuid.Nil, Input{
 		SEOTemplates:        templates,
 		DefaultShareImageID: &image,
 		Languages:           map[string]LanguageSettings{"en": {SiteName: "Site", Description: "  Notes on things  "}},
@@ -384,7 +384,7 @@ func TestShareImageMustBeLiveImage(t *testing.T) {
 		"pending": insertMedia(t, pool, "image/png", "pending"),
 		"unknown": uuid.New(),
 	} {
-		_, err := store.Put(ctx, Input{DefaultShareImageID: &id})
+		_, err := store.Put(ctx, uuid.Nil, Input{DefaultShareImageID: &id})
 		var v ValidationError
 		if !errors.As(err, &v) || v.Field != "default_share_image_id" {
 			t.Errorf("%s share image: put = %v, want default_share_image_id validation error", name, err)
@@ -452,7 +452,7 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 
 	off := false
 	robots := "User-agent: *\nDisallow: /drafts/\n"
-	got, err = store.Put(ctx, Input{SiteURL: "https://example.com/", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
+	got, err = store.Put(ctx, uuid.Nil, Input{SiteURL: "https://example.com/", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
 	if err != nil {
 		t.Fatalf("put: %v", err)
 	}
@@ -470,24 +470,72 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 		t.Fatalf("public = %+v, want the address, maintenance mode and robots.txt", pub)
 	}
 
-	got, err = store.Put(ctx, Input{SiteURL: "https://moved.example", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
+	got, err = store.Put(ctx, uuid.Nil, Input{SiteURL: "https://moved.example", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
 	if err != nil || got.SiteURL != "https://moved.example" {
 		t.Fatalf("put new address = %+v, %v", got, err)
 	}
 	if calls := notify.Calls(); len(calls) != 1 {
 		t.Fatalf("notified tags after an address-only change = %v, want no new republish", calls)
 	}
-	if _, err := store.Put(ctx, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
 		t.Fatalf("put maintenance off: %v", err)
 	}
 	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
 		t.Fatalf("notified tags after turning maintenance off = %v, want a second site purge", calls)
 	}
 
-	if _, err := store.Put(ctx, Input{}); err != nil {
+	if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
 		t.Fatalf("put empty: %v", err)
 	}
 	if got, err = store.Get(ctx); err != nil || !got.ScheduledPublishing || got.MaintenanceMode || got.SiteURL != "" {
 		t.Fatalf("after put without the fields = %+v, %v; want defaults", got, err)
+	}
+}
+
+func TestRenderModeSetting(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	store.DefaultRenderMode = RenderStatic
+	ctx := t.Context()
+
+	got, err := store.Get(ctx)
+	if err != nil || got.RenderMode != RenderLive {
+		t.Fatalf("default static without the static publisher = %q, %v; want live", got.RenderMode, err)
+	}
+	_, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderStatic})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "render_mode" {
+		t.Fatalf("put static without the static publisher = %v, want a render_mode ValidationError", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, Input{RenderMode: "hybrid"}); !errors.As(err, &v) || v.Field != "render_mode" {
+		t.Fatalf("put hybrid = %v, want a render_mode ValidationError", err)
+	}
+
+	store.StaticBuilds = true
+	if got, err = store.Get(ctx); err != nil || got.RenderMode != RenderStatic {
+		t.Fatalf("unsaved mode = %q, %v; want the server default static", got.RenderMode, err)
+	}
+	if got, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderLive}); err != nil || got.RenderMode != RenderLive {
+		t.Fatalf("put live = %q, %v", got.RenderMode, err)
+	}
+	pub, err := store.Public(ctx)
+	if err != nil || pub.RenderMode != RenderLive {
+		t.Fatalf("public render mode = %q, %v; want the saved live over the static default", pub.RenderMode, err)
+	}
+	before := len(notify.Calls())
+	if got, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderStatic}); err != nil || got.RenderMode != RenderStatic {
+		t.Fatalf("put static = %q, %v", got.RenderMode, err)
+	}
+	if calls := notify.Calls(); len(calls) != before+1 || calls[before][0] != "site" {
+		t.Fatalf("notified tags = %v, want a site republish that runs the static build", calls)
+	}
+	if pub, err = store.Public(ctx); err != nil || pub.RenderMode != RenderStatic {
+		t.Fatalf("public render mode = %q, %v; want static", pub.RenderMode, err)
+	}
+
+	store.StaticBuilds = false
+	if got, err = store.Get(ctx); err != nil || got.RenderMode != RenderLive {
+		t.Fatalf("saved static after the static publisher is removed = %q, %v; want live", got.RenderMode, err)
 	}
 }

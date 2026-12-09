@@ -8922,7 +8922,8 @@
           "site_url",
           "maintenance_mode",
           "robots_txt",
-          "scheduled_publishing"
+          "scheduled_publishing",
+          "render_mode"
         ],
         "properties": {
           "default_share_image_id": {
@@ -8952,6 +8953,14 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
+          },
+          "render_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "static"
+            ],
+            "description": "How the public site is served: live renders through the front door, static serves the latest static build. Follows the server environment until saved; reads live while the server has no static publisher"
           },
           "google_site_verification": {
             "type": "string"
@@ -9022,6 +9031,15 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "Missing means true"
+          },
+          "render_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "live",
+              "static"
+            ],
+            "description": "live or static; empty or missing follows the server environment. static needs the static publisher. A change republishes the site and is logged with the administrator who made it"
           },
           "languages": {
             "type": "object",
