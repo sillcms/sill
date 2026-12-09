@@ -10,10 +10,10 @@ FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69
 RUN apk add --no-cache ca-certificates \
   && addgroup -S cms \
   && adduser -S -G cms -H -h /nonexistent cms \
-  && mkdir -p /data/media /data/exports \
-  && chown cms:cms /data/media /data/exports
+  && mkdir -p /data/media /var/lib/cms/exports \
+  && chown cms:cms /data/media /var/lib/cms/exports
 COPY --from=build /out/cms-server /usr/local/bin/cms-server
-ENV MEDIA_DIR=/data/media EXPORT_DIR=/data/exports
+ENV MEDIA_DIR=/data/media EXPORT_DIR=/var/lib/cms/exports
 USER cms
 EXPOSE 8080 8795
 ENTRYPOINT ["cms-server"]

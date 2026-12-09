@@ -34,7 +34,8 @@ func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver) *CleanupWorker 
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
 	rows, err := w.pool.Query(ctx, `SELECT id, file_key FROM export_runs
-		WHERE file_key <> '' AND expires_at <= now() ORDER BY expires_at LIMIT 100`)
+		WHERE file_key <> '' AND expires_at <= now() AND status IN ('succeeded', 'failed')
+		ORDER BY expires_at LIMIT 100`)
 	if err != nil {
 		return err
 	}

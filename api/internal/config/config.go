@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -292,6 +293,16 @@ func Load() (Config, error) {
 	default:
 		return c, fmt.Errorf("unknown MEDIA_DRIVER %q (supported: local, s3)", c.MediaDriver)
 	}
+	// Exports can hold drafts and private entries, and the front door serves
+	// both of these directories to anyone.
+	for _, public := range []struct{ name, dir string }{{"MEDIA_DIR", c.MediaDir}, {"STATIC_OUTPUT_DIR", c.StaticOutputDir}} {
+		if public.name == "MEDIA_DIR" && c.MediaDriver != "local" {
+			continue
+		}
+		if within(c.ExportDir, public.dir) {
+			return c, fmt.Errorf("EXPORT_DIR must not be %s or inside it", public.name)
+		}
+	}
 	for _, name := range c.Publishers {
 		switch name {
 		case "cache":
@@ -357,4 +368,30 @@ func getenv(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// within reports whether dir is root or below it, comparing absolute paths
+// with symlinks resolved.
+func within(dir, root string) bool {
+	rel, err := filepath.Rel(resolvePath(root), resolvePath(dir))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolvePath resolves symlinks in the deepest part of p that exists, since
+// the directories may not have been created yet.
+func resolvePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	rest := ""
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if filepath.Dir(dir) == dir {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+	}
 }

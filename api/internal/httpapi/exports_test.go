@@ -238,3 +238,54 @@ func TestExportRunRecordsFailureAfterLastAttempt(t *testing.T) {
 		}
 	}
 }
+
+func TestExportRunFinalUpdateFailureIsRecordedAndCleanedUp(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	createEntryWithStatus(t, app, `{"type":"post","slug":"one","lang":"en","title":"One"}`, "published")
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/exports", adminToken, `{"format":"json"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("create export status = %d body %s", status, body)
+	}
+	id := dataOf[exports.Run](t, body).ID.String()
+	key := "exports/" + id + ".jsonl"
+
+	// The file is stored, then the update that marks the run finished fails.
+	if _, err := pool.Exec(t.Context(), `
+		CREATE OR REPLACE FUNCTION test_refuse_export_success() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'connection lost'; END $$;
+		CREATE TRIGGER test_refuse_export_success BEFORE UPDATE ON export_runs
+		FOR EACH ROW WHEN (NEW.status = 'succeeded') EXECUTE FUNCTION test_refuse_export_success()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS test_refuse_export_success ON export_runs;
+			DROP FUNCTION IF EXISTS test_refuse_export_success()`); err != nil {
+			t.Errorf("drop trigger: %v", err)
+		}
+	})
+
+	cleanup := exports.NewCleanupWorker(pool, driver)
+	for _, tc := range []struct {
+		attempt    int
+		wantStatus string
+	}{{1, "queued"}, {exports.MaxAttempts, "failed"}} {
+		if err := runExportJob(t, pool, driver, id, tc.attempt); err == nil {
+			t.Fatalf("attempt %d succeeded although the final update failed", tc.attempt)
+		}
+		_, body := request(t, app, http.MethodGet, "/api/v1/admin/exports/"+id, adminToken, "")
+		run := dataOf[exports.Run](t, body)
+		if run.Status != tc.wantStatus || run.Error != "could not record the finished export" || run.Downloadable {
+			t.Fatalf("after attempt %d run = %+v, want %s with a safe reason", tc.attempt, run, tc.wantStatus)
+		}
+		if err := cleanup.Work(t.Context(), nil); err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		_, err := driver.Open(t.Context(), key)
+		if tc.wantStatus == "queued" && err != nil {
+			t.Fatalf("cleanup removed the file of a run that will be retried: %v", err)
+		}
+		if tc.wantStatus == "failed" && !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("file of a failed run after cleanup: err = %v, want not found", err)
+		}
+	}
+}

@@ -58,13 +58,16 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		return err
 	})
 	if err != nil {
-		return w.fail(ctx, job, err)
+		return w.fail(ctx, job, "", err)
 	}
 	_, err = w.pool.Exec(ctx, `UPDATE export_runs
 		SET status = 'succeeded', progress = $2, file_key = $3, size_bytes = $4, error = '',
 			finished_at = now(), expires_at = now() + make_interval(secs => $5)
 		WHERE id = $1`, job.Args.RunID, written, key, size, FileTTL.Seconds())
-	return err
+	if err != nil {
+		return w.fail(ctx, job, key, stageError{"could not record the finished export", err})
+	}
+	return nil
 }
 
 func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(int) error) (string, int64, int, error) {
@@ -97,8 +100,10 @@ func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(
 }
 
 // fail records the reason and returns err so River retries; after the last
-// attempt the run is marked failed.
-func (w *Worker) fail(ctx context.Context, job *river.Job[RunArgs], err error) error {
+// attempt the run is marked failed. A file already written under key is
+// recorded as expired, so the cleanup job deletes it once the run fails or a
+// retry replaces it.
+func (w *Worker) fail(ctx context.Context, job *river.Job[RunArgs], key string, err error) error {
 	reason := "export failed"
 	if se, ok := errors.AsType[stageError](err); ok {
 		reason = se.reason
@@ -107,9 +112,13 @@ func (w *Worker) fail(ctx context.Context, job *river.Job[RunArgs], err error) e
 	if job.Attempt >= job.MaxAttempts {
 		status, finished = "failed", true
 	}
-	if _, uerr := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE export_runs
-		SET status = $2, error = $3, finished_at = CASE WHEN $4 THEN now() END
-		WHERE id = $1`, job.Args.RunID, status, reason, finished); uerr != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if _, uerr := w.pool.Exec(ctx, `UPDATE export_runs
+		SET status = $2, error = $3, finished_at = CASE WHEN $4 THEN now() END,
+			file_key = CASE WHEN $5 <> '' THEN $5 ELSE file_key END,
+			expires_at = CASE WHEN $5 <> '' THEN now() ELSE expires_at END
+		WHERE id = $1`, job.Args.RunID, status, reason, finished, key); uerr != nil {
 		return fmt.Errorf("record export failure: %w (after %w)", uerr, err)
 	}
 	return err
