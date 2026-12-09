@@ -113,6 +113,7 @@ func New(d Deps) *fiber.App {
 	registerPasskeyRoutes(app, d)
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
 	registerSessionRoutes(adm, d)
+	registerPreferenceRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)

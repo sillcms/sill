@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,6 +241,44 @@ func TestCacheReloadsOnPurge(t *testing.T) {
 	t.Fatal("settings cache did not reload after a purge")
 }
 
+type switchableSource struct {
+	mu sync.Mutex
+	p  Public
+}
+
+func (s *switchableSource) Public(context.Context) (Public, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.p, nil
+}
+
+func (s *switchableSource) set(p Public) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p = p
+}
+
+func TestCacheSafetyNetReloadWithoutPurge(t *testing.T) {
+	source := &switchableSource{p: Public{MaintenanceMode: true}}
+	cache, err := NewCache(t.Context(), source)
+	if err != nil {
+		t.Fatalf("new cache: %v", err)
+	}
+	cache.ReloadInterval = 5 * time.Millisecond
+	source.set(Public{RobotsTxt: "User-agent: *\n"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go cache.Run(ctx, nil)
+	for ctx.Err() == nil {
+		if p, _ := cache.Public(ctx); !p.MaintenanceMode && p.RobotsTxt != "" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("cache kept maintenance mode on without a purge notification")
+}
+
 func TestDecodeInputRejectsTrailingData(t *testing.T) {
 	for _, body := range []string{`{}}`, `{} {}`, `{}]`, `{} x`} {
 		if _, err := DecodeInput(strings.NewReader(body)); err == nil {
@@ -350,5 +389,105 @@ func TestShareImageMustBeLiveImage(t *testing.T) {
 		if !errors.As(err, &v) || v.Field != "default_share_image_id" {
 			t.Errorf("%s share image: put = %v, want default_share_image_id validation error", name, err)
 		}
+	}
+}
+
+func TestNormalizeSiteURLAndRobotsTxt(t *testing.T) {
+	tests := []struct {
+		name    string
+		siteURL string
+		robots  string
+		want    string
+		ok      bool
+	}{
+		{"empty", "", "", "", true},
+		{"origin", " https://example.com/ ", "", "https://example.com", true},
+		{"origin with port", "http://localhost:8080", "", "http://localhost:8080", true},
+		{"highest port", "https://example.com:65535", "", "https://example.com:65535", true},
+		{"port out of range", "https://example.com:65536", "", "", false},
+		{"port zero", "https://example.com:0", "", "", false},
+		{"empty port", "https://example.com:", "", "", false},
+		{"no scheme", "example.com", "", "", false},
+		{"other scheme", "ftp://example.com", "", "", false},
+		{"path", "https://example.com/blog", "", "", false},
+		{"query", "https://example.com/?a=1", "", "", false},
+		{"fragment", "https://example.com/#top", "", "", false},
+		{"userinfo", "https://user:pw@example.com", "", "", false},
+		{"long url", "https://" + strings.Repeat("a", MaxSiteURL) + ".com", "", "", false},
+		{"robots with line breaks", "", "User-agent: *\r\nDisallow:\t/tmp/\n", "", true},
+		{"robots control character", "", "User-agent: *\x00", "", false},
+		{"robots too long", "", strings.Repeat("#", MaxRobotsTxt+1), "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := Input{SiteURL: tt.siteURL, RobotsTxt: tt.robots}
+			err := in.normalize()
+			if tt.ok {
+				if err != nil || in.SiteURL != tt.want {
+					t.Fatalf("normalize() = %v, site_url %q; want ok, %q", err, in.SiteURL, tt.want)
+				}
+				return
+			}
+			var v ValidationError
+			if !errors.As(err, &v) || (v.Field != "site_url" && v.Field != "robots_txt") {
+				t.Fatalf("normalize() = %v, want a site_url or robots_txt ValidationError", err)
+			}
+		})
+	}
+}
+
+func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	ctx := t.Context()
+
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !got.ScheduledPublishing || got.MaintenanceMode || got.SiteURL != "" || got.RobotsTxt != "" {
+		t.Fatalf("defaults with no settings row = %+v, want scheduling on and the rest empty", got)
+	}
+
+	off := false
+	robots := "User-agent: *\nDisallow: /drafts/\n"
+	got, err = store.Put(ctx, Input{SiteURL: "https://example.com/", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if got.SiteURL != "https://example.com" || !got.MaintenanceMode || got.RobotsTxt != robots || got.ScheduledPublishing {
+		t.Fatalf("put returned %+v", got)
+	}
+	if calls := notify.Calls(); len(calls) != 1 || len(calls[0]) != 1 || calls[0][0] != "site" {
+		t.Fatalf("notified tags = %v, want one site purge", calls)
+	}
+	pub, err := store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if pub.SiteURL != "https://example.com" || !pub.MaintenanceMode || pub.RobotsTxt != robots {
+		t.Fatalf("public = %+v, want the address, maintenance mode and robots.txt", pub)
+	}
+
+	got, err = store.Put(ctx, Input{SiteURL: "https://moved.example", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
+	if err != nil || got.SiteURL != "https://moved.example" {
+		t.Fatalf("put new address = %+v, %v", got, err)
+	}
+	if calls := notify.Calls(); len(calls) != 1 {
+		t.Fatalf("notified tags after an address-only change = %v, want no new republish", calls)
+	}
+	if _, err := store.Put(ctx, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
+		t.Fatalf("put maintenance off: %v", err)
+	}
+	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
+		t.Fatalf("notified tags after turning maintenance off = %v, want a second site purge", calls)
+	}
+
+	if _, err := store.Put(ctx, Input{}); err != nil {
+		t.Fatalf("put empty: %v", err)
+	}
+	if got, err = store.Get(ctx); err != nil || !got.ScheduledPublishing || got.MaintenanceMode || got.SiteURL != "" {
+		t.Fatalf("after put without the fields = %+v, %v; want defaults", got, err)
 	}
 }

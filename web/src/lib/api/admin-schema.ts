@@ -1056,6 +1056,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's admin preferences
+         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace the signed-in user's admin preferences
+         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/login-history": {
         parameters: {
             query?: never;
@@ -1691,6 +1715,14 @@ export interface components {
             default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url: string;
+            /** @description When true the front door answers page requests with 503 and Retry-After */
+            maintenance_mode: boolean;
+            /** @description Served verbatim at /robots.txt; empty keeps the generated file */
+            robots_txt: string;
+            /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
+            scheduled_publishing: boolean;
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -1714,6 +1746,14 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            site_url?: string;
+            /** @description Missing means false */
+            maintenance_mode?: boolean;
+            /** @description Full robots.txt text; empty keeps the generated file */
+            robots_txt?: string;
+            /** @description Missing means true */
+            scheduled_publishing?: boolean;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -1737,6 +1777,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -1843,6 +1886,16 @@ export interface components {
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+        };
+        UserPreferences: {
+            /** @description Admin interface language tag such as en or he; empty means the admin default */
+            admin_locale?: string;
+            /** @description Home sections in display order; ids are unique */
+            home_sections?: components["schemas"]["HomeSection"][];
+        };
+        HomeSection: {
+            id: string;
+            visible: boolean;
         };
         SessionPolicy: {
             /** @description Seconds without a request after which a session ends */
@@ -4552,6 +4605,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

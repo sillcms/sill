@@ -92,6 +92,8 @@ type NotifyListener struct {
 	// Settings is reloaded on every purge notification, before the pages.
 	Settings RedirectReloader
 	OnError  func(error)
+
+	listened bool
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
@@ -124,6 +126,15 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, `LISTEN `+pgx.Identifier{channel}.Sanitize()); err != nil {
 		return err
 	}
+	// Notifications sent while the connection was down are lost, so settings
+	// reload after every reconnect. The first connect needs none: the cache
+	// was loaded at startup.
+	if l.listened && l.Settings != nil {
+		if err := reloadWithRetry(ctx, l.Settings); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
+			l.OnError(err)
+		}
+	}
+	l.listened = true
 	for {
 		notification, err := conn.Conn().WaitForNotification(ctx)
 		if err != nil {

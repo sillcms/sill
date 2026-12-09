@@ -1,5 +1,6 @@
-// Package settings stores typed site settings: site-wide verification tags, SEO
-// defaults and a site name, tagline, description and home page per language. Every key is a column, so
+// Package settings stores typed site settings: site-wide verification tags,
+// SEO defaults, address, maintenance mode, robots.txt and scheduling switch,
+// and a site name, tagline, description and home page per language. Every key is a column, so
 // an unknown key is a decode error rather than a silently stored blob.
 package settings
 
@@ -9,8 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +47,8 @@ const (
 	MaxDescription  = 300
 	MaxTimezone     = 64
 	MaxSEOTemplate  = 500
+	MaxSiteURL      = 2048
+	MaxRobotsTxt    = 10000
 	DefaultTimezone = "UTC"
 )
 
@@ -55,6 +61,10 @@ type Settings struct {
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
+	SiteURL                string                      `json:"site_url"`
+	MaintenanceMode        bool                        `json:"maintenance_mode"`
+	RobotsTxt              string                      `json:"robots_txt"`
+	ScheduledPublishing    bool                        `json:"scheduled_publishing"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
@@ -91,24 +101,32 @@ type LanguageSettings struct {
 }
 
 // Input replaces all settings. Languages missing from the map lose their
-// per-language values, and an empty Timezone means DefaultTimezone.
+// per-language values, an empty Timezone means DefaultTimezone, and a nil
+// ScheduledPublishing means on.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
+	SiteURL                string                      `json:"site_url"`
+	MaintenanceMode        bool                        `json:"maintenance_mode"`
+	RobotsTxt              string                      `json:"robots_txt"`
+	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 }
 
-// Public is what the renderer needs. Home is set only when the chosen entry is
-// published. DefaultShareImage is the site path of the share image, set only
-// while that media item is live.
+// Public is what the renderer and the front door need. Home is set only when
+// the chosen entry is published. DefaultShareImage is the site path of the
+// share image, set only while that media item is live.
 type Public struct {
 	SEOTemplates           SEOTemplates              `json:"seo_templates"`
 	DefaultShareImage      string                    `json:"default_share_image,omitempty"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
+	SiteURL                string                    `json:"site_url,omitempty"`
+	MaintenanceMode        bool                      `json:"maintenance_mode,omitempty"`
+	RobotsTxt              string                    `json:"robots_txt,omitempty"`
 	Languages              map[string]PublicLanguage `json:"languages"`
 }
 
@@ -170,6 +188,18 @@ func (in *Input) normalize() error {
 	if err := checkSEOTemplates(in.SEOTemplates); err != nil {
 		return err
 	}
+	siteURL, err := normalSiteURL(in.SiteURL)
+	if err != nil {
+		return err
+	}
+	in.SiteURL = siteURL
+	if err := checkRobotsTxt(in.RobotsTxt); err != nil {
+		return err
+	}
+	if in.ScheduledPublishing == nil {
+		on := true
+		in.ScheduledPublishing = &on
+	}
 	for lang, ls := range in.Languages {
 		if !langRe.MatchString(lang) {
 			return ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "languages"}
@@ -219,6 +249,43 @@ func checkSEOTemplates(t SEOTemplates) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// normalSiteURL accepts an empty value or an absolute http(s) origin, and
+// returns the origin without a trailing slash.
+func normalSiteURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	invalid := ValidationError{Msg: "site_url must be an http or https origin such as https://example.com", Field: "site_url"}
+	if len(raw) > MaxSiteURL {
+		return "", invalid
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
+		u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
+		return "", invalid
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", invalid
+		}
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// checkRobotsTxt allows the line breaks and tabs a robots.txt file needs and
+// no other control characters.
+func checkRobotsTxt(s string) error {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxRobotsTxt {
+		return ValidationError{Msg: fmt.Sprintf("robots_txt must be at most %d characters", MaxRobotsTxt), Field: "robots_txt"}
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' }) >= 0 {
+		return ValidationError{Msg: "robots_txt must not contain control characters other than line breaks and tabs", Field: "robots_txt"}
 	}
 	return nil
 }
@@ -276,7 +343,9 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_page_title_template, ''), COALESCE(s.seo_page_description_template, ''),
 			COALESCE(s.seo_category_noindex, false), COALESCE(s.seo_tag_noindex, false),
 			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
-			s.seo_share_image_id, s.updated_at
+			s.seo_share_image_id,
+			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
+			COALESCE(s.scheduled_publishing, true), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
@@ -286,7 +355,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Page.Title, &out.SEOTemplates.Page.Description,
 			&out.SEOTemplates.Category.Noindex, &out.SEOTemplates.Tag.Noindex,
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
-			&out.DefaultShareImageID, &out.UpdatedAt)
+			&out.DefaultShareImageID,
+			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -323,12 +393,18 @@ func nullable(s string) *string {
 }
 
 // Put replaces all settings and records the site-wide publish tag in the same
-// transaction: the site name and verification tags appear on every page.
+// transaction: the site name and verification tags appear on every page, so
+// every page is republished. A save that changes only SiteURL republishes
+// nothing, because no page uses it.
 func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
+		before, err := get(ctx, tx)
+		if err != nil {
+			return Settings{}, err
+		}
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
@@ -337,8 +413,9 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
 				seo_tag_title_template, seo_tag_description_template,
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
-				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id)
-			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
+				site_url, maintenance_mode, robots_txt, scheduled_publishing)
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -352,11 +429,14 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 				seo_page_description_template = EXCLUDED.seo_page_description_template,
 				seo_category_noindex = EXCLUDED.seo_category_noindex, seo_tag_noindex = EXCLUDED.seo_tag_noindex,
 				seo_post_noindex = EXCLUDED.seo_post_noindex, seo_page_noindex = EXCLUDED.seo_page_noindex,
-				seo_share_image_id = EXCLUDED.seo_share_image_id, updated_at = now()`,
+				seo_share_image_id = EXCLUDED.seo_share_image_id,
+				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
+				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing, updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
-			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID); err != nil {
+			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
+			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -368,11 +448,27 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 				return Settings{}, mapErr(err)
 			}
 		}
+		after, err := get(ctx, tx)
+		if err != nil {
+			return Settings{}, err
+		}
+		if onlySiteURLChanged(before, after) {
+			return after, nil
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
-		return get(ctx, tx)
+		return after, nil
 	})
+}
+
+func onlySiteURLChanged(before, after Settings) bool {
+	if before.SiteURL == after.SiteURL {
+		return false
+	}
+	before.SiteURL, after.SiteURL = "", ""
+	before.UpdatedAt, after.UpdatedAt = nil, nil
+	return reflect.DeepEqual(before, after)
 }
 
 // Public reads the renderer's view in one round trip.
@@ -385,12 +481,14 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
 			s.seo_tag_title_template, s.seo_tag_description_template,
 			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
-			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key
+			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
+			s.site_url, s.maintenance_mode, s.robots_txt
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
-		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey)
+		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
+		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
@@ -458,15 +556,38 @@ type PublicSource interface {
 // since publishing or moving the home entry changes it too; a failed reload
 // keeps the last good snapshot.
 type Cache struct {
-	source PublicSource
+	source         PublicSource
+	ReloadInterval time.Duration
 
 	mu   sync.RWMutex
 	snap Public
 }
 
 func NewCache(ctx context.Context, source PublicSource) (*Cache, error) {
-	c := &Cache{source: source}
+	c := &Cache{source: source, ReloadInterval: time.Minute}
 	return c, c.Reload(ctx)
+}
+
+// Run reloads every ReloadInterval until ctx ends, so a missed notification or
+// a failed reload cannot leave maintenance mode or robots.txt stale for good.
+// Reload errors keep the previous snapshot and are passed to report.
+func (c *Cache) Run(ctx context.Context, report func(error)) {
+	interval := c.ReloadInterval
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.Reload(ctx); err != nil && ctx.Err() == nil && report != nil {
+				report(err)
+			}
+		}
+	}
 }
 
 func (c *Cache) Reload(ctx context.Context) error {
