@@ -218,7 +218,7 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
             >
               {preview.isPending ? 'Preparing preview…' : 'Preview'}
             </button>
-            {preview.data && !preview.isPending && (
+            {preview.data && !preview.isPending && !unsaved && (
               <a href={preview.data.url} target="_blank" rel="noopener noreferrer">
                 Open preview
               </a>
