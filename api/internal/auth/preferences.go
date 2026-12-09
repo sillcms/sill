@@ -13,6 +13,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// CapPreferencesManageOwn lets a user read and replace their own admin
+// preferences. Every role has it; an OAuth token has it only when granted.
+const CapPreferencesManageOwn Capability = "preferences:manage_own"
+
 const maxHomeSections = 50
 
 var (
