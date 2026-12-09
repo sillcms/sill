@@ -1,5 +1,6 @@
-// Package settings stores typed site settings: site-wide verification tags and
-// a site name, tagline and home page per language. Every key is a column, so
+// Package settings stores typed site settings: site-wide verification tags,
+// address, maintenance mode, robots.txt and scheduling switch, and a site
+// name, tagline and home page per language. Every key is a column, so
 // an unknown key is a decode error rather than a silently stored blob.
 package settings
 
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,6 +44,8 @@ const (
 	MaxTagline      = 300
 	MaxTimezone     = 64
 	MaxSEOTemplate  = 500
+	MaxSiteURL      = 2048
+	MaxRobotsTxt    = 10000
 	DefaultTimezone = "UTC"
 )
 
@@ -53,6 +57,10 @@ type Settings struct {
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
+	SiteURL                string                      `json:"site_url"`
+	MaintenanceMode        bool                        `json:"maintenance_mode"`
+	RobotsTxt              string                      `json:"robots_txt"`
+	ScheduledPublishing    bool                        `json:"scheduled_publishing"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
@@ -78,21 +86,29 @@ type LanguageSettings struct {
 }
 
 // Input replaces all settings. Languages missing from the map lose their
-// per-language values, and an empty Timezone means DefaultTimezone.
+// per-language values, an empty Timezone means DefaultTimezone, and a nil
+// ScheduledPublishing means on.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
+	SiteURL                string                      `json:"site_url"`
+	MaintenanceMode        bool                        `json:"maintenance_mode"`
+	RobotsTxt              string                      `json:"robots_txt"`
+	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 }
 
-// Public is what the renderer needs. Home is set only when the chosen entry is
-// published.
+// Public is what the renderer and the front door need. Home is set only when
+// the chosen entry is published.
 type Public struct {
 	SEOTemplates           SEOTemplates              `json:"seo_templates"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
+	SiteURL                string                    `json:"site_url,omitempty"`
+	MaintenanceMode        bool                      `json:"maintenance_mode,omitempty"`
+	RobotsTxt              string                    `json:"robots_txt,omitempty"`
 	Languages              map[string]PublicLanguage `json:"languages"`
 }
 
@@ -153,6 +169,18 @@ func (in *Input) normalize() error {
 	if err := checkSEOTemplates(in.SEOTemplates); err != nil {
 		return err
 	}
+	siteURL, err := normalSiteURL(in.SiteURL)
+	if err != nil {
+		return err
+	}
+	in.SiteURL = siteURL
+	if err := checkRobotsTxt(in.RobotsTxt); err != nil {
+		return err
+	}
+	if in.ScheduledPublishing == nil {
+		on := true
+		in.ScheduledPublishing = &on
+	}
 	for lang, ls := range in.Languages {
 		if !langRe.MatchString(lang) {
 			return ValidationError{Msg: fmt.Sprintf("unknown language %q", lang), Field: "languages"}
@@ -194,6 +222,37 @@ func checkSEOTemplates(t SEOTemplates) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// normalSiteURL accepts an empty value or an absolute http(s) origin, and
+// returns the origin without a trailing slash.
+func normalSiteURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	invalid := ValidationError{Msg: "site_url must be an http or https origin such as https://example.com", Field: "site_url"}
+	if len(raw) > MaxSiteURL {
+		return "", invalid
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", invalid
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// checkRobotsTxt allows the line breaks and tabs a robots.txt file needs and
+// no other control characters.
+func checkRobotsTxt(s string) error {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxRobotsTxt {
+		return ValidationError{Msg: fmt.Sprintf("robots_txt must be at most %d characters", MaxRobotsTxt), Field: "robots_txt"}
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' }) >= 0 {
+		return ValidationError{Msg: "robots_txt must not contain control characters other than line breaks and tabs", Field: "robots_txt"}
 	}
 	return nil
 }
@@ -246,12 +305,15 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			s.google_site_verification, s.bing_site_verification, COALESCE(s.timezone, $1),
 			COALESCE(s.seo_title_template, ''), COALESCE(s.seo_description_template, ''),
 			COALESCE(s.seo_category_title_template, ''), COALESCE(s.seo_category_description_template, ''),
-			COALESCE(s.seo_tag_title_template, ''), COALESCE(s.seo_tag_description_template, ''), s.updated_at
+			COALESCE(s.seo_tag_title_template, ''), COALESCE(s.seo_tag_description_template, ''),
+			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
+			COALESCE(s.scheduled_publishing, true), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
 			&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
-			&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description, &out.UpdatedAt)
+			&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description,
+			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -288,7 +350,8 @@ func nullable(s string) *string {
 }
 
 // Put replaces all settings and records the site-wide publish tag in the same
-// transaction: the site name and verification tags appear on every page.
+// transaction: the site name, address and verification tags appear on every
+// page, so every page is republished.
 func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
@@ -296,18 +359,22 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
 		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
-				seo_tag_title_template, seo_tag_description_template)
-			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9)
+				seo_tag_title_template, seo_tag_description_template,
+				site_url, maintenance_mode, robots_txt, scheduled_publishing)
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
 				seo_category_title_template = EXCLUDED.seo_category_title_template,
 				seo_category_description_template = EXCLUDED.seo_category_description_template,
 				seo_tag_title_template = EXCLUDED.seo_tag_title_template,
-				seo_tag_description_template = EXCLUDED.seo_tag_description_template, updated_at = now()`,
+				seo_tag_description_template = EXCLUDED.seo_tag_description_template,
+				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
+				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing, updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			in.SEOTemplates.Title, in.SEOTemplates.Description, in.SEOTemplates.Category.Title, in.SEOTemplates.Category.Description,
-			in.SEOTemplates.Tag.Title, in.SEOTemplates.Tag.Description); err != nil {
+			in.SEOTemplates.Tag.Title, in.SEOTemplates.Tag.Description,
+			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -332,11 +399,12 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 	var google, bing *string
 	err := s.pool.QueryRow(ctx, `SELECT google_site_verification, bing_site_verification,
 			seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
-			seo_tag_title_template, seo_tag_description_template
+			seo_tag_title_template, seo_tag_description_template, site_url, maintenance_mode, robots_txt
 		FROM site_settings`).Scan(&google, &bing,
 		&out.SEOTemplates.Title, &out.SEOTemplates.Description,
 		&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
-		&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description)
+		&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description,
+		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}

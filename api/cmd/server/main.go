@@ -137,12 +137,13 @@ func main() {
 
 	settingsStore := sitesettings.NewStore(pool, notifier)
 	var publicSettings sitesettings.PublicSource = settingsStore
-	var settingsCache *sitesettings.Cache
+	// The front door reads maintenance mode and robots.txt from this cache on
+	// every request, so it exists even when the page cache is off.
+	settingsCache, err := sitesettings.NewCache(ctx, settingsStore)
+	if err != nil {
+		fatal("settings cache", err)
+	}
 	if cfg.PageCache == "memory" {
-		settingsCache, err = sitesettings.NewCache(ctx, settingsStore)
-		if err != nil {
-			fatal("settings cache", err)
-		}
 		publicSettings = settingsCache
 	}
 
@@ -182,6 +183,10 @@ func main() {
 		ReadyCheck:     pool.Ping,
 		MeterProvider:  logging.MeterProvider(),
 		BotAuthKey:     signingKey,
+		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
+			p, err := settingsCache.Public(ctx)
+			return sitecache.SiteBehavior{MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt}, err
+		},
 	}
 	if cfg.SiteRenderMode == "static" {
 		siteConfig.StaticDir = cfg.StaticOutputDir

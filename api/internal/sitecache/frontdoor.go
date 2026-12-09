@@ -87,6 +87,16 @@ type Config struct {
 	BotAuthKey        *botauth.Key
 	BotVerifier       *botauth.Verifier
 	MeterProvider     metric.MeterProvider
+	// SiteBehavior is read on every page request, so it must not query the
+	// database.
+	SiteBehavior func(context.Context) (SiteBehavior, error)
+}
+
+// SiteBehavior is the part of the site settings the front door applies itself.
+type SiteBehavior struct {
+	MaintenanceMode bool
+	// RobotsTxt replaces the renderer's /robots.txt when not empty.
+	RobotsTxt string
 }
 
 type frontDoor struct {
@@ -113,6 +123,7 @@ type frontDoor struct {
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
 	metrics          *frontDoorMetrics
+	siteBehavior     func(context.Context) (SiteBehavior, error)
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -209,7 +220,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
-		metrics: metrics,
+		metrics: metrics, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -307,6 +318,28 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 	return c.Send(body)
 }
 
+func (d *frontDoor) serveRobots(c fiber.Ctx, body string, head bool) error {
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if head {
+		return c.Status(fiber.StatusOK).Send(nil)
+	}
+	return c.SendString(body)
+}
+
+// serveMaintenance answers 503 with Retry-After so crawlers keep the pages
+// indexed, and no-store so no cache in front keeps the notice after it ends.
+func serveMaintenance(c fiber.Ctx, head bool) error {
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderRetryAfter, "3600")
+	c.Status(fiber.StatusServiceUnavailable)
+	if head {
+		return c.Send(nil)
+	}
+	return c.SendString("This site is down for maintenance. Please try again later.\n")
+}
+
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
@@ -399,6 +432,18 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	method := c.Method()
 	if (method == http.MethodGet || method == http.MethodHead) && c.Path() == botauth.DirectoryPath {
 		return d.serveBotDirectory(c, method == http.MethodHead)
+	}
+	if d.siteBehavior != nil {
+		// A failed read serves the site as usual rather than taking it down.
+		if b, err := d.siteBehavior(requestContext(c)); err == nil {
+			isRobots := c.Path() == "/robots.txt"
+			if isRobots && b.RobotsTxt != "" && (method == http.MethodGet || method == http.MethodHead) {
+				return d.serveRobots(c, b.RobotsTxt, method == http.MethodHead)
+			}
+			if b.MaintenanceMode && !isRobots {
+				return serveMaintenance(c, method == http.MethodHead)
+			}
+		}
 	}
 	if d.static != nil {
 		path := c.Path()
