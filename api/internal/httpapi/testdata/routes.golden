@@ -34,6 +34,7 @@ GET /api/v1/admin/redirects/suggestions 2
 GET /api/v1/admin/not-found 2
 GET /api/v1/admin/entries/:id/revisions 2
 GET /api/v1/admin/entries/:id/revisions/:rev 2
+GET /api/v1/admin/entries/:id/preview-links 2
 GET /api/v1/admin/media 2
 GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
@@ -71,6 +72,7 @@ POST /oauth/authorize 3
 POST /oauth/token 2
 POST /mcp 1
 POST /api/public/v1 1
+POST /api/public/v1/preview 1
 POST /api/public/v1 1
 POST /api/v1/admin/session 1
 POST /api/v1/admin/session/two-factor 1
@@ -87,6 +89,7 @@ POST /api/v1/admin/redirects 3
 POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
 POST /api/v1/admin/entries/:id/draft/publish 2
 POST /api/v1/admin/entries/:id/draft/schedule 2
+POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
@@ -126,6 +129,7 @@ DELETE /api/v1/admin/sessions/:id 1
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2
+DELETE /api/v1/admin/entries/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2

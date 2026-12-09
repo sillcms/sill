@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entriesPage, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 
 function recorder(status: number, payload?: unknown) {
@@ -191,5 +191,34 @@ describe("keyset-backed site reads", () => {
       expect(result?.translations).toEqual([{ lang: "de", slug: "hallo", url: "https://example.test/de/blog/hallo/" }]);
       expect(result?.terms).toEqual([{ id: "term-1", taxonomy: "tag", slug: "news", name: "News" }]);
     });
+  });
+});
+
+describe("previewEntry", () => {
+  test("posts the token in the body, never the URL, and returns the working copy", async () => {
+    const draft: Entry = { ...entry(1), title: "Draft", terms: [{ id: "t", taxonomy: "tag", slug: "news", name: "News" }] };
+    const { calls, fetch } = recorder(200, { data: draft });
+    const result = await previewEntry("pv_secret", fetch);
+    expect(result).toEqual({ state: "ok", entry: draft, translations: [], terms: draft.terms ?? [] });
+    const call = mustAt(calls, 0);
+    expect(new URL(call.url).pathname).toBe("/api/public/v1/preview");
+    expect(call.url).not.toContain("pv_secret");
+    expect(call.init.method).toBe("POST");
+    expect(JSON.parse(String(call.init.body))).toEqual({ token: "pv_secret" });
+  });
+
+  test.each([
+    [410, "expired"],
+    [404, "not-found"],
+  ] as const)("maps HTTP %i to the %s state", async (status, state) => {
+    const { fetch } = recorder(status, { status });
+    expect(await previewEntry("pv_x", fetch)).toEqual({ state });
+  });
+
+  test("throws on other failures so the front door shows the not-ready page", async () => {
+    const { fetch } = recorder(500, { status: 500 });
+    const error = await previewEntry("pv_x", fetch).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain("CMS /preview: 500");
   });
 });

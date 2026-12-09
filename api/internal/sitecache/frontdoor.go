@@ -266,6 +266,11 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Head("/media/*", door.serveMedia)
 	}
 	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
+	// A static export has no renderer to draw drafts with.
+	if static == nil {
+		app.Get("/preview/:token", door.servePreview)
+		app.Head("/preview/:token", door.servePreview)
+	}
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not

@@ -298,6 +298,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
 		return c.Send(openapi.Public)
 	})
+	registerRendererPreviewRoute(api, d)
 	api.Use(func(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	})
