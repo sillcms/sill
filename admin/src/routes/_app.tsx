@@ -32,6 +32,8 @@ function AppShell() {
         <span className="brand">CMS</span>
         <nav aria-label="Main" className="shell-nav">
           <Link to="/entries">Entries</Link>
+          <Link to="/menus">Menus</Link>
+          <Link to="/terms">Categories and tags</Link>
         </nav>
         <div className="shell-user">
           <span>
