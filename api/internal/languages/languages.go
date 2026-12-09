@@ -17,6 +17,7 @@ import (
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 const (
@@ -137,6 +138,10 @@ func (s *Store) Create(ctx context.Context, in Input) (Language, error) {
 		if err := lock(ctx, tx); err != nil {
 			return Language{}, err
 		}
+		before, err := redirects.ActiveLanguages(ctx, tx)
+		if err != nil {
+			return Language{}, err
+		}
 		created, err := scan(tx.QueryRow(ctx, `INSERT INTO languages (code, name, url_prefix, is_default, active, direction)
 			VALUES ($1, $2, $3, false, $4, $5) RETURNING `+cols, l.Code, l.Name, l.URLPrefix, l.Active, l.Direction))
 		if db.IsUniqueViolation(err) {
@@ -149,6 +154,9 @@ func (s *Store) Create(ctx context.Context, in Input) (Language, error) {
 			return Language{}, err
 		}
 		if created.Active {
+			if err := recordMove(ctx, tx, before); err != nil {
+				return Language{}, err
+			}
 			if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 				return Language{}, fmt.Errorf("queue publish: %w", err)
 			}
@@ -159,10 +167,15 @@ func (s *Store) Create(ctx context.Context, in Input) (Language, error) {
 
 // Update changes one language. The default language cannot be deactivated,
 // given a URL prefix or unset; another language takes its place by setting
-// IsDefault. It returns ErrNotFound and ValidationError like Create.
+// IsDefault. When a language's URL prefix changes, its old addresses redirect
+// to the new ones. It returns ErrNotFound and ValidationError like Create.
 func (s *Store) Update(ctx context.Context, code string, in Update) (Language, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Language, error) {
 		if err := lock(ctx, tx); err != nil {
+			return Language{}, err
+		}
+		before, err := redirects.ActiveLanguages(ctx, tx)
+		if err != nil {
 			return Language{}, err
 		}
 		l, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM languages WHERE code = $1`, code))
@@ -227,11 +240,27 @@ func (s *Store) Update(ctx context.Context, code string, in Update) (Language, e
 		if err := checkPrefixes(ctx, tx, touched, makeDefault); err != nil {
 			return Language{}, err
 		}
+		if err := recordMove(ctx, tx, before); err != nil {
+			return Language{}, err
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Language{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return updated, nil
 	})
+}
+
+// recordMove updates redirects for the change from the active languages
+// before to the current ones.
+func recordMove(ctx context.Context, tx pgx.Tx, before []redirects.Language) error {
+	after, err := redirects.ActiveLanguages(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := redirects.RecordLanguageMoveTx(ctx, tx, before, after); err != nil {
+		return fmt.Errorf("record language redirects: %w", err)
+	}
+	return nil
 }
 
 // normalize validates the fields every language needs. URLPrefix is checked
@@ -257,7 +286,9 @@ func validPrefix(prefix string) bool {
 	return prefixRe.MatchString(prefix) && !reservedPrefixes[prefix]
 }
 
-// lock serializes language writes so the checks below see a stable set.
+// lock serializes language writes so the checks below see a stable set. It
+// also waits for entry and term writes holding redirects.LockAddressesTx, so
+// checkPrefixes and the redirects a move records see their committed result.
 func lock(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE ROW EXCLUSIVE MODE`)
 	return err

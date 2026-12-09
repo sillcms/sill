@@ -7608,7 +7608,7 @@
           },
           "source_changed": {
             "type": "boolean",
-            "description": "True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done."
+            "description": "True when the default-language source entry's title, body, SEO, excerpt or cover changed and this language version has not since been explicitly marked done."
           },
           "draft_publish_at": {
             "type": "string",
@@ -7622,6 +7622,38 @@
           "draft_needs_review_reason": {
             "type": "string",
             "description": "Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content."
+          },
+          "cover_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The media item used as the cover image; absent when the entry has none."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Short summary for lists and previews; empty when not set."
+          },
+          "cover": {
+            "type": "object",
+            "description": "Admin reads only, present when the entry has a cover image.",
+            "required": ["id", "url", "mime", "alt"],
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "url": {"type": "string", "description": "Site path of the image, e.g. /media/2026/12/cover.png."},
+              "mime": {"type": "string"},
+              "width": {"type": "integer"},
+              "height": {"type": "integer"},
+              "alt": {"type": "string"}
+            }
+          },
+          "author": {
+            "type": "object",
+            "description": "Admin reads only, present when the entry has an author.",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "name": {"type": "string", "description": "The author's display name, or their name when they have not set one."},
+              "avatar_url": {"type": "string", "description": "Site path of the author's profile photo; absent when they have none."}
+            }
           },
           "editor_id": {
             "type": "string",
@@ -7661,7 +7693,8 @@
           "updated_at",
           "version",
           "translation_status",
-          "source_changed"
+          "source_changed",
+          "excerpt"
         ]
       },
       "EntryInput": {
@@ -7706,6 +7739,21 @@
               "done"
             ],
             "description": "Optional translation workflow state. Omitted leaves the current state unchanged on update and starts in_progress on create. Only explicitly setting done clears source_changed; ordinary content saves, publishing a draft and unpublishing keep it."
+          },
+          "cover_media_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "A live uploaded image to use as the cover. Omitted keeps the current cover; null removes it. Like the other content fields, a change to a published entry goes to its working draft."
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Omitted keeps the current excerpt; an empty string clears it."
+          },
+          "author_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry."
           }
         },
         "required": [

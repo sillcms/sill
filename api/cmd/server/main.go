@@ -114,7 +114,7 @@ func main() {
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
-	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
+	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
 	mailer, adminURL := newMailer()
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
@@ -253,7 +253,7 @@ func main() {
 		LogRequests:      cfg.LogRequests,
 		Menus:            menuStore,
 		Terms:            terms.NewStore(pool, notifier),
-		Webhooks:         webhooks.NewStore(pool),
+		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
 		Previews:         previews.NewStore(pool),
 		TrustedProxies:   trustedProxies,
 		Settings:         settingsStore,

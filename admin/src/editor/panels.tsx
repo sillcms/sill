@@ -15,6 +15,7 @@ import {
   settingsQuery,
   translationsQuery,
 } from '../entries';
+import { languageList, languagesQuery } from '../languages';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
 import type { EntryFormValues } from './form';
@@ -161,11 +162,9 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const group = useQuery(translationsQuery(entry.translation_group));
-  const settings = useQuery(settingsQuery);
+  const siteLanguages = useQuery(languagesQuery);
   const members = group.data ?? [];
-  const languages = settings.data
-    ? Object.keys(settings.data.languages)
-    : [...new Set(members.map((m) => m.lang).concat(entry.lang))];
+  const languages = languageList(siteLanguages.data, members.map((m) => m.lang).concat(entry.lang));
   const missing = languages.filter((l) => !members.some((m) => m.lang === l) && l !== entry.lang).sort();
 
   const translate = useMutation({
