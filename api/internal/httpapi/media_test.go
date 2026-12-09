@@ -250,31 +250,59 @@ func TestMediaAPI(t *testing.T) {
 func TestMediaListSearch(t *testing.T) {
 	app, pool, _ := mediaApp(t)
 	author := roleToken(t, pool, "author")
-	for _, u := range []struct{ name, alt string }{
-		{"harbour.png", "boats at dawn"},
-		{"forest.png", "tall pines"},
-		{"100%_done.png", "progress"},
+	ids := map[string]string{}
+	for _, u := range []struct{ name, alt, caption string }{
+		{"harbour.png", "boats at dawn", ""},
+		{"forest.png", "tall pines", "taken in autumn"},
+		{"100%_done.png", "progress", ""},
 	} {
-		if code, raw := uploadWithText(t, app, author, u.name, pngBytes(t), u.alt, ""); code != http.StatusCreated {
+		code, raw := uploadWithText(t, app, author, u.name, pngBytes(t), u.alt, u.caption)
+		if code != http.StatusCreated {
 			t.Fatalf("upload %s = %d %s", u.name, code, raw)
 		}
+		var created struct {
+			Data media.Item `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &created); err != nil {
+			t.Fatal(err)
+		}
+		ids[u.name] = created.Data.ID.String()
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ('de','de',false) ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert de language: %v", err)
+	}
+	if code, raw := request(t, app, http.MethodPut, "/api/v1/admin/media/"+ids["harbour.png"]+"/translations/de", author,
+		`{"alt":"Boote im Morgengrauen","caption":""}`); code != http.StatusOK {
+		t.Fatalf("translation put = %d %s", code, raw)
 	}
 	tests := []struct {
 		query string
+		code  int
 		want  []string
 	}{
-		{"", []string{"100%_done.png", "forest.png", "harbour.png"}},
-		{"?q=HARBOUR", []string{"harbour.png"}},
-		{"?q=pines", []string{"forest.png"}},
-		{"?q=%25_", []string{"100%_done.png"}},
-		{"?q=%20%20", []string{"100%_done.png", "forest.png", "harbour.png"}},
-		{"?q=nothing", []string{}},
+		{"", http.StatusOK, []string{"100%_done.png", "forest.png", "harbour.png"}},
+		{"?q=HARBOUR", http.StatusOK, []string{"harbour.png"}},
+		{"?q=pines", http.StatusOK, []string{"forest.png"}},
+		{"?q=autumn", http.StatusOK, []string{"forest.png"}},
+		{"?q=%25_", http.StatusOK, []string{"100%_done.png"}},
+		{"?q=%20%20", http.StatusOK, []string{"100%_done.png", "forest.png", "harbour.png"}},
+		{"?q=nothing", http.StatusOK, []string{}},
+		{"?q=morgengrauen&lang=de", http.StatusOK, []string{"harbour.png"}},
+		{"?q=morgengrauen", http.StatusOK, []string{}},
+		{"?q=pines&lang=de", http.StatusOK, []string{"forest.png"}},
+		{"?q=%00", http.StatusUnprocessableEntity, nil},
+		{"?q=%ff", http.StatusUnprocessableEntity, nil},
+		{"?q=" + strings.Repeat("a", content.MaxListQuery+1), http.StatusUnprocessableEntity, nil},
+		{"?q=" + strings.Repeat("a", content.MaxListQuery), http.StatusOK, []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			code, raw := request(t, app, http.MethodGet, "/api/v1/admin/media"+tt.query, author, "")
-			if code != http.StatusOK {
-				t.Fatalf("list = %d %s", code, raw)
+			if code != tt.code {
+				t.Fatalf("list = %d %s, want %d", code, raw, tt.code)
+			}
+			if tt.code != http.StatusOK {
+				return
 			}
 			var out struct {
 				Data []media.Item `json:"data"`

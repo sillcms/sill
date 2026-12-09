@@ -175,6 +175,7 @@ function AltForm({ item, onDone }: { item: Media; onDone: () => void }) {
   const [alt, setAlt] = useState(item.alt);
   const save = useMutation({
     mutationFn: () => updateAlt(item.id, alt.trim()),
+    meta: { errorToast: false },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
       onDone();
