@@ -8808,6 +8808,13 @@
           },
           "caption": {
             "type": "string"
+          },
+          "sizes": {
+            "type": "array",
+            "description": "resized copies for srcset, narrowest first; empty until the background job has made them, and for types it cannot resize (GIF, AVIF, PDF)",
+            "items": {
+              "$ref": "#/components/schemas/MediaSize"
+            }
           }
         },
         "required": [
@@ -8822,6 +8829,35 @@
           "sha256",
           "uploaded_by",
           "created_at",
+          "url",
+          "sizes"
+        ]
+      },
+      "MediaSize": {
+        "type": "object",
+        "properties": {
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "mime",
+          "size",
           "url"
         ]
       },

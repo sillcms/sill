@@ -112,6 +112,7 @@ func main() {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
+	river.AddWorker(workers, media.NewSizesWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
@@ -125,6 +126,8 @@ func main() {
 			"deploy":        {MaxWorkers: 1},
 			scheduler.Queue: {MaxWorkers: 1},
 			"webhooks":      {MaxWorkers: 4},
+			// One at a time: a decoded upload can take hundreds of megabytes.
+			media.SizesQueue: {MaxWorkers: 1},
 		},
 		Workers: workers,
 	})
@@ -187,6 +190,7 @@ func main() {
 	}()
 
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
+	mediaStore.SetSizeJobs(jobs)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{
 		Origin:         cfg.RenderOriginURL,

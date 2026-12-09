@@ -2315,6 +2315,16 @@ export interface components {
             created_at: string;
             url: string;
             caption: string;
+            /** @description resized copies for srcset, narrowest first; empty until the background job has made them, and for types it cannot resize (GIF, AVIF, PDF) */
+            sizes: components["schemas"]["MediaSize"][];
+        };
+        MediaSize: {
+            width: number;
+            height: number;
+            mime: string;
+            /** Format: int64 */
+            size: number;
+            url: string;
         };
         MediaText: {
             lang: string;

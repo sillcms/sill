@@ -54,6 +54,7 @@ type Item struct {
 	UploadedBy *uuid.UUID `json:"uploaded_by"`
 	CreatedAt  time.Time  `json:"created_at"`
 	URL        string     `json:"url"`
+	Sizes      []Size     `json:"sizes"`
 }
 
 // Text is the effective alt text and caption for one language. The fallback
@@ -68,9 +69,10 @@ type Text struct {
 }
 
 type Store struct {
-	pool   *pgxpool.Pool
-	driver storage.Driver
-	notify deploy.PublicChangeNotifier
+	pool     *pgxpool.Pool
+	driver   storage.Driver
+	notify   deploy.PublicChangeNotifier
+	sizeJobs JobInserter
 }
 
 func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *Store {
@@ -151,10 +153,13 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now}
+	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now, Sizes: []Size{}}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
 		if err != nil {
+			return err
+		}
+		if err := s.enqueueSizes(ctx, tx, id, mime); err != nil {
 			return err
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
@@ -173,7 +178,11 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanRows(rows)
+	items, err := scanRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, s.attachSizes(ctx, items)
 }
 
 // ListLocalized returns live media with alt text and captions resolved for
@@ -191,7 +200,11 @@ func (s *Store) ListLocalized(ctx context.Context, limit, offset int, lang strin
 		return nil, err
 	}
 	defer rows.Close()
-	return scanRows(rows)
+	items, err := scanRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, s.attachSizes(ctx, items)
 }
 
 func scanRows(rows pgx.Rows) ([]Item, error) {
@@ -212,7 +225,14 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
-	return m, err
+	if err != nil {
+		return Item{}, err
+	}
+	items := []Item{m}
+	if err := s.attachSizes(ctx, items); err != nil {
+		return Item{}, err
+	}
+	return items[0], nil
 }
 
 // GetText returns the effective alt text and caption for lang.
@@ -336,31 +356,46 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	key, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (string, error) {
+	keys, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]string, error) {
+		// Locking first means the sizes read next include any a running sizes
+		// job committed while this waited.
+		if _, err := tx.Exec(ctx, `SELECT FROM media WHERE id=$1 FOR UPDATE`, id); err != nil {
+			return nil, err
+		}
+		rows, err := tx.Query(ctx, `SELECT storage_key FROM media_sizes WHERE media_id=$1`, id)
+		if err != nil {
+			return nil, err
+		}
+		sizeKeys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, err
+		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
 		var key string
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
+		err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", ErrNotFound
+			return nil, ErrNotFound
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if !canManage(user, owner) {
-			return "", ErrForbidden
+			return nil, ErrForbidden
 		}
-		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return append([]string{key}, sizeKeys...), s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		return err
 	}
-	err = s.driver.Delete(ctx, key)
-	if errors.Is(err, storage.ErrNotFound) {
-		return nil
+	var errs []error
+	for _, key := range keys {
+		if err := s.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 func canManage(user *auth.User, owner *uuid.UUID) bool {

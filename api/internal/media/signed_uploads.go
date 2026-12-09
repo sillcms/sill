@@ -166,9 +166,13 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		if result.RowsAffected() != 1 {
 			return Item{}, ErrNotFound
 		}
+		if err := s.enqueueSizes(ctx, tx, id, item.MIME); err != nil {
+			return Item{}, err
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
 			return Item{}, err
 		}
+		item.Sizes = []Size{}
 		return item, nil
 	})
 	if err != nil {
