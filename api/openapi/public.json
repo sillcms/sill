@@ -1122,6 +1122,10 @@
           "languages"
         ],
         "properties": {
+          "default_share_image": {
+            "type": "string",
+            "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
           "google_site_verification": {
             "type": "string"
           },
@@ -1137,6 +1141,9 @@
                   "type": "string"
                 },
                 "tagline": {
+                  "type": "string"
+                },
+                "description": {
                   "type": "string"
                 },
                 "home": {
@@ -1171,7 +1178,7 @@
           "lang",
           "slug",
           "count",
-          "noindex"
+          "robots"
         ],
         "properties": {
           "id": {
@@ -1188,9 +1195,9 @@
             "type": "integer",
             "format": "int64"
           },
-          "noindex": {
-            "type": "boolean",
-            "description": "The translation archive is noindex and is not offered as an hreflang alternate"
+          "robots": {
+            "type": "string",
+            "description": "The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate"
           }
         }
       },

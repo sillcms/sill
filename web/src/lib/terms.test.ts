@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Entry, Language } from "./cms";
 import { termPath } from "./paths";
 import { PAGE_SIZE } from "./pagination";
-import { archiveAlternates, archiveRobots, renderTermTemplate, resolveTermSeo, termVersions } from "./terms";
+import { archiveAlternates, archiveRobots, renderTermTemplate, resolveTermSeo, termNoindex, termVersions } from "./terms";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -50,6 +50,7 @@ test("a noindex archive offers no alternates", () => {
   expect(archiveAlternates(indexed, langs, 1)).not.toEqual([]);
   const hidden = { ...indexed, term: { ...indexed.term, seo: { robots: "noindex" } } };
   expect(archiveAlternates(hidden, langs, 1)).toEqual([]);
+  expect(archiveAlternates(indexed, langs, 1, { category: { noindex: true } })).toEqual([]);
 });
 
 test("an indexed archive does not offer a noindex translation as an alternate", () => {
@@ -58,24 +59,47 @@ test("an indexed archive does not offer a noindex translation as an alternate", 
     term: { ...news, count: 3 },
     entries: [post],
     translations: [
-      { id: "t2", lang: "de", slug: "neuigkeiten", count: 3, noindex: true },
-      { id: "t3", lang: "fr", slug: "nouvelles", count: 3, noindex: false },
+      { id: "t2", lang: "de", slug: "neuigkeiten", count: 3, robots: "NoIndex, follow" },
+      { id: "t3", lang: "fr", slug: "nouvelles", count: 3, robots: "" },
     ],
   };
   const hreflangs = archiveAlternates(archive, [...langs, fr], 1).map((alternate) => alternate.hreflang);
   expect(hreflangs).toContain("fr");
   expect(hreflangs).not.toContain("de");
-  const onlyNoindex = { ...archive, translations: [{ id: "t2", lang: "de", slug: "neuigkeiten", count: 3, noindex: true }] };
+  const onlyNoindex = { ...archive, translations: [{ id: "t2", lang: "de", slug: "neuigkeiten", count: 3, robots: "noindex" }] };
   expect(archiveAlternates(onlyNoindex, langs, 1)).toEqual([]);
 });
 
+test("an archive that overrides its taxonomy's noindex default offers only translations that also override it", () => {
+  const fr: Language = { code: "fr", url_prefix: "fr", is_default: false, direction: "ltr" };
+  const archive = {
+    term: { ...news, count: 3, seo: { robots: "index, follow" } },
+    entries: [post],
+    translations: [
+      { id: "t2", lang: "de", slug: "neuigkeiten", count: 3, robots: "" },
+      { id: "t3", lang: "fr", slug: "nouvelles", count: 3, robots: "index" },
+    ],
+  };
+  const hreflangs = archiveAlternates(archive, [...langs, fr], 1, { category: { noindex: true } }).map((alternate) => alternate.hreflang);
+  expect(hreflangs).toContain("fr");
+  expect(hreflangs).not.toContain("de");
+});
+
 test("archiveRobots uses the term's robots value and adds noindex to an empty archive's directives", () => {
-  expect(archiveRobots({}, false)).toBe("");
-  expect(archiveRobots({}, true)).toBe("noindex");
-  expect(archiveRobots({ seo: { robots: " noindex, nofollow " } }, false)).toBe("noindex, nofollow");
-  expect(archiveRobots({ seo: { robots: "nofollow" } }, false)).toBe("nofollow");
-  expect(archiveRobots({ seo: { robots: "nofollow, noarchive" } }, true)).toBe("noindex, nofollow, noarchive");
-  expect(archiveRobots({ seo: { robots: "noindex, nofollow" } }, true)).toBe("noindex, nofollow");
+  expect(archiveRobots({ taxonomy: "tag" }, undefined, false)).toBe("");
+  expect(archiveRobots({ taxonomy: "tag" }, undefined, true)).toBe("noindex");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: " noindex, nofollow " } }, undefined, false)).toBe("noindex, nofollow");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: "nofollow" } }, undefined, false)).toBe("nofollow");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: "nofollow, noarchive" } }, undefined, true)).toBe("noindex, nofollow, noarchive");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: "noindex, nofollow" } }, undefined, true)).toBe("noindex, nofollow");
+});
+
+test("archiveRobots falls back to the taxonomy's noindex default only without a robots value of its own", () => {
+  const templates = { tag: { noindex: true } };
+  expect(archiveRobots({ taxonomy: "tag" }, templates, false)).toBe("noindex");
+  expect(archiveRobots({ taxonomy: "category" }, templates, false)).toBe("");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: "index, follow" } }, templates, false)).toBe("index, follow");
+  expect(archiveRobots({ taxonomy: "tag", seo: { robots: "follow" } }, templates, true)).toBe("noindex, follow");
 });
 
 test("a later archive page keeps its page number only where the translation has that page", () => {
@@ -127,4 +151,14 @@ test("resolveTermSeo applies term, type and site-default precedence", () => {
     description: "Term SEO description",
   });
   expect(resolveTermSeo(term, {}, "My Site")).toEqual({ title: "News", description: "Term description" });
+  expect(resolveTermSeo({ ...term, description: "" }, {}, "My Site", "Site default")).toEqual({ title: "News", description: "Site default" });
+});
+
+test("termNoindex follows the taxonomy's SEO default", () => {
+  const templates = { tag: { noindex: true } };
+  expect(termNoindex({ taxonomy: "tag" }, templates)).toBe(true);
+  expect(termNoindex({ taxonomy: "category" }, templates)).toBe(false);
+  expect(termNoindex({ taxonomy: "tag" }, undefined)).toBe(false);
+  expect(termNoindex({ taxonomy: "tag", seo: { robots: "index" } }, templates)).toBe(false);
+  expect(termNoindex({ taxonomy: "category", seo: { robots: "NOINDEX" } }, templates)).toBe(true);
 });

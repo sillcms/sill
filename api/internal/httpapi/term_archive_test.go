@@ -78,7 +78,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if len(archive.Data) != 1 || archive.Data[0].ID != entry.ID {
 		t.Fatalf("archive entries = %+v, want %s", archive.Data, entry.ID)
 	}
-	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug, Noindex: true}
+	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug, Robots: "NoIndex, follow"}
 	if len(archive.Translations) != 1 || archive.Translations[0] != want {
 		t.Fatalf("archive translations = %+v, want [%+v]", archive.Translations, want)
 	}

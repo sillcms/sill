@@ -1,7 +1,8 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
 import type { Entry, Language, SiteSettings, Term } from "./cms";
 import { blogPath, entryPath, termPath } from "./paths";
-import { termHasNoindex } from "./terms";
+import { entryRobots } from "./seo";
+import { termNoindex } from "./terms";
 
 export type SitemapAlternate = { hreflang: string; href: string };
 export type SitemapUrl = { loc: string; lastmod?: string | undefined; alternates: SitemapAlternate[] };
@@ -11,8 +12,8 @@ export function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
 }
 
-export function hasNoindex(entry: Pick<Entry, "seo">): boolean {
-  return (entry.seo.robots ?? "").toLowerCase().includes("noindex");
+export function hasNoindex(entry: Pick<Entry, "type" | "seo">, settings?: SiteSettings): boolean {
+  return entryRobots(entry, settings).toLowerCase().includes("noindex");
 }
 
 function absolute(path: string, site: string | URL): string {
@@ -26,7 +27,7 @@ function byLanguageOrder(langs: Language[]) {
 
 export function alternatesFor(entry: Entry, entries: Entry[], langs: Language[], site: string | URL, settings?: SiteSettings): SitemapAlternate[] {
   const group = entries
-    .filter((candidate) => candidate.translation_group === entry.translation_group && !hasNoindex(candidate))
+    .filter((candidate) => candidate.translation_group === entry.translation_group && !hasNoindex(candidate, settings))
     .sort(byLanguageOrder(langs));
   const links = group.map((candidate) => ({
     hreflang: candidate.lang,
@@ -52,10 +53,10 @@ export function blogIndexAlternates(langs: Language[], site: string | URL): Site
   return alternates;
 }
 
-function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string): SitemapUrl {
+function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings): SitemapUrl {
   const alternates = blogIndexAlternates(langs, site);
   const lastmod = entries
-    .filter((entry) => entry.type === "post" && entry.lang === lang && !hasNoindex(entry))
+    .filter((entry) => entry.type === "post" && entry.lang === lang && !hasNoindex(entry, settings))
     .map((entry) => entry.updated_at)
     .sort()
     .at(-1);
@@ -63,10 +64,11 @@ function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, l
 }
 
 // Term archives with no published entries are left out as thin pages, and so
-// are noindex archives and the hreflang references to both.
-function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
+// are noindex archives (own robots or taxonomy default) and the hreflang
+// references to both.
+function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string, settings?: SiteSettings): SitemapUrl[] {
   const listed = terms.filter(
-    (term) => (term.count ?? 0) > 0 && !termHasNoindex(term) && langs.some((candidate) => candidate.code === term.lang),
+    (term) => (term.count ?? 0) > 0 && langs.some((candidate) => candidate.code === term.lang) && !termNoindex(term, settings?.seo_templates),
   );
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const order = new Map(langs.map((candidate, index) => [candidate.code, index]));
@@ -88,15 +90,15 @@ export type LanguageSitemapOptions = { terms?: Term[]; settings?: SiteSettings }
 export function languageSitemapUrls(entries: Entry[], langs: Language[], site: string | URL, lang: string, options: LanguageSitemapOptions = {}): SitemapUrl[] {
   const { terms = [], settings } = options;
   return [
-    blogIndexUrl(entries, langs, site, lang),
+    blogIndexUrl(entries, langs, site, lang, settings),
     ...entries
-      .filter((entry) => entry.lang === lang && !hasNoindex(entry))
+      .filter((entry) => entry.lang === lang && !hasNoindex(entry, settings))
       .map((entry) => ({
         loc: absolute(entryPath(entry, langs, settings), site),
         lastmod: entry.updated_at,
         alternates: alternatesFor(entry, entries, langs, site, settings),
       })),
-    ...termUrls(terms, langs, site, lang),
+    ...termUrls(terms, langs, site, lang, settings),
   ];
 }
 

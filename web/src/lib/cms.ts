@@ -41,7 +41,7 @@ export type Term = {
   translation_group: string;
   count?: number;
 };
-export type TermTranslation = { id: string; lang: string; slug: string; count?: number; noindex?: boolean };
+export type TermTranslation = { id: string; lang: string; slug: string; count?: number; robots?: string };
 export type EntryTerm = Pick<Term, "id" | "taxonomy" | "slug" | "name">;
 // The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
@@ -216,17 +216,21 @@ export async function publishedEntry(
 }
 
 export type HomeRef = { type: "post" | "page"; slug: string };
-export type LanguageSettings = { site_name?: string; tagline?: string; home?: HomeRef };
+export type LanguageSettings = { site_name?: string; tagline?: string; description?: string; home?: HomeRef };
+export type SeoTypeDefaults = { title?: string; description?: string; noindex?: boolean };
 export type TermSeoTemplates = {
   title?: string;
   description?: string;
-  category?: { title?: string; description?: string };
-  tag?: { title?: string; description?: string };
+  category?: SeoTypeDefaults;
+  tag?: SeoTypeDefaults;
+  post?: SeoTypeDefaults;
+  page?: SeoTypeDefaults;
 };
 export type SiteSettings = {
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;
+  default_share_image?: string;
   languages: Record<string, LanguageSettings>;
 };
 

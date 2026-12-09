@@ -312,12 +312,15 @@ export interface components {
             }[];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */
@@ -334,8 +337,8 @@ export interface components {
             slug: string;
             /** Format: int64 */
             count: number;
-            /** @description The translation archive is noindex and is not offered as an hreflang alternate */
-            noindex: boolean;
+            /** @description The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate */
+            robots: string;
         };
         TermArchivePage: {
             data: components["schemas"]["PublicEntry"][];
