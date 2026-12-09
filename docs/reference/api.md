@@ -168,12 +168,13 @@ Terms carry a smaller `seo` object with `title` and `description`. Those per-ter
 An image block has this shape:
 
 ```text
-{"_type":"image","_key"?:string,"src":string,"alt":string,"caption"?:string,"width":int,"height":int}
+{"_type":"image","_key"?:string,"src":string,"alt":string,"decorative"?:boolean,"caption"?:string,"width":int,"height":int}
 ```
 
-`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses replace
-`alt` and `caption` with the media library text for the entry language, falling back to the default language.
-`alt` may be empty only for a decorative image. `width` and `height` are positive pixel sizes.
+`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses fill empty
+`alt` and `caption` values from the media library text for the entry language, falling back to the default language;
+text saved on the block wins. Set `decorative` to true for a decorative image: its `alt` must be empty and stays empty
+instead of falling back to the media library. `width` and `height` are positive pixel sizes.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.

@@ -109,7 +109,7 @@ export function BodyEditor({
     if (!editor || !current) return;
     editor.chain().focus().deleteRange({ from: current.from, to: current.to }).run();
     setSlash(null);
-    if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', width: 0, height: 0 } });
+    if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
     else applyTextType(editor, type);
   }
 
@@ -169,7 +169,7 @@ export function BodyEditor({
           onChange={(e) => {
             const type = BLOCK_TYPES.find((t) => t.id === e.target.value);
             if (!type) return;
-            if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', width: 0, height: 0 } });
+            if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
             else applyTextType(editor, type);
           }}
         >
@@ -223,7 +223,7 @@ export function BodyEditor({
           disabled={!state.image}
           onClick={() => {
             const a = editor.getAttributes(NODE.image);
-            setImageDialog({ mode: 'edit', attrs: { src: a.src, alt: a.alt ?? '', width: a.width, height: a.height } });
+            setImageDialog({ mode: 'edit', attrs: { src: a.src, alt: a.alt ?? '', decorative: a.decorative ?? null, width: a.width, height: a.height } });
           }}
         >
           Edit image
@@ -364,15 +364,15 @@ function ImageDialog({
   onClose: () => void;
   onApply: (attrs: ImageAttrs) => void;
 }) {
-  const [values, setValues] = useState({ src: '', alt: '', width: '', height: '' });
+  const [values, setValues] = useState({ src: '', alt: '', decorative: null as boolean | null, width: '', height: '' });
   const [error, setError] = useState('');
   useEffect(() => {
     if (!state) return;
     const a = state.attrs;
-    setValues({ src: a.src, alt: a.alt, width: a.width ? String(a.width) : '', height: a.height ? String(a.height) : '' });
+    setValues({ src: a.src, alt: a.alt, decorative: a.decorative, width: a.width ? String(a.width) : '', height: a.height ? String(a.height) : '' });
     setError('');
   }, [state]);
-  const field = (name: keyof typeof values, label: string, type = 'text') => (
+  const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
     <>
       <label htmlFor={`image-${name}`}>{label}</label>
       <input
@@ -380,6 +380,7 @@ function ImageDialog({
         type={type}
         min={type === 'number' ? 1 : undefined}
         value={values[name]}
+        disabled={name === 'alt' && values.decorative === true}
         onChange={(e) => setValues({ ...values, [name]: e.target.value })}
       />
     </>
@@ -395,12 +396,19 @@ function ImageDialog({
             setError('The image address must be a /media/ path from the media library.');
           } else if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
             setError('Width and height must be whole numbers of pixels.');
-          } else onApply({ src: values.src, alt: values.alt, width, height });
+          } else onApply({ src: values.src, alt: values.decorative === true ? '' : values.alt, decorative: values.decorative, width, height });
         }}
         noValidate
       >
         {field('src', 'Address (/media/…)')}
         {field('alt', 'Alternative text')}
+        <label htmlFor="image-decorative">Decorative image</label>
+        <input
+          id="image-decorative"
+          type="checkbox"
+          checked={values.decorative === true}
+          onChange={(e) => setValues({ ...values, decorative: e.target.checked, alt: e.target.checked ? '' : values.alt })}
+        />
         {field('width', 'Width (px)', 'number')}
         {field('height', 'Height (px)', 'number')}
         <p role="alert" className="form-error">
