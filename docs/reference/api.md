@@ -178,7 +178,7 @@ Bodies are Portable Text arrays; entry `seo` holds title, description, canonical
 Terms carry a smaller `seo` object with `title` and `description`. Those per-term values override the matching taxonomy template in site settings (`seo_templates.category` or `seo_templates.tag`), which overrides the site-wide `seo_templates.title` and `seo_templates.description`. Templates are plain text. The only variables are `%title%` (the term name), `%description%` (the term description) and `%site%` (the site name for the archive language). Any other lowercase `%name%` token is a validation error; percent text without that shape is left unchanged. Empty values fall through to the next level, then to the term name or description. The output is HTML-escaped by the renderer.
 Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `cms entries import` check every
 body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
-except `image`, `children`, when present, must be an array of spans with string `text` and string-array `marks`, and
+except `image`, `children`, when present, must be an array of spans (`_type` `span`) with string `text` and string-array `marks`, and
 `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named
 here, including `_key`, are kept as they are.
 
