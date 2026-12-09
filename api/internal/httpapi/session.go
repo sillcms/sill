@@ -181,7 +181,11 @@ func refuseOAuthToken(c fiber.Ctx) error {
 func registerSessionRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/session", func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		return sendData(c, fiber.StatusOK, u)
+		p, err := d.Auth.Profile(c.Context(), u.ID)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Delete("/session", refuseOAuthToken, func(c fiber.Ctx) error {
 		if sess, ok := auth.SessionFromContext(c); ok {
