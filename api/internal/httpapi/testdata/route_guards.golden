@@ -79,6 +79,7 @@ POST /api/v1/admin/languages none=401 administrator=passed author=403 contributo
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/seen none=401 administrator=passed author=403 contributor=403 editor=passed

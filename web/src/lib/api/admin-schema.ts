@@ -450,6 +450,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/menus/{location}/{lang}/copy-from/{source_lang}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a menu as a copy of the same location in another language
+         * @description Entry links point at the entry's translation in lang when one exists and keep the source entry otherwise.
+         */
+        post: operations["copyMenu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/not-found": {
         parameters: {
             query?: never;
@@ -2070,7 +2090,7 @@ export interface components {
             entries_moved: number;
             redirect: components["schemas"]["TermRedirect"] | null;
         };
-        /** @description Exactly one of entry_id or url is set */
+        /** @description An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither */
         MenuItem: {
             /** Format: uuid */
             id?: string;
@@ -2078,12 +2098,25 @@ export interface components {
             parent_id?: string;
             position: number;
             label: string;
+            /**
+             * @description Optional on input: inferred from entry_id or url, and heading when neither is set
+             * @enum {string}
+             */
+            kind?: "entry" | "url" | "heading";
             /** Format: uuid */
             entry_id?: string;
             url?: string;
             new_tab: boolean;
-            /** @description Resolved link; set on read */
+            /** @description Resolved link; set when a single menu is read, saved or copied, not in the menu list */
             href?: string;
+            /** @description The linked entry; set when a single menu is read, saved or copied, not in the menu list */
+            entry?: {
+                title: string;
+                status: string;
+                lang: string;
+            };
+            /** @description An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list */
+            entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
         };
         /** @description id and timestamps are absent for an unknown public menu */
@@ -2093,6 +2126,8 @@ export interface components {
             location: string;
             lang: string;
             name: string;
+            /** @description Help text for the location */
+            description?: string;
             items: components["schemas"]["MenuItem"][];
             /** Format: date-time */
             created_at?: string;
@@ -2102,6 +2137,7 @@ export interface components {
         /** @description At most 3 levels and 200 items */
         MenuInput: {
             name: string;
+            description?: string;
             items: components["schemas"]["MenuItem"][];
         };
         Redirect: {
@@ -3954,6 +3990,38 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    copyMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+                source_lang: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

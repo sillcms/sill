@@ -182,6 +182,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
+| `POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang` | editor | Create a menu as a copy of another language's menu, with entry links pointed at their translations |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
 | `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `site_url`, `maintenance_mode`, `robots_txt`, `scheduled_publishing`, `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library. A save republishes every page. Send `updated_at` from the last read to get `409` instead of overwriting a newer save |

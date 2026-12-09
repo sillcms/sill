@@ -512,8 +512,8 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, dele
 	if allowed != nil && !allowed(before) {
 		return Entry{}, ErrForbidden
 	}
-	// Menu items are cascaded away with their entry, so membership must be
-	// checked before the mutation for delete to see it.
+	// Deleting an entry clears entry_id on its menu items, so membership must
+	// be checked before the mutation for delete to see it.
 	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
 	if err != nil {
 		return Entry{}, err
