@@ -181,7 +181,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, e
 	}
 	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
-			entry_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+			entry_id = NULL, term_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
 	})
 }
 

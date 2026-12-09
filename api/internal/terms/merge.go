@@ -1,0 +1,140 @@
+package terms
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
+)
+
+// Redirect is a redirect a term write recorded from a term's old archive address.
+type Redirect struct {
+	SourcePath string `json:"source_path"`
+	Target     string `json:"target"`
+}
+
+// MergeResult reports what Merge changed. Redirect is nil when no redirect was
+// recorded, because another redirect already owns the merged term's address.
+type MergeResult struct {
+	Term         Term      `json:"term"`
+	EntriesMoved int64     `json:"entries_moved"`
+	Redirect     *Redirect `json:"redirect"`
+}
+
+// Merge folds the term id into the kept term intoID and deletes id. Entries
+// tagged with id are tagged with the kept term instead, id's archive address
+// redirects to the kept term's, id's translations join the kept term's
+// translation group in every language it has no term for yet, and id's child
+// terms take id's parent. Both terms must share taxonomy and language.
+// It returns ErrNotFound when id does not exist and a ValidationError when
+// intoID cannot take it; manageRedirects is as for Update.
+func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects bool) (MergeResult, error) {
+	if id == intoID {
+		return MergeResult{}, ValidationError{Msg: "a term cannot be merged into itself", Field: "into_id"}
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (MergeResult, error) {
+		locked, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+			WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}))
+		if err != nil {
+			return MergeResult{}, err
+		}
+		var merged, kept *Term
+		for i := range locked {
+			if locked[i].ID == id {
+				merged = &locked[i]
+			} else {
+				kept = &locked[i]
+			}
+		}
+		switch {
+		case merged == nil:
+			return MergeResult{}, ErrNotFound
+		case kept == nil:
+			return MergeResult{}, ValidationError{Msg: "into_id does not exist", Field: "into_id"}
+		case merged.Taxonomy != kept.Taxonomy || merged.Lang != kept.Lang:
+			return MergeResult{}, ValidationError{Msg: "terms must use the same taxonomy and language", Field: "into_id"}
+		}
+
+		groups := []uuid.UUID{merged.TranslationGroup, kept.TranslationGroup}
+		slices.SortFunc(groups, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		for _, group := range groups {
+			if err := lockGroupTx(ctx, tx, group); err != nil {
+				return MergeResult{}, err
+			}
+		}
+		// Both groups' archives change their hreflang alternates, and children
+		// change parent; the merged term's tag also covers the entry pages
+		// that showed it.
+		tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+			WHERE translation_group = ANY($1) OR parent_id = $2 ORDER BY id`, groups, id)
+		if err != nil {
+			return MergeResult{}, err
+		}
+
+		var moved int64
+		if err := tx.QueryRow(ctx, `WITH moved AS (
+				DELETE FROM entry_terms WHERE term_id = $1 RETURNING entry_id
+			), added AS (
+				INSERT INTO entry_terms (entry_id, term_id)
+				SELECT entry_id, $2 FROM moved ON CONFLICT DO NOTHING
+			) SELECT count(*) FROM moved`, id, intoID).Scan(&moved); err != nil {
+			return MergeResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE terms SET translation_group = $1, updated_at = now()
+			WHERE translation_group = $2 AND id <> $3
+			AND lang NOT IN (SELECT lang FROM terms WHERE translation_group = $1)`,
+			kept.TranslationGroup, merged.TranslationGroup, id); err != nil {
+			return MergeResult{}, err
+		}
+		// Taking the merged term's parent cannot create a cycle, which moving
+		// children under the kept term could when it sits below the merged term.
+		if _, err := tx.Exec(ctx, `UPDATE terms SET parent_id = $2, updated_at = now()
+			WHERE parent_id = $1`, id, merged.ParentID); err != nil {
+			return MergeResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE redirects SET term_id = $2 WHERE term_id = $1`, id, intoID); err != nil {
+			return MergeResult{}, err
+		}
+		redirect, err := recordMoveTx(ctx, tx, intoID, *merged, *kept, manageRedirects)
+		if err != nil {
+			return MergeResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
+			return MergeResult{}, err
+		}
+		tags = append(tags, "list:post:"+kept.Lang, "redirects")
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return MergeResult{}, fmt.Errorf("queue publish: %w", err)
+		}
+		after, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, intoID))
+		if err != nil {
+			return MergeResult{}, err
+		}
+		return MergeResult{Term: after, EntriesMoved: moved, Redirect: redirect}, nil
+	})
+}
+
+// recordMoveTx records the redirect from from's archive address to to's,
+// owned by owner, and returns it, or nil when none was recorded.
+func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
+	langs, err := redirects.ActiveLanguages(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	source := redirects.TermPath(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs)
+	target := redirects.TermPath(redirects.TermRef{Taxonomy: to.Taxonomy, Slug: to.Slug, Lang: to.Lang}, langs)
+	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, manageRedirects)
+	if err != nil {
+		return nil, fmt.Errorf("record term redirect: %w", err)
+	}
+	if !recorded {
+		return nil, nil
+	}
+	return &Redirect{SourcePath: source, Target: target}, nil
+}

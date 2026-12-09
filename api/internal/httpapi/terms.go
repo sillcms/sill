@@ -40,11 +40,34 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		term, err := d.Terms.Update(c.Context(), id, in)
+		u, _ := auth.UserFromContext(c)
+		term, redirect, err := d.Terms.Update(c.Context(), id, in, u.Has(auth.CapRedirectsManage))
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, term)
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": term, "redirect": redirect})
+	})
+	adm.Post("/terms/:id/merge", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type mergeInput struct {
+			IntoID uuid.UUID `json:"into_id"`
+		}
+		in, err := bindBody[mergeInput](c)
+		if err != nil {
+			return err
+		}
+		if in.IntoID == uuid.Nil {
+			return terms.ValidationError{Msg: "into_id is required", Field: "into_id"}
+		}
+		u, _ := auth.UserFromContext(c)
+		result, err := d.Terms.Merge(c.Context(), id, in.IntoID, u.Has(auth.CapRedirectsManage))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, result)
 	})
 	adm.Delete("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
