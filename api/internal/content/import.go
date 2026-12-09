@@ -2,6 +2,7 @@ package content
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -23,9 +24,11 @@ type ImportEntry struct {
 // entries. Translation groups are taken from the input because one member of a
 // group can precede the others in an export. When published entries are
 // created, the deploy notifier runs once with their combined tags, and each
-// one is announced to outgoing webhooks as published.
-func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// one is announced to outgoing webhooks as published. An entry whose cover is
+// not in this media library is imported without it; coverless lists those
+// entries as type/lang/slug.
+func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverless []string, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		langs, err := redirects.ActiveLanguages(ctx, tx)
 		if err != nil {
 			return err
@@ -33,10 +36,13 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 		tags := []string{}
 		published := []Entry{}
 		for i, item := range items {
-			e, err := importEntryTx(ctx, tx, langs, item)
+			in := item.Input
+			e, dropped, err := importEntryTx(ctx, tx, langs, item)
 			if err != nil {
-				in := item.Input
 				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
+			}
+			if dropped {
+				coverless = append(coverless, in.Type+"/"+in.Lang+"/"+in.Slug)
 			}
 			if e.Status == "published" {
 				before := e
@@ -61,34 +67,43 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return coverless, nil
 }
 
-func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry) (Entry, error) {
+// importEntryTx reports whether it left out a cover the media library lacks.
+func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry) (Entry, bool, error) {
 	in := item.Input
 	if err := in.validate(); err != nil {
-		return Entry{}, err
+		return Entry{}, false, err
 	}
 	status := item.Status
 	if status == "" {
 		status = "draft"
 	}
 	if !ValidStatus(status) {
-		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+		return Entry{}, false, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
 	if status == "scheduled" {
 		if in.PublishAt == nil {
-			return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
+			return Entry{}, false, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
 		}
 		if !in.PublishAt.After(time.Now()) {
-			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
+			return Entry{}, false, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
 	}
 	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
-		return Entry{}, ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
+		return Entry{}, false, ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
 	}
 	in.fill(Entry{})
-	if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
-		return Entry{}, err
+	dropped := false
+	if err := checkCover(ctx, tx, in.CoverMediaID.ID); errors.Is(err, errUnknownCover) {
+		in.CoverMediaID.ID = nil
+		dropped = true
+	} else if err != nil {
+		return Entry{}, false, err
 	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
@@ -101,5 +116,5 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 		RETURNING `+EntryCols,
 		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
 		in.CoverMediaID.ID, *in.Excerpt))
-	return e, mapErr(err)
+	return e, dropped, mapErr(err)
 }

@@ -99,13 +99,7 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 
 	var importedOut bytes.Buffer
 	stderr.Reset()
-	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code == 0 ||
-		!strings.Contains(stderr.String(), "cover_media_id") {
-		t.Fatalf("import without the cover media code = %d, stderr %q, want a cover_media_id failure", code, stderr.String())
-	}
 	addCover()
-	importedOut.Reset()
-	stderr.Reset()
 	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
 	}
@@ -193,6 +187,38 @@ func jsonValue(t *testing.T, raw json.RawMessage) any {
 		t.Fatalf("decode embedded JSON: %v", err)
 	}
 	return value
+}
+
+func TestEntriesImportWithoutCoverMediaDropsCoverAndReportsIt(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	ctx := t.Context()
+
+	input := `{"type":"post","slug":"no-cover","lang":"en","title":"No cover","excerpt":"Kept","cover_media_id":"` + uuid.NewString() + `"}` + "\n" +
+		`{"type":"post","slug":"plain","lang":"en","title":"Plain"}` + "\n"
+	importFile := filepath.Join(t.TempDir(), "entries.jsonl")
+	if err := os.WriteFile(importFile, []byte(input), 0o600); err != nil {
+		t.Fatalf("write import: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
+		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "imported 2 entries" {
+		t.Errorf("entries import stdout = %q, want imported count", stdout.String())
+	}
+	if want := "1 entries imported without their cover image, which is not in this media library: post/en/no-cover\n"; stderr.String() != want {
+		t.Errorf("entries import stderr = %q, want %q", stderr.String(), want)
+	}
+	var excerpt string
+	var cover *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT excerpt, cover_media_id FROM entries WHERE slug = 'no-cover'`).Scan(&excerpt, &cover); err != nil {
+		t.Fatalf("load imported entry: %v", err)
+	}
+	if excerpt != "Kept" || cover != nil {
+		t.Errorf("imported entry excerpt %q cover %v, want the excerpt and no cover", excerpt, cover)
+	}
 }
 
 func TestEntriesImportFailureLeavesNothingBehind(t *testing.T) {
