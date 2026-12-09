@@ -56,7 +56,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
-| `EXPORT_DIR` | `./data/exports` | Local directory for admin content exports (`/var/lib/cms/exports` in the image, on the `exports` compose volume). Downloads go through the admin API only. At startup the server creates it, `MEDIA_DIR` and `STATIC_OUTPUT_DIR`, resolves symlinks, and refuses to start when the export files would sit inside the local media or static output directory, or either would sit inside the export directory. Every API replica must see the same directory |
+| `EXPORT_DIR` | `./data/exports` | Local directory for admin content exports (`/var/lib/cms/exports` in the image, on the `exports` compose volume). Downloads go through the admin API only. At startup the server creates it and `MEDIA_DIR` (and `STATIC_OUTPUT_DIR` with the `static` publisher), resolves symlinks, and refuses to start when the export files would sit inside the local media or static output directory, or either would sit inside the export directory. Every API replica must see the same directory |
 | `LOG_FORMAT` | `json` | Log output format: `json` or `text` |
 | `LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn` or `error` |
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |

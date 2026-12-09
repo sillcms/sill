@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -403,18 +404,23 @@ func getenv(k, def string) string {
 }
 
 // CheckExportDir creates the directory export files are written to
-// (EXPORT_DIR/objectPrefix), the local media directory and the static output
-// directory, then refuses an export directory that overlaps either of the
-// other two: the front door serves both to anyone, and exports can hold
-// drafts and private entries. Paths are compared after every symlink is
-// resolved, so creating the directories first is what makes a link to a
-// missing target resolvable or an error.
+// (EXPORT_DIR/objectPrefix), the local media directory and, with the static
+// publisher, the static output directory, then refuses an export directory
+// that overlaps either of the other two: the front door serves both to
+// anyone, and exports can hold drafts and private entries. Paths are compared
+// after every symlink is resolved, so creating the directories first is what
+// makes a link to a missing target resolvable or an error. Without the static
+// publisher nothing is written to or served from the static output directory,
+// so it is checked only when it already exists.
 func (c Config) CheckExportDir(objectPrefix string) error {
 	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
 	if err != nil {
 		return fmt.Errorf("EXPORT_DIR: %w", err)
 	}
-	public := []struct{ name, dir string }{{"STATIC_OUTPUT_DIR", c.StaticOutputDir}}
+	var public []struct{ name, dir string }
+	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
+	}
 	if c.MediaDriver == "local" {
 		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
 	}

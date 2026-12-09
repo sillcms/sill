@@ -55,3 +55,24 @@ func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 		})
 	}
 }
+
+// The stock image runs as an unprivileged user that may not be able to create
+// the default static output directory, which only the static publisher needs.
+func TestCheckExportDirSkipsMissingStaticDirWithoutStaticPublisher(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{
+		MediaDriver: "local", MediaDir: filepath.Join(root, "media"), ExportDir: filepath.Join(root, "private"),
+		StaticOutputDir: filepath.Join(file, "site"), Publishers: []string{"cache"},
+	}
+	if err := c.CheckExportDir("exports"); err != nil {
+		t.Fatalf("CheckExportDir with the cache publisher: %v", err)
+	}
+	c.Publishers = []string{"cache", "static"}
+	if err := c.CheckExportDir("exports"); err == nil || !strings.HasPrefix(err.Error(), "STATIC_OUTPUT_DIR") {
+		t.Fatalf("CheckExportDir with the static publisher err = %v, want a STATIC_OUTPUT_DIR error", err)
+	}
+}
