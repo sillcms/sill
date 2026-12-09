@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"slices"
@@ -25,11 +26,22 @@ func requestBodyHash(body []byte, contentType string) [sha256.Size]byte {
 
 func multipartBodyHash(body []byte, boundary string) ([sha256.Size]byte, bool) {
 	var empty [sha256.Size]byte
-	outer := sha256.New()
+	partSums := map[string][][]byte{}
 	parts := multipart.NewReader(bytes.NewReader(body), boundary)
 	for {
 		part, err := parts.NextPart()
 		if errors.Is(err, io.EOF) {
+			// Fiber rebuilds a parsed form from a map, so the order of field names
+			// varies between identical requests; values under one name keep their order.
+			names := slices.Sorted(maps.Keys(partSums))
+			outer := sha256.New()
+			for _, name := range names {
+				writeHashString(outer, name)
+				writeHashUint64(outer, uint64(len(partSums[name])))
+				for _, partSum := range partSums[name] {
+					outer.Write(partSum)
+				}
+			}
 			var sum [sha256.Size]byte
 			copy(sum[:], outer.Sum(nil))
 			return sum, true
@@ -57,7 +69,8 @@ func multipartBodyHash(body []byte, boundary string) ([sha256.Size]byte, bool) {
 		if copyErr != nil || closeErr != nil {
 			return empty, false
 		}
-		outer.Write(inner.Sum(nil))
+		name := part.FormName()
+		partSums[name] = append(partSums[name], inner.Sum(nil))
 	}
 }
 
