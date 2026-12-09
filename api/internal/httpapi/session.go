@@ -170,10 +170,10 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 	})
 }
 
-// refuseOAuthToken keeps OAuth tokens off routes that no scope covers.
+// refuseOAuthToken keeps OAuth and scoped API tokens off routes that no scope covers.
 func refuseOAuthToken(c fiber.Ctx) error {
 	if u, ok := auth.UserFromContext(c); ok && u.Scopes != nil {
-		return fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot use this route")
+		return fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot use this route")
 	}
 	return c.Next()
 }
