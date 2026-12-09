@@ -69,7 +69,7 @@ type PublishEvent struct {
 	ChangedAt time.Time
 }
 
-// Publisher is implemented by cache, webhook and future CDN purge drivers.
+// Publisher is implemented by the cache, webhook, static and CDN purge drivers.
 type Publisher interface {
 	Publish(ctx context.Context, event PublishEvent) error
 }
