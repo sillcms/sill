@@ -84,6 +84,9 @@ func TestPrefixChangeRedirectsOldAddresses(t *testing.T) {
 		"/de/blog/":          "/deu/blog/",
 		"/de/about/":         "/deu/about/",
 		"/de/blog/hello/":    "/deu/blog/hello/",
+		"/de/blog/hello.md":  "/deu/blog/hello.md",
+		"/de/about.md":       "/deu/about.md",
+		"/de.md":             "/deu.md",
 		"/de/category/news/": "/deu/category/news/",
 		"/de/unpublished/":   "",
 
@@ -114,6 +117,8 @@ func TestPrefixChangeRedirectsOldAddresses(t *testing.T) {
 	wantTargets(t, pool, map[string]string{
 		"/deu/":               "",
 		"/deu/about/":         "",
+		"/deu.md":             "",
+		"/deu/about.md":       "",
 		"/deu/blog/page/2/":   "",
 		"/deu/category/news/": "",
 		"/de/about/":          "",
@@ -133,13 +138,18 @@ func TestDefaultMoveRedirectsAddressesNoLongerServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTargets(t, pool, map[string]string{
-		"/contact/":  "/en/contact/",
-		"/fr/about/": "/about/",
-		"/fr/":       "/",
-		"/fr/blog/":  "/blog/",
-		"/about/":    "",
-		"/":          "",
-		"/blog/":     "",
-		"/en/about/": "",
+		"/contact/":    "/en/contact/",
+		"/fr/about/":   "/about/",
+		"/fr/about.md": "/about.md",
+		"/fr.md":       "/index.md",
+		"/contact.md":  "/en/contact.md",
+		"/about.md":    "",
+		"/index.md":    "",
+		"/fr/":         "/",
+		"/fr/blog/":    "/blog/",
+		"/about/":      "",
+		"/":            "",
+		"/blog/":       "",
+		"/en/about/":   "",
 	})
 }

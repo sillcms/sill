@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // AdminTerm is a term as the admin list shows it.
@@ -136,6 +137,9 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID) error {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT lang FROM terms WHERE id = ANY($1) ORDER BY lang FOR UPDATE`, ids)
 		if err != nil {
 			return err
@@ -188,6 +192,9 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		return nil, ValidationError{Msg: "lang is required", Field: "lang"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return nil, err
+		}
 		sources, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY created_at, id FOR SHARE`, ids))
 		if err != nil {

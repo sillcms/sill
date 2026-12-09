@@ -3,6 +3,7 @@ package redirects
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,28 @@ func LockAddressesTx(ctx context.Context, tx pgx.Tx) error {
 type addressMove struct {
 	from, to        string
 	entryID, termID *uuid.UUID
+}
+
+// MarkdownMirrorPath returns the markdown mirror of a page path, or "" when
+// the path has none.
+func MarkdownMirrorPath(path string) string {
+	if path == "/" {
+		return "/index.md"
+	}
+	// A page with slug "index" would share the home page's mirror.
+	if path == "/index/" || !strings.HasSuffix(path, "/") || strings.HasSuffix(path, ".md") {
+		return ""
+	}
+	return strings.TrimSuffix(path, "/") + ".md"
+}
+
+// withMirror moves an entry or home address together with its markdown mirror.
+func withMirror(m addressMove) []addressMove {
+	from, to := MarkdownMirrorPath(m.from), MarkdownMirrorPath(m.to)
+	if from == "" || to == "" {
+		return []addressMove{m}
+	}
+	return []addressMove{m, {from: from, to: to, entryID: m.entryID}}
 }
 
 func homePath(code string, langs []Language) string {
@@ -56,7 +79,7 @@ func archiveMoves(from, to string, published int64, termID *uuid.UUID) []address
 // blog pages, and every entry or term redirect under its prefix. Every language
 // active on both sides whose URL prefix differs gets permanent redirects from
 // its old home, blog pages, published entries and term archive pages to their
-// new addresses. An old address the change hands to another language is left
+// new addresses, the markdown mirrors of the home and entries included. An old address the change hands to another language is left
 // to that language, and so are the old home and blog pages when another
 // language now serves that home. Redirects at addresses nothing served before
 // are removed, and redirects pointing at a moved address follow it.
@@ -71,9 +94,10 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 		home := homePath(l.Code, after)
 		newHomes[home] = l.Code
 		if !oldHomes[home] {
-			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $1 || 'blog/'
+			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $2 OR source_path = $1 || 'blog/'
 				OR left(source_path, length($1) + 10) = $1 || 'blog/page/'
-				OR (left(source_path, length($1)) = $1 AND (entry_id IS NOT NULL OR term_id IS NOT NULL))`, home)
+				OR (left(source_path, length($1)) = $1 AND (entry_id IS NOT NULL OR term_id IS NOT NULL))`,
+				home, MarkdownMirrorPath(home))
 		}
 	}
 
@@ -126,7 +150,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 		if owner, ok := newHomes[from]; ok && owner != code {
 			continue
 		}
-		moves = append(moves, addressMove{from: from, to: to})
+		moves = append(moves, withMirror(addressMove{from: from, to: to})...)
 		moves = append(moves, archiveMoves(from+"blog/", to+"blog/", posts[code], nil)...)
 	}
 
@@ -140,7 +164,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	if _, err := pgx.ForEachRow(rows, []any{&id, &e.Type, &e.Slug, &e.Lang}, func() error {
 		if !EntryPathReserved(e, before) {
 			entryID := id
-			moves = append(moves, addressMove{from: EntryPath(e, before), to: EntryPath(e, after), entryID: &entryID})
+			moves = append(moves, withMirror(addressMove{from: EntryPath(e, before), to: EntryPath(e, after), entryID: &entryID})...)
 		}
 		return nil
 	}); err != nil {

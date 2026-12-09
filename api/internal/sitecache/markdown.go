@@ -5,18 +5,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"gocms/api/internal/redirects"
 )
 
-func markdownMirrorPath(path string) string {
-	if path == "/" {
-		return "/index.md"
-	}
-	// A page with slug "index" would share the home page's mirror.
-	if path == "/index/" || !strings.HasSuffix(path, "/") || strings.HasSuffix(path, ".md") {
-		return ""
-	}
-	return strings.TrimSuffix(path, "/") + ".md"
-}
+var markdownMirrorPath = redirects.MarkdownMirrorPath
 
 func markdownPaths(path, accept string) (upstreamPath, cacheKey string) {
 	if prefersMarkdown(accept) {

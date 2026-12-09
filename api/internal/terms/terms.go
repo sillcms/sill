@@ -186,6 +186,9 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		return Term{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Term{}, err
+		}
 		group := uuid.New()
 		if in.TranslationGroup != nil {
 			if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
