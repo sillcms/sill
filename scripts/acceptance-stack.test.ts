@@ -22,6 +22,10 @@ function fixture() {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash
+if [ -z "\${POSTGRES_PASSWORD:-}" ]; then
+  echo 'missing POSTGRES_PASSWORD' >&2
+  exit 1
+fi
 printf '%s\\n' "$*" >> '${dir}/docker.log'
 `, { mode: 0o755 });
   writeFileSync(join(bin, "curl"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });

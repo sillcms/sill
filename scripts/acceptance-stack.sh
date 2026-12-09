@@ -36,7 +36,7 @@ project="ux-$run_id"
 run_dir="acceptance/runs/$run_id"
 
 compose() {
-  docker compose -p "$project" --profile app "$@"
+  POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-cms}" docker compose -p "$project" --profile app "$@"
 }
 
 if [ "$action" = down ]; then
@@ -112,7 +112,6 @@ fi
 
 db_safe=$(printf '%s' "$run_id" | tr '-' '_')
 db_name="ux_$db_safe"
-export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-cms}"
 export POSTGRES_DB="$db_name"
 export POSTGRES_HOST_PORT="$postgres_port"
 export API_HOST_PORT="$api_port"
@@ -126,7 +125,7 @@ site_url="http://127.0.0.1:$site_port"
 renderer_url="http://127.0.0.1:$web_port"
 admin_url="http://127.0.0.1:$admin_port"
 start_url="$admin_url/login"
-database_url="postgres://cms:$POSTGRES_PASSWORD@127.0.0.1:$postgres_port/$db_name?sslmode=disable"
+database_url="postgres://cms:${POSTGRES_PASSWORD:-cms}@127.0.0.1:$postgres_port/$db_name?sslmode=disable"
 
 if ! compose up -d --build >"$run_dir/compose-up.log" 2>&1; then
   echo "acceptance-stack: compose up failed for $project; log=$run_dir/compose-up.log" >&2
