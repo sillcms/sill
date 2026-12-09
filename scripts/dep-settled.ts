@@ -13,6 +13,8 @@ export interface Bump {
 export interface Alert {
   name: string;
   patched: string | null;
+  // Where the vulnerable dependency is declared, e.g. `web/package.json`.
+  manifest: string;
 }
 
 export interface Verdict {
@@ -82,17 +84,33 @@ export function ecosystemFromBranch(branch: string): Ecosystem | null {
   return null;
 }
 
-export function judge(bump: Bump, releases: string[], ecosystem: Ecosystem, alerts: Alert[]): Verdict {
+function directory(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
+}
+
+// dirs: the directories of the files the pull request changes; an alert counts only when its manifest is among them.
+export function judge(bump: Bump, releases: string[], ecosystem: Ecosystem, alerts: Alert[], dirs: string[]): Verdict {
   const target = bump.to.replace(/^v/, "");
   const same = distinct(
     releases
-      .filter((v) => isStable(v, ecosystem) && variant(v) === variant(bump.to) && calendar(v) === calendar(bump.to))
+      .filter(
+        (v) =>
+          isStable(v, ecosystem) &&
+          variant(v) === variant(bump.to) &&
+          (ecosystem !== "docker" || calendar(v) === calendar(bump.to)),
+      )
       .sort(compareVersions),
   );
   const newer = same.filter((v) => compareVersions(v, target) > 0);
   const settled = same.length > REQUIRED_NEWER ? (same[same.length - 1 - REQUIRED_NEWER] ?? null) : null;
   const fix = alerts.find(
-    (a) => a.name === bump.name && a.patched !== null && compareVersions(target, a.patched) >= 0,
+    (a) =>
+      a.name === bump.name &&
+      a.patched !== null &&
+      dirs.includes(directory(a.manifest)) &&
+      compareVersions(bump.from, a.patched) < 0 &&
+      compareVersions(target, a.patched) >= 0,
   );
   // A prerelease sorts below its release, so it cannot be trusted to carry the fix.
   const stable = isStable(bump.to, ecosystem);
@@ -126,10 +144,17 @@ async function releases(ecosystem: Ecosystem, name: string, target: string): Pro
     case "github_actions": {
       const repo = name.split("/").slice(0, 2).join("/");
       const out = run("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | select(.prerelease | not) | .tag_name"]);
-      const tags = out.split("\n").filter((v) => v !== "");
-      if (tags.length > 0) return tags;
-      // Some actions publish tags without GitHub releases.
-      return run("gh", ["api", "--paginate", `repos/${repo}/tags?per_page=100`, "--jq", ".[].name"]).split("\n").filter((v) => v !== "");
+      // Workflows pin tags, and some tags have no GitHub release; prereleases are only known from releases.
+      const released = new Set(out.split("\n").filter((v) => v !== ""));
+      const pre = new Set(
+        run("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | select(.prerelease) | .tag_name"])
+          .split("\n")
+          .filter((v) => v !== ""),
+      );
+      const tags = run("gh", ["api", "--paginate", `repos/${repo}/tags?per_page=100`, "--jq", ".[].name"])
+        .split("\n")
+        .filter((v) => v !== "" && !pre.has(v));
+      return [...new Set([...released, ...tags])];
     }
     case "docker": {
       const repo = name.includes("/") ? name : `library/${name}`;
@@ -157,7 +182,7 @@ function openAlerts(repo: string): Alert[] {
     "--paginate",
     `repos/${repo}/dependabot/alerts?state=open&per_page=100`,
     "--jq",
-    ".[] | {name: .dependency.package.name, patched: .security_vulnerability.first_patched_version.identifier}",
+    ".[] | {name: .dependency.package.name, patched: .security_vulnerability.first_patched_version.identifier, manifest: .dependency.manifest_path}",
   ]);
   return out
     .split("\n")
@@ -172,11 +197,13 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const repo = repoArg ?? run("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]).trim();
-  const meta = JSON.parse(run("gh", ["pr", "view", pr, "--repo", repo, "--json", "title,body,headRefName"])) as {
+  const meta = JSON.parse(run("gh", ["pr", "view", pr, "--repo", repo, "--json", "title,body,headRefName,files"])) as {
     title: string;
     body: string;
     headRefName: string;
+    files: { path: string }[];
   };
+  const dirs = [...new Set(meta.files.map((f) => directory(f.path)))];
   const ecosystem = ecosystemFromBranch(meta.headRefName);
   const bumps = parseBumps(meta.title, meta.body);
   if (!ecosystem || bumps.length === 0) {
@@ -186,7 +213,7 @@ async function main(argv: string[]): Promise<number> {
   const alerts = openAlerts(repo);
   let ok = true;
   for (const bump of bumps) {
-    const verdict = judge(bump, await releases(ecosystem, bump.name, bump.to), ecosystem, alerts);
+    const verdict = judge(bump, await releases(ecosystem, bump.name, bump.to), ecosystem, alerts, dirs);
     ok &&= verdict.ok;
     console.log(
       `${verdict.ok ? "OK  " : "HOLD"} ${bump.name} ${bump.from} -> ${bump.to}: ${verdict.reason}` +
