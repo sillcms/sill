@@ -190,22 +190,31 @@ textarea {
   gap: 0.25rem;
 }
 
-.entries table {
+.entries table,
+.redirects table {
   width: 100%;
   border-collapse: collapse;
   background: #fff;
 }
 
 .entries th,
-.entries td {
+.entries td,
+.redirects th,
+.redirects td {
   padding: 0.5rem;
   border-bottom: 1px solid #ddd;
   text-align: start;
   vertical-align: top;
 }
 
-.entries table[aria-busy='true'] {
+.entries table[aria-busy='true'],
+.redirects table[aria-busy='true'] {
   opacity: 0.6;
+}
+
+.redirects a[aria-current='page'] {
+  font-weight: 700;
+  text-decoration: none;
 }
 
 .row-actions {

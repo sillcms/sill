@@ -129,7 +129,11 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
 		typ := c.Query("type")
-		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor)
+		fallback, err := publicFallback(c.Context(), d, langs)
+		if err != nil {
+			return err
+		}
+		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor, fallback)
 		if err != nil {
 			return err
 		}
@@ -137,7 +141,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		counts, err := d.Store.PublishedCounts(c.Context(), typ)
+		counts, err := d.Store.PublishedCounts(c.Context(), typ, fallback)
 		if err != nil {
 			return err
 		}
@@ -198,12 +202,16 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
+		fallback, err := publicFallback(c.Context(), d, langs)
+		if err != nil {
+			return err
+		}
+		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"), fallback)
 		if err != nil {
 			return err
 		}
 		localized := []content.Entry{entry}
-		if err := resolveEntryMedia(c.Context(), d.Media, localized, c.Params("lang"), langs); err != nil {
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
 			return err
 		}
 		data := makePublicEntry(localized[0], translations, termList, langs, site)
@@ -429,6 +437,25 @@ func activeLanguage(langs []content.Language, code string) bool {
 		}
 	}
 	return false
+}
+
+// publicFallback reads the language fallback rules from the settings snapshot
+// in memory, so honoring them costs public entry reads no query. Deps without
+// a snapshot, as in tools and tests, apply no fallback.
+func publicFallback(ctx context.Context, d Deps, langs []content.Language) (content.Fallback, error) {
+	if d.SettingsCache == nil {
+		return content.Fallback{}, nil
+	}
+	s, err := d.SettingsCache.Public(ctx)
+	if err != nil {
+		return content.Fallback{}, err
+	}
+	for _, lang := range langs {
+		if lang.IsDefault {
+			return content.Fallback{Lang: lang.Code, Types: s.LanguageFallback.DefaultTypes()}, nil
+		}
+	}
+	return content.Fallback{}, nil
 }
 
 func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs []content.Language, site *url.URL) ([]publicEntry, error) {
