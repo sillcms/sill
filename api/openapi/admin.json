@@ -2523,14 +2523,11 @@
     "/api/v1/admin/session/account": {
       "delete": {
         "operationId": "leaveSite",
-        "summary": "Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator",
+        "summary": "Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator. Needs the browser session cookie; API and OAuth tokens get 403",
         "tags": [
           "session"
         ],
         "security": [
-          {
-            "userToken": []
-          },
           {
             "sessionCookie": []
           }
@@ -2625,14 +2622,11 @@
       },
       "post": {
         "operationId": "requestEmailChange",
-        "summary": "Start an email change: mails a confirmation link to the new address and a notice to the old one; replaces any pending change",
+        "summary": "Start an email change: mails a confirmation link to the new address and a notice to the old one; replaces any pending change. Needs the browser session cookie; API and OAuth tokens get 403",
         "tags": [
           "session"
         ],
         "security": [
-          {
-            "userToken": []
-          },
           {
             "sessionCookie": []
           }
@@ -2714,14 +2708,11 @@
       },
       "delete": {
         "operationId": "cancelEmailChange",
-        "summary": "Cancel the pending email change; its link stops working",
+        "summary": "Cancel the pending email change; its link stops working. Needs the browser session cookie",
         "tags": [
           "session"
         ],
         "security": [
-          {
-            "userToken": []
-          },
           {
             "sessionCookie": []
           }
@@ -2748,14 +2739,11 @@
     "/api/v1/admin/session/email-change/resend": {
       "post": {
         "operationId": "resendEmailChange",
-        "summary": "Send a new confirmation link, which replaces the earlier one and restarts the expiry",
+        "summary": "Send a new confirmation link, which replaces the earlier one and restarts the expiry. Needs the browser session cookie",
         "tags": [
           "session"
         ],
         "security": [
-          {
-            "userToken": []
-          },
           {
             "sessionCookie": []
           }

@@ -562,7 +562,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator */
+        /** Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator. Needs the browser session cookie; API and OAuth tokens get 403 */
         delete: operations["leaveSite"];
         options?: never;
         head?: never;
@@ -579,9 +579,9 @@ export interface paths {
         /** The pending email change, expired or not */
         get: operations["getEmailChange"];
         put?: never;
-        /** Start an email change: mails a confirmation link to the new address and a notice to the old one; replaces any pending change */
+        /** Start an email change: mails a confirmation link to the new address and a notice to the old one; replaces any pending change. Needs the browser session cookie; API and OAuth tokens get 403 */
         post: operations["requestEmailChange"];
-        /** Cancel the pending email change; its link stops working */
+        /** Cancel the pending email change; its link stops working. Needs the browser session cookie */
         delete: operations["cancelEmailChange"];
         options?: never;
         head?: never;
@@ -597,7 +597,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a new confirmation link, which replaces the earlier one and restarts the expiry */
+        /** Send a new confirmation link, which replaces the earlier one and restarts the expiry. Needs the browser session cookie */
         post: operations["resendEmailChange"];
         delete?: never;
         options?: never;

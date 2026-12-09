@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -19,9 +20,9 @@ import (
 	"gocms/api/internal/httpapi"
 )
 
-// passwordUser creates a user with role and sessionPassword and returns its id,
-// email and an API token.
-func passwordUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) (uuid.UUID, string, string) {
+// passwordUser creates a user with role and sessionPassword, signs them in and
+// returns the id, email and session cookie value.
+func passwordUser(t *testing.T, app *fiber.App, pool *pgxpool.Pool, role auth.Role) (uuid.UUID, string, string) {
 	t.Helper()
 	store := auth.NewStore(pool)
 	email := uuid.NewString() + "@example.test"
@@ -36,11 +37,18 @@ func passwordUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) (uuid.UUID, 
 	if err := store.ResetPassword(t.Context(), reset, sessionPassword); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
-	token, _, err := store.CreateToken(t.Context(), u.ID, "test", nil)
+	return u.ID, email, sessionCookie(t, login(t, app, email, sessionPassword)).Value
+}
+
+// cookieCall sends a request as the browser session cookie with the CSRF header.
+func cookieCall(t *testing.T, app *fiber.App, method, path, cookie, body string) (int, []byte) {
+	t.Helper()
+	resp := cookieRequest(t, app, method, path, cookie, true, body)
+	out, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("create token: %v", err)
+		t.Fatal(err)
 	}
-	return u.ID, email, token
+	return resp.StatusCode, out
 }
 
 func decodeProfile(t *testing.T, body []byte) auth.Profile {
@@ -54,9 +62,9 @@ func decodeProfile(t *testing.T, body []byte) auth.Profile {
 
 func TestProfileUpdate(t *testing.T) {
 	app, pool := newApp(t)
-	_, email, token := passwordUser(t, pool, auth.RoleEditor)
+	_, email, token := passwordUser(t, app, pool, auth.RoleEditor)
 
-	status, body := request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
 	p := decodeProfile(t, body)
 	if status != http.StatusOK || p.Email != email || p.Theme != "system" || p.EmailManagedBy != nil || p.AvatarURL != nil {
 		t.Fatalf("GET session = %d %s", status, body)
@@ -66,7 +74,7 @@ func TestProfileUpdate(t *testing.T) {
 		t.Fatalf("GET session carries admin_language: %s", body)
 	}
 
-	status, body = request(t, app, http.MethodPatch, "/api/v1/admin/session", token,
+	status, body = cookieCall(t, app, http.MethodPatch, "/api/v1/admin/session", token,
 		`{"name":" Dana Cohen ","display_name":"Dana","time_zone":"Asia/Jerusalem","theme":"dark"}`)
 	p = decodeProfile(t, body)
 	if status != http.StatusOK || p.Name != "Dana Cohen" || p.DisplayName != "Dana" ||
@@ -74,7 +82,7 @@ func TestProfileUpdate(t *testing.T) {
 		t.Fatalf("PATCH session = %d %s", status, body)
 	}
 
-	status, body = request(t, app, http.MethodPatch, "/api/v1/admin/session", token, `{"theme":"light"}`)
+	status, body = cookieCall(t, app, http.MethodPatch, "/api/v1/admin/session", token, `{"theme":"light"}`)
 	p = decodeProfile(t, body)
 	if status != http.StatusOK || p.Theme != "light" || p.DisplayName != "Dana" || p.TimeZone != "Asia/Jerusalem" {
 		t.Fatalf("partial PATCH changed other fields: %d %s", status, body)
@@ -87,12 +95,12 @@ func TestProfileUpdate(t *testing.T) {
 		{`{"time_zone":"Local"}`, "time_zone"},
 		{`{"theme":"neon"}`, "theme"},
 	} {
-		status, body := request(t, app, http.MethodPatch, "/api/v1/admin/session", token, tc.body)
+		status, body := cookieCall(t, app, http.MethodPatch, "/api/v1/admin/session", token, tc.body)
 		if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"`+tc.field+`"`) {
 			t.Errorf("PATCH %s = %d %s, want 422 on %s", tc.body, status, body, tc.field)
 		}
 	}
-	_, body = request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	_, body = cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
 	if p := decodeProfile(t, body); p.Name != "Dana Cohen" || p.Theme != "light" {
 		t.Fatalf("rejected PATCH changed the profile: %s", body)
 	}
@@ -100,7 +108,7 @@ func TestProfileUpdate(t *testing.T) {
 
 func TestProfileAvatar(t *testing.T) {
 	app, pool := newApp(t)
-	_, _, token := passwordUser(t, pool, auth.RoleAuthor)
+	_, _, token := passwordUser(t, app, pool, auth.RoleAuthor)
 	insertMedia := func(mime string) uuid.UUID {
 		id := uuid.New()
 		if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
@@ -112,23 +120,23 @@ func TestProfileAvatar(t *testing.T) {
 	png := insertMedia("image/png")
 	pdf := insertMedia("application/pdf")
 
-	status, body := request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+pdf.String()+`"}`)
+	status, body := cookieCall(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+pdf.String()+`"}`)
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"media_id"`) {
 		t.Fatalf("PDF avatar = %d %s, want 422", status, body)
 	}
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+uuid.NewString()+`"}`)
+	status, body = cookieCall(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+uuid.NewString()+`"}`)
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown media avatar = %d %s, want 422", status, body)
 	}
 
-	status, body = request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+png.String()+`"}`)
+	status, body = cookieCall(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+png.String()+`"}`)
 	p := decodeProfile(t, body)
 	if status != http.StatusOK || p.AvatarMediaID == nil || *p.AvatarMediaID != png || p.AvatarURL == nil ||
 		*p.AvatarURL != "/media/2026/12/"+png.String() {
 		t.Fatalf("PNG avatar = %d %s", status, body)
 	}
 
-	status, body = request(t, app, http.MethodDelete, "/api/v1/admin/session/avatar", token, "")
+	status, body = cookieCall(t, app, http.MethodDelete, "/api/v1/admin/session/avatar", token, "")
 	if p := decodeProfile(t, body); status != http.StatusOK || p.AvatarMediaID != nil || p.AvatarURL != nil {
 		t.Fatalf("DELETE avatar = %d %s", status, body)
 	}
@@ -193,28 +201,28 @@ func linkToken(t *testing.T, m auth.Mail) string {
 
 func TestEmailChangeRequestAndConfirm(t *testing.T) {
 	app, pool := newApp(t)
-	userID, oldEmail, token := passwordUser(t, pool, auth.RoleEditor)
-	_, otherEmail, _ := passwordUser(t, pool, auth.RoleAuthor)
+	userID, oldEmail, token := passwordUser(t, app, pool, auth.RoleEditor)
+	_, otherEmail, _ := passwordUser(t, app, pool, auth.RoleAuthor)
 	const path = "/api/v1/admin/session/email-change"
 
-	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"wrong password"}`); status != http.StatusUnauthorized {
+	if status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"wrong password"}`); status != http.StatusUnauthorized {
 		t.Fatalf("wrong password = %d %s, want 401", status, body)
 	}
 	if n := reauthFailures(t, pool, userID); n != 1 {
 		t.Fatalf("wrong password recorded %d reauth_password failures, want 1", n)
 	}
-	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"`+otherEmail+`","current_password":"`+sessionPassword+`"}`); status != http.StatusConflict {
+	if status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":"`+otherEmail+`","current_password":"`+sessionPassword+`"}`); status != http.StatusConflict {
 		t.Fatalf("taken email = %d %s, want 409", status, body)
 	}
-	if status, body := request(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
+	if status, body := cookieCall(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
 		t.Fatalf("rejected requests left a pending change: %d %s", status, body)
 	}
 
-	status, body := request(t, app, http.MethodPost, path, token, `{"new_email":" New@Example.test ","current_password":"`+sessionPassword+`"}`)
+	status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":" New@Example.test ","current_password":"`+sessionPassword+`"}`)
 	if status != http.StatusAccepted || !strings.Contains(string(body), `"new_email":"new@example.test"`) {
 		t.Fatalf("request = %d %s", status, body)
 	}
-	if status, body := request(t, app, http.MethodGet, path, token, ""); status != http.StatusOK || !strings.Contains(string(body), "new@example.test") {
+	if status, body := cookieCall(t, app, http.MethodGet, path, token, ""); status != http.StatusOK || !strings.Contains(string(body), "new@example.test") {
 		t.Fatalf("show = %d %s", status, body)
 	}
 
@@ -258,21 +266,21 @@ func TestEmailChangeRequestAndConfirm(t *testing.T) {
 	if status, _ := confirm(link); status != http.StatusBadRequest {
 		t.Fatalf("second use of the link = %d, want 400", status)
 	}
-	if status, _ := request(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
+	if status, _ := cookieCall(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
 		t.Fatalf("pending change survived its confirmation: %d", status)
 	}
 }
 
 func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
 	app, pool := newApp(t)
-	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	userID, _, token := passwordUser(t, app, pool, auth.RoleEditor)
 	const path = "/api/v1/admin/session/email-change"
 	confirm := func(token string) int {
 		return cookieRequest(t, app, http.MethodPost, "/api/v1/admin/email-change/confirm", "", true, `{"token":"`+token+`"}`).StatusCode
 	}
 	requestChange := func(to string) string {
 		t.Helper()
-		if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"`+to+`","current_password":"`+sessionPassword+`"}`); status != http.StatusAccepted {
+		if status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":"`+to+`","current_password":"`+sessionPassword+`"}`); status != http.StatusAccepted {
 			t.Fatalf("request = %d %s", status, body)
 		}
 		mailer := &recordingMailer{}
@@ -295,7 +303,7 @@ func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
 	}
 
 	first := requestChange("taken@example.test")
-	status, body := request(t, app, http.MethodPost, path+"/resend", token, "")
+	status, body := cookieCall(t, app, http.MethodPost, path+"/resend", token, "")
 	if status != http.StatusAccepted {
 		t.Fatalf("resend = %d %s", status, body)
 	}
@@ -316,29 +324,29 @@ func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
 		t.Fatalf("confirm to an address taken meanwhile = %d, want 409", status)
 	}
 
-	if status, body := request(t, app, http.MethodDelete, path, token, ""); status != http.StatusNoContent {
+	if status, body := cookieCall(t, app, http.MethodDelete, path, token, ""); status != http.StatusNoContent {
 		t.Fatalf("cancel = %d %s", status, body)
 	}
 	if status := confirm(second); status != http.StatusBadRequest {
 		t.Fatalf("link after cancel = %d, want 400", status)
 	}
-	if status, _ := request(t, app, http.MethodDelete, path, token, ""); status != http.StatusNotFound {
+	if status, _ := cookieCall(t, app, http.MethodDelete, path, token, ""); status != http.StatusNotFound {
 		t.Fatalf("second cancel = %d, want 404", status)
 	}
-	if status, _ := request(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusNotFound {
+	if status, _ := cookieCall(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusNotFound {
 		t.Fatalf("resend without a pending change = %d, want 404", status)
 	}
 }
 
 func TestEmailChangeWithoutMailerIsUnavailable(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) { d.Auth = auth.NewStore(d.Pool) })
-	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	userID, _, token := passwordUser(t, app, pool, auth.RoleEditor)
 	const path = "/api/v1/admin/session/email-change"
-	status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`)
+	status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`)
 	if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "email delivery is not configured") {
 		t.Fatalf("request without a mailer = %d %s, want 503", status, body)
 	}
-	if status, body := request(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusServiceUnavailable {
+	if status, body := cookieCall(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusServiceUnavailable {
 		t.Fatalf("resend without a mailer = %d %s, want 503", status, body)
 	}
 	var changes, jobs int
@@ -353,22 +361,22 @@ func TestEmailChangeWithoutMailerIsUnavailable(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Google' WHERE id = $1`, userID); err != nil {
 		t.Fatal(err)
 	}
-	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`); status != http.StatusForbidden {
+	if status, body := cookieCall(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`); status != http.StatusForbidden {
 		t.Fatalf("managed email without a mailer = %d %s, want 403", status, body)
 	}
 }
 
 func TestEmailManagedByIdentityProviderIsReadOnly(t *testing.T) {
 	app, pool := newApp(t)
-	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	userID, _, token := passwordUser(t, app, pool, auth.RoleEditor)
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Google' WHERE id = $1`, userID); err != nil {
 		t.Fatal(err)
 	}
-	_, body := request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	_, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
 	if p := decodeProfile(t, body); p.EmailManagedBy == nil || *p.EmailManagedBy != "Google" {
 		t.Fatalf("GET session = %s, want email_managed_by Google", body)
 	}
-	status, body := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token,
+	status, body := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token,
 		`{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`)
 	if status != http.StatusForbidden {
 		t.Fatalf("change of a managed email = %d %s, want 403", status, body)
@@ -377,34 +385,34 @@ func TestEmailManagedByIdentityProviderIsReadOnly(t *testing.T) {
 
 func TestEmailChangeRequestsAreRateLimited(t *testing.T) {
 	app, pool := newApp(t)
-	_, _, token := passwordUser(t, pool, auth.RoleEditor)
+	_, _, token := passwordUser(t, app, pool, auth.RoleEditor)
 	body := `{"new_email":"new@example.test","current_password":"` + sessionPassword + `"}`
 	for i := range 5 {
-		if status, out := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token, body); status != http.StatusAccepted {
+		if status, out := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token, body); status != http.StatusAccepted {
 			t.Fatalf("request %d = %d %s", i+1, status, out)
 		}
 	}
-	if status, _ := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change/resend", token, ""); status != http.StatusTooManyRequests {
+	if status, _ := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change/resend", token, ""); status != http.StatusTooManyRequests {
 		t.Fatalf("sixth mail in an hour = %d, want 429", status)
 	}
 }
 
 func TestLeaveSite(t *testing.T) {
 	app, pool := newApp(t)
-	adminID, _, adminTok := passwordUser(t, pool, auth.RoleAdministrator)
+	adminID, _, adminTok := passwordUser(t, app, pool, auth.RoleAdministrator)
 	if _, err := pool.Exec(t.Context(), `DELETE FROM users WHERE id <> $1`, adminID); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/api/v1/admin/session/account"
-	if status, body := request(t, app, http.MethodDelete, path, adminTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "administrator") {
+	if status, body := cookieCall(t, app, http.MethodDelete, path, adminTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "administrator") {
 		t.Fatalf("last administrator leaving = %d %s, want 422", status, body)
 	}
 
-	editorID, _, editorTok := passwordUser(t, pool, auth.RoleEditor)
-	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"wrong password"}`); status != http.StatusUnauthorized {
+	editorID, _, editorTok := passwordUser(t, app, pool, auth.RoleEditor)
+	if status, body := cookieCall(t, app, http.MethodDelete, path, editorTok, `{"current_password":"wrong password"}`); status != http.StatusUnauthorized {
 		t.Fatalf("leave with wrong password = %d %s, want 401", status, body)
 	}
-	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusNoContent {
+	if status, body := cookieCall(t, app, http.MethodDelete, path, editorTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusNoContent {
 		t.Fatalf("leave = %d %s, want 204", status, body)
 	}
 	var exists bool
@@ -425,22 +433,22 @@ func reauthFailures(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) int {
 
 func TestLeaveSitePasswordGuessesAreLimited(t *testing.T) {
 	app, pool := newApp(t)
-	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	userID, _, token := passwordUser(t, app, pool, auth.RoleEditor)
 	const path = "/api/v1/admin/session/account"
 	for i := range 10 {
-		if status, body := request(t, app, http.MethodDelete, path, token, `{"current_password":"guess`+fmt.Sprint(i)+`"}`); status != http.StatusUnauthorized {
+		if status, body := cookieCall(t, app, http.MethodDelete, path, token, `{"current_password":"guess`+fmt.Sprint(i)+`"}`); status != http.StatusUnauthorized {
 			t.Fatalf("guess %d = %d %s, want 401", i+1, status, body)
 		}
 	}
 	if n := reauthFailures(t, pool, userID); n != 10 {
 		t.Fatalf("recorded %d reauth_password failures, want 10", n)
 	}
-	if status, body := request(t, app, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
+	if status, body := cookieCall(t, app, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
 		t.Fatalf("correct password after 10 guesses = %d %s, want 429", status, body)
 	}
 	// A fresh app has a fresh in-memory limiter; the recorded failures still stop it.
 	fresh := httpapi.New(httpapi.Deps{Pool: pool, Auth: auth.NewStore(pool)})
-	if status, body := request(t, fresh, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
+	if status, body := cookieCall(t, fresh, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
 		t.Fatalf("correct password on another replica = %d %s, want 429", status, body)
 	}
 	var exists bool
@@ -451,7 +459,7 @@ func TestLeaveSitePasswordGuessesAreLimited(t *testing.T) {
 
 func TestOAuthTokenCannotChangeTheAccount(t *testing.T) {
 	app, pool := newApp(t)
-	userID, email, _ := passwordUser(t, pool, auth.RoleEditor)
+	userID, email, _ := passwordUser(t, app, pool, auth.RoleEditor)
 	mediaID := uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
 		VALUES ($1, $2, 'f', 'image/png', 1, 'x')`, mediaID, "2026/12/"+mediaID.String()); err != nil {
@@ -493,5 +501,44 @@ func TestOAuthTokenCannotChangeTheAccount(t *testing.T) {
 	resp = cookieRequest(t, app, http.MethodPut, "/api/v1/admin/session/avatar", cookie, true, `{"media_id":"`+mediaID.String()+`"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT avatar with the session cookie = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestAccountSecurityRoutesNeedASessionCookie(t *testing.T) {
+	app, pool := newApp(t)
+	userID, _, cookie := passwordUser(t, app, pool, auth.RoleEditor)
+	personal, _, err := auth.NewStore(pool).CreateToken(t.Context(), userID, "automation", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO email_changes (user_id, new_email, expires_at)
+		VALUES ($1, 'pending@example.test', now() + interval '1 hour')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	routes := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/admin/session/email-change", `{"new_email":"token@example.test","current_password":"` + sessionPassword + `"}`},
+		{http.MethodPost, "/api/v1/admin/session/email-change/resend", ""},
+		{http.MethodDelete, "/api/v1/admin/session/email-change", ""},
+		{http.MethodDelete, "/api/v1/admin/session/account", `{"current_password":"` + sessionPassword + `"}`},
+	}
+	for _, r := range routes {
+		if status, body := request(t, app, r.method, r.path, personal, r.body); status != http.StatusForbidden || !strings.Contains(string(body), "browser session cookie") {
+			t.Errorf("%s %s with a personal token = %d %s, want 403", r.method, r.path, status, body)
+		}
+	}
+	var pending string
+	if err := pool.QueryRow(t.Context(), `SELECT c.new_email FROM email_changes c JOIN users u ON u.id = c.user_id
+		WHERE c.user_id = $1`, userID).Scan(&pending); err != nil || pending != "pending@example.test" {
+		t.Fatalf("personal token changed the pending change or account: %q, %v", pending, err)
+	}
+
+	if status, body := cookieCall(t, app, http.MethodPost, "/api/v1/admin/session/email-change/resend", cookie, ""); status != http.StatusAccepted {
+		t.Fatalf("resend with the session cookie = %d %s, want 202", status, body)
+	}
+	if status, body := cookieCall(t, app, http.MethodDelete, "/api/v1/admin/session/email-change", cookie, ""); status != http.StatusNoContent {
+		t.Fatalf("cancel with the session cookie = %d %s, want 204", status, body)
+	}
+	if status, body := cookieCall(t, app, http.MethodDelete, "/api/v1/admin/session/account", cookie, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusNoContent {
+		t.Fatalf("leave with the session cookie = %d %s, want 204", status, body)
 	}
 }

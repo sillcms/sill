@@ -94,7 +94,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, p)
 	})
 	adm.Delete("/session/account", func(c fiber.Ctx) error {
-		u, err := profileUser(c)
+		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, change)
 	})
 	adm.Post("/session/email-change", func(c fiber.Ctx) error {
-		u, err := profileUser(c)
+		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
 		}
@@ -153,7 +153,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusAccepted, change)
 	})
 	adm.Post("/session/email-change/resend", func(c fiber.Ctx) error {
-		u, err := profileUser(c)
+		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
 		}
@@ -167,7 +167,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusAccepted, change)
 	})
 	adm.Delete("/session/email-change", func(c fiber.Ctx) error {
-		u, err := profileUser(c)
+		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
 		}
@@ -217,5 +217,17 @@ func profileUser(c fiber.Ctx) (*auth.User, error) {
 	if u.Scopes != nil {
 		return nil, fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot change the account")
 	}
+	return u, nil
+}
+
+// sessionCookieUser applies the passkey and two-step rule to the admin group:
+// re-addressing or deleting the account needs a browser session, so neither a
+// personal API token nor an OAuth token can do it. The group's middleware has
+// already resolved the cookie; a Bearer header takes precedence over it there.
+func sessionCookieUser(c fiber.Ctx) (*auth.User, error) {
+	if _, ok := auth.SessionFromContext(c); !ok || c.Get(fiber.HeaderAuthorization) != "" {
+		return nil, fiber.NewError(fiber.StatusForbidden, "a browser session cookie is required")
+	}
+	u, _ := auth.UserFromContext(c)
 	return u, nil
 }
