@@ -41,6 +41,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	deploys := deploy.NewNotifier(jobs, deploy.Settings{HookURL: "http://example.invalid/deploy-hook"})
 	store := content.NewStore(pool, &testdb.Notifier{})
 	authStore := auth.NewStore(pool)
+	authStore.SetEmailJobs(jobs)
 	plaintext, _, err := authStore.CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "test", nil)
 	if err != nil {
 		t.Fatalf("create admin token: %v", err)
