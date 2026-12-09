@@ -6,14 +6,17 @@ package webhooks
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/botauth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 )
@@ -53,11 +56,14 @@ type Input struct {
 }
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool         *pgxpool.Pool
+	allowPrivate bool
 }
 
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+// NewStore refuses endpoint URLs on loopback, private and other non-public
+// hosts unless allowPrivate is set for local development.
+func NewStore(pool *pgxpool.Pool, allowPrivate bool) *Store {
+	return &Store{pool: pool, allowPrivate: allowPrivate}
 }
 
 const cols = `id, url, events, created_at, last_status, last_error, last_delivery_at`
@@ -95,7 +101,7 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Endpoint, error)
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Endpoint, error) {
-	events, err := in.validate()
+	events, err := in.validate(s.allowPrivate)
 	if err != nil {
 		return Endpoint{}, err
 	}
@@ -115,10 +121,13 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 // validate returns the events sorted and without duplicates.
-func (in Input) validate() ([]string, error) {
+func (in Input) validate(allowPrivate bool) ([]string, error) {
 	u, err := url.Parse(in.URL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(in.URL) > 2000 {
 		return nil, ValidationError{Msg: "url must be an absolute https URL without credentials", Field: "url"}
+	}
+	if !allowPrivate && !publicHost(u.Hostname()) {
+		return nil, ValidationError{Msg: "url must point to a public address", Field: "url"}
 	}
 	if len(in.Events) == 0 {
 		return nil, ValidationError{Msg: "events must list at least one event", Field: "events"}
@@ -134,4 +143,14 @@ func (in Input) validate() ([]string, error) {
 	events := slices.Clone(in.Events)
 	slices.Sort(events)
 	return slices.Compact(events), nil
+}
+
+// publicHost checks what can be known without DNS. A name that resolves to a
+// non-public address is refused by the delivery client when it dials.
+func publicHost(host string) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return botauth.IsPublicAddr(ip)
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host != "" && host != "localhost" && !strings.HasSuffix(host, ".localhost")
 }

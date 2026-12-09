@@ -37,6 +37,7 @@ type Config struct {
 	MediaDir               string
 	MediaMaxMB             int
 	LogRequests            bool
+	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
 	MediaS3Region          string
 	MediaS3Bucket          string
@@ -171,6 +172,13 @@ func Load() (Config, error) {
 			return c, errors.New("LOG_REQUESTS must be a boolean")
 		}
 		c.LogRequests = enabled
+	}
+	if v := os.Getenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES must be a boolean")
+		}
+		c.WebhookAllowPrivate = enabled
 	}
 	if v := os.Getenv("TWO_FACTOR_ENABLED"); v != "" {
 		enabled, err := strconv.ParseBool(v)
