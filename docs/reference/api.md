@@ -162,7 +162,8 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `POST /api/v1/admin/terms/move` | editor | Set the manual order from `{"term_ids"}`: each term's `position` becomes its index. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered (at most 100). The public site ignores the order |
 | `POST /api/v1/admin/terms/bulk-delete` | editor | Delete every term in `{"term_ids"}` (1 to 100), or none when an id is unknown |
 | `POST /api/v1/admin/terms/bulk-translate` | editor | For each term in `{"term_ids", "lang"}` whose translation group has no term in `lang`, create one there copying taxonomy, slug, name, description and SEO; each listed term's translation in `lang`, created or existing, gets its parent's translation in `lang` as parent when one exists and it has none yet. Returns the created terms |
-| `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
+| `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it. When the archive address changes, PUT records a 301 redirect from the old address, and from each `page/N/` the archive has, and returns the first-page one beside `data` as `redirect` (`source_path`, `target`; null when none was recorded); a redirect pattern covering the new address refuses the change with 422 |
+| `POST /api/v1/admin/terms/:id/merge` | editor | Merge the term into `into_id` (same taxonomy and language): move its entries, redirect its archive address and pages to the kept term, move its translations into the kept term's group where that language is free, give its children its parent, then delete it. Returns `term`, `entries_moved` and `redirect` |
 | `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
@@ -201,6 +202,30 @@ SEO defaults per type sit beside the archive templates: `seo_templates.post`, `s
 - **Description:** the entry or term's own SEO description, then its type's description template (archives: then the site-wide template and the term description), then `languages.<code>.description`. The blog index uses `languages.<code>.description` alone.
 - **Robots:** an entry's own `seo.robots` wins, even one without `noindex`. Without one, `noindex: true` on its type renders `<meta name="robots" content="noindex">` and leaves the entry out of the sitemap and its hreflang alternates. Terms have no robots field, so a `noindex` taxonomy marks all its archives noindex and leaves them out of the sitemap.
 - **Share image:** an entry without its own `seo.og_image` uses `default_share_image_id` for `og:image` and `twitter:image`. Deleting that media item clears the setting.
+
+Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `cms entries import` check every
+body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
+except `image`, `children`, when present, must be an array of spans (`_type`, when present, is `span`) with string `text` and
+string-array `marks`, and `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named
+here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
+
+| `_type` | Shape |
+|---|---|
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
+| `image` | See below |
+| `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
+| `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
+| `divider` | No other fields |
+| `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
+| `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
+| `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+
+The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
+that matches any version is accepted, so a body saved under an older shape can still be saved back.
+
+An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
+example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.
+
 An image block has this shape:
 
 ```text
