@@ -168,7 +168,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
-| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
+| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
@@ -182,6 +182,13 @@ Alt text is limited to 1,000 runes and captions to 2,000 runes; NUL bytes and in
 Bodies are Portable Text arrays; entry `seo` holds title, description, canonical, robots, og_image.
 
 Terms carry a smaller `seo` object with `title` and `description`. Those per-term values override the matching taxonomy template in site settings (`seo_templates.category` or `seo_templates.tag`), which overrides the site-wide `seo_templates.title` and `seo_templates.description`. Templates are plain text. The only variables are `%title%` (the term name), `%description%` (the term description) and `%site%` (the site name for the archive language). Any other lowercase `%name%` token is a validation error; percent text without that shape is left unchanged. Empty values fall through to the next level, then to the term name or description. The output is HTML-escaped by the renderer.
+
+SEO defaults per type sit beside the archive templates: `seo_templates.post`, `seo_templates.page`, `seo_templates.category` and `seo_templates.tag` each take `title`, `description` and `noindex`. For posts and pages, `%title%` is the entry title and `%description%` its own SEO description; the site-wide `seo_templates.title` and `seo_templates.description` apply to archives only.
+
+- **Title:** the entry or term's own SEO title, then its type's title template, then, for archives, the site-wide template, and last the entry title or term name.
+- **Description:** the entry or term's own SEO description, then its type's description template (archives: then the site-wide template and the term description), then `languages.<code>.description`. The blog index uses `languages.<code>.description` alone.
+- **Robots:** an entry's own `seo.robots` wins, even one without `noindex`. Without one, `noindex: true` on its type renders `<meta name="robots" content="noindex">` and leaves the entry out of the sitemap and its hreflang alternates. Terms have no robots field, so a `noindex` taxonomy marks all its archives noindex and leaves them out of the sitemap.
+- **Share image:** an entry without its own `seo.og_image` uses `default_share_image_id` for `og:image` and `twitter:image`. Deleting that media item clears the setting.
 An image block has this shape:
 
 ```text
