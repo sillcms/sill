@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/redirects"
 )
 
 func postBeacon(t *testing.T, app *fiber.App, body string, headers map[string]string) int {
@@ -25,13 +27,25 @@ func postBeacon(t *testing.T, app *fiber.App, body string, headers map[string]st
 	return resp.StatusCode
 }
 
-func TestNotFoundBeaconRecordsPath(t *testing.T) {
-	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("beacon reached the renderer: %s %s", r.Method, r.URL.Path)
+// liveSite answers 200 for the given paths and 404 for everything else, as
+// the renderer does.
+func liveSite(paths ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range paths {
+			if r.URL.Path == p {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = w.Write([]byte("page"))
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
-	app, notFound := newTestDoor(t, origin, nil, nil)
+}
 
-	status := postBeacon(t, app, `{"path":"/old-post/","referrer":"https://news.example/item?id=1"}`,
+func TestNotFoundBeaconRecordsMissingPath(t *testing.T) {
+	app, notFound := newTestDoor(t, liveSite("/"), nil, nil)
+
+	status := postBeacon(t, app, `{"path":"/old-post/","referrer":"https://news.example/item"}`,
 		map[string]string{"User-Agent": "Googlebot/2.1"})
 	if status != http.StatusNoContent {
 		t.Fatalf("beacon status = %d, want 204", status)
@@ -40,8 +54,34 @@ func TestNotFoundBeaconRecordsPath(t *testing.T) {
 		t.Fatalf("recorded hits = %v, want one", notFound.hits)
 	}
 	hit := notFound.hits[0]
-	if hit.Path != "/old-post/" || hit.Referrer != "https://news.example/item?id=1" || !hit.Bot {
+	if hit.Path != "/old-post/" || hit.Referrer != "https://news.example/item" || !hit.Bot {
 		t.Fatalf("recorded hit = %+v, want the beacon's path and referrer, marked as a bot", hit)
+	}
+}
+
+func TestNotFoundBeaconSkipsPathsThatExist(t *testing.T) {
+	redirectMap := map[string]redirects.Redirect{"/moved/": {SourcePath: "/moved/", Target: "/new/", Status: 301}}
+	app, notFound := newTestDoor(t, liveSite("/", "/blog/hello/", "/robots.txt", "/sitemap-index.xml"), nil, redirectMap)
+	for _, path := range []string{"/", "/blog/hello/", "/robots.txt", "/sitemap-index.xml", "/moved/", "/media/photo.jpg", "/api/public/v1/entries"} {
+		if status := postBeacon(t, app, `{"path":"`+path+`"}`, nil); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", path, status)
+		}
+	}
+	if len(notFound.paths) != 0 {
+		t.Fatalf("recorded paths = %v, want none for paths that exist", notFound.paths)
+	}
+}
+
+func TestNotFoundBeaconChecksTheStaticBuild(t *testing.T) {
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	app, notFound := newStaticTestApp(t, outputDir, nil, nil, nil)
+	for _, path := range []string{"/", "/about/", "/about", "/robots.txt", "/sitemap-index.xml", "/missing/"} {
+		if status := postBeacon(t, app, `{"path":"`+path+`"}`, nil); status != http.StatusNoContent {
+			t.Errorf("%s: status = %d, want 204", path, status)
+		}
+	}
+	if len(notFound.paths) != 1 || notFound.paths[0] != "/missing/" {
+		t.Fatalf("recorded paths = %v, want only /missing/", notFound.paths)
 	}
 }
 
@@ -51,6 +91,8 @@ func TestNotFoundBeaconRejectsBadInput(t *testing.T) {
 		"not json":      "/old-post/",
 		"relative path": `{"path":"old-post"}`,
 		"control char":  `{"path":"/a\u0007b"}`,
+		"invalid utf-8": "{\"path\":\"/a\xffb\"}",
+		"query":         `{"path":"/x?y=1"}`,
 		"too large":     `{"path":"/x","referrer":"` + strings.Repeat("a", notFoundBeaconMaxBody) + `"}`,
 	} {
 		if status := postBeacon(t, app, body, nil); status != http.StatusBadRequest {

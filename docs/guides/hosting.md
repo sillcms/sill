@@ -42,6 +42,7 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=https://<front door>/api/public/v1/not-found`. The exported 404 page then sends the missing path and the visitor's referrer there with `navigator.sendBeacon`. Limits:
 
 - It counts only visitors whose browser runs JavaScript, so most crawlers are missing from the log.
+- The front door records a path only when it would answer a GET of it with 404 too, so the export and the CMS should be built from the same content. A page that exists in the CMS but is missing from an old export is not logged.
 - The front door must be reachable from visitors' browsers, and the public API must be on (`PUBLIC_API_RATE` above 0). Each client may send 10 beacons a minute, and the log's usual write budget and filters apply.
 - A `Content-Security-Policy` on the static host must allow the front door's origin in `connect-src`.
 - Leave it unset for the CMS's own static builds: the static publisher does not pass it, because the front door already records the 404s it serves.
