@@ -423,12 +423,12 @@ textarea {
 .media-library {
   min-height: 70vh;
   border: 2px dashed transparent;
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 
 .media-library[data-dragging='true'] {
-  border-color: #1d4ed8;
-  background: #eff6ff;
+  border-color: var(--info);
+  background: var(--info-bg);
 }
 
 .media-toolbar {
@@ -463,9 +463,9 @@ textarea {
   aspect-ratio: 1;
   padding: 0;
   overflow: hidden;
-  background: #fff;
-  border: 1px solid #ddd;
-  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
 }
 
 .media-tile img {
@@ -475,7 +475,7 @@ textarea {
 }
 
 .media-file {
-  color: #555;
+  color: var(--sub);
   font-weight: 600;
 }
 
@@ -487,7 +487,7 @@ textarea {
 }
 
 .media-missing {
-  color: #b45309;
+  color: var(--warn);
   font-size: 0.875rem;
 }
 
