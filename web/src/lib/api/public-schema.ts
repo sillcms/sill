@@ -279,6 +279,11 @@ export interface components {
             parent_id?: string;
             position: number;
             label: string;
+            /**
+             * @description A heading has no href
+             * @enum {string}
+             */
+            kind?: "entry" | "url" | "heading";
             /** Format: uuid */
             entry_id?: string;
             url?: string;

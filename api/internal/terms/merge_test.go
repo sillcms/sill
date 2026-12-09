@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
@@ -391,5 +392,291 @@ func TestMergeRejectsInvalidPairs(t *testing.T) {
 	}
 	if _, err := store.Get(ctx, tag.ID); err != nil {
 		t.Fatalf("rejected merge removed the term: %v", err)
+	}
+}
+
+func TestUpdateSlugRespectsNamedRedirectPatterns(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	from, blocked, free := uniqueSlug("from"), uniqueSlug("blocked"), uniqueSlug("free")
+	term, err := store.Create(ctx, tagInput(from, "en"))
+	if err != nil {
+		t.Fatalf("create term: %v", err)
+	}
+	for _, source := range []string{"/:section/" + blocked + "/", "/:section/" + from + "/"} {
+		if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: source, Target: "/away/", Status: 301}, nil); err != nil {
+			t.Fatalf("create pattern %s: %v", source, err)
+		}
+	}
+	_, _, err = store.Update(ctx, term.ID, tagInput(blocked, "en"), true)
+	var validation redirects.ValidationError
+	if !errors.As(err, &validation) || validation.Field != "slug" {
+		t.Fatalf("rename under a :name pattern error = %T %v, want a slug ValidationError", err, err)
+	}
+
+	_, redirect, err := store.Update(ctx, term.ID, tagInput(free, "en"), false)
+	if err != nil {
+		t.Fatalf("rename away from a patterned address: %v", err)
+	}
+	if redirect != nil {
+		t.Fatalf("redirect = %+v, want none while a :name pattern covers the old address", redirect)
+	}
+	if _, _, ok := redirectRow(t, pool, "/tag/"+from+"/"); ok {
+		t.Fatal("exact redirect recorded over the :name pattern that covers the old address")
+	}
+}
+
+func TestBulkDeleteRedirectsArchiveAddresses(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	notifier := &testdb.Notifier{}
+	store := terms.NewStore(pool, notifier)
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	paged := createTerm(t, store, tagInput(uniqueSlug("paged"), "en"))
+	// Eleven published entries fill two archive pages.
+	for range 11 {
+		entry := createEntry(t, pool, contentStore, uniqueSlug("paged-entry"))
+		if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{paged.ID}); err != nil {
+			t.Fatalf("tag entry: %v", err)
+		}
+		if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+			t.Fatalf("publish entry: %v", err)
+		}
+	}
+	oldSlug := uniqueSlug("old")
+	german := createTerm(t, store, tagInput(oldSlug, "de"))
+	german, _, err := store.Update(ctx, german.ID, tagInput(uniqueSlug("german"), "de"), false)
+	if err != nil {
+		t.Fatalf("rename term: %v", err)
+	}
+	pagedBase, germanBase := "/tag/"+paged.Slug+"/", "/de/tag/"+german.Slug+"/"
+	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: pagedBase + "page/1/", Target: "/kept/", Status: 301}, nil); err != nil {
+		t.Fatalf("create managed redirect: %v", err)
+	}
+	notifier.Reset()
+
+	if err := store.BulkDelete(ctx, []uuid.UUID{paged.ID, german.ID}, false); err != nil {
+		t.Fatalf("bulk delete: %v", err)
+	}
+	for source, want := range map[string]string{
+		pagedBase:                  "/blog/",
+		pagedBase + "page/2/":      "/blog/",
+		pagedBase + "page/1/":      "/kept/",
+		germanBase:                 "/de/blog/",
+		germanBase + "page/1/":     "/de/blog/",
+		"/de/tag/" + oldSlug + "/": "/de/blog/",
+	} {
+		if target, _, ok := redirectRow(t, pool, source); !ok || target != want {
+			t.Fatalf("%s redirects to %q (found %v), want %s", source, target, ok, want)
+		}
+	}
+	if _, _, ok := redirectRow(t, pool, pagedBase+"page/3/"); ok {
+		t.Fatal("redirect recorded for a page the archive did not have")
+	}
+	if !hasTag(notifier.Tags(), "redirects") {
+		t.Fatalf("bulk delete tags %v missing redirects", notifier.Tags())
+	}
+}
+
+func TestDeleteRedirectsArchiveAddress(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	notifier := &testdb.Notifier{}
+	store := terms.NewStore(pool, notifier)
+	ctx := t.Context()
+
+	oldSlug := uniqueSlug("old")
+	term := createTerm(t, store, tagInput(oldSlug, "de"))
+	term, _, err := store.Update(ctx, term.ID, tagInput(uniqueSlug("gone"), "de"), false)
+	if err != nil {
+		t.Fatalf("rename term: %v", err)
+	}
+	notifier.Reset()
+
+	if err := store.Delete(ctx, term.ID, false); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	base := "/de/tag/" + term.Slug + "/"
+	for _, source := range []string{base, base + "page/1/", "/de/tag/" + oldSlug + "/"} {
+		if target, _, ok := redirectRow(t, pool, source); !ok || target != "/de/blog/" {
+			t.Fatalf("%s redirects to %q (found %v), want /de/blog/", source, target, ok)
+		}
+	}
+	if !hasTag(notifier.Tags(), "redirects") {
+		t.Fatalf("delete tags %v missing redirects", notifier.Tags())
+	}
+}
+
+func TestDeleteSkipsRedirectsThatWouldLoop(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	for _, manage := range []bool{false, true} {
+		term := createTerm(t, store, tagInput(uniqueSlug("loop"), "en"))
+		archive, via := "/tag/"+term.Slug+"/", "/"+uniqueSlug("via")+"/"
+		for _, in := range []redirects.Input{
+			{SourcePath: via, Target: archive, Status: 301},
+			{SourcePath: "/blog/", Target: via, Status: 301},
+		} {
+			if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+				t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+			}
+		}
+		if err := store.Delete(ctx, term.ID, manage); err != nil {
+			t.Fatalf("delete (manage %v): %v", manage, err)
+		}
+		rows, err := pool.Query(ctx, `SELECT source_path, target, status FROM redirects`)
+		if err != nil {
+			t.Fatalf("list redirects: %v", err)
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (redirects.Redirect, error) {
+			var r redirects.Redirect
+			err := row.Scan(&r.SourcePath, &r.Target, &r.Status)
+			return r, err
+		})
+		if err != nil {
+			t.Fatalf("list redirects: %v", err)
+		}
+		if hops, loop := redirects.NewTable(list).Follow("/blog/"); loop {
+			t.Fatalf("delete (manage %v) closed a redirect loop: %+v", manage, hops)
+		}
+		if target, _, _ := redirectRow(t, pool, via); target != archive {
+			t.Fatalf("%s redirects to %q (manage %v), want it left at %s", via, target, manage, archive)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM redirects WHERE source_path = '/blog/'`); err != nil {
+			t.Fatalf("remove blog redirect: %v", err)
+		}
+	}
+}
+
+func TestDeleteInInactiveLanguageKeepsItsPrefix(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "sv")
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "sv") })
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	slug := uniqueSlug("shared")
+	swedish := createTerm(t, store, tagInput(slug, "sv"))
+	createTerm(t, store, tagInput(slug, "en"))
+	if _, err := pool.Exec(ctx, `UPDATE languages SET active = false WHERE code = 'sv'`); err != nil {
+		t.Fatalf("deactivate sv: %v", err)
+	}
+	if err := store.Delete(ctx, swedish.ID, false); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if target, _, ok := redirectRow(t, pool, "/tag/"+slug+"/"); ok {
+		t.Fatalf("live English archive now redirects to %q", target)
+	}
+	if target, _, _ := redirectRow(t, pool, "/sv/tag/"+slug+"/"); target != "/sv/blog/" {
+		t.Fatalf("/sv/tag/%s/ redirects to %q, want /sv/blog/", slug, target)
+	}
+}
+
+func TestDeleteRemovesBlogRedirectToDeletedArchive(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	paged := createTerm(t, store, tagInput(uniqueSlug("paged"), "en"))
+	for range 11 {
+		entry := createEntry(t, pool, contentStore, uniqueSlug("paged-entry"))
+		if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{paged.ID}); err != nil {
+			t.Fatalf("tag entry: %v", err)
+		}
+		if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+			t.Fatalf("publish entry: %v", err)
+		}
+	}
+	german := createTerm(t, store, tagInput(uniqueSlug("german"), "de"))
+	for _, in := range []redirects.Input{
+		{SourcePath: "/blog/", Target: "/tag/" + paged.Slug + "/page/2/", Status: 301},
+		{SourcePath: "/de/blog/", Target: "/de/tag/" + german.Slug + "/", Status: 301},
+	} {
+		if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+			t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+		}
+	}
+
+	if err := store.BulkDelete(ctx, []uuid.UUID{paged.ID, german.ID}, true); err != nil {
+		t.Fatalf("bulk delete: %v", err)
+	}
+	for _, source := range []string{"/blog/", "/de/blog/"} {
+		if target, _, ok := redirectRow(t, pool, source); ok {
+			t.Fatalf("%s still redirects to %q, want the redirect removed", source, target)
+		}
+	}
+	var selfRules int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM redirects WHERE source_path = target`).Scan(&selfRules); err != nil {
+		t.Fatalf("count self redirects: %v", err)
+	}
+	if selfRules != 0 {
+		t.Fatalf("%d redirects point at their own source", selfRules)
+	}
+	if target, _, _ := redirectRow(t, pool, "/de/tag/"+german.Slug+"/"); target != "/de/blog/" {
+		t.Fatalf("deleted German archive redirects to %q, want /de/blog/", target)
+	}
+}
+
+func TestDeleteRemovesPatternsMatchingBlog(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	english := createTerm(t, store, tagInput(uniqueSlug("english"), "en"))
+	german := createTerm(t, store, tagInput(uniqueSlug("german"), "de"))
+	for _, in := range []redirects.Input{
+		{SourcePath: "/blog/*", Target: "/tag/" + english.Slug + "/", Status: 301},
+		{SourcePath: "/de/blog/*", Target: "/de/tag/" + german.Slug + "/", Status: 301},
+	} {
+		if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+			t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+		}
+	}
+
+	if err := store.BulkDelete(ctx, []uuid.UUID{english.ID, german.ID}, true); err != nil {
+		t.Fatalf("bulk delete: %v", err)
+	}
+	for _, source := range []string{"/blog/*", "/de/blog/*"} {
+		if target, _, ok := redirectRow(t, pool, source); ok {
+			t.Fatalf("%s now redirects to %q, which it matches itself; want it removed", source, target)
+		}
+	}
+}
+
+func TestDeleteKeepsGoneRuleNamingDeletedArchive(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	gone := createTerm(t, store, tagInput(uniqueSlug("gone"), "en"))
+	goneArchive := "/tag/" + gone.Slug + "/"
+	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: "/blog/", Target: goneArchive, Status: 410}, nil); err != nil {
+		t.Fatalf("create 410 rule: %v", err)
+	}
+	if err := store.Delete(ctx, gone.ID, true); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var status int
+	var target string
+	if err := pool.QueryRow(ctx, `SELECT target, status FROM redirects WHERE source_path = '/blog/'`).Scan(&target, &status); err != nil {
+		t.Fatalf("load 410 rule: %v", err)
+	}
+	if status != 410 || target != goneArchive {
+		t.Fatalf("/blog/ rule = %d %q, want the 410 rule left as %s", status, target, goneArchive)
 	}
 }
