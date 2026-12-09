@@ -12,9 +12,11 @@ import { applyServerErrors } from '../form-errors';
 import { createPreviewLink } from '../preview';
 import { slugify } from '../slug';
 import { AnalysisPanel } from './AnalysisPanel';
-import { BodyEditor } from './BodyEditor';
+import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { Dialog } from './Dialog';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
+import { OutlinePanel } from './OutlinePanel';
+import { type OutlineHeading, sameOutline } from './outline';
 import { LanguagePanel, PublishingPanel, RevisionsPanel, SeoPanel } from './panels';
 
 export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fresh?: Entry) => void }) {
@@ -23,6 +25,8 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
   const [conflict, setConflict] = useState(false);
   const [status, setStatusLine] = useState('');
   const [changes, setChanges] = useState(0);
+  const [outline, setOutline] = useState<OutlineHeading[]>([]);
+  const bodyEditorRef = useRef<BodyEditorHandle>(null);
 
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
@@ -193,9 +197,11 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
             </p>
           )}
           <BodyEditor
+            ref={bodyEditorRef}
             initial={entry.body as EntryFormValues['body']}
             labelledBy="body-label"
             onChange={(next) => setValue('body', next, { shouldDirty: true })}
+            onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
           />
 
           <div className="save-bar">
@@ -240,6 +246,7 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
 
         <aside className="side-panels" aria-label="Entry settings">
           <PublishingPanel key={`${entry.status}:${entry.publish_at ?? ''}`} entry={entry} onWritten={written} />
+          <OutlinePanel headings={outline} onSelect={(pos) => bodyEditorRef.current?.focusAt(pos)} />
           <SeoPanel entry={entry} defaultTitle={title} />
           <AnalysisPanel />
           <LanguagePanel entry={entry} />
