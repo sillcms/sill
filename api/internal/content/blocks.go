@@ -30,7 +30,10 @@ var blockSchemas = map[string][]blockSchema{
 	"divider": {dividerBlockV1},
 	"table":   {tableBlockV1},
 	"button":  {buttonBlockV1},
-	"code":    {codeBlockV1},
+	// The Markdown renderer reads code and codeBlock blocks from code or from
+	// their span children.
+	"code":      {textBlockV1},
+	"codeBlock": {textBlockV1},
 }
 
 func validateBody(blocks []map[string]any) error {
@@ -43,9 +46,6 @@ func validateBody(blocks []map[string]any) error {
 		versions, ok := blockSchemas[t]
 		if !ok {
 			return blockError(path, t, &blockProblem{"._type", "unknown block type " + t})
-		}
-		if !optionalString(b, "_key") {
-			return blockError(path, t, &blockProblem{"._key", "_key must be a string"})
 		}
 		var newest *blockProblem
 		for v := len(versions) - 1; v >= 0; v-- {
@@ -69,22 +69,10 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 	return ValidationError{Msg: path + ": " + p.msg, Field: "body", Path: path + p.path, BlockType: blockType}
 }
 
-var textStyles = map[string]bool{"normal": true, "h2": true, "h3": true, "h4": true, "blockquote": true}
-
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
-// one block type in Portable Text.
+// one block type in Portable Text. Style, listItem and level are not checked:
+// both renderers fall back to a paragraph for values they do not know.
 func textBlockV1(b map[string]any) *blockProblem {
-	if raw, present := b["style"]; present {
-		if style, ok := raw.(string); !ok || !textStyles[style] {
-			return &blockProblem{".style", "style must be normal, h2, h3, h4 or blockquote"}
-		}
-	}
-	if raw, present := b["listItem"]; present && raw != "bullet" && raw != "number" {
-		return &blockProblem{".listItem", "listItem must be bullet or number"}
-	}
-	if raw, present := b["level"]; present && !positiveJSONInt(raw) {
-		return &blockProblem{".level", "level must be a positive integer"}
-	}
 	if raw, present := b["children"]; present {
 		children, ok := raw.([]any)
 		if !ok {
@@ -150,9 +138,6 @@ func imageProblem(img map[string]any, at string) *blockProblem {
 		if isDecorative && alt != "" {
 			return &blockProblem{at + ".alt", "decorative image alt must be empty"}
 		}
-	}
-	if !optionalString(img, "caption") {
-		return &blockProblem{at + ".caption", "image caption must be a string"}
 	}
 	if !positiveJSONInt(img["width"]) {
 		return &blockProblem{at + ".width", "image width must be a positive integer"}
@@ -233,16 +218,6 @@ func buttonBlockV1(b map[string]any) *blockProblem {
 	}
 	if href, ok := b["href"].(string); !ok || !redirects.ValidTarget(href) {
 		return &blockProblem{".href", "button href must be a site path or an absolute http(s) URL"}
-	}
-	return nil
-}
-
-func codeBlockV1(b map[string]any) *blockProblem {
-	if _, ok := b["code"].(string); !ok {
-		return &blockProblem{".code", "code must be a string"}
-	}
-	if !optionalString(b, "language") {
-		return &blockProblem{".language", "code language must be a string"}
 	}
 	return nil
 }

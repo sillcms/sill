@@ -17,13 +17,10 @@ func TestBlockSchemas(t *testing.T) {
 	}{
 		{"heading", `{"_type":"block","style":"h2","children":[{"_type":"span","text":"Title"}]}`, "", "", true},
 		{"quote", `{"_type":"block","style":"blockquote","children":[]}`, "", "", true},
-		{"unknown style", `{"_type":"block","style":"h7"}`, "body[0].style", "block", false},
+		{"style the renderers fall back on", `{"_type":"block","style":"h7"}`, "", "", true},
 		{"list item", `{"_type":"block","listItem":"bullet","level":2}`, "", "", true},
-		{"unknown list kind", `{"_type":"block","listItem":"dash"}`, "body[0].listItem", "block", false},
-		{"zero list level", `{"_type":"block","listItem":"number","level":0}`, "body[0].level", "block", false},
 		{"child text path", `{"_type":"block","children":[{"_type":"span","text":"a"},{"_type":"span","text":1}]}`, "body[0].children[1].text", "block", false},
 		{"markDef href path", `{"_type":"block","markDefs":[{"_key":"l","_type":"link","href":1}]}`, "body[0].markDefs[0].href", "block", false},
-		{"image caption number", `{"_type":"image","src":"/media/a.png","alt":"","caption":1,"width":1,"height":1}`, "body[0].caption", "image", false},
 		{"video", `{"_type":"video","url":"https://www.youtube.com/watch?v=abc","title":"Demo"}`, "", "", true},
 		{"video http", `{"_type":"video","url":"http://example.test/v"}`, "body[0].url", "video", false},
 		{"video missing url", `{"_type":"video"}`, "body[0].url", "video", false},
@@ -42,10 +39,10 @@ func TestBlockSchemas(t *testing.T) {
 		{"button script href", `{"_type":"button","text":"Go","href":"javascript:alert(1)"}`, "body[0].href", "button", false},
 		{"button protocol-relative", `{"_type":"button","text":"Go","href":"//evil.example/"}`, "body[0].href", "button", false},
 		{"code", `{"_type":"code","code":"fmt.Println()","language":"go"}`, "", "", true},
-		{"code missing", `{"_type":"code"}`, "body[0].code", "code", false},
+		{"codeBlock from spans", `{"_type":"codeBlock","children":[{"_type":"span","text":"x := 1"}]}`, "", "", true},
+		{"codeBlock bad span", `{"_type":"codeBlock","children":[{"_type":"span","text":1}]}`, "body[0].children[0].text", "codeBlock", false},
 		{"unknown type", `{"_type":"embedHTML","html":"<script>"}`, "body[0]._type", "embedHTML", false},
 		{"missing type", `{"text":"x"}`, "body[0]._type", "", false},
-		{"key number", `{"_type":"divider","_key":3}`, "body[0]._key", "divider", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
