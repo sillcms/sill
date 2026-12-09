@@ -129,10 +129,11 @@ func TestPreviewLinksFollowEntryAccess(t *testing.T) {
 	}
 }
 
-func TestCreatingPreviewLinkNeedsPublishRights(t *testing.T) {
+func TestCreatingPreviewLinkNeedsPublishRightsOrAuthorship(t *testing.T) {
 	app, pool := testApp(t)
 	editor := tokenFor(t, pool, "editor")
 	contributor := tokenFor(t, pool, "contributor")
+	otherContributor := tokenFor(t, pool, "contributor")
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", contributor,
 		map[string]any{"type": "post", "slug": "mine-" + uuid.NewString()[:8], "lang": "en", "title": "Contributor's draft"})
 	if status != http.StatusCreated {
@@ -140,8 +141,11 @@ func TestCreatingPreviewLinkNeedsPublishRights(t *testing.T) {
 	}
 	links := "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String() + "/preview-links"
 
-	if status, raw := apiRequest(t, app, http.MethodPost, links, contributor, nil); status != http.StatusForbidden {
-		t.Fatalf("contributor sharing own draft: %d %s, want 403", status, raw)
+	if status, raw := apiRequest(t, app, http.MethodPost, links, contributor, nil); status != http.StatusCreated {
+		t.Fatalf("contributor previewing own draft: %d %s, want 201", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, links, otherContributor, nil); status != http.StatusForbidden {
+		t.Fatalf("another contributor previewing the draft: %d %s, want 403", status, raw)
 	}
 	if status, raw := apiRequest(t, app, http.MethodGet, links, contributor, nil); status != http.StatusOK {
 		t.Fatalf("contributor listing own entry's links: %d %s, want 200", status, raw)

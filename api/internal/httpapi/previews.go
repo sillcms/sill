@@ -19,9 +19,10 @@ type createdPreviewLink struct {
 }
 
 // previewEntryID reads the entry id of a preview-link route and checks that
-// the caller may see that entry, or publish it when publish is set: a share
-// link makes unpublished content public.
-func previewEntryID(c fiber.Ctx, d Deps, publish bool) (uuid.UUID, error) {
+// the caller may see that entry. With create set, the caller must be able to
+// publish the entry, or be its author and able to edit it: a share link makes
+// unpublished content public, and an author may show their own draft.
+func previewEntryID(c fiber.Ctx, d Deps, create bool) (uuid.UUID, error) {
 	id, err := uuidParam(c, "id")
 	if err != nil {
 		return id, err
@@ -32,8 +33,9 @@ func previewEntryID(c fiber.Ctx, d Deps, publish bool) (uuid.UUID, error) {
 	}
 	u, _ := auth.UserFromContext(c)
 	allowed := auth.CanAccessEntry(u, e.AuthorID)
-	if publish {
-		allowed = auth.CanPublishEntry(u, e.AuthorID)
+	if create {
+		isAuthor := u != nil && e.AuthorID != nil && *e.AuthorID == u.ID
+		allowed = auth.CanPublishEntry(u, e.AuthorID) || (isAuthor && auth.CanEditEntry(u, e.AuthorID, e.Status))
 	}
 	if !allowed {
 		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
@@ -57,7 +59,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/entries/:id/preview-links", auth.Require(auth.CapEntriesPublishOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/entries/:id/preview-links", auth.Require(auth.CapEntriesEditOwn), idempotentCreate(d), func(c fiber.Ctx) error {
 		id, err := previewEntryID(c, d, true)
 		if err != nil {
 			return err
