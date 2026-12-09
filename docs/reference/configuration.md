@@ -37,7 +37,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
 | `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
 | `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
-| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions (Go duration) |
+| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |

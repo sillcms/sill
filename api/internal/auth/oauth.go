@@ -182,33 +182,47 @@ func (s *Store) ExchangeAuthorizationCode(ctx context.Context, code, clientID, r
 	}
 	hash := sha256.Sum256([]byte(code))
 	type exchangeResult struct {
-		grant       OAuthGrant
-		invalidPKCE bool
+		grant    OAuthGrant
+		rejected bool
 	}
 	result, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (exchangeResult, error) {
+		familyID := uuid.New()
 		var userID uuid.UUID
 		var scopes []string
 		var challenge string
-		err := tx.QueryRow(ctx, `DELETE FROM oauth_authorization_codes
-			WHERE code_hash = $1 AND client_id = $2 AND redirect_uri = $3 AND expires_at > now()
-			RETURNING user_id, scopes, code_challenge`, hash[:], clientID, redirectURI).Scan(&userID, &scopes, &challenge)
+		err := tx.QueryRow(ctx, `UPDATE oauth_authorization_codes SET used_at = now(), family_id = $4
+			WHERE code_hash = $1 AND client_id = $2 AND redirect_uri = $3 AND expires_at > now() AND used_at IS NULL
+			RETURNING user_id, scopes, code_challenge`, hash[:], clientID, redirectURI, familyID).Scan(&userID, &scopes, &challenge)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return exchangeResult{}, ErrInvalidToken
+			// OAuth 2.1: a replayed code revokes every token already issued from it.
+			var issued *uuid.UUID
+			err := tx.QueryRow(ctx, `SELECT family_id FROM oauth_authorization_codes
+				WHERE code_hash = $1 AND used_at IS NOT NULL`, hash[:]).Scan(&issued)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return exchangeResult{}, ErrInvalidToken
+			}
+			if err != nil {
+				return exchangeResult{}, err
+			}
+			if issued != nil {
+				err = revokeOAuthFamily(ctx, tx, *issued)
+			}
+			return exchangeResult{rejected: true}, err
 		}
 		if err != nil {
 			return exchangeResult{}, err
 		}
 		computed := sha256.Sum256([]byte(verifier))
 		if base64.RawURLEncoding.EncodeToString(computed[:]) != challenge {
-			return exchangeResult{invalidPKCE: true}, nil
+			return exchangeResult{rejected: true}, nil
 		}
-		grant, err := issueOAuthGrant(ctx, tx, userID, clientID, uuid.New(), scopes)
+		grant, err := issueOAuthGrant(ctx, tx, userID, clientID, familyID, scopes)
 		return exchangeResult{grant: grant}, err
 	})
 	if err != nil {
 		return OAuthGrant{}, err
 	}
-	if result.invalidPKCE {
+	if result.rejected {
 		return OAuthGrant{}, ErrInvalidToken
 	}
 	return result.grant, nil
@@ -224,9 +238,20 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 		var familyID, userID uuid.UUID
 		var scopes []string
 		var usedAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT family_id, user_id, scopes, used_at FROM oauth_refresh_tokens
+		err := tx.QueryRow(ctx, `SELECT family_id FROM oauth_refresh_tokens
+			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now()`, hash[:], clientID).Scan(&familyID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return rotateResult{}, ErrInvalidToken
+		}
+		if err != nil {
+			return rotateResult{}, err
+		}
+		if err := lockOAuthFamily(ctx, tx, familyID); err != nil {
+			return rotateResult{}, err
+		}
+		err = tx.QueryRow(ctx, `SELECT user_id, scopes, used_at FROM oauth_refresh_tokens
 			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now() FOR UPDATE`, hash[:], clientID).
-			Scan(&familyID, &userID, &scopes, &usedAt)
+			Scan(&userID, &scopes, &usedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return rotateResult{}, ErrInvalidToken
 		}
@@ -234,8 +259,7 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 			return rotateResult{}, err
 		}
 		if usedAt != nil {
-			_, err = tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET used_at = COALESCE(used_at, now()) WHERE family_id = $1`, familyID)
-			return rotateResult{reused: true}, err
+			return rotateResult{reused: true}, revokeOAuthFamily(ctx, tx, familyID)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET used_at = now() WHERE token_hash = $1`, hash[:]); err != nil {
 			return rotateResult{}, err
@@ -252,6 +276,25 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 	return result.grant, nil
 }
 
+// lockOAuthFamily serializes rotation and revocation within one token family
+// until the transaction ends. Without it, a revocation's statements cannot see
+// the successor tokens of a rotation that commits while they run.
+func lockOAuthFamily(ctx context.Context, tx pgx.Tx, familyID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('oauth_family:' || $1::text, 0))`, familyID)
+	return err
+}
+
+func revokeOAuthFamily(ctx context.Context, tx pgx.Tx, familyID uuid.UUID) error {
+	if err := lockOAuthFamily(ctx, tx, familyID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE family_id = $1`, familyID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE oauth_refresh_tokens SET used_at = COALESCE(used_at, now()) WHERE family_id = $1`, familyID)
+	return err
+}
+
 func issueOAuthGrant(ctx context.Context, tx pgx.Tx, userID uuid.UUID, clientID string, familyID uuid.UUID, scopes []string) (OAuthGrant, error) {
 	access, err := oauthSecret()
 	if err != nil {
@@ -263,8 +306,8 @@ func issueOAuthGrant(ctx context.Context, tx pgx.Tx, userID uuid.UUID, clientID 
 	}
 	accessHash := sha256.Sum256([]byte(access))
 	refreshHash := sha256.Sum256([]byte(refresh))
-	if _, err := tx.Exec(ctx, `INSERT INTO oauth_access_tokens (token_hash, user_id, client_id, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`, accessHash[:], userID, clientID, scopes, time.Now().Add(OAuthAccessLifetime)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO oauth_access_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`, accessHash[:], familyID, userID, clientID, scopes, time.Now().Add(OAuthAccessLifetime)); err != nil {
 		return OAuthGrant{}, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO oauth_refresh_tokens (token_hash, family_id, user_id, client_id, scopes, expires_at)
