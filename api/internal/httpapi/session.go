@@ -183,7 +183,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		u, _ := auth.UserFromContext(c)
 		return sendData(c, fiber.StatusOK, u)
 	})
-	adm.Delete("/session", func(c fiber.Ctx) error {
+	adm.Delete("/session", refuseOAuthToken, func(c fiber.Ctx) error {
 		if sess, ok := auth.SessionFromContext(c); ok {
 			if err := d.Auth.DeleteSession(c.Context(), sess.ID); err != nil {
 				return err
