@@ -383,7 +383,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Lists only entries whose editor or reviewer is this user"
+            "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
           }
         ],
         "responses": {
@@ -7239,10 +7239,18 @@
             "format": "uuid",
             "description": "Admin list reads only, present when the entry has an assigned editor."
           },
+          "editor_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned editor's display name."
+          },
           "reviewer_id": {
             "type": "string",
             "format": "uuid",
             "description": "Admin list reads only, present when the entry has an assigned reviewer."
+          },
+          "reviewer_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned reviewer's display name."
           },
           "due_at": {
             "type": "string",
@@ -7323,13 +7331,15 @@
         "properties": {
           "entry_id": {"type": "string", "format": "uuid"},
           "editor_id": {"type": ["string", "null"], "format": "uuid"},
+          "editor_name": {"type": ["string", "null"]},
           "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_name": {"type": ["string", "null"]},
           "due_at": {"type": ["string", "null"], "format": "date-time"},
           "assigned_by": {"type": ["string", "null"], "format": "uuid", "description": "The user who last set the assignment"},
           "created_at": {"type": "string", "format": "date-time"},
           "updated_at": {"type": "string", "format": "date-time"}
         },
-        "required": ["entry_id", "editor_id", "reviewer_id", "due_at", "assigned_by", "created_at", "updated_at"]
+        "required": ["entry_id", "editor_id", "editor_name", "reviewer_id", "reviewer_name", "due_at", "assigned_by", "created_at", "updated_at"]
       },
       "AssignmentInput": {
         "type": "object",

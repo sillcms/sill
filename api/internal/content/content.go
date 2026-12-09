@@ -88,11 +88,13 @@ type Entry struct {
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
 	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
-	// EditorID, ReviewerID and DueAt are set only on admin list reads, from
-	// the entry's assignment.
-	EditorID   *uuid.UUID `json:"editor_id,omitempty"`
-	ReviewerID *uuid.UUID `json:"reviewer_id,omitempty"`
-	DueAt      *time.Time `json:"due_at,omitempty"`
+	// EditorID, ReviewerID, their names and DueAt are set only on admin list
+	// reads, from the entry's assignment.
+	EditorID     *uuid.UUID `json:"editor_id,omitempty"`
+	EditorName   *string    `json:"editor_name,omitempty"`
+	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
+	ReviewerName *string    `json:"reviewer_name,omitempty"`
+	DueAt        *time.Time `json:"due_at,omitempty"`
 }
 
 // Translation points at another language version of the same entry (for hreflang).

@@ -202,7 +202,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		a, err := d.Store.Assign(c.Context(), id, in, u.ID)
+		a, err := d.Store.Assign(c.Context(), id, in, u)
 		if err != nil {
 			return err
 		}
@@ -217,7 +217,8 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		a, err := d.Store.Unassign(c.Context(), id, userID)
+		u, _ := auth.UserFromContext(c)
+		a, err := d.Store.Unassign(c.Context(), id, userID, u)
 		if err != nil {
 			return err
 		}

@@ -1782,11 +1782,15 @@ export interface components {
              * @description Admin list reads only, present when the entry has an assigned editor.
              */
             editor_id?: string;
+            /** @description Admin list reads only, the assigned editor's display name. */
+            editor_name?: string;
             /**
              * Format: uuid
              * @description Admin list reads only, present when the entry has an assigned reviewer.
              */
             reviewer_id?: string;
+            /** @description Admin list reads only, the assigned reviewer's display name. */
+            reviewer_name?: string;
             /**
              * Format: date-time
              * @description Admin list reads only, present when the entry's assignment has a due date.
@@ -1816,8 +1820,10 @@ export interface components {
             entry_id: string;
             /** Format: uuid */
             editor_id: string | null;
+            editor_name: string | null;
             /** Format: uuid */
             reviewer_id: string | null;
+            reviewer_name: string | null;
             /** Format: date-time */
             due_at: string | null;
             /**
@@ -2967,7 +2973,7 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
-                /** @description Lists only entries whose editor or reviewer is this user */
+                /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
             };
             header?: never;

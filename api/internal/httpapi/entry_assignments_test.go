@@ -17,6 +17,11 @@ func TestEntryAssignmentsShowInListAndFilter(t *testing.T) {
 	editor := tokenFor(t, pool, "editor")
 	writer := testdb.User(t, pool, "editor")
 	reviewer := testdb.User(t, pool, "editor")
+	for id, name := range map[uuid.UUID]string{writer: "Wren Writer", reviewer: "Ada Reviewer"} {
+		if _, err := pool.Exec(t.Context(), `UPDATE users SET name = $2 WHERE id = $1`, id, name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	assigned := publishedPage(t, app, editor, "assigned-"+uuid.NewString()[:8], "Assigned")
 	other := publishedPage(t, app, editor, "other-"+uuid.NewString()[:8], "Other")
 	assignees := "/api/v1/admin/entries/" + assigned.ID.String() + "/assignees"
@@ -30,6 +35,9 @@ func TestEntryAssignmentsShowInListAndFilter(t *testing.T) {
 	a := decodeData[content.Assignment](t, raw)
 	if a.EditorID == nil || *a.EditorID != writer || a.ReviewerID == nil || *a.ReviewerID != reviewer || a.DueAt == nil || !a.DueAt.Equal(due) {
 		t.Fatalf("assignment = %+v", a)
+	}
+	if a.EditorName == nil || *a.EditorName != "Wren Writer" || a.ReviewerName == nil || *a.ReviewerName != "Ada Reviewer" {
+		t.Fatalf("assignment names = %v, %v", a.EditorName, a.ReviewerName)
 	}
 
 	list := func(query string) []content.Entry {
@@ -54,6 +62,9 @@ func TestEntryAssignmentsShowInListAndFilter(t *testing.T) {
 	if !ok || got.EditorID == nil || *got.EditorID != writer || got.ReviewerID == nil || *got.ReviewerID != reviewer ||
 		got.DueAt == nil || !got.DueAt.Equal(due) {
 		t.Fatalf("listed assigned entry = %+v", got)
+	}
+	if got.EditorName == nil || *got.EditorName != "Wren Writer" || got.ReviewerName == nil || *got.ReviewerName != "Ada Reviewer" {
+		t.Fatalf("listed names = %v, %v", got.EditorName, got.ReviewerName)
 	}
 	if got, ok := find(all, other.ID); !ok || got.EditorID != nil || got.ReviewerID != nil || got.DueAt != nil {
 		t.Fatalf("listed unassigned entry = %+v", got)
