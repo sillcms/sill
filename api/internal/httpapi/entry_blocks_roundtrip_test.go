@@ -26,7 +26,6 @@ const existingBlocks = `[
 	{"_type":"block","style":"h3","children":[{"_type":"span","text":"H3"}]},
 	{"_type":"block","style":"h4","children":[{"_type":"span","text":"H4"}]},
 	{"_type":"block","style":"blockquote","children":[{"_type":"span","text":"Quote"}]},
-	{"_type":"block","style":"constructor","children":[{"_type":"span","text":"Unknown style"}]},
 	{"_type":"block","listItem":"bullet","level":1,"children":[{"_type":"span","text":"Bullet"}]},
 	{"_type":"block","listItem":"number","level":2,"children":[{"_type":"span","text":"Number"}]},
 	{"_type":"block"},

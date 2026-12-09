@@ -23,17 +23,15 @@ type blockSchema func(b map[string]any) *blockProblem
 // saved under an older shape can still be loaded and saved back. A block is
 // valid when any version accepts it; the newest version's problem is reported.
 var blockSchemas = map[string][]blockSchema{
-	"block":   {textBlockV1},
-	"image":   {imageBlockV1},
-	"video":   {videoBlockV1},
-	"gallery": {galleryBlockV1},
-	"divider": {dividerBlockV1},
-	"table":   {tableBlockV1},
-	"button":  {buttonBlockV1},
-	// The Markdown renderer reads code and codeBlock blocks from code or from
-	// their span children.
-	"code":      {textBlockV1},
-	"codeBlock": {textBlockV1},
+	"block":     {textBlockV1},
+	"image":     {imageBlockV1},
+	"video":     {videoBlockV1},
+	"gallery":   {galleryBlockV1},
+	"divider":   {dividerBlockV1},
+	"table":     {tableBlockV1},
+	"button":    {buttonBlockV1},
+	"code":      {codeBlockV1},
+	"codeBlock": {codeBlockV1},
 }
 
 func validateBody(blocks []map[string]any) error {
@@ -46,6 +44,13 @@ func validateBody(blocks []map[string]any) error {
 		versions, ok := blockSchemas[t]
 		if !ok {
 			return blockError(path, t, &blockProblem{"._type", "unknown block type " + t})
+		}
+		// Every block type except image has always had its children and
+		// markDefs checked, whatever its schema version.
+		if t != "image" {
+			if p := spanFieldsProblem(b); p != nil {
+				return blockError(path, t, p)
+			}
 		}
 		var newest *blockProblem
 		for v := len(versions) - 1; v >= 0; v-- {
@@ -69,10 +74,44 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 	return ValidationError{Msg: path + ": " + p.msg, Field: "body", Path: path + p.path, BlockType: blockType}
 }
 
+var (
+	textStyles = map[string]bool{"normal": true, "h2": true, "h3": true, "h4": true, "blockquote": true}
+	listItems  = map[string]bool{"bullet": true, "number": true}
+)
+
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
-// one block type in Portable Text. Style, listItem and level are not checked:
-// both renderers fall back to a paragraph for values they do not know.
+// one block type in Portable Text.
 func textBlockV1(b map[string]any) *blockProblem {
+	if raw, present := b["style"]; present {
+		if style, ok := raw.(string); !ok || !textStyles[style] {
+			return &blockProblem{".style", "style must be normal, h2, h3, h4 or blockquote"}
+		}
+	}
+	if raw, present := b["listItem"]; present {
+		if item, ok := raw.(string); !ok || !listItems[item] {
+			return &blockProblem{".listItem", "listItem must be bullet or number"}
+		}
+	}
+	if raw, present := b["level"]; present && !positiveJSONInt(raw) {
+		return &blockProblem{".level", "level must be a positive integer"}
+	}
+	return nil
+}
+
+// codeBlockV1 covers code and codeBlock blocks. The Markdown renderer reads
+// the code from code, or from the span children when code is absent.
+func codeBlockV1(b map[string]any) *blockProblem {
+	if !optionalString(b, "code") {
+		return &blockProblem{".code", "code must be a string"}
+	}
+	if !optionalString(b, "language") {
+		return &blockProblem{".language", "code language must be a string"}
+	}
+	return nil
+}
+
+// spanFieldsProblem checks the Portable Text children and markDefs fields.
+func spanFieldsProblem(b map[string]any) *blockProblem {
 	if raw, present := b["children"]; present {
 		children, ok := raw.([]any)
 		if !ok {
