@@ -153,7 +153,9 @@ function SourceTable({ source }: { source: string }) {
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={languages.length + 1}>No entries in {source} on this page.</td>
+                <td colSpan={languages.length + 1}>
+                  {sources.data.raw > 0 ? 'Every entry on this page is in the trash. Try the next page.' : `No entries in ${source} on this page.`}
+                </td>
               </tr>
             )}
             {rows.map((entry, i) => {

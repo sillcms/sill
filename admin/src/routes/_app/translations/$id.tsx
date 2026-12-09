@@ -60,7 +60,7 @@ function SourcePane({ id }: { id: string }) {
   if (source.isPending) return <p>Loading the source…</p>;
   if (source.isError) return <p role="alert">Could not load the source entry.</p>;
   const entry = source.data;
-  const seo = entry.seo as Record<string, unknown>;
+  const seo: Record<string, unknown> = { ...entry.seo };
   const text = (key: string) => (typeof seo[key] === 'string' ? seo[key] : '');
 
   return (

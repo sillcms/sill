@@ -56,7 +56,7 @@ export const sourceEntriesQuery = (lang: string, page: number) =>
 
 // The source entry for a translation, when the editor can open it: the
 // default-language member of the group, unless that is the entry itself.
-export function sourceOf(entry: Entry, translations: readonly TranslationProgress[]): string | undefined {
+export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly TranslationProgress[]): string | undefined {
   const source = translations[0];
   if (!source || source.lang === entry.lang) return undefined;
   return source.entry_id;

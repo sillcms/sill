@@ -1,10 +1,9 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import type { Entry } from './entries';
 import { sourceOf, type TranslationProgress } from './translations';
 
-const de = { id: 'de1', lang: 'de' } as unknown as Entry;
-const en = { id: 'en1', lang: 'en' } as unknown as Entry;
+const de = { lang: 'de' };
+const en = { lang: 'en' };
 
 test('the source is the default-language member the caller can open', () => {
   const list: TranslationProgress[] = [
