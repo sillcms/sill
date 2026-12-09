@@ -443,7 +443,11 @@ export interface paths {
         get?: never;
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
-        post?: never;
+        /**
+         * Create a whole nested menu
+         * @description Refuses with 409 when the location already has a menu in this language, so a create never replaces one.
+         */
+        post: operations["createMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4066,6 +4070,41 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
