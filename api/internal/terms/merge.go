@@ -130,15 +130,12 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 // recorded. The target has at least as many pages: a rename keeps the entries
 // and a merge adds them to the kept term.
 func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
-	langs, err := redirects.ActiveLanguages(ctx, tx)
+	langs, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	var published int64
-	if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
-		FROM entry_terms et
-		JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
-		WHERE et.term_id = $1`, from.ID, from.Lang).Scan(&published); err != nil {
+	pages, err := archivePagesTx(ctx, tx, from)
+	if err != nil {
 		return nil, err
 	}
 	source := redirects.TermPath(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs)
@@ -151,7 +148,6 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 	if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+"page/1/", target, manageRedirects); err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
 	}
-	pages := (published + redirects.ArchivePageSize - 1) / redirects.ArchivePageSize
 	for page := int64(2); page <= pages; page++ {
 		suffix := fmt.Sprintf("page/%d/", page)
 		if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+suffix, target+suffix, manageRedirects); err != nil {
@@ -162,4 +158,16 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 		return nil, nil
 	}
 	return &Redirect{SourcePath: source, Target: target}, nil
+}
+
+// archivePagesTx returns how many pages term's archive has now.
+func archivePagesTx(ctx context.Context, tx pgx.Tx, term Term) (int64, error) {
+	var published int64
+	if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
+		FROM entry_terms et
+		JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
+		WHERE et.term_id = $1`, term.ID, term.Lang).Scan(&published); err != nil {
+		return 0, err
+	}
+	return (published + redirects.ArchivePageSize - 1) / redirects.ArchivePageSize, nil
 }

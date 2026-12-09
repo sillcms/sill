@@ -47,7 +47,8 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Terms.BulkDelete(c.Context(), in.TermIDs); err != nil {
+		u, _ := auth.UserFromContext(c)
+		if err := d.Terms.BulkDelete(c.Context(), in.TermIDs, u.Has(auth.CapRedirectsManage)); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -132,7 +133,8 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Terms.Delete(c.Context(), id); err != nil {
+		u, _ := auth.UserFromContext(c)
+		if err := d.Terms.Delete(c.Context(), id, u.Has(auth.CapRedirectsManage)); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)

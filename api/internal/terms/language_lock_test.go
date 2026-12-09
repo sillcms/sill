@@ -26,7 +26,7 @@ func TestTermAddressWritesWaitForLanguageMove(t *testing.T) {
 			return err
 		}},
 		{"bulk delete", func() error {
-			return store.BulkDelete(ctx, []uuid.UUID{gone.ID})
+			return store.BulkDelete(ctx, []uuid.UUID{gone.ID}, false)
 		}},
 		{"bulk translate", func() error {
 			_, err := store.BulkTranslate(ctx, []uuid.UUID{source.ID}, "de")

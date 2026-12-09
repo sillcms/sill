@@ -229,10 +229,6 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, id))
 }
 
-// patternMatchesPath is the SQL condition under which a pattern row's
-// source_path matches the site path in $1.
-const patternMatchesPath = `source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1)`
-
 // GetBySourcePath returns the redirect that wins for one site path, with a
 // pattern's parameters filled into Target, or ErrNotFound.
 func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
