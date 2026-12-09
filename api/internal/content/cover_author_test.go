@@ -139,11 +139,12 @@ func TestEntryCoverExcerptAndAuthor(t *testing.T) {
 		in.AuthorID = &missing
 		_, err := store.Update(ctx, e.ID, in, editor)
 		wantField(t, err, "author_id")
-		long := strings.Repeat("x", MaxExcerpt+1)
-		in = base
-		in.Excerpt = &long
-		_, err = store.Update(ctx, e.ID, in, editor)
-		wantField(t, err, "excerpt")
+		for _, bad := range []string{strings.Repeat("x", MaxExcerpt+1), "bad\x00text", "bad\xfftext"} {
+			in = base
+			in.Excerpt = &bad
+			_, err = store.Update(ctx, e.ID, in, editor)
+			wantField(t, err, "excerpt")
+		}
 	})
 
 	t.Run("published entry", func(t *testing.T) {

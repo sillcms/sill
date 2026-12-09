@@ -1743,7 +1743,7 @@ export interface components {
              */
             cover_media_id?: string;
             /** @description Short summary for lists and previews; empty when not set. */
-            excerpt?: string;
+            excerpt: string;
             /** @description Admin reads only, present when the entry has a cover image. */
             cover?: {
                 /** Format: uuid */

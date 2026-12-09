@@ -7216,7 +7216,8 @@
           "updated_at",
           "version",
           "translation_status",
-          "source_changed"
+          "source_changed",
+          "excerpt"
         ]
       },
       "EntryInput": {

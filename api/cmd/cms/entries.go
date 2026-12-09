@@ -233,6 +233,9 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 		Body:      entry.Body,
 		SEO:       entry.SEO,
 		PublishAt: entry.PublishAt,
+		// The import fails unless the cover is already in the target's media library.
+		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
+		Excerpt:      &entry.Excerpt,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup

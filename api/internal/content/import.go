@@ -86,15 +86,20 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	if redirects.EntryPathReserved(redirects.EntryRef{Type: in.Type, Slug: in.Slug, Lang: in.Lang}, langs) {
 		return Entry{}, ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
 	}
+	in.fill(Entry{})
+	if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
+		return Entry{}, err
+	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
-		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at)
+		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11)
+			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13)
 		RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt))
+		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
+		in.CoverMediaID.ID, *in.Excerpt))
 	return e, mapErr(err)
 }

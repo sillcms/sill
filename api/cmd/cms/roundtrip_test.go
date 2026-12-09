@@ -29,6 +29,8 @@ type exportedEntrySnapshot struct {
 	SEO              any
 	PublishedAt      string
 	PublishAt        string
+	Excerpt          string
+	CoverMediaID     *uuid.UUID
 }
 
 func TestEntriesExportImportRoundTrip(t *testing.T) {
@@ -45,10 +47,21 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("create author: %v", err)
 	}
 	store := content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
+	cover := uuid.New()
+	addCover := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+			VALUES ($1, 'cover.png', 'cover.png', 'image/png', 1, '')`, cover); err != nil {
+			t.Fatalf("add cover media: %v", err)
+		}
+	}
+	addCover()
+	excerpt := "Stored custom excerpt"
 	body := json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`)
 	english, err := store.Create(ctx, content.Input{
 		Type: "post", Slug: "hello", Lang: "en", Title: "Hello",
 		Body: body, SEO: json.RawMessage(`{"description":"Hello description"}`),
+		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt,
 	}, &author)
 	if err != nil {
 		t.Fatalf("create English entry: %v", err)
@@ -85,6 +98,13 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 	testdb.Reset(t, pool)
 
 	var importedOut bytes.Buffer
+	stderr.Reset()
+	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code == 0 ||
+		!strings.Contains(stderr.String(), "cover_media_id") {
+		t.Fatalf("import without the cover media code = %d, stderr %q, want a cover_media_id failure", code, stderr.String())
+	}
+	addCover()
+	importedOut.Reset()
 	stderr.Reset()
 	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
@@ -152,6 +172,8 @@ func snapshotsByPath(t *testing.T, entries []content.Entry) map[string]exportedE
 			SEO:              jsonValue(t, entry.SEO),
 			PublishedAt:      exportTime(entry.PublishedAt),
 			PublishAt:        exportTime(entry.PublishAt),
+			Excerpt:          entry.Excerpt,
+			CoverMediaID:     entry.CoverMediaID,
 		}
 	}
 	return out

@@ -335,7 +335,7 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	case utf8.RuneCountInString(f.Q) > MaxListQuery:
 		return ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", MaxListQuery), Field: "q"}
-	case !utf8.ValidString(f.Q) || strings.ContainsRune(f.Q, 0):
+	case !validText(f.Q):
 		return ValidationError{Msg: "q must be valid text", Field: "q"}
 	}
 	if f.Lang == "" {
@@ -760,6 +760,8 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: "translation_status must be in_progress, needs_review or done", Field: "translation_status"}
 	case in.Excerpt != nil && utf8.RuneCountInString(*in.Excerpt) > MaxExcerpt:
 		return ValidationError{Msg: fmt.Sprintf("excerpt must be at most %d characters", MaxExcerpt), Field: "excerpt"}
+	case in.Excerpt != nil && !validText(*in.Excerpt):
+		return ValidationError{Msg: "excerpt must be valid text", Field: "excerpt"}
 	}
 	// A JSON null body is stored as an empty one: the renderers iterate the
 	// body as an array.
@@ -810,6 +812,11 @@ func mapErr(err error) error {
 		return ValidationError{Msg: "unknown language", Field: "lang"}
 	}
 	return err
+}
+
+// validText rejects what a PostgreSQL text column cannot store.
+func validText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // MaxExcerpt is the longest excerpt an entry accepts, in characters.
