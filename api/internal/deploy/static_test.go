@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,32 @@ echo build-ok
 	if names := staticBuildDirNames(t, outputDir); len(names) != 1 {
 		t.Fatalf("build dirs = %#v, want one", names)
 	}
+}
+
+func TestStaticPublisherBuildsOnlyInStaticMode(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	static := false
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish in live mode: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
+		t.Fatalf("live mode publish built the site (current: %v)", err)
+	}
+
+	static = true
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish in static mode: %v", err)
+	}
+	currentStaticBuild(t, outputDir)
 }
 
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {
