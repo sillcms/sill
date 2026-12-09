@@ -707,6 +707,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List languages
+         * @description Every language, inactive ones included, default first.
+         */
+        get: operations["listLanguages"];
+        put?: never;
+        /**
+         * Add a language
+         * @description A new language is never the default. Its URL prefix must be a lower-case language tag that no other language and no default-language page uses, trashed pages and unpublished draft slugs included, and not a fixed first segment such as api, tag or blog.
+         */
+        post: operations["createLanguage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/languages/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a language
+         * @description Changes the fields that are sent. The default language cannot be switched off, given a URL prefix or unset; setting is_default on another language moves the default there and gives the previous default its lower-cased code as URL prefix. Every change purges the public site.
+         */
+        patch: operations["updateLanguage"];
+        trace?: never;
+    };
+    "/api/v1/admin/translations/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Translation progress per language
+         * @description Counts entries outside the trash by translation_status for every language, default first. total is the number of translation groups; not_started is the groups the language has no entry in.
+         */
+        get: operations["translationSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -1082,6 +1146,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/preview-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an entry's preview share links, newest first
+         * @description Needs entries:read and access to the entry. Tokens are not returned; they are shown only when a link is created.
+         */
+        get: operations["listPreviewLinks"];
+        put?: never;
+        /**
+         * Create a preview share link for an entry
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise); contributors get 403. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         */
+        post: operations["createPreviewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/preview-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a preview share link off
+         * @description Needs entries:edit_own and access to the entry. The link stays listed with status revoked; turning it off again keeps the first revoked_at.
+         */
+        delete: operations["revokePreviewLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/draft": {
         parameters: {
             query?: never;
@@ -1429,6 +1537,50 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminLanguage: {
+            code: string;
+            /** @description Display name */
+            name: string;
+            /** @description Empty for the default language */
+            url_prefix: string;
+            is_default: boolean;
+            active: boolean;
+            /** @enum {string} */
+            direction: "ltr" | "rtl";
+        };
+        LanguageInput: {
+            /** @description Language tag such as de or pt-BR */
+            code: string;
+            name: string;
+            /** @description Defaults to the lower-cased code */
+            url_prefix?: string;
+            /**
+             * @default ltr
+             * @enum {string}
+             */
+            direction: "ltr" | "rtl";
+            /** @default true */
+            active: boolean;
+        };
+        LanguageUpdate: {
+            name?: string;
+            url_prefix?: string;
+            /** @enum {string} */
+            direction?: "ltr" | "rtl";
+            active?: boolean;
+            /** @description Only true is accepted on a language that is not the default */
+            is_default?: boolean;
+        };
+        LanguageProgress: {
+            lang: string;
+            total: number;
+            not_started: number;
+            in_progress: number;
+            needs_review: number;
+            done: number;
+            /** @description Entries whose source changed since they were last saved */
+            source_changed: number;
+        };
         Language: {
             code: string;
             url_prefix: string;
@@ -1888,6 +2040,34 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        PreviewLink: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            open_count: number;
+            /** Format: date-time */
+            last_opened_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+        };
+        CreatedPreviewLink: components["schemas"]["PreviewLink"] & {
+            /** @description Plaintext pv_ token, shown only once */
+            token: string;
+            /**
+             * Format: uri
+             * @description The preview page on the public site
+             */
+            url: string;
         };
         Token: {
             /** Format: uuid */
@@ -4042,6 +4222,130 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listLanguages: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminLanguage"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createLanguage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LanguageInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminLanguage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LanguageUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminLanguage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    translationSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LanguageProgress"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listTerms: {
         parameters: {
             query?: {
@@ -4896,6 +5200,112 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listPreviewLinks: {
+        parameters: {
+            query?: {
+                /** @description Default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createPreviewLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description In the future and at most 30 days ahead; defaults to 7 days from now
+                     */
+                    expires_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created; the token and URL are returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedPreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"];
                     };
                 };
             };

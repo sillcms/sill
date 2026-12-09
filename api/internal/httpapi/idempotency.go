@@ -14,8 +14,9 @@ type idempotentRoute struct {
 // noReplayCreateRoutes lists create routes whose successful response carries a
 // one-time secret and therefore must not be stored for replay.
 var noReplayCreateRoutes = map[idempotentRoute]struct{}{
-	{method: fiber.MethodPost, path: "/api/v1/admin/media/uploads"}: {},
-	{method: fiber.MethodPost, path: "/api/v1/admin/tokens"}:        {},
+	{method: fiber.MethodPost, path: "/api/v1/admin/media/uploads"}:             {},
+	{method: fiber.MethodPost, path: "/api/v1/admin/tokens"}:                    {},
+	{method: fiber.MethodPost, path: "/api/v1/admin/entries/:id/preview-links"}: {},
 }
 
 func noReplayCreateRoute(method, path string) bool {

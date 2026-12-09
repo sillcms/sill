@@ -24,6 +24,10 @@ function policyFiles() {
           injectRoute({ pattern: "/_redirects", entrypoint: "./src/pages/_redirects.ts", prerender: true });
           injectRoute({ pattern: "/_headers", entrypoint: "./src/pages/_headers.ts", prerender: true });
         }
+        // Preview share links show drafts, which a static export never contains.
+        if (output === "server") {
+          injectRoute({ pattern: "/preview/[token]", entrypoint: "./src/pages/_preview.astro", prerender: false });
+        }
         // Rendered per request in server mode so it follows the runtime SITE_AI_TRAIN, like robots.txt.
         injectRoute({ pattern: "/.well-known/tdmrep.json", entrypoint: "./src/pages/_tdmrep.ts", prerender: output === "static" });
       },

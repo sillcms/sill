@@ -1,0 +1,152 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/previews"
+)
+
+type previewLinkResponse struct {
+	previews.Link
+	Token string `json:"token"`
+	URL   string `json:"url"`
+}
+
+func TestPreviewLinkShowsWorkingDraftAndCountsOpens(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	slug := "share-" + uuid.NewString()[:8]
+	e := publishedPage(t, app, editor, slug, "Live title")
+	if status, raw := putEntry(t, app, pool, e.ID, editor, map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Draft title"}); status != http.StatusOK {
+		t.Fatalf("save draft: %d %s", status, raw)
+	}
+	links := "/api/v1/admin/entries/" + e.ID.String() + "/preview-links"
+
+	status, raw := apiRequest(t, app, http.MethodPost, links, editor, map[string]any{})
+	if status != http.StatusCreated {
+		t.Fatalf("create link: %d %s", status, raw)
+	}
+	created := decodeData[previewLinkResponse](t, raw)
+	if !strings.HasPrefix(created.Token, previews.TokenPrefix) || created.URL != "https://example.test/preview/"+created.Token+"/" {
+		t.Fatalf("token %q url %q", created.Token, created.URL)
+	}
+	if created.Status != "active" || created.OpenCount != 0 || created.ExpiresAt.Before(time.Now().Add(previews.DefaultLifetime-time.Minute)) {
+		t.Fatalf("created link = %+v", created.Link)
+	}
+
+	for range 2 {
+		status, raw = apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": created.Token})
+		if status != http.StatusOK {
+			t.Fatalf("open preview: %d %s", status, raw)
+		}
+	}
+	var opened struct {
+		Data publicEntry `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened.Data.ID != e.ID || opened.Data.Title != "Draft title" {
+		t.Fatalf("preview shows %s %q, want the working draft of %s", opened.Data.ID, opened.Data.Title, e.ID)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, links, editor, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list: %d %s", status, raw)
+	}
+	if strings.Contains(string(raw), created.Token) {
+		t.Fatal("list response carries the token")
+	}
+	list := decodeData[[]previews.Link](t, raw)
+	if len(list) != 1 || list[0].OpenCount != 2 || list[0].LastOpenedAt == nil {
+		t.Fatalf("list = %+v, want one link opened twice", list)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodDelete, links+"/"+created.ID.String(), editor, nil)
+	if status != http.StatusOK || decodeData[previews.Link](t, raw).Status != "revoked" {
+		t.Fatalf("turn off: %d %s", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": created.Token}); status != http.StatusGone {
+		t.Fatalf("revoked link: %d %s, want 410", status, raw)
+	}
+	if status, _ = apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": previews.TokenPrefix + "unknown"}); status != http.StatusNotFound {
+		t.Fatalf("unknown token: %d, want 404", status)
+	}
+}
+
+func TestPreviewLinkExpiryIsBounded(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	e := publishedPage(t, app, editor, "bounded-"+uuid.NewString()[:8], "Bounded")
+	links := "/api/v1/admin/entries/" + e.ID.String() + "/preview-links"
+
+	for _, expires := range []time.Time{time.Now().Add(-time.Minute), time.Now().Add(previews.MaxLifetime + time.Hour)} {
+		if status, raw := apiRequest(t, app, http.MethodPost, links, editor, map[string]any{"expires_at": expires}); status != http.StatusUnprocessableEntity {
+			t.Fatalf("expires_at %s: %d %s, want 422", expires, status, raw)
+		}
+	}
+	want := time.Now().Add(time.Hour).Truncate(time.Second)
+	status, raw := apiRequest(t, app, http.MethodPost, links, editor, map[string]any{"expires_at": want})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	created := decodeData[previewLinkResponse](t, raw)
+	if !created.ExpiresAt.Equal(want) {
+		t.Fatalf("expires_at = %s, want %s", created.ExpiresAt, want)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE preview_links SET expires_at = now() - interval '1 second' WHERE id = $1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/public/v1/preview", "", map[string]any{"token": created.Token}); status != http.StatusGone {
+		t.Fatalf("expired link: %d %s, want 410", status, raw)
+	}
+}
+
+func TestPreviewLinksFollowEntryAccess(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	author := tokenFor(t, pool, "author")
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor,
+		map[string]any{"type": "page", "slug": "others-" + uuid.NewString()[:8], "lang": "en", "title": "Editor's"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	links := "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String() + "/preview-links"
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if status, raw := apiRequest(t, app, method, links, author, nil); status != http.StatusForbidden {
+			t.Fatalf("%s by another author: %d %s, want 403", method, status, raw)
+		}
+	}
+	if status, _ := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+uuid.NewString()+"/preview-links", editor, nil); status != http.StatusNotFound {
+		t.Fatalf("missing entry: %d, want 404", status)
+	}
+}
+
+func TestCreatingPreviewLinkNeedsPublishRights(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	contributor := tokenFor(t, pool, "contributor")
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", contributor,
+		map[string]any{"type": "post", "slug": "mine-" + uuid.NewString()[:8], "lang": "en", "title": "Contributor's draft"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	links := "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String() + "/preview-links"
+
+	if status, raw := apiRequest(t, app, http.MethodPost, links, contributor, nil); status != http.StatusForbidden {
+		t.Fatalf("contributor sharing own draft: %d %s, want 403", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, links, contributor, nil); status != http.StatusOK {
+		t.Fatalf("contributor listing own entry's links: %d %s, want 200", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, links, editor, nil); status != http.StatusCreated {
+		t.Fatalf("editor sharing the draft: %d %s, want 201", status, raw)
+	}
+}

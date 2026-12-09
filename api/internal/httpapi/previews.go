@@ -1,0 +1,140 @@
+package httpapi
+
+import (
+	"errors"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/previews"
+)
+
+type createdPreviewLink struct {
+	previews.Link
+	Token string `json:"token"`
+	URL   string `json:"url"`
+}
+
+// previewEntryID reads the entry id of a preview-link route and checks that
+// the caller may see that entry, or publish it when publish is set: a share
+// link makes unpublished content public.
+func previewEntryID(c fiber.Ctx, d Deps, publish bool) (uuid.UUID, error) {
+	id, err := uuidParam(c, "id")
+	if err != nil {
+		return id, err
+	}
+	e, err := d.Store.Get(c.Context(), id)
+	if err != nil {
+		return id, err
+	}
+	u, _ := auth.UserFromContext(c)
+	allowed := auth.CanAccessEntry(u, e.AuthorID)
+	if publish {
+		allowed = auth.CanPublishEntry(u, e.AuthorID)
+	}
+	if !allowed {
+		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+	return id, nil
+}
+
+func registerPreviewRoutes(adm fiber.Router, d Deps) {
+	adm.Get("/entries/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := previewEntryID(c, d, false)
+		if err != nil {
+			return err
+		}
+		limit, err := listLimit(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.Previews.List(c.Context(), id, limit)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, list)
+	})
+	adm.Post("/entries/:id/preview-links", auth.Require(auth.CapEntriesPublishOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+		id, err := previewEntryID(c, d, true)
+		if err != nil {
+			return err
+		}
+		type input struct {
+			ExpiresAt *time.Time `json:"expires_at"`
+		}
+		var in input
+		if len(c.Body()) > 0 {
+			if in, err = bindBody[input](c); err != nil {
+				return err
+			}
+		}
+		u, _ := auth.UserFromContext(c)
+		link, token, err := d.Previews.Create(c.Context(), id, u.ID, in.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		url := absolutePublicURL(publicAPISiteURL(d.SiteURL), "/preview/"+token+"/")
+		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
+	})
+	adm.Delete("/entries/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := previewEntryID(c, d, false)
+		if err != nil {
+			return err
+		}
+		linkID, err := uuidParam(c, "linkId")
+		if err != nil {
+			return err
+		}
+		link, err := d.Previews.Revoke(c.Context(), id, linkID)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, link)
+	})
+}
+
+// registerRendererPreviewRoute serves the renderer, which resolves a share
+// link's token into the entry to draw. The front door does not forward this
+// route; visitors reach a preview only as a rendered page. The token travels
+// in the body so no request log records it.
+func registerRendererPreviewRoute(api fiber.Router, d Deps) {
+	api.Post("/preview", func(c fiber.Ctx) error {
+		type input struct {
+			Token string `json:"token"`
+		}
+		in, err := bindBody[input](c)
+		if err != nil {
+			return err
+		}
+		entryID, err := d.Previews.Open(c.Context(), in.Token)
+		if errors.Is(err, previews.ErrExpired) {
+			return fiber.NewError(fiber.StatusGone, "this preview link has expired")
+		}
+		if err != nil {
+			return err
+		}
+		entry, err := d.Store.GetForEdit(c.Context(), entryID)
+		if err != nil {
+			return err
+		}
+		if entry.Status == "trash" {
+			return previews.ErrNotFound
+		}
+		langs, err := d.Store.Languages(c.Context())
+		if err != nil {
+			return err
+		}
+		localized := []content.Entry{entry}
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
+			return err
+		}
+		data, err := publicEntries(c.Context(), d, localized, langs, publicAPISiteURL(d.SiteURL))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, data[0])
+	})
+}
