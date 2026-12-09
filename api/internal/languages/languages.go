@@ -17,6 +17,7 @@ import (
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 const (
@@ -159,10 +160,15 @@ func (s *Store) Create(ctx context.Context, in Input) (Language, error) {
 
 // Update changes one language. The default language cannot be deactivated,
 // given a URL prefix or unset; another language takes its place by setting
-// IsDefault. It returns ErrNotFound and ValidationError like Create.
+// IsDefault. When a language's URL prefix changes, its old addresses redirect
+// to the new ones. It returns ErrNotFound and ValidationError like Create.
 func (s *Store) Update(ctx context.Context, code string, in Update) (Language, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Language, error) {
 		if err := lock(ctx, tx); err != nil {
+			return Language{}, err
+		}
+		before, err := redirects.ActiveLanguages(ctx, tx)
+		if err != nil {
 			return Language{}, err
 		}
 		l, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM languages WHERE code = $1`, code))
@@ -227,6 +233,13 @@ func (s *Store) Update(ctx context.Context, code string, in Update) (Language, e
 		if err := checkPrefixes(ctx, tx, touched, makeDefault); err != nil {
 			return Language{}, err
 		}
+		after, err := redirects.ActiveLanguages(ctx, tx)
+		if err != nil {
+			return Language{}, err
+		}
+		if err := redirects.RecordLanguageMoveTx(ctx, tx, before, after); err != nil {
+			return Language{}, fmt.Errorf("record language redirects: %w", err)
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Language{}, fmt.Errorf("queue publish: %w", err)
 		}
@@ -257,7 +270,9 @@ func validPrefix(prefix string) bool {
 	return prefixRe.MatchString(prefix) && !reservedPrefixes[prefix]
 }
 
-// lock serializes language writes so the checks below see a stable set.
+// lock serializes language writes so the checks below see a stable set. It
+// also waits for entry writes that hold the content package's share lock on
+// languages, so a page slug saved at the same moment is seen by checkPrefixes.
 func lock(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE ROW EXCLUSIVE MODE`)
 	return err

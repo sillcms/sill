@@ -107,6 +107,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := checkKept(before, in); err != nil {
 			return Entry{}, err
 		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+			return Entry{}, err
+		}
 		// The unique keys are only checked when the draft is published, so a
 		// clash is reported now, while the editor is still on the page.
 		var taken bool

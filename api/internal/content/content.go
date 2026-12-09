@@ -342,9 +342,6 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	if author == nil {
 		return Entry{}, ErrForbidden
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
 		existing, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries
@@ -360,10 +357,15 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
-	return e, mapErr(err)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+			return Entry{}, err
+		}
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
+			uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
+		return e, mapErr(err)
+	})
 }
 
 // SaveOptions controls a save. IfVersion, when not zero, refuses the save with a
@@ -388,9 +390,6 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	allowed := func(before Entry) bool {
 		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err
 	}
@@ -405,6 +404,9 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
 		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
@@ -637,10 +639,18 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
-// checkReservedPath rejects entries whose public path is a blog index or
-// language home, which the site renders itself.
-func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
-	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+// checkReservedPathTx rejects entries whose public path is a blog index or
+// language home, which the site renders itself. A page's slug can collide with
+// a language URL prefix, so for a page it first blocks language writes until
+// tx ends: languages.Store takes a conflicting lock before checking its
+// prefixes against pages, so one of the two checks sees the other's write.
+func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
+	if in.Type == "page" {
+		if err := lockLanguagesTx(ctx, tx); err != nil {
+			return err
+		}
+	}
+	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -648,6 +658,13 @@ func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
 		return ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
 	}
 	return nil
+}
+
+// lockLanguagesTx keeps language writes out until tx ends while letting other
+// entry writes through.
+func lockLanguagesTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE MODE`)
+	return err
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
