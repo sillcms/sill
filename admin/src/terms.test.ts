@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { type AdminTerm, termTree } from './terms';
+import { type AdminTerm, fetchEveryTerm, termTree } from './terms';
 
 function term(id: string, parent_id?: string): AdminTerm {
   const t: AdminTerm = {
@@ -31,4 +31,19 @@ test('children follow their parent in list order', () => {
 test('a term whose parent is not in the list is shown at the top level', () => {
   const rows = termTree([term('world', 'news'), term('sport')]);
   expect(rows.map((r) => `${r.term.id}:${r.depth}`)).toEqual(['world:0', 'sport:0']);
+});
+
+test('fetchEveryTerm reads every page up to the total', async () => {
+  const all = Array.from({ length: 250 }, (_, i) => term(`t${i}`));
+  const offsets: string[] = [];
+  const fetcher = async (url: string) => {
+    const q = new URL(url, 'http://x').searchParams;
+    offsets.push(q.get('offset') ?? '');
+    const offset = Number(q.get('offset'));
+    const page = all.slice(offset, offset + Number(q.get('limit')));
+    return new Response(JSON.stringify({ data: page, total: all.length }), { status: 200 });
+  };
+  const got = await fetchEveryTerm('category', 'en', undefined, fetcher);
+  expect(got.map((t) => t.id)).toEqual(all.map((t) => t.id));
+  expect(offsets).toEqual(['0', '100', '200']);
 });

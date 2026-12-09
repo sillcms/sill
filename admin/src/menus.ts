@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, type Fetcher } from './api';
 import type { Entry } from './entries';
 
 export type Menu = components['schemas']['Menu'];
@@ -29,15 +29,35 @@ export const menuQuery = (id: string) =>
     queryFn: async ({ signal }) => (await api<{ data: Menu }>(`/menus/${id}`, { signal })).data,
   });
 
+export const PICKER_SIZE = 20;
+const ENTRY_PAGE = 100;
+
 export const entrySearchQuery = (lang: string, q: string) =>
   queryOptions({
     queryKey: menuKeys.entrySearch(lang, q),
-    queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({ lang, limit: '20' });
-      if (q) params.set('q', q);
-      return (await api<{ data: Entry[] }>(`/entries?${params}`, { signal })).data.filter((e) => e.status !== 'trash');
-    },
+    queryFn: ({ signal }) => searchEntries(lang, q, signal),
   });
+
+// /entries lists trashed entries too, so pages are read until enough others
+// are found or the list ends.
+export async function searchEntries(lang: string, q: string, signal?: AbortSignal, fetcher?: Fetcher): Promise<Entry[]> {
+  const found: Entry[] = [];
+  for (let offset = 0; ; offset += ENTRY_PAGE) {
+    const params = new URLSearchParams({ lang, limit: String(ENTRY_PAGE), offset: String(offset) });
+    if (q) params.set('q', q);
+    const { data } = await api<{ data: Entry[] }>(`/entries?${params}`, signal ? { signal } : {}, fetcher);
+    found.push(...data.filter((e) => e.status !== 'trash'));
+    if (found.length >= PICKER_SIZE || data.length < ENTRY_PAGE) return found.slice(0, PICKER_SIZE);
+  }
+}
+
+// POST answers 409 when the location already has a menu in lang.
+export function createMenu(location: string, lang: string, input: MenuInput) {
+  return api<{ data: Menu }>(`/menus/${encodeURIComponent(location)}/${encodeURIComponent(lang)}`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  }).then((r) => r.data);
+}
 
 // PUT creates or replaces the whole menu at location and lang.
 export function putMenu(location: string, lang: string, input: MenuInput) {

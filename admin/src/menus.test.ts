@@ -1,6 +1,17 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { type FlatItem, flatten, type MenuItem, moveItem, parentOptions, removeItem, setParent, toTree } from './menus';
+import {
+  type FlatItem,
+  flatten,
+  type MenuItem,
+  moveItem,
+  PICKER_SIZE,
+  parentOptions,
+  removeItem,
+  searchEntries,
+  setParent,
+  toTree,
+} from './menus';
 
 function item(id: string, children: MenuItem[] = []): MenuItem {
   return { id, label: id, kind: 'url', url: `/${id}`, new_tab: false, position: 0, children };
@@ -73,4 +84,19 @@ test('setParent moves the subtree to the end of the new parent', () => {
 test('removing an item removes its subtree', () => {
   const flat = flatten(tree);
   expect(keys(removeItem(flat, at(flat, 'a1')))).toEqual(['a<', 'a2<a', 'b<', 'c<']);
+});
+
+test('searchEntries reads past pages of trashed entries', async () => {
+  const entry = (i: number, status: string) => ({ id: `e${i}`, title: `E${i}`, status });
+  const all = [
+    ...Array.from({ length: 150 }, (_, i) => entry(i, 'trash')),
+    ...Array.from({ length: 30 }, (_, i) => entry(150 + i, 'draft')),
+  ];
+  const fetcher = async (url: string) => {
+    const q = new URL(url, 'http://x').searchParams;
+    const offset = Number(q.get('offset'));
+    return new Response(JSON.stringify({ data: all.slice(offset, offset + Number(q.get('limit'))) }), { status: 200 });
+  };
+  const got = await searchEntries('en', '', undefined, fetcher);
+  expect(got.map((e) => e.id)).toEqual(Array.from({ length: PICKER_SIZE }, (_, i) => `e${150 + i}`));
 });

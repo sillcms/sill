@@ -1,8 +1,9 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, type Fetcher } from './api';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
+export type TermDetail = components['schemas']['TermDetail'];
 export type TermInput = components['schemas']['TermInput'];
 export type TermMergeResult = components['schemas']['TermMergeResult'];
 export type TermRedirect = components['schemas']['TermRedirect'];
@@ -22,6 +23,7 @@ export const termKeys = {
   all: ['terms'] as const,
   lists: () => [...termKeys.all, 'list'] as const,
   list: (filters: TermListFilters) => [...termKeys.lists(), filters] as const,
+  every: (taxonomy: Taxonomy, lang: string) => [...termKeys.lists(), 'every', taxonomy, lang] as const,
 };
 
 export const termListQuery = (filters: TermListFilters) =>
@@ -39,12 +41,30 @@ export const termListQuery = (filters: TermListFilters) =>
     },
   });
 
+// Every term of one taxonomy and language, for pickers: read page by page up
+// to the total the server reports.
+export const everyTermQuery = (taxonomy: Taxonomy, lang: string) =>
+  queryOptions({
+    queryKey: termKeys.every(taxonomy, lang),
+    queryFn: ({ signal }) => fetchEveryTerm(taxonomy, lang, signal),
+  });
+
+export async function fetchEveryTerm(taxonomy: Taxonomy, lang: string, signal?: AbortSignal, fetcher?: Fetcher) {
+  const all: AdminTerm[] = [];
+  for (;;) {
+    const q = new URLSearchParams({ taxonomy, lang, limit: String(TERM_PAGE_SIZE), offset: String(all.length) });
+    const page = await api<{ data: AdminTerm[]; total: number }>(`/terms?${q}`, signal ? { signal } : {}, fetcher);
+    all.push(...page.data);
+    if (page.data.length === 0 || all.length >= page.total) return all;
+  }
+}
+
 export function createTerm(input: TermInput) {
-  return api<{ data: AdminTerm }>('/terms', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
+  return api<{ data: TermDetail }>('/terms', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
 }
 
 export function updateTerm(id: string, input: TermInput) {
-  return api<{ data: AdminTerm; redirect: TermRedirect | null }>(`/terms/${id}`, {
+  return api<{ data: TermDetail; redirect: TermRedirect | null }>(`/terms/${id}`, {
     method: 'PUT',
     body: JSON.stringify(input),
   });

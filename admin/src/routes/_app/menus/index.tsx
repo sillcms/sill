@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { Dialog } from '../../../editor/Dialog';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
-import { copyMenu, deleteMenu, type Menu, menuKeys, menuListQuery, putMenu } from '../../../menus';
+import { ApiError } from '../../../api';
+import { copyMenu, createMenu, deleteMenu, type Menu, menuKeys, menuListQuery } from '../../../menus';
 import { showToast } from '../../../toast';
 
 export const Route = createFileRoute('/_app/menus/')({
@@ -20,7 +21,7 @@ export const Route = createFileRoute('/_app/menus/')({
 type Open = { kind: 'create' } | { kind: 'copy' | 'delete'; menu: Menu } | null;
 
 function MenusPage() {
-  const { data, isPending, isError } = useQuery(menuListQuery);
+  const { data, isPending, isError, isSuccess } = useQuery(menuListQuery);
   const known = useQuery(languagesQuery);
   const [open, setOpen] = useState<Open>(null);
   const menus = data ?? [];
@@ -30,7 +31,7 @@ function MenusPage() {
     <section className="entries">
       <h1>Menus</h1>
       <div className="filters">
-        <button type="button" onClick={() => setOpen({ kind: 'create' })}>
+        <button type="button" disabled={!isSuccess} onClick={() => setOpen({ kind: 'create' })}>
           New menu
         </button>
       </div>
@@ -141,7 +142,7 @@ function CreateMenuForm({
     defaultValues: { name: '', location: '', lang: defaultLang },
   });
   const create = useMutation({
-    mutationFn: (values: CreateValues) => putMenu(values.location, values.lang, { name: values.name, items: [] }),
+    mutationFn: (values: CreateValues) => createMenu(values.location, values.lang, { name: values.name, items: [] }),
     meta: { errorToast: false },
     onSuccess: (menu) => {
       void queryClient.invalidateQueries({ queryKey: menuKeys.lists() });
@@ -151,14 +152,19 @@ function CreateMenuForm({
         void navigate({ to: '/menus/$id', params: { id: menu.id } });
       }
     },
-    onError: (err) => applyServerErrors(err, setError, createFields),
+    onError: (err, values) => {
+      if (err instanceof ApiError && err.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: menuKeys.lists() });
+        setError('location', { message: existsMessage(values.lang) }, { shouldFocus: true });
+        return;
+      }
+      applyServerErrors(err, setError, createFields);
+    },
   });
 
-  // PUT replaces a menu that already exists, so an existing location and
-  // language is refused here instead of being emptied.
   function submit(values: CreateValues) {
     if (menus.some((m) => m.location === values.location && m.lang === values.lang)) {
-      setError('location', { message: `This location already has a menu in ${values.lang}. Open it from the list.` }, { shouldFocus: true });
+      setError('location', { message: existsMessage(values.lang) }, { shouldFocus: true });
       return;
     }
     create.mutate(values);
@@ -206,6 +212,10 @@ function CreateMenuForm({
       </div>
     </form>
   );
+}
+
+function existsMessage(lang: string) {
+  return `This location already has a menu in ${lang}. Open it from the list.`;
 }
 
 const CopySchema = z.object({ lang: z.string().trim().min(1, 'Choose a language.') });
@@ -290,7 +300,8 @@ function DeleteMenu({ menu, onDone }: { menu: Menu; onDone: () => void }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: (id: string) => deleteMenu(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: menuKeys.detail(id) });
       void queryClient.invalidateQueries({ queryKey: menuKeys.lists() });
       showToast(`Deleted the menu “${menu.name}”.`);
       onDone();

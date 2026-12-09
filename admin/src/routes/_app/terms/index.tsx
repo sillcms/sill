@@ -12,6 +12,7 @@ import {
   type AdminTerm,
   createTerm,
   deleteTerm,
+  everyTermQuery,
   mergeTerm,
   type Taxonomy,
   TAXONOMIES,
@@ -251,10 +252,7 @@ function TermForm({
     },
   });
   const lang = watch('lang');
-  const parents = useQuery({
-    ...termListQuery({ taxonomy: 'category', lang, page: 1 }),
-    enabled: taxonomy === 'category' && lang !== '',
-  });
+  const parents = useQuery({ ...everyTermQuery('category', lang), enabled: taxonomy === 'category' && lang !== '' });
 
   const save = useMutation({
     mutationFn: (values: TermFormValues) => {
@@ -321,7 +319,7 @@ function TermForm({
           <label htmlFor={`${id}-parent_id`}>Parent</label>
           <select {...field('parent_id')} {...register('parent_id')}>
             <option value="">None (top level)</option>
-            {(parents.data?.data ?? [])
+            {(parents.data ?? [])
               .filter((p) => p.id !== term?.id)
               .map((p) => (
                 <option key={p.id} value={p.id}>
@@ -353,7 +351,7 @@ type MergeValues = z.infer<typeof MergeSchema>;
 function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
   const queryClient = useQueryClient();
   const id = useId();
-  const targets = useQuery(termListQuery({ taxonomy: term.taxonomy, lang: term.lang, page: 1 }));
+  const targets = useQuery(everyTermQuery(term.taxonomy, term.lang));
   const {
     register,
     handleSubmit,
@@ -387,7 +385,7 @@ function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
         {...register('into_id')}
       >
         <option value="">Choose…</option>
-        {(targets.data?.data ?? [])
+        {(targets.data ?? [])
           .filter((t) => t.id !== term.id)
           .map((t) => (
             <option key={t.id} value={t.id}>
