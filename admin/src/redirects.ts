@@ -14,6 +14,19 @@ export const PAGE_SIZE = 50;
 export const REDIRECT_STATUSES: readonly RedirectStatus[] = [301, 302, 307, 410, 451];
 export const MATCH_KINDS: readonly Redirect['match_kind'][] = ['exact', 'pattern'];
 
+// The API reads a :name segment or a final /* in a source as pattern syntax
+// and has no escape, so a logged 404 path can turn into a pattern.
+export function isPatternSource(source: string): boolean {
+  const segments = source.split('/');
+  return segments.at(-1) === '*' || segments.some((seg) => seg.startsWith(':'));
+}
+
+// Mirrors the roles that hold redirects:manage on the server; the session
+// carries the role but not its capabilities.
+export function canManageRedirects(role: string): boolean {
+  return role === 'editor' || role === 'administrator';
+}
+
 export type RedirectListFilters = {
   page: number;
   q?: string | undefined;

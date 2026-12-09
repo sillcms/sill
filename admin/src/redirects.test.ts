@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import type { Fetcher } from './api';
-import { ignoreNotFound, notFoundListPath, redirectListPath, saveRedirect } from './redirects';
+import { canManageRedirects, ignoreNotFound, isPatternSource, notFoundListPath, redirectListPath, saveRedirect } from './redirects';
 import { mustAt } from './test-utils';
 
 function fakeFetch(status: number, body: unknown) {
@@ -55,4 +55,16 @@ test('ignoreNotFound sends the path in the body, slashes intact', async () => {
   const call = mustAt(calls, 0);
   expect(call.url).toBe('/api/v1/admin/not-found/ignore');
   expect(call.body).toEqual({ paths: ['/a/b?c'] });
+});
+
+test('isPatternSource spots the syntax the API reads as a pattern', () => {
+  expect(isPatternSource('/help/:topic')).toBe(true);
+  expect(isPatternSource('/docs/*')).toBe(true);
+  expect(isPatternSource('/a:b/c')).toBe(false);
+  expect(isPatternSource('/old/page')).toBe(false);
+  expect(isPatternSource('/x*/y')).toBe(false);
+});
+
+test('only editors and administrators see the redirects screen', () => {
+  expect(['administrator', 'editor', 'author', 'contributor'].filter(canManageRedirects)).toEqual(['administrator', 'editor']);
 });

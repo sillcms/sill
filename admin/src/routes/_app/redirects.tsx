@@ -1,14 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Dialog } from '../../editor/Dialog';
+import { ApiError } from '../../api';
 import { applyServerErrors } from '../../form-errors';
 import {
   deleteRedirect,
   ignoreNotFound,
+  isPatternSource,
   markNotFoundSeen,
   MATCH_KINDS,
   notFoundListQuery,
@@ -81,11 +83,13 @@ function RedirectsPage() {
         <NotFoundList search={search} onCreate={(path) => setEditing({ values: { source_path: path, target: '', status: 301 } })} />
       )}
 
-      <Dialog open={editing !== null} title={editing?.id ? 'Edit redirect' : 'New redirect'} onClose={() => setEditing(null)}>
-        {editing && <RedirectForm target={editing} onDone={() => setEditing(null)} />}
-      </Dialog>
+      {editing && <RedirectForm target={editing} onDone={() => setEditing(null)} />}
     </section>
   );
+}
+
+function loadError(error: Error | null, fallback: string): string {
+  return error instanceof ApiError && error.status === 403 ? 'Your role cannot manage redirects.' : fallback;
 }
 
 function SearchBox({ value, onChange }: { value: string | undefined; onChange: (q: string | undefined) => void }) {
@@ -130,7 +134,7 @@ function useSetFilter() {
 function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarget) => void }) {
   const setFilter = useSetFilter();
   const queryClient = useQueryClient();
-  const { data, isPending, isError, isPlaceholderData } = useQuery({
+  const { data, error, isPending, isError, isPlaceholderData } = useQuery({
     ...redirectListQuery(search),
     placeholderData: keepPreviousData,
   });
@@ -179,7 +183,7 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
       {isPending ? (
         <p>Loading…</p>
       ) : isError ? (
-        <p role="alert">Could not load redirects.</p>
+        <p role="alert">{loadError(error, 'Could not load redirects.')}</p>
       ) : (
         <table aria-busy={isPlaceholderData}>
           <thead>
@@ -253,7 +257,7 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
 function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: string) => void }) {
   const setFilter = useSetFilter();
   const queryClient = useQueryClient();
-  const { data, isPending, isError, isPlaceholderData } = useQuery({
+  const { data, error, isPending, isError, isPlaceholderData } = useQuery({
     ...notFoundListQuery(search),
     placeholderData: keepPreviousData,
   });
@@ -261,8 +265,13 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
     void queryClient.invalidateQueries({ queryKey: redirectKeys.notFound() });
     void queryClient.invalidateQueries({ queryKey: redirectKeys.counts() });
   };
-  const ignore = useMutation({ mutationFn: (path: string) => ignoreNotFound(path), onSuccess: refresh });
-  const markSeen = useMutation({ mutationFn: () => markNotFoundSeen(), onSuccess: refresh });
+  const [confirm, setConfirm] = useState<{ ignore: string } | 'seen' | null>(null);
+  const done = () => {
+    setConfirm(null);
+    refresh();
+  };
+  const ignore = useMutation({ mutationFn: (path: string) => ignoreNotFound(path), onSuccess: done });
+  const markSeen = useMutation({ mutationFn: () => markNotFoundSeen(), onSuccess: done });
   const rows = data ?? [];
 
   return (
@@ -285,7 +294,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
           <input type="checkbox" checked={search.bots ?? false} onChange={(e) => setFilter({ bots: e.target.checked || undefined })} />
           Include crawler-only paths
         </label>
-        <button type="button" className="secondary" disabled={markSeen.isPending} onClick={() => markSeen.mutate()}>
+        <button type="button" className="secondary" disabled={markSeen.isPending} onClick={() => setConfirm('seen')}>
           Mark all as seen
         </button>
       </form>
@@ -293,7 +302,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
       {isPending ? (
         <p>Loading…</p>
       ) : isError ? (
-        <p role="alert">Could not load the 404 log.</p>
+        <p role="alert">{loadError(error, 'Could not load the 404 log.')}</p>
       ) : (
         <table aria-busy={isPlaceholderData}>
           <thead>
@@ -331,7 +340,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
                     Create redirect
                   </button>
                   {!nf.ignored_at && (
-                    <button type="button" disabled={ignore.isPending} onClick={() => ignore.mutate(nf.path)}>
+                    <button type="button" disabled={ignore.isPending} onClick={() => setConfirm({ ignore: nf.path })}>
                       Ignore
                     </button>
                   )}
@@ -342,6 +351,39 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
         </table>
       )}
       <Pager page={search.page} hasNext={!isPlaceholderData && rows.length === PAGE_SIZE} />
+
+      <Dialog
+        open={confirm !== null}
+        role="alertdialog"
+        title={confirm === 'seen' ? 'Mark every 404 as seen?' : 'Ignore this path?'}
+        onClose={() => setConfirm(null)}
+      >
+        {confirm !== null && (
+          <>
+            <p>
+              {confirm === 'seen' ? (
+                'Every new path in the log, including those outside the current filter, stops counting as new. This cannot be undone.'
+              ) : (
+                <>
+                  <code>{confirm.ignore}</code> leaves the list and the new count. There is no way to unignore it yet.
+                </>
+              )}
+            </p>
+            <div className="dialog-actions">
+              <button
+                type="button"
+                disabled={ignore.isPending || markSeen.isPending}
+                onClick={() => (confirm === 'seen' ? markSeen.mutate() : ignore.mutate(confirm.ignore))}
+              >
+                {confirm === 'seen' ? 'Mark all as seen' : 'Ignore'}
+              </button>
+              <button type="button" className="secondary" onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+      </Dialog>
     </>
   );
 }
@@ -360,8 +402,10 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
     register,
     handleSubmit,
     setError,
-    formState: { errors },
+    watch,
+    formState: { errors, isDirty },
   } = useForm<RedirectFormValues>({ resolver: zodResolver(RedirectFormSchema), defaultValues: target.values });
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const save = useMutation({
     mutationFn: (values: RedirectFormValues) => saveRedirect(target.id, values),
     meta: { errorToast: false },
@@ -377,58 +421,93 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
     },
     onError: (err) => applyServerErrors(err, setError, redirectFields),
   });
+  const unsaved = isDirty || save.isPending;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
+    enableBeforeUnload: () => unsaved,
+    withResolver: true,
+  });
+  const requestClose = () => (isDirty ? setConfirmDiscard(true) : onDone());
 
   return (
-    <form onSubmit={handleSubmit((values) => save.mutate(values))} noValidate>
-      <div role="alert" className="form-error">
-        {errors.root?.server?.message}
-      </div>
-      <label htmlFor="redirect-source">From</label>
-      <input
-        id="redirect-source"
-        placeholder="/old-path or /blog/:slug"
-        {...register('source_path')}
-        aria-invalid={errors.source_path ? true : undefined}
-        aria-describedby="redirect-source-error"
-      />
-      <p id="redirect-source-error" className="form-error">
-        {errors.source_path?.message}
-      </p>
-      <label htmlFor="redirect-target">To</label>
-      <input
-        id="redirect-target"
-        placeholder="/new-path or https://example.com/"
-        {...register('target')}
-        aria-invalid={errors.target ? true : undefined}
-        aria-describedby="redirect-target-error"
-      />
-      <p id="redirect-target-error" className="form-error">
-        {errors.target?.message}
-      </p>
-      <label htmlFor="redirect-status">Status</label>
-      <select
-        id="redirect-status"
-        {...register('status', { valueAsNumber: true })}
-        aria-invalid={errors.status ? true : undefined}
-        aria-describedby="redirect-status-error"
-      >
-        {REDIRECT_STATUSES.map((s) => (
-          <option key={s} value={s}>
-            {STATUS_LABELS[s]}
-          </option>
-        ))}
-      </select>
-      <p id="redirect-status-error" className="form-error">
-        {errors.status?.message}
-      </p>
-      <div className="dialog-actions">
-        <button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Dialog open title={target.id ? 'Edit redirect' : 'New redirect'} onClose={requestClose}>
+      <form onSubmit={handleSubmit((values) => save.mutate(values))} noValidate>
+        <div role="alert" className="form-error">
+          {errors.root?.server?.message}
+        </div>
+        <label htmlFor="redirect-source">From</label>
+        <input
+          id="redirect-source"
+          placeholder="/old-path or /blog/:slug"
+          {...register('source_path')}
+          aria-invalid={errors.source_path ? true : undefined}
+          aria-describedby="redirect-source-error"
+        />
+        <p id="redirect-source-error" className="form-error">
+          {errors.source_path?.message}
+        </p>
+        {isPatternSource(watch('source_path')) && (
+          <p className="hint">This is a pattern: :name segments and a final /* also match other paths.</p>
+        )}
+        <label htmlFor="redirect-target">To</label>
+        <input
+          id="redirect-target"
+          placeholder="/new-path or https://example.com/"
+          {...register('target')}
+          aria-invalid={errors.target ? true : undefined}
+          aria-describedby="redirect-target-error"
+        />
+        <p id="redirect-target-error" className="form-error">
+          {errors.target?.message}
+        </p>
+        <label htmlFor="redirect-status">Status</label>
+        <select
+          id="redirect-status"
+          {...register('status', { valueAsNumber: true })}
+          aria-invalid={errors.status ? true : undefined}
+          aria-describedby="redirect-status-error"
+        >
+          {REDIRECT_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {STATUS_LABELS[s]}
+            </option>
+          ))}
+        </select>
+        <p id="redirect-status-error" className="form-error">
+          {errors.status?.message}
+        </p>
+        {confirmDiscard ? (
+          <div role="alert" className="dialog-actions">
+            <span>Discard your changes?</span>
+            <button type="button" onClick={onDone}>
+              Discard
+            </button>
+            <button type="button" className="secondary" onClick={() => setConfirmDiscard(false)}>
+              Keep editing
+            </button>
+          </div>
+        ) : (
+          <div className="dialog-actions">
+            <button type="submit" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </button>
+            <button type="button" className="secondary" onClick={requestClose}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </form>
+      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
+        <p>{save.isPending ? 'A save is still running.' : 'This redirect has changes that are not saved yet.'}</p>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => blocker.reset?.()}>
+            Stay
+          </button>
+          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
+            Leave
+          </button>
+        </div>
+      </Dialog>
+    </Dialog>
   );
 }
