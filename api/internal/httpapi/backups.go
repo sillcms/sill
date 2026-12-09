@@ -10,6 +10,26 @@ import (
 	"gocms/api/internal/backups"
 )
 
+// restoreFence refuses every write while a restore runs, whatever the
+// caller signed in with; the restore would discard it.
+func restoreFence(b *backups.Store) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		switch c.Method() {
+		case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
+			return c.Next()
+		}
+		fenced, err := b.Fenced(c.Context())
+		if err != nil {
+			return err
+		}
+		if fenced {
+			c.Set(fiber.HeaderRetryAfter, "300")
+			return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
+		}
+		return c.Next()
+	}
+}
+
 func registerBackupRoutes(adm fiber.Router, d Deps) {
 	userID := func(c fiber.Ctx) uuid.UUID {
 		if u, ok := auth.UserFromContext(c); ok {

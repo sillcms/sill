@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
 
@@ -37,6 +38,9 @@ func NewMaintenanceWorker(s *Store) *MaintenanceWorker { return &MaintenanceWork
 
 func (w *MaintenanceWorker) Work(ctx context.Context, _ *river.Job[MaintenanceArgs]) error {
 	s := w.store
+	if err := s.Recover(ctx); err != nil {
+		return err
+	}
 	if err := s.closeAbandoned(ctx); err != nil {
 		return err
 	}
@@ -46,15 +50,16 @@ func (w *MaintenanceWorker) Work(ctx context.Context, _ *river.Job[MaintenanceAr
 	return s.deleteExpired(ctx)
 }
 
+// closeAbandoned fails runs that never started: their job was lost.
 func (s *Store) closeAbandoned(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `UPDATE backups
-		SET status = 'failed', error = 'the backup stopped before it finished', finished_at = now()
-		WHERE status IN ('queued', 'running') AND created_at < now() - make_interval(secs => $1)`, abandonedAfter.Seconds()); err != nil {
+		SET status = 'failed', error = 'the backup never started', finished_at = now()
+		WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1)`, abandonedAfter.Seconds()); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE restore_drills
-		SET status = 'failed', result = 'failed', error = 'the job stopped before it finished', finished_at = now()
-		WHERE status IN ('queued', 'running') AND created_at < now() - make_interval(secs => $1)`, abandonedAfter.Seconds())
+		SET status = 'failed', result = 'failed', error = 'the job never started', finished_at = now()
+		WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1)`, abandonedAfter.Seconds())
 	return err
 }
 
@@ -65,7 +70,7 @@ func (s *Store) scheduleDue(ctx context.Context) error {
 	if s.cfg.Interval <= 0 || ToolsProblem(ctx, s.pool) != "" {
 		return nil
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var recent bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM backups WHERE kind <> 'pre_restore' AND status <> 'failed'
 			AND created_at > now() - make_interval(secs => $1))`, s.cfg.Interval.Seconds()).Scan(&recent); err != nil {
@@ -77,6 +82,10 @@ func (s *Store) scheduleDue(ctx context.Context) error {
 		_, err := s.queueBackup(ctx, tx, "scheduled", uuid.Nil)
 		return err
 	})
+	if db.IsUniqueViolation(err) {
+		return nil // a manual backup was queued meanwhile
+	}
+	return err
 }
 
 // deleteExpired deletes the files of expired backups; the rows stay as history.

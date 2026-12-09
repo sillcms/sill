@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS backups (
 
 CREATE INDEX IF NOT EXISTS backups_created_idx ON backups (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS backups_expires_idx ON backups (expires_at) WHERE file_key <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS backups_one_active_idx ON backups ((true))
+    WHERE kind <> 'pre_restore' AND status IN ('queued', 'running');
 
 -- kind 'drill' restores a backup into a scratch database and checks it;
 -- kind 'restore' replaces the site's database with the backup.
@@ -37,6 +39,11 @@ CREATE TABLE IF NOT EXISTS restore_drills (
     tables_checked     integer NOT NULL DEFAULT 0,
     files_checked      integer NOT NULL DEFAULT 0,
     problems           jsonb NOT NULL DEFAULT '[]',
+    -- A restore's recovery state: while fenced, API writes are refused and
+    -- paused_queues are paused; maintenance_before is the setting to put back.
+    fenced             boolean NOT NULL DEFAULT false,
+    paused_queues      text[] NOT NULL DEFAULT '{}',
+    maintenance_before boolean,
     error              text NOT NULL DEFAULT '',
     created_by         uuid,
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -47,6 +54,7 @@ CREATE TABLE IF NOT EXISTS restore_drills (
 CREATE INDEX IF NOT EXISTS restore_drills_created_idx ON restore_drills (kind, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS restore_drills_backup_idx ON restore_drills (backup_id);
 CREATE INDEX IF NOT EXISTS restore_drills_pre_restore_backup_idx ON restore_drills (pre_restore_backup);
+CREATE INDEX IF NOT EXISTS restore_drills_fenced_idx ON restore_drills (id) WHERE fenced;
 CREATE UNIQUE INDEX IF NOT EXISTS restore_drills_one_restore_idx ON restore_drills ((true))
     WHERE kind = 'restore' AND status IN ('queued', 'running');
 

@@ -89,6 +89,9 @@ func New(d Deps) *fiber.App {
 	})
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
+	if d.Backups != nil {
+		app.Use(restoreFence(d.Backups))
+	}
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())

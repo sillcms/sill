@@ -1143,7 +1143,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a backup over the site
-         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise). The job turns on maintenance mode, signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
+         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise). The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
          */
         post: operations["restoreBackup"];
         delete?: never;

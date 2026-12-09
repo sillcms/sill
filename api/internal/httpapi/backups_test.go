@@ -121,6 +121,26 @@ func TestBackupRoutesNeedTheBackupsCapability(t *testing.T) {
 	}
 }
 
+func TestWritesAreRefusedWhileARestoreIsFenced(t *testing.T) {
+	env := newBackupApp(t)
+	if _, err := env.pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, fenced) VALUES ($1, 'restore', 'running', true)`, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"post","slug":"during-restore","lang":"en","title":"During restore"}`
+	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/entries", adminToken, body); code != http.StatusServiceUnavailable {
+		t.Fatalf("write during restore = %d %s, want 503", code, out)
+	}
+	if code, out := request(t, env.app, http.MethodGet, "/api/v1/admin/entries", adminToken, ""); code != http.StatusOK {
+		t.Fatalf("read during restore = %d %s", code, out)
+	}
+	if _, err := env.pool.Exec(t.Context(), `UPDATE restore_drills SET fenced = false`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/entries", adminToken, body); code != http.StatusCreated {
+		t.Fatalf("write after restore = %d %s", code, out)
+	}
+}
+
 func TestBackupDownloadStatusAndDelete(t *testing.T) {
 	env := newBackupApp(t)
 	needTools(t, env.pool)
@@ -249,6 +269,9 @@ func TestRestoreNeedsTypedConfirmationAndRestoresTheBackup(t *testing.T) {
 	}
 	if sessions != 0 || maintenance {
 		t.Fatalf("after restore: %d sessions, maintenance %v; want 0, false", sessions, maintenance)
+	}
+	if fenced, err := env.store.Fenced(t.Context()); err != nil || fenced {
+		t.Fatalf("fenced after restore = %v, err %v", fenced, err)
 	}
 	if calls := env.notifier.Calls(); len(calls) != 2 || !slices.Equal(calls[1], []string{"site"}) {
 		t.Fatalf("publish calls = %v, want maintenance on and off with the site tag", calls)

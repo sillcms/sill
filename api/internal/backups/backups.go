@@ -35,6 +35,7 @@ var (
 	ErrNotReady       = db.Conflict("backup is not ready to download")
 	ErrBusy           = db.Conflict("this backup is in use by a running backup, drill or restore")
 	ErrRestoreRunning = db.Conflict("a restore is already queued or running")
+	ErrBackupRunning  = db.Conflict("a backup is already queued or running")
 	ErrExpired        = errors.New("backup file has expired")
 )
 
@@ -147,8 +148,10 @@ type MaintenanceSwitch interface {
 	SetMaintenance(ctx context.Context, on bool) (before bool, err error)
 }
 
-type jobInserter interface {
+type jobClient interface {
 	InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
+	QueuePauseTx(ctx context.Context, tx pgx.Tx, name string, opts *river.QueuePauseOpts) error
+	QueueResumeTx(ctx context.Context, tx pgx.Tx, name string, opts *river.QueuePauseOpts) error
 }
 
 type Config struct {
@@ -164,12 +167,12 @@ type Config struct {
 
 type Store struct {
 	pool   *pgxpool.Pool
-	jobs   jobInserter
+	jobs   jobClient
 	driver storage.Driver
 	cfg    Config
 }
 
-func NewStore(pool *pgxpool.Pool, jobs jobInserter, driver storage.Driver, cfg Config) *Store {
+func NewStore(pool *pgxpool.Pool, jobs jobClient, driver storage.Driver, cfg Config) *Store {
 	return &Store{pool: pool, jobs: jobs, driver: driver, cfg: cfg}
 }
 
@@ -280,17 +283,13 @@ func (s *Store) Create(ctx context.Context, userID uuid.UUID) (Backup, error) {
 	if problem := ToolsProblem(ctx, s.pool); problem != "" {
 		return Backup{}, db.Conflict("backups cannot run: " + problem)
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Backup, error) {
-		var busy bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM backups WHERE kind <> 'pre_restore'
-			AND status IN ('queued', 'running'))`).Scan(&busy); err != nil {
-			return Backup{}, err
-		}
-		if busy {
-			return Backup{}, db.Conflict("a backup is already queued or running")
-		}
+	b, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Backup, error) {
 		return s.queueBackup(ctx, tx, "manual", userID)
 	})
+	if db.IsUniqueViolation(err) {
+		return Backup{}, ErrBackupRunning
+	}
+	return b, err
 }
 
 func (s *Store) queueBackup(ctx context.Context, tx pgx.Tx, kind string, userID uuid.UUID) (Backup, error) {

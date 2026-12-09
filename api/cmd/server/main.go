@@ -151,6 +151,9 @@ func main() {
 	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
 	river.AddWorker(workers, backups.NewRunWorker(backupStore))
 	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
+	if err := backupStore.Recover(ctx); err != nil {
+		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
+	}
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}

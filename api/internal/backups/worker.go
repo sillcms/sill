@@ -78,6 +78,11 @@ func NewBackupWorker(s *Store) *BackupWorker { return &BackupWorker{store: s} }
 func (w *BackupWorker) Timeout(*river.Job[BackupArgs]) time.Duration { return 2 * time.Hour }
 
 func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) error {
+	release, err := w.store.lockOps(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return w.store.runBackup(ctx, job.Args.BackupID)
 }
 
@@ -193,10 +198,15 @@ func (w *RunWorker) Timeout(*river.Job[RunArgs]) time.Duration { return 3 * time
 
 func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	s := w.store
+	release, err := s.lockOps(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var kind string
 	var backupID uuid.UUID
 	// Delete refuses a backup a queued run uses, so backup_id is set here.
-	err := s.pool.QueryRow(ctx, `UPDATE restore_drills SET status = 'running', started_at = now(), progress = 0
+	err = s.pool.QueryRow(ctx, `UPDATE restore_drills SET status = 'running', started_at = now(), progress = 0
 		WHERE id = $1 AND status = 'queued' RETURNING kind, backup_id`, job.Args.RunID).Scan(&kind, &backupID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -382,8 +392,8 @@ func (s *Store) readable(ctx context.Context, key string) error {
 	return f.Close()
 }
 
-// restore replaces the site's database with the backup. Maintenance mode is
-// on and everyone is signed out before the current site is backed up, so
+// restore replaces the site's database with the backup. Writes are fenced
+// off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
 // transaction: when it fails the site is unchanged.
 func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
@@ -415,15 +425,26 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
 	if err := s.stage(ctx, id, "turning on maintenance mode", 10); err != nil {
 		return err
 	}
-	maintenanceBefore, err := s.cfg.Maintenance.SetMaintenance(ctx, true)
-	if err != nil {
-		return stageError{"could not turn on maintenance mode", err}
+	// The setting to put back is stored before it changes, so Recover can put
+	// it back after a crash.
+	if _, err := s.pool.Exec(ctx, `UPDATE restore_drills
+		SET maintenance_before = coalesce((SELECT maintenance_mode FROM site_settings), false) WHERE id = $1`, id); err != nil {
+		return err
 	}
 	defer func() {
-		if _, err := s.cfg.Maintenance.SetMaintenance(context.WithoutCancel(ctx), maintenanceBefore); err != nil {
-			slog.ErrorContext(ctx, "maintenance mode not restored", "event", "backups.maintenance_restore_failed", "run_id", id, "err", err)
+		if err := s.unfence(context.WithoutCancel(ctx), id); err != nil {
+			slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", err)
 		}
 	}()
+	if _, err := s.cfg.Maintenance.SetMaintenance(ctx, true); err != nil {
+		return stageError{"could not turn on maintenance mode", err}
+	}
+	if err := s.stage(ctx, id, "stopping writes", 12); err != nil {
+		return err
+	}
+	if err := s.fence(ctx, id); err != nil {
+		return err
+	}
 	if err := s.stage(ctx, id, "signing everyone out", 15); err != nil {
 		return err
 	}

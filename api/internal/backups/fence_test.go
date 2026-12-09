@@ -1,0 +1,155 @@
+package backups
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/settings"
+	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
+)
+
+func newTestStore(t *testing.T) (*Store, *pgxpool.Pool, *settings.Store) {
+	t.Helper()
+	pool := testdb.Open(t)
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := settings.NewStore(pool, &testdb.Notifier{})
+	return NewStore(pool, jobs, driver, Config{Retention: time.Hour, Media: driver, Maintenance: site}), pool, site
+}
+
+func maintenanceOn(t *testing.T, pool *pgxpool.Pool) bool {
+	t.Helper()
+	var on bool
+	if err := pool.QueryRow(t.Context(), `SELECT coalesce((SELECT maintenance_mode FROM site_settings), false)`).Scan(&on); err != nil {
+		t.Fatal(err)
+	}
+	return on
+}
+
+func holdOpsLock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeSession(conn) })
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
+	s, pool, site := newTestStore(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO river_queue (name) VALUES ('fence_test') ON CONFLICT (name) DO UPDATE SET paused_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM river_queue WHERE name = 'fence_test'`) })
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, maintenance_before) VALUES ($1, 'restore', 'running', false)`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := site.SetMaintenance(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fence(t.Context(), id); err != nil {
+		t.Fatalf("fence: %v", err)
+	}
+	var paused bool
+	if err := pool.QueryRow(t.Context(), `SELECT paused_at IS NOT NULL FROM river_queue WHERE name = 'fence_test'`).Scan(&paused); err != nil || !paused {
+		t.Fatalf("queue paused = %v, err %v", paused, err)
+	}
+
+	// The worker that set the fence still holds the lock: nothing to recover.
+	holdCtx, release := context.WithCancel(t.Context())
+	conn, err := pool.Acquire(holdCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(holdCtx, `SELECT pg_advisory_lock($1)`, opsLockKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fenced, _ := s.Fenced(t.Context()); !fenced || !maintenanceOn(t, pool) {
+		t.Fatalf("Recover changed a run whose worker holds the lock: fenced %v, maintenance %v", fenced, maintenanceOn(t, pool))
+	}
+
+	// The worker's session dies with its server.
+	closeSession(conn)
+	release()
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fenced, err := s.Fenced(t.Context())
+	if err != nil || fenced || maintenanceOn(t, pool) {
+		t.Fatalf("after recovery: fenced %v, maintenance %v, err %v", fenced, maintenanceOn(t, pool), err)
+	}
+	var status string
+	if err := pool.QueryRow(t.Context(), `SELECT status || '/' || (paused_at IS NULL)::text FROM restore_drills, river_queue
+		WHERE restore_drills.id = $1 AND river_queue.name = 'fence_test'`, id).Scan(&status); err != nil || status != "failed/true" {
+		t.Fatalf("run status / queue resumed = %q, err %v", status, err)
+	}
+}
+
+func TestBackupWaitsForTheOperationsLock(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO backups (id, kind) VALUES ($1, 'manual')`, id); err != nil {
+		t.Fatal(err)
+	}
+	holdOpsLock(t, pool)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	err := NewBackupWorker(s).Work(ctx, &river.Job[BackupArgs]{JobRow: &rivertype.JobRow{}, Args: BackupArgs{BackupID: id}})
+	if err == nil {
+		t.Fatal("backup ran while another operation held the lock")
+	}
+	b, gerr := s.Get(t.Context(), id)
+	if gerr != nil || b.Status != "queued" {
+		t.Fatalf("backup = %+v, err %v; want still queued", b, gerr)
+	}
+}
+
+func TestOnlyOneBackupCanBeQueued(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	if problem := ToolsProblem(t.Context(), pool); problem != "" {
+		t.Skip(problem)
+	}
+	errs := make(chan error, 5)
+	for range 5 {
+		go func() {
+			_, err := s.Create(t.Context(), uuid.Nil)
+			errs <- err
+		}()
+	}
+	created := 0
+	for range 5 {
+		err := <-errs
+		switch {
+		case err == nil:
+			created++
+		case !errors.Is(err, ErrBackupRunning):
+			t.Errorf("Create: %v", err)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("%d backups queued at once, want 1", created)
+	}
+}

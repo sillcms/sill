@@ -27,11 +27,24 @@ func pgEnv(pool *pgxpool.Pool, database string) []string {
 		"PGDATABASE="+database,
 	)
 	if u, err := url.Parse(pool.Config().ConnString()); err == nil {
-		if mode := u.Query().Get("sslmode"); mode != "" {
-			env = append(env, "PGSSLMODE="+mode)
+		q := u.Query()
+		for param, name := range tlsEnv {
+			if v := q.Get(param); v != "" {
+				env = append(env, name+"="+v)
+			}
 		}
 	}
 	return env
+}
+
+// tlsEnv maps the URL's TLS parameters to libpq's variables, so the tools
+// connect the way the server's own pool does.
+var tlsEnv = map[string]string{
+	"sslmode":     "PGSSLMODE",
+	"sslrootcert": "PGSSLROOTCERT",
+	"sslcert":     "PGSSLCERT",
+	"sslkey":      "PGSSLKEY",
+	"sslcrl":      "PGSSLCRL",
 }
 
 // toolError keeps pg_dump or pg_restore output out of the message shown to
