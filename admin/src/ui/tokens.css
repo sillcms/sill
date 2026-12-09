@@ -1,0 +1,180 @@
+/*
+ * Design tokens for the admin. Colours are light-dark() pairs, so the
+ * color-scheme of an element picks the theme for everything inside it:
+ * the OS setting by default, or data-theme="light" / "dark" on any element.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Neutrals */
+  --page: light-dark(#ffffff, #1e1e1f);
+  --bg: light-dark(#ffffff, #262628);
+  --side: light-dark(#fafafa, #1b1b1c);
+  --muted: light-dark(#f5f5f5, #2f2f31);
+  --fill: light-dark(#fafafa, #2a2a2c);
+  --sheet: light-dark(#f5f5f5, #19191a);
+  --line: light-dark(#e5e5e5, #343436);
+  --line2: light-dark(#f0f0f0, #2e2e30);
+  --line3: light-dark(#d4d4d4, #77756e);
+  --icon: light-dark(#a3a3a3, #8f8d88);
+  --mut: light-dark(#737373, #a8a6a1);
+  --sub: light-dark(#525252, #c0beb9);
+  --ink2: light-dark(#404040, #d6d4cf);
+  --ink: light-dark(#171717, #eceae6);
+  --pri: light-dark(#171717, #97bae7);
+  --pri-ink: light-dark(#ffffff, #1b1b1c);
+  --pri-line: light-dark(#404040, #7fa1cd);
+  --ring: light-dark(#737373, #97bae7);
+  --scrim: light-dark(rgb(10 10 10 / 0.38), rgb(10 10 10 / 0.55));
+
+  /* Workflow stages */
+  --idea-bg: light-dark(#fffbeb, #39362d);
+  --idea-bd: light-dark(#fde68a, #554d33);
+  --idea-dot: light-dark(#d97706, #b19a49);
+  --idea-fg: light-dark(#78350f, #e0d4ac);
+  --draft-bg: light-dark(#f0f9ff, #28393b);
+  --draft-bd: light-dark(#bae6fd, #2c5556);
+  --draft-dot: light-dark(#0284c7, #37afaf);
+  --draft-fg: light-dark(#0c4a6e, #aae0e0);
+  --rev-bg: light-dark(#f5f3ff, #362e36);
+  --rev-bd: light-dark(#ddd6fe, #4d394b);
+  --rev-dot: light-dark(#7c3aed, #9a5e8f);
+  --rev-fg: light-dark(#4c1d95, #ecc7e3);
+  --pub-bg: light-dark(#ecfdf5, #2a332d);
+  --pub-bd: light-dark(#a7f3d0, #304534);
+  --pub-dot: light-dark(#059669, #42824c);
+  --pub-fg: light-dark(#064e3b, #bddfc0);
+
+  /* Status */
+  --err: light-dark(#b91c1c, #f5c6ce);
+  --err-bg: light-dark(#fef2f2, #3a2f34);
+  --err-bd: light-dark(#fecaca, #573d44);
+  --err-dot: light-dark(#dc2626, #c06f81);
+  --err-fill: light-dark(#b91c1c, #d58d9b);
+  --warn: light-dark(#92400e, #e0d4ac);
+  --warn-bg: light-dark(#fffbeb, #38352c);
+  --warn-bd: light-dark(#fde68a, #524b33);
+  --warn-dot: light-dark(#d97706, #b19a49);
+  --ok: light-dark(#047857, #bddfc0);
+  --ok-bg: light-dark(#ecfdf5, #2a322d);
+  --ok-bd: light-dark(#a7f3d0, #2f4334);
+  --ok-dot: light-dark(#059669, #42824c);
+  --ok-fill: light-dark(#047857, #7eb484);
+  --fill-ink: light-dark(#ffffff, #1b1b1c);
+  --info: light-dark(#1d4ed8, #c1d5f9);
+  --info-bg: light-dark(#eff6ff, #2c323f);
+  --info-bd: light-dark(#bfdbfe, #354461);
+  --info-dot: light-dark(#1d4ed8, #5684da);
+  --ins-bg: light-dark(#dcfce7, #2c3a30);
+  --ins-fg: light-dark(#14532d, #bddfc0);
+  --del-bg: light-dark(#ffe4e6, #45353a);
+  --del-fg: light-dark(#9f1239, #f5c6ce);
+  --sw-thumb: light-dark(#ffffff, #eceae6);
+  --hl: light-dark(rgb(220 249 134 / 0.6), rgb(214 196 120 / 0.22));
+  --violet: light-dark(#7c3aed, #9a5e8f);
+
+  /* People and agents */
+  --av-ink: light-dark(#262626, #e8e6e1);
+  --av1: light-dark(#e0f2fe, #2c5a5b);
+  --av2: light-dark(#fef3c7, #5b5235);
+  --av3: light-dark(#ede9fe, #523b4f);
+  --av4: light-dark(#dcfce7, #314936);
+  --av5: light-dark(#ffe4e6, #61424a);
+  --agent-bg: light-dark(#ede9fe, #3d313d);
+  --agent-fg: light-dark(#5b21b6, #ecc7e3);
+
+  /* Toasts sit dark on the light theme and raised on the dark one. */
+  --toast-bg: light-dark(#171717, #38383a);
+  --toast-fg: light-dark(#fafafa, #eceae6);
+  --toast-bd: light-dark(#171717, #454547);
+  --toast-act-bd: light-dark(#404040, #77756e);
+
+  /* Home greeting and sparklines (dark values from the design; light ones follow the neutrals) */
+  --greet-from: light-dark(#ffffff, #302e2a);
+  --greet-mid: light-dark(#ffffff, #262628);
+  --greet-to: light-dark(#ffffff, #303339);
+  --spark: light-dark(#a3a3a3, #c9c6bf);
+
+  /* Shadows: floating surfaces only (menus, popovers, dialogs, a dragged card) */
+  --float: 0 12px 32px -12px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --raise: 0 1px 2px rgb(0 0 0 / 0.08);
+  --thumb-filter: none;
+
+  /* Radius */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-full: 999px;
+
+  /* Spacing */
+  --sp-2: 2px;
+  --sp-4: 4px;
+  --sp-6: 6px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+  --sp-20: 20px;
+  --sp-24: 24px;
+  --sp-32: 32px;
+  --sp-48: 48px;
+
+  /* Type */
+  --font-sans: Geist, system-ui, sans-serif;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-title: 22px;
+  --leading: 1.45;
+
+  /* Motion */
+  --ease-out: ease-out;
+  --ease-emph: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --dur-pop: 120ms;
+  --dur-dialog-in: 180ms;
+  --dur-dialog-out: 120ms;
+  --dur-switch: 200ms;
+  --dur-lift: 160ms;
+  --dur-room: 240ms;
+  --dur-toast: 200ms;
+  --hold-success: 2s;
+  /* Popups grow and slide in from their trigger; reduced motion keeps only the fade. */
+  --enter-scale: 0.96;
+  --enter-shift: 4px;
+  --lift-scale: 1.02;
+  --lift-tilt: 1deg;
+}
+
+/* Non-colour tokens have no light-dark(), so the theme selectors set them. */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --thumb-filter: brightness(0.9);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --float: 0 12px 32px -12px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --thumb-filter: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
+    --thumb-filter: brightness(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --enter-scale: 1;
+    --enter-shift: 0px;
+    --lift-scale: 1;
+    --lift-tilt: 0deg;
+    --dur-switch: 0ms;
+    --dur-room: 0ms;
+  }
+}
