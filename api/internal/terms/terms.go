@@ -299,25 +299,16 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 	return term, moved, nil
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+// Delete deletes a term and redirects its archive address, its page/1/ alias
+// and each later page it has to the blog index of its language;
+// manageRedirects is as for Update.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
 		}
-		// Children lose their parent through ON DELETE SET NULL.
-		children, err := termTagsTx(ctx, tx, `SELECT id FROM terms WHERE parent_id = $1 ORDER BY id`, id)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
-			return err
-		}
-		tags := append([]string{"term:" + id.String(), "list:post:" + term.Lang}, children...)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		return nil
+		return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
 	})
 }
 

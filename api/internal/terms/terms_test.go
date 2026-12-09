@@ -250,7 +250,7 @@ func TestDeleteTermRemovesEntryLinks(t *testing.T) {
 		t.Fatalf("assign term: %v", err)
 	}
 	notifier.Reset()
-	if err := store.Delete(ctx, term.ID); err != nil {
+	if err := store.Delete(ctx, term.ID, false); err != nil {
 		t.Fatalf("delete term: %v", err)
 	}
 	var links int
