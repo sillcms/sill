@@ -1915,15 +1915,15 @@ export interface components {
             entry_id?: string;
             url?: string;
             new_tab: boolean;
-            /** @description Resolved link; set on read */
+            /** @description Resolved link; set when a single menu is read, saved or copied, not in the menu list */
             href?: string;
-            /** @description The linked entry; set on admin reads */
+            /** @description The linked entry; set when a single menu is read, saved or copied, not in the menu list */
             entry?: {
                 title: string;
                 status: string;
                 lang: string;
             };
-            /** @description An entry item whose entry was deleted; set on admin reads */
+            /** @description An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list */
             entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
         };

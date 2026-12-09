@@ -7732,11 +7732,11 @@
           },
           "href": {
             "type": "string",
-            "description": "Resolved link; set on read"
+            "description": "Resolved link; set when a single menu is read, saved or copied, not in the menu list"
           },
           "entry": {
             "type": "object",
-            "description": "The linked entry; set on admin reads",
+            "description": "The linked entry; set when a single menu is read, saved or copied, not in the menu list",
             "properties": {
               "title": {
                 "type": "string"
@@ -7756,7 +7756,7 @@
           },
           "entry_deleted": {
             "type": "boolean",
-            "description": "An entry item whose entry was deleted; set on admin reads"
+            "description": "An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list"
           },
           "children": {
             "type": "array",
