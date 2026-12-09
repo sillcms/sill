@@ -417,8 +417,93 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Top 100 not-found paths by hits */
+        /** Not-found paths by hits, filtered */
         get: operations["listNotFound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Not-found paths matching the list filters as CSV */
+        get: operations["exportNotFound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark every logged not-found path seen */
+        post: operations["markNotFoundSeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore up to 100 not-found paths */
+        post: operations["ignoreNotFoundPaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/{path}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore one not-found path */
+        post: operations["ignoreNotFound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Redirect total and new not-found count for the admin tabs */
+        get: operations["redirectTabCounts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1532,15 +1617,47 @@ export interface components {
             /** Format: date-time */
             last_seen: string;
             suggested_targets: string[];
+            /** @description The suggested targets in the same order, each with the reason it was picked */
+            suggestions: components["schemas"]["SuggestedTarget"][];
         };
         NotFound: {
             path: string;
             /** Format: int64 */
             hits: number;
+            /**
+             * Format: int64
+             * @description Hits in the last 30 UTC days
+             */
+            hits_30d: number;
             /** Format: date-time */
             first_seen: string;
             /** Format: date-time */
             last_seen: string;
+            /** @description Latest http(s) referrer without query or fragment; empty when none was sent */
+            referrer: string;
+            /** @description True while only crawlers have requested the path */
+            bot: boolean;
+            /** Format: date-time */
+            ignored_at: string | null;
+            /**
+             * Format: date-time
+             * @description Null while the path is new
+             */
+            seen_at: string | null;
+        };
+        RedirectTabCounts: {
+            /** Format: int64 */
+            redirects: number;
+            /**
+             * Format: int64
+             * @description Unseen not-found paths that are neither ignored nor crawler-only
+             */
+            not_found_new: number;
+        };
+        SuggestedTarget: {
+            target: string;
+            /** @enum {string} */
+            reason: "close_match" | "similar_words";
         };
         Media: {
             /** Format: uuid */
@@ -3085,7 +3202,25 @@ export interface operations {
     };
     listNotFound: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Case-insensitive substring of the path */
+                q?: string;
+                /** @description Only paths with at least this many hits */
+                min_hits?: number;
+                /** @description Only paths last seen on or after this UTC date */
+                from?: string;
+                /** @description Only paths last seen on or before this UTC date */
+                to?: string;
+                /** @description Only paths no editor has marked seen */
+                new?: boolean;
+                /** @description List ignored paths instead of the others */
+                ignored?: boolean;
+                /** @description Include paths only crawlers requested */
+                bots?: boolean;
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3100,6 +3235,157 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["NotFound"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportNotFound: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring of the path */
+                q?: string;
+                /** @description Only paths with at least this many hits */
+                min_hits?: number;
+                /** @description Only paths last seen on or after this UTC date */
+                from?: string;
+                /** @description Only paths last seen on or before this UTC date */
+                to?: string;
+                /** @description Only paths no editor has marked seen */
+                new?: boolean;
+                /** @description List ignored paths instead of the others */
+                ignored?: boolean;
+                /** @description Include paths only crawlers requested */
+                bots?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV with columns path, hits, hits_30d, first_seen, last_seen, referrer, bot, ignored_at, seen_at */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    markNotFoundSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    ignoreNotFoundPaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /**
+                             * Format: int64
+                             * @description How many of the paths were in the log
+                             */
+                            ignored: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    ignoreNotFound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The logged path, escaped as one segment (/old/ is %2Fold%2F) */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    redirectTabCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectTabCounts"];
                     };
                 };
             };

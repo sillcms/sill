@@ -44,7 +44,7 @@ func Reset(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `TRUNCATE entry_revisions, entries, terms, entry_terms, deploys, river_job, users, redirects, not_found_log, pending_publish_tags, media, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy, two_factor_policy, user_preferences RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE entry_revisions, entries, terms, entry_terms, deploys, river_job, users, redirects, not_found_log, not_found_events, pending_publish_tags, media, menus, menu_items, site_settings, webhook_endpoints, idempotency_keys, session_policy, password_policy, two_factor_policy, user_preferences RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate test tables: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO session_policy (id) VALUES (true)`); err != nil {
