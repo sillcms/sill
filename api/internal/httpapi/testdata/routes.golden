@@ -131,7 +131,7 @@ DELETE /api/public/v1 1
 DELETE /api/v1/admin/security/two-factor 1
 DELETE /api/v1/admin/security/passkeys/:id 1
 DELETE /api/v1/admin 1
-DELETE /api/v1/admin/session 1
+DELETE /api/v1/admin/session 2
 DELETE /api/v1/admin/sessions 2
 DELETE /api/v1/admin/sessions/:id 2
 DELETE /api/v1/admin/session/avatar 1

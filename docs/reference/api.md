@@ -90,10 +90,12 @@ client's `redirect_uris` list. The CMS does not accept a client secret; agents a
 An OAuth token grants only the intersection of the requested scopes and the signed-in user's role.
 Requesting a known scope that the user lacks fails the authorization request; a token can never add
 a capability to the user's role. OAuth tokens get `403` on the own-account session routes
-(`/api/v1/admin/sessions`, `/api/v1/admin/sessions/:id` and `/api/v1/admin/login-history`), which no
-scope covers, and on the profile routes under `/api/v1/admin/session/` and `PATCH /api/v1/admin/session`. Reusing an authorization code or a rotated refresh token fails with `invalid_grant`
-and revokes every access and refresh token issued from that code. A failure on the server's side
-returns `500` with `server_error`; retry the request later.
+(`/api/v1/admin/sessions`, `/api/v1/admin/sessions/:id`, `/api/v1/admin/login-history` and sign-out
+with `DELETE /api/v1/admin/session`), which no scope covers, and on the profile routes under
+`/api/v1/admin/session/` and `PATCH /api/v1/admin/session`. Reusing an authorization code or a
+rotated refresh token fails with `invalid_grant` and revokes every access and refresh token issued
+from that code. A failure on the server's side returns `500` with `server_error`; retry the request
+later.
 
 The supported scopes are the capability names used by the admin API:
 
