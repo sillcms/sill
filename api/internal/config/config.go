@@ -33,6 +33,12 @@ type Config struct {
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
 	Publishers             []string
+	CDNPurgeURL            logging.Secret
+	CDNPurgeMethod         string
+	CDNPurgeAuthHeader     string
+	CDNPurgeAuth           logging.Secret
+	CDNPurgeField          string
+	CDNTagHeader           string
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
@@ -78,6 +84,12 @@ func Load() (Config, error) {
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
 		Publishers:             []string{"cache"},
+		CDNPurgeURL:            logging.Secret(os.Getenv("CDN_PURGE_URL")),
+		CDNPurgeMethod:         strings.ToUpper(getenv("CDN_PURGE_METHOD", "POST")),
+		CDNPurgeAuthHeader:     getenv("CDN_PURGE_AUTH_HEADER", "Authorization"),
+		CDNPurgeAuth:           logging.Secret(os.Getenv("CDN_PURGE_AUTH")),
+		CDNPurgeField:          getenv("CDN_PURGE_FIELD", "tags"),
+		CDNTagHeader:           getenv("CDN_TAG_HEADER", "Cache-Tag"),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
@@ -286,6 +298,19 @@ func Load() (Config, error) {
 		switch name {
 		case "cache":
 		case "static":
+		case "cdn":
+			u, err := url.Parse(string(c.CDNPurgeURL))
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return c, errors.New("CDN_PURGE_URL must be an absolute http(s) URL when PUBLISHERS includes cdn")
+			}
+			switch c.CDNPurgeMethod {
+			case "POST", "PUT", "PATCH", "DELETE":
+			default:
+				return c, errors.New("CDN_PURGE_METHOD must be POST, PUT, PATCH or DELETE")
+			}
+			if !isHeaderName(c.CDNPurgeAuthHeader) || !isHeaderName(c.CDNTagHeader) {
+				return c, errors.New("CDN_PURGE_AUTH_HEADER and CDN_TAG_HEADER must be HTTP header names")
+			}
 		case "webhook":
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
@@ -337,6 +362,20 @@ func Load() (Config, error) {
 		return c, errors.New("DATABASE_URL is required")
 	}
 	return c, nil
+}
+
+// isHeaderName accepts letters, digits and hyphens, which covers every CDN
+// purge and tag header in use.
+func isHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 func getenv(k, def string) string {

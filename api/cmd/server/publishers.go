@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,6 +23,11 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 		switch name {
 		case "webhook":
 			publishers = append(publishers, deploy.NewWebhookPublisher(settings))
+		case "cdn":
+			publishers = append(publishers, deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+				URL: cfg.CDNPurgeURL, Method: cfg.CDNPurgeMethod,
+				AuthHeader: cfg.CDNPurgeAuthHeader, Auth: cfg.CDNPurgeAuth, Field: cfg.CDNPurgeField,
+			}))
 		case "static":
 			publishers = append(publishers, &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
@@ -31,4 +37,13 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 		}
 	}
 	return publishers
+}
+
+// cdnTagHeader names the response header that carries page tags to the CDN, so
+// the cdn publisher can purge by tag; without that publisher no header is sent.
+func cdnTagHeader(cfg config.Config) string {
+	if !slices.Contains(cfg.Publishers, "cdn") {
+		return ""
+	}
+	return cfg.CDNTagHeader
 }

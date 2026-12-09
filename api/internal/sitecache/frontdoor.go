@@ -97,6 +97,9 @@ type Config struct {
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
+	// CDNTagHeader, when set, repeats a cached page's tags in this response
+	// header so a CDN in front can purge them by tag.
+	CDNTagHeader string
 }
 
 // SiteBehavior is the part of the site settings the front door applies itself.
@@ -122,6 +125,8 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
+	cdnTagHeader     string
+	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
 	static           *staticFiles
@@ -226,6 +231,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
@@ -779,6 +785,9 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if d.cdnTagHeader != "" && len(entry.Tags) > 0 {
+		c.Set(d.cdnTagHeader, strings.Join(entry.Tags, d.cdnTagSep))
+	}
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -805,6 +814,15 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
 	return c.Status(fiber.StatusOK).Send(entry.Body)
+}
+
+// cdnTagSeparator joins tags the way the named header expects: Fastly's
+// Surrogate-Key is space-separated, Cache-Tag and Edge-Cache-Tag use commas.
+func cdnTagSeparator(header string) string {
+	if strings.EqualFold(header, "Surrogate-Key") {
+		return " "
+	}
+	return ","
 }
 
 func writeOriginResponse(c fiber.Ctx, resp *originResponse, head bool) error {
