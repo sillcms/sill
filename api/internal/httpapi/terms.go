@@ -76,7 +76,18 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusCreated, term)
+		return sendData(c, fiber.StatusCreated, terms.ForAdmin(term))
+	})
+	adm.Get("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		term, err := d.Terms.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, terms.ForAdmin(term))
 	})
 	adm.Put("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -92,7 +103,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": term, "redirect": redirect})
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": terms.ForAdmin(term), "redirect": redirect})
 	})
 	adm.Post("/terms/:id/merge", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

@@ -11,7 +11,7 @@ import { cacheTagsHeader, entryCacheTags, listCacheTags, shareImageCacheTags, si
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { archiveAlternates, archiveVersions, resolveTermSeo, termNoindex } from "../lib/terms";
+import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
@@ -193,12 +193,11 @@ const listNav = listBase ? pageNeighbours(listBase, listPage, listTotal) : {};
 const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
 const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
-const archiveEmpty = archive ? archive.entries.length === 0 : false;
-const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
+const archiveRobotsContent = archive ? archiveRobots(archive.term, settings.seo_templates, archive.entries.length === 0) : "";
+const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates) : [];
 const archiveSeo = archive
   ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang), settings.languages[archive.term.lang]?.description)
   : undefined;
-const archiveNoindex = archiveEmpty || (archive !== null && termNoindex(archive.term, settings.seo_templates));
 const blogDescription = resolution.kind === "blog" ? settings.languages[resolution.lang]?.description : undefined;
 const theme = getTheme();
 function componentFor<Props>(context: TemplateContext, fallback: ThemeComponent<Props>): ThemeComponent<Props> {
@@ -232,7 +231,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {archiveSeo!.description && <meta slot="head" name="description" content={archiveSeo!.description} />}
-    {archiveNoindex && <meta slot="head" name="robots" content="noindex" />}
+    {archiveRobotsContent && <meta slot="head" name="robots" content={archiveRobotsContent} />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
     <ArchiveTemplate
       posts={archive.entries}

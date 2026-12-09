@@ -289,11 +289,11 @@ func TestNotFoundLogUpsert(t *testing.T) {
 	store := NewStore(pool, &testdb.Notifier{})
 	path := "/missing-" + token() + "/"
 
-	first, err := store.RecordNotFound(context.Background(), path)
+	first, err := store.RecordNotFound(context.Background(), NotFoundHit{Path: path})
 	if err != nil {
 		t.Fatalf("first hit: %v", err)
 	}
-	second, err := store.RecordNotFound(context.Background(), path)
+	second, err := store.RecordNotFound(context.Background(), NotFoundHit{Path: path})
 	if err != nil {
 		t.Fatalf("second hit: %v", err)
 	}
@@ -312,14 +312,14 @@ func TestNotFoundLogUpsert(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `INSERT INTO not_found_log (path, hits) VALUES ($1, $2)`, topPath, maxHits+1); err != nil {
 		t.Fatalf("seed top hit: %v", err)
 	}
-	list, err := store.ListNotFound(context.Background())
+	list, err := store.ListNotFound(context.Background(), NotFoundFilter{Limit: 50})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	if len(list) == 0 || list[0].Path != topPath || list[0].Hits != maxHits+1 {
 		t.Fatalf("top hit = %+v, want path %q with %d hits", list, topPath, maxHits+1)
 	}
-	if _, err := store.RecordNotFound(context.Background(), "missing"); err == nil {
+	if _, err := store.RecordNotFound(context.Background(), NotFoundHit{Path: "missing"}); err == nil {
 		t.Fatal("invalid path accepted")
 	}
 }
@@ -335,7 +335,7 @@ func TestNotFoundScannerProbesAreNotRecorded(t *testing.T) {
 		"/probe-" + token + ".bak",
 	}
 	for _, path := range probes {
-		nf, err := store.RecordNotFound(context.Background(), path)
+		nf, err := store.RecordNotFound(context.Background(), NotFoundHit{Path: path})
 		if err != nil {
 			t.Fatalf("RecordNotFound(%q): %v", path, err)
 		}
@@ -372,7 +372,7 @@ func TestNotFoundLogCap(t *testing.T) {
 	store := NewStore(pool, &testdb.Notifier{})
 	hitPath := "/cap-hit-" + token() + "/"
 	for i := 0; i < notFoundPruneEvery; i++ {
-		if _, err := store.RecordNotFound(ctx, hitPath); err != nil {
+		if _, err := store.RecordNotFound(ctx, NotFoundHit{Path: hitPath}); err != nil {
 			t.Fatalf("hit %d: %v", i+1, err)
 		}
 	}

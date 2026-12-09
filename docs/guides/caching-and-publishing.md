@@ -134,7 +134,9 @@ Cloudflare Pages / Netlify format, with `:name` and `/*` patterns as they are an
 front door's order. Only 301, 302 and 307 are real rules in that file format; 410 and
 451 rows are emitted as comments for hosts that cannot represent them. The build reads the table
 from the private API listener; the front door does not expose it publicly. The front door upserts
-not-found hit counts itself, and the admin endpoint returns the 100 most-hit paths for editorial review.
+not-found hit counts itself, with the latest referrer (origin and path only) and whether only crawlers
+have asked for the path, judged by User-Agent. Each hit is also counted per UTC day for 30 days. The admin
+endpoints list, filter, export and ignore these paths for editorial review; see the API reference.
 
 ## Cache lifetime and redirects in memory
 
@@ -144,4 +146,4 @@ With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory.
 
 ## Not-found log limits
 
-The not-found log skips paths over 200 characters and common scanner probes (dotfiles such as `/.env` and `/.git/`, and server-script extensions). It keeps at most 5,000 rows: every 100th write prunes the rows with the fewest hits and the oldest last hit.
+The not-found log skips paths over 200 characters and common scanner probes (dotfiles such as `/.env` and `/.git/`, and server-script extensions). It keeps at most 5,000 rows: every 100th write prunes the rows with the fewest hits and the oldest last hit. The same pass drops daily counts older than 30 days. Ignored paths keep counting hits but stay out of the default list, the suggestions and the new count.

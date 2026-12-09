@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gocms/api/internal/redirects"
 )
 
 // The origin purges the page's tag while it is still rendering, the way a
@@ -148,7 +150,7 @@ func TestNotFoundBudgetCapsDistinctPathsPerWindow(t *testing.T) {
 	now := time.Now()
 	budget := newNotFoundBudget(next, func() time.Time { return now })
 	for i := range notFoundWindowPaths + 50 {
-		if _, err := budget.RecordNotFound(context.Background(), fmt.Sprintf("/probe-%d/", i)); err != nil {
+		if _, err := budget.RecordNotFound(context.Background(), redirects.NotFoundHit{Path: fmt.Sprintf("/probe-%d/", i)}); err != nil {
 			t.Fatal(err)
 		}
 	}

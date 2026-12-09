@@ -34,13 +34,15 @@ func (f fakeRedirects) GetBySourcePath(_ context.Context, path string) (redirect
 type fakeNotFound struct {
 	mu    sync.Mutex
 	paths []string
+	hits  []redirects.NotFoundHit
 }
 
-func (f *fakeNotFound) RecordNotFound(_ context.Context, path string) (redirects.NotFound, error) {
+func (f *fakeNotFound) RecordNotFound(_ context.Context, hit redirects.NotFoundHit) (redirects.NotFound, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.paths = append(f.paths, path)
-	return redirects.NotFound{Path: path, Hits: int64(len(f.paths))}, nil
+	f.paths = append(f.paths, hit.Path)
+	f.hits = append(f.hits, hit)
+	return redirects.NotFound{Path: hit.Path, Hits: int64(len(f.paths))}, nil
 }
 
 func (f *fakeNotFound) recorded(path string) bool {
@@ -453,12 +455,18 @@ func TestNotFoundPassesThroughAndIsRecorded(t *testing.T) {
 	})
 	app, notFound := newTestDoor(t, origin, nil, nil)
 
-	status, _, body := request(t, app, http.MethodGet, "/missing/", nil)
+	status, _, body := request(t, app, http.MethodGet, "/missing/", map[string]string{
+		"Referer": "https://example.com/links", "User-Agent": "Googlebot/2.1",
+	})
 	if status != http.StatusNotFound || string(body) != "missing page" {
 		t.Fatalf("404 response = %d %q", status, body)
 	}
 	if !notFound.recorded("/missing/") {
 		t.Fatalf("/missing/ was not recorded: %+v", notFound.paths)
+	}
+	want := redirects.NotFoundHit{Path: "/missing/", Referrer: "https://example.com/links", Bot: true}
+	if notFound.hits[0] != want {
+		t.Fatalf("recorded hit = %+v, want %+v", notFound.hits[0], want)
 	}
 }
 
