@@ -12,10 +12,9 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
 - Turn the task into a check you can run (for a bug, a test that reproduces it) and work until it
   passes.
 - Every changed line traces to the task, and matches the surrounding style. Keep changes to the
-  files your task names, and add new files rather than
-  reshaping shared ones. No drive-by refactors or edits in unrelated files; remove only the imports
-  and helpers your own change left unused. Report a systemic issue separately instead of widening
-  the change.
+  files your task names, and add new files rather than reshaping shared ones. No drive-by refactors
+  or edits in unrelated files; remove only the imports and helpers your own change left unused.
+  Report a systemic issue separately instead of widening the change.
 - Run `scripts/check.sh` before you report the work done. It needs PostgreSQL on localhost:5442
   (`docker compose up -d`). Run Go commands with `-p 1` (`go test -p 1`, `go vet -p 1`) as the
   script does: database tests in every package share one test database and truncate its tables.
