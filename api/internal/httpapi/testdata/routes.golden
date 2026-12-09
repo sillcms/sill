@@ -41,6 +41,8 @@ GET /api/v1/admin/menus/:id 2
 GET /api/v1/admin/terms 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
+GET /api/v1/admin/languages 2
+GET /api/v1/admin/translations/summary 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -91,6 +93,7 @@ POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
 POST /api/v1/admin/terms 3
+POST /api/v1/admin/languages 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
@@ -157,6 +160,7 @@ PATCH /api/public/v1 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 1
 PATCH /api/v1/admin/media/:id 2
+PATCH /api/v1/admin/languages/:code 2
 QUERY / 2
 QUERY /mcp 1
 QUERY /api/public/v1 1

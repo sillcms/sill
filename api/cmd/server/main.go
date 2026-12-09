@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
+	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
@@ -222,6 +223,7 @@ func main() {
 		Webhooks:         webhooks.NewStore(pool),
 		TrustedProxies:   trustedProxies,
 		Settings:         settingsStore,
+		Languages:        languages.NewStore(pool, notifier),
 		SiteSettings:     publicSettings,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)

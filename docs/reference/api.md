@@ -163,6 +163,9 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
 | `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
+| `GET/POST /api/v1/admin/languages` | administrator | List every language, inactive ones included, default first (`code`, `name`, `url_prefix`, `is_default`, `active`, `direction`); or add one from `{"code","name","url_prefix","direction","active"}`. The prefix defaults to the lower-cased code and must be a lower-case language tag that no other language and no default-language page uses (`api` and `mcp` are reserved) |
+| `PATCH /api/v1/admin/languages/:code` | administrator | Change `name`, `url_prefix`, `direction`, `active` or set `is_default: true`. The default language cannot be switched off, given a prefix or unset; moving the default gives the previous default its lower-cased code as prefix. Every change purges the public site, and existing URLs are not redirected |
+| `GET /api/v1/admin/translations/summary` | editor | Per language: `total` translation groups and the counts `not_started`, `in_progress`, `needs_review`, `done` and `source_changed`; trashed entries are not counted |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
