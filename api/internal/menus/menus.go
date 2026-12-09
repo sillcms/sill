@@ -41,14 +41,22 @@ const (
 	MaxItems = 200
 )
 
+// Item kinds. An entry item with no entry_id points at a deleted entry.
+const (
+	KindEntry   = "entry"
+	KindURL     = "url"
+	KindHeading = "heading"
+)
+
 type Menu struct {
-	ID        uuid.UUID `json:"id"`
-	Location  string    `json:"location"`
-	Lang      string    `json:"lang"`
-	Name      string    `json:"name"`
-	Items     []Item    `json:"items"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID          uuid.UUID `json:"id"`
+	Location    string    `json:"location"`
+	Lang        string    `json:"lang"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Items       []Item    `json:"items"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // PublicMenu is the navigation tree exposed to the renderer. ID is omitted for
@@ -68,18 +76,31 @@ type Item struct {
 	ParentID *uuid.UUID `json:"parent_id,omitempty"`
 	Position int        `json:"position"`
 	Label    string     `json:"label"`
+	Kind     string     `json:"kind"`
 	EntryID  *uuid.UUID `json:"entry_id,omitempty"`
 	URL      *string    `json:"url,omitempty"`
 	NewTab   bool       `json:"new_tab"`
 	Href     string     `json:"href,omitempty"`
-	Children []Item     `json:"children"`
+	// Entry and EntryDeleted are set on admin reads only.
+	Entry        *ItemEntry `json:"entry,omitempty"`
+	EntryDeleted bool       `json:"entry_deleted,omitempty"`
+	Children     []Item     `json:"children"`
+}
+
+// ItemEntry describes the entry an item links to.
+type ItemEntry struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Lang   string `json:"lang"`
 }
 
 // Input replaces one whole menu. Item positions are the order of the nested
-// arrays; client-supplied ids, parents and positions are not trusted.
+// arrays; client-supplied ids, parents and positions are not trusted. An item
+// without a kind is an entry, url or heading item by which target it sets.
 type Input struct {
-	Name  string `json:"name"`
-	Items []Item `json:"items"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Items       []Item `json:"items"`
 }
 
 type Store struct {
@@ -91,11 +112,11 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
-const menuCols = `id, location, lang, name, created_at, updated_at`
+const menuCols = `id, location, lang, name, description, created_at, updated_at`
 
 func scanMenu(row pgx.Row) (Menu, error) {
 	var m Menu
-	err := row.Scan(&m.ID, &m.Location, &m.Lang, &m.Name, &m.CreatedAt, &m.UpdatedAt)
+	err := row.Scan(&m.ID, &m.Location, &m.Lang, &m.Name, &m.Description, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, ErrNotFound
 	}
@@ -130,13 +151,17 @@ func (s *Store) List(ctx context.Context) ([]Menu, error) {
 	return out, nil
 }
 
+// Get returns one menu with each item's resolved href and linked entry, and
+// flags entry items whose entry was deleted.
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Menu, error) {
 	m, err := scanMenu(s.pool.QueryRow(ctx, `SELECT `+menuCols+` FROM menus WHERE id = $1`, id))
 	if err != nil {
 		return m, err
 	}
-	m.Items, err = s.loadItems(ctx, id)
-	return m, err
+	if m.Items, err = s.loadItems(ctx, id); err != nil {
+		return m, err
+	}
+	return m, s.resolve(ctx, m.Items)
 }
 
 func (s *Store) byLocationLang(ctx context.Context, location, lang string) (Menu, error) {
@@ -160,11 +185,11 @@ func (s *Store) Put(ctx context.Context, location, lang string, in Input) (Menu,
 	if err := in.validate(); err != nil {
 		return Menu{}, err
 	}
-	return s.write(ctx, func(tx pgx.Tx) (Menu, error) {
-		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
-			RETURNING `+menuCols, uuid.New(), location, lang, in.Name))
+	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()
+			RETURNING `+menuCols, uuid.New(), location, lang, in.Name, in.Description))
 		if err != nil {
 			return m, err
 		}
@@ -178,6 +203,87 @@ func (s *Store) Put(ctx context.Context, location, lang string, in Input) (Menu,
 		m.Items = items
 		return m, nil
 	})
+	if err != nil {
+		return m, err
+	}
+	return m, s.resolve(ctx, m.Items)
+}
+
+// CopyFrom creates the location's menu in lang as a copy of its menu in
+// sourceLang. Entry items point at the entry's translation in lang when one
+// exists and keep the source entry otherwise.
+func (s *Store) CopyFrom(ctx context.Context, location, lang, sourceLang string) (Menu, error) {
+	if err := validateLocation(location); err != nil {
+		return Menu{}, err
+	}
+	if strings.TrimSpace(lang) == "" {
+		return Menu{}, ValidationError{Msg: "lang is required", Field: "lang"}
+	}
+	src, err := s.byLocationLang(ctx, location, sourceLang)
+	if err != nil {
+		return Menu{}, err
+	}
+	translations, err := s.translations(ctx, flattenItems(src.Items), lang)
+	if err != nil {
+		return Menu{}, err
+	}
+	items := retarget(src.Items, translations)
+	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
+			VALUES ($1, $2, $3, $4, $5) RETURNING `+menuCols, uuid.New(), location, lang, src.Name, src.Description))
+		if err != nil {
+			return m, err
+		}
+		m.Items, err = insertItems(ctx, tx, m.ID, nil, items)
+		return m, err
+	})
+	if err != nil {
+		return m, err
+	}
+	return m, s.resolve(ctx, m.Items)
+}
+
+// translations maps each linked entry to its translation in lang.
+func (s *Store) translations(ctx context.Context, items []Item, lang string) (map[uuid.UUID]uuid.UUID, error) {
+	ids := []uuid.UUID{}
+	for _, item := range items {
+		if item.EntryID != nil {
+			ids = append(ids, *item.EntryID)
+		}
+	}
+	out := map[uuid.UUID]uuid.UUID{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT src.id, tr.id FROM entries src
+		JOIN entries tr ON tr.translation_group = src.translation_group AND tr.lang = $2
+		WHERE src.id = ANY($1::uuid[])`, ids, lang)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var src, tr uuid.UUID
+		if err := rows.Scan(&src, &tr); err != nil {
+			return nil, err
+		}
+		out[src] = tr
+	}
+	return out, rows.Err()
+}
+
+func retarget(items []Item, translations map[uuid.UUID]uuid.UUID) []Item {
+	out := make([]Item, 0, len(items))
+	for _, item := range items {
+		if item.EntryID != nil {
+			if tr, ok := translations[*item.EntryID]; ok {
+				item.EntryID = &tr
+			}
+		}
+		item.Children = retarget(item.Children, translations)
+		out = append(out, item)
+	}
+	return out
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
@@ -187,8 +293,8 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// Public returns one menu tree for rendering. Entry-backed items whose entries
-// are missing or unpublished disappear with their whole subtrees; an unknown
+// Public returns one menu tree for rendering. Entry items whose entries are
+// deleted or unpublished disappear with their whole subtrees; an unknown
 // menu is an empty tree rather than an error.
 func (s *Store) Public(ctx context.Context, location, lang string) (PublicMenu, error) {
 	m, err := s.byLocationLang(ctx, location, lang)
@@ -248,7 +354,7 @@ type itemRow struct {
 }
 
 func (s *Store) loadItems(ctx context.Context, menuID uuid.UUID) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, menu_id, parent_id, position, label, entry_id, url, new_tab
+	rows, err := s.pool.Query(ctx, `SELECT id, menu_id, parent_id, position, label, kind, entry_id, url, new_tab
 		FROM menu_items WHERE menu_id = $1 ORDER BY position, id`, menuID)
 	if err != nil {
 		return nil, err
@@ -257,7 +363,7 @@ func (s *Store) loadItems(ctx context.Context, menuID uuid.UUID) ([]Item, error)
 	flat := []itemRow{}
 	for rows.Next() {
 		var r itemRow
-		if err := rows.Scan(&r.ID, &r.MenuID, &r.ParentID, &r.Position, &r.Label, &r.EntryID, &r.URL, &r.NewTab); err != nil {
+		if err := rows.Scan(&r.ID, &r.MenuID, &r.ParentID, &r.Position, &r.Label, &r.Kind, &r.EntryID, &r.URL, &r.NewTab); err != nil {
 			return nil, err
 		}
 		r.Children = []Item{}
@@ -309,9 +415,10 @@ func insertItems(ctx context.Context, tx pgx.Tx, menuID uuid.UUID, parentID *uui
 	out := make([]Item, 0, len(items))
 	for i, in := range items {
 		id := uuid.New()
-		if _, err := tx.Exec(ctx, `INSERT INTO menu_items (id, menu_id, parent_id, position, label, entry_id, url, new_tab)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			id, menuID, parentID, i, in.Label, in.EntryID, in.URL, in.NewTab); err != nil {
+		kind := itemKind(in)
+		if _, err := tx.Exec(ctx, `INSERT INTO menu_items (id, menu_id, parent_id, position, label, kind, entry_id, url, new_tab)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			id, menuID, parentID, i, in.Label, kind, in.EntryID, in.URL, in.NewTab); err != nil {
 			return nil, err
 		}
 		children, err := insertItems(ctx, tx, menuID, &id, in.Children)
@@ -323,6 +430,7 @@ func insertItems(ctx context.Context, tx pgx.Tx, menuID uuid.UUID, parentID *uui
 			ParentID: parentID,
 			Position: i,
 			Label:    in.Label,
+			Kind:     kind,
 			EntryID:  in.EntryID,
 			URL:      in.URL,
 			NewTab:   in.NewTab,
@@ -350,6 +458,7 @@ type entryState struct {
 	Slug   string
 	Lang   string
 	Status string
+	Title  string
 }
 
 func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]entryState, error) {
@@ -357,7 +466,7 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, type, slug, lang, status FROM entries WHERE id = ANY($1::uuid[])`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT id, type, slug, lang, status, title FROM entries WHERE id = ANY($1::uuid[])`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +474,7 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
 		var state entryState
-		if err := rows.Scan(&id, &state.Type, &state.Slug, &state.Lang, &state.Status); err != nil {
+		if err := rows.Scan(&id, &state.Type, &state.Slug, &state.Lang, &state.Status, &state.Title); err != nil {
 			return nil, err
 		}
 		out[id] = state
@@ -376,19 +485,71 @@ func (s *Store) entryStates(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 func publicItems(items []Item, entries map[uuid.UUID]entryState, langs []redirects.Language) []Item {
 	out := make([]Item, 0, len(items))
 	for _, item := range items {
-		if item.EntryID != nil {
+		switch item.Kind {
+		case KindEntry:
+			if item.EntryID == nil {
+				continue
+			}
 			entry, ok := entries[*item.EntryID]
 			if !ok || entry.Status != "published" {
 				continue
 			}
-			item.Href = redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, langs)
-		} else if item.URL != nil {
+			item.Href = entryHref(entry, langs)
+		case KindURL:
 			item.Href = *item.URL
 		}
 		item.Children = publicItems(item.Children, entries, langs)
 		out = append(out, item)
 	}
 	return out
+}
+
+func entryHref(entry entryState, langs []redirects.Language) string {
+	return redirects.EntryPath(redirects.EntryRef{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang}, langs)
+}
+
+// resolve fills each item's href and linked entry for the admin tree, whatever
+// the entry's status, and flags entry items whose entry is gone.
+func (s *Store) resolve(ctx context.Context, items []Item) error {
+	entryIDs := []uuid.UUID{}
+	for _, item := range flattenItems(items) {
+		if item.EntryID != nil {
+			entryIDs = append(entryIDs, *item.EntryID)
+		}
+	}
+	entries, err := s.entryStates(ctx, entryIDs)
+	if err != nil {
+		return err
+	}
+	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	resolveItems(items, entries, langs)
+	return nil
+}
+
+func resolveItems(items []Item, entries map[uuid.UUID]entryState, langs []redirects.Language) {
+	for i := range items {
+		item := &items[i]
+		switch item.Kind {
+		case KindEntry:
+			var entry entryState
+			ok := false
+			if item.EntryID != nil {
+				entry, ok = entries[*item.EntryID]
+			}
+			if !ok {
+				item.EntryDeleted = true
+				break
+			}
+			item.Href = entryHref(entry, langs)
+			item.Entry = &ItemEntry{Title: entry.Title, Status: entry.Status, Lang: entry.Lang}
+		case KindURL:
+			item.Href = *item.URL
+		}
+		resolveItems(item.Children, entries, langs)
+	}
 }
 
 var locationRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
@@ -406,6 +567,9 @@ func (in Input) validate() error {
 	}
 	if len(in.Name) > 200 {
 		return ValidationError{Msg: "name must be at most 200 characters", Field: "name"}
+	}
+	if len(in.Description) > 500 {
+		return ValidationError{Msg: "description must be at most 500 characters", Field: "description"}
 	}
 	count := 0
 	return validateItems(in.Items, 1, &count)
@@ -426,8 +590,8 @@ func validateItems(items []Item, depth int, count *int) error {
 		if len(item.Label) > 200 {
 			return ValidationError{Msg: "item labels must be at most 200 characters", Field: "items"}
 		}
-		if (item.EntryID == nil) == (item.URL == nil) {
-			return ValidationError{Msg: "exactly one of entry_id and url must be set"}
+		if err := validateTarget(item); err != nil {
+			return err
 		}
 		if item.URL != nil && len(*item.URL) > 2000 {
 			return ValidationError{Msg: "url must be at most 2000 characters", Field: "items"}
@@ -438,6 +602,40 @@ func validateItems(items []Item, depth int, count *int) error {
 		if err := validateItems(item.Children, depth+1, count); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// itemKind is the item's kind, or the kind its targets imply when it has none.
+// An entry kind without entry_id keeps a deleted entry's broken link.
+func itemKind(item Item) string {
+	switch {
+	case item.Kind != "":
+		return item.Kind
+	case item.EntryID != nil:
+		return KindEntry
+	case item.URL != nil:
+		return KindURL
+	}
+	return KindHeading
+}
+
+func validateTarget(item Item) error {
+	switch itemKind(item) {
+	case KindEntry:
+		if item.URL != nil {
+			return ValidationError{Msg: "entry items cannot set url", Field: "items"}
+		}
+	case KindURL:
+		if item.URL == nil || item.EntryID != nil {
+			return ValidationError{Msg: "url items need url and no entry_id", Field: "items"}
+		}
+	case KindHeading:
+		if item.EntryID != nil || item.URL != nil {
+			return ValidationError{Msg: "heading items cannot set entry_id or url", Field: "items"}
+		}
+	default:
+		return ValidationError{Msg: "item kind must be entry, url or heading", Field: "items"}
 	}
 	return nil
 }

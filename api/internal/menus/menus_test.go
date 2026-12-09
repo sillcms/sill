@@ -51,7 +51,14 @@ func TestInputValidation(t *testing.T) {
 		{"three levels", Input{Name: "Main", Items: []Item{threeLevels}}, true},
 		{"four levels", Input{Name: "Main", Items: []Item{fourLevels}}, false},
 		{"too many items", Input{Name: "Main", Items: many}, false},
-		{"neither target", Input{Name: "Main", Items: []Item{{Label: "Broken"}}}, false},
+		{"heading without target", Input{Name: "Main", Items: []Item{{Label: "Group", Children: []Item{validItem("x")}}}}, true},
+		{"heading with url", Input{Name: "Main", Items: []Item{{Label: "Group", Kind: KindHeading, URL: urlPtr("/x/")}}}, false},
+		{"url kind without url", Input{Name: "Main", Items: []Item{{Label: "Broken", Kind: KindURL}}}, false},
+		{"entry kind with url", Input{Name: "Main", Items: []Item{{Label: "Broken", Kind: KindEntry, URL: urlPtr("/x/")}}}, false},
+		{"deleted entry kept", Input{Name: "Main", Items: []Item{{Label: "Gone", Kind: KindEntry}}}, true},
+		{"unknown kind", Input{Name: "Main", Items: []Item{{Label: "Odd", Kind: "button"}}}, false},
+		{"500 character description", Input{Name: "Main", Description: strings.Repeat("d", 500)}, true},
+		{"long description", Input{Name: "Main", Description: strings.Repeat("d", 501)}, false},
 		{"both targets", Input{Name: "Main", Items: []Item{{Label: "Broken", EntryID: both, URL: &url}}}, false},
 		{"bad url", Input{Name: "Main", Items: []Item{{Label: "Broken", URL: urlPtr("not-a-path-or-url")}}}, false},
 		{"backslash url", Input{Name: "Main", Items: []Item{{Label: "Broken", URL: urlPtr("/\\evil.com")}}}, false},
@@ -276,5 +283,128 @@ func TestPublicTreeHidesUnpublishedEntriesAndResolvesHrefs(t *testing.T) {
 	}
 	if unknown.ID != nil || unknown.Location != "footer" || unknown.Lang != "en" || len(unknown.Items) != 0 {
 		t.Fatalf("unknown menu is not an empty tree: %+v", unknown)
+	}
+}
+
+func TestDeletedEntryLeavesBrokenItem(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	about := insertEntry(t, pool, "page", "about", "en", "draft")
+
+	created, err := store.Put(ctx, "header", "en", Input{Name: "Header", Description: "Shown in the header", Items: []Item{
+		{Label: "About", EntryID: entryPtr(about), Children: []Item{
+			{Label: "Home", URL: urlPtr("/")},
+		}},
+		{Label: "Group", Children: []Item{{Label: "Docs", URL: urlPtr("/docs/")}}},
+	}})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	first := created.Items[0]
+	if first.Kind != KindEntry || first.Href != "/about/" || first.Entry == nil ||
+		first.Entry.Title != "Menu fixture" || first.Entry.Status != "draft" || first.EntryDeleted {
+		t.Fatalf("resolved entry item = %+v (entry %+v)", first, first.Entry)
+	}
+	if created.Description != "Shown in the header" || created.Items[1].Kind != KindHeading || created.Items[1].Href != "" {
+		t.Fatalf("unexpected description or heading: %q %+v", created.Description, created.Items[1])
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM entries WHERE id = $1`, about); err != nil {
+		t.Fatalf("delete entry: %v", err)
+	}
+	got, err := store.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if len(got.Items) != 2 {
+		t.Fatalf("deleting the entry removed menu items: %+v", got.Items)
+	}
+	broken := got.Items[0]
+	if broken.Label != "About" || broken.Kind != KindEntry || broken.EntryID != nil || !broken.EntryDeleted ||
+		broken.Href != "" || broken.Entry != nil || len(broken.Children) != 1 {
+		t.Fatalf("broken item = %+v", broken)
+	}
+
+	// Saving the menu back unchanged keeps the item flagged.
+	resaved, err := store.Put(ctx, "header", "en", Input{Name: got.Name, Description: got.Description, Items: got.Items})
+	if err != nil {
+		t.Fatalf("resave: %v", err)
+	}
+	if !resaved.Items[0].EntryDeleted || resaved.Items[0].Kind != KindEntry {
+		t.Fatalf("resaved broken item = %+v", resaved.Items[0])
+	}
+
+	public, err := store.Public(ctx, "header", "en")
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if len(public.Items) != 1 || public.Items[0].Label != "Group" || len(public.Items[0].Children) != 1 {
+		t.Fatalf("public tree = %+v, want only the heading and its child", public.Items)
+	}
+}
+
+func TestCopyFromRetargetsTranslations(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert french language: %v", err)
+	}
+	group := uuid.New()
+	insert := func(slug, lang string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+			VALUES ($1, 'page', $2, $3, $4, 'published', 'Copy fixture', now())`, id, slug, lang, group); err != nil {
+			t.Fatalf("insert entry: %v", err)
+		}
+		return id
+	}
+	aboutEN := insert("about", "en")
+	aboutFR := insert("a-propos", "fr")
+	untranslated := insertEntry(t, pool, "page", "only-english", "en", "published")
+
+	if _, err := store.Put(ctx, "header", "en", Input{Name: "Header", Description: "Top", Items: []Item{
+		{Label: "Group", Children: []Item{
+			{Label: "About", EntryID: entryPtr(aboutEN)},
+			{Label: "English only", EntryID: entryPtr(untranslated)},
+		}},
+		{Label: "External", URL: urlPtr("https://example.com")},
+	}}); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	calls := len(notify.Calls())
+
+	copied, err := store.CopyFrom(ctx, "header", "fr", "en")
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	if copied.Lang != "fr" || copied.Name != "Header" || copied.Description != "Top" || len(copied.Items) != 2 {
+		t.Fatalf("unexpected copy: %+v", copied)
+	}
+	children := copied.Items[0].Children
+	if copied.Items[0].Kind != KindHeading || len(children) != 2 {
+		t.Fatalf("copied heading = %+v", copied.Items[0])
+	}
+	if children[0].EntryID == nil || *children[0].EntryID != aboutFR || children[0].Href != "/fr/a-propos/" {
+		t.Fatalf("translated link = %+v, want the French entry", children[0])
+	}
+	if children[1].EntryID == nil || *children[1].EntryID != untranslated {
+		t.Fatalf("untranslated link = %+v, want the source entry", children[1])
+	}
+	if copied.Items[1].URL == nil || *copied.Items[1].URL != "https://example.com" {
+		t.Fatalf("copied url item = %+v", copied.Items[1])
+	}
+	if len(notify.Calls()) != calls+1 {
+		t.Fatalf("copy notified %d times, want 1", len(notify.Calls())-calls)
+	}
+
+	if _, err := store.CopyFrom(ctx, "header", "fr", "en"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("copy onto an existing menu error = %v, want ErrConflict", err)
+	}
+	if _, err := store.CopyFrom(ctx, "footer", "fr", "en"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("copy of a missing menu error = %v, want ErrNotFound", err)
 	}
 }

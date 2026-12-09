@@ -1787,6 +1787,70 @@
         }
       }
     },
+    "/api/v1/admin/menus/{location}/{lang}/copy-from/{source_lang}": {
+      "post": {
+        "operationId": "copyMenu",
+        "summary": "Create a menu as a copy of the same location in another language",
+        "description": "Entry links point at the entry's translation in lang when one exists and keep the source entry otherwise.",
+        "tags": [
+          "menus"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LocationPath"
+          },
+          {
+            "$ref": "#/components/parameters/LangPath"
+          },
+          {
+            "name": "source_lang",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Menu"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/not-found": {
       "get": {
         "operationId": "listNotFound",
@@ -7110,6 +7174,15 @@
           "label": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "entry",
+              "url",
+              "heading"
+            ],
+            "description": "Optional on input: inferred from entry_id or url, and heading when neither is set"
+          },
           "entry_id": {
             "type": "string",
             "format": "uuid"
@@ -7124,6 +7197,30 @@
             "type": "string",
             "description": "Resolved link; set on read"
           },
+          "entry": {
+            "type": "object",
+            "description": "The linked entry; set on admin reads",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "lang": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "status",
+              "lang"
+            ]
+          },
+          "entry_deleted": {
+            "type": "boolean",
+            "description": "An entry item whose entry was deleted; set on admin reads"
+          },
           "children": {
             "type": "array",
             "items": {
@@ -7137,7 +7234,7 @@
           "new_tab",
           "children"
         ],
-        "description": "Exactly one of entry_id or url is set"
+        "description": "An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither"
       },
       "Menu": {
         "type": "object",
@@ -7154,6 +7251,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Help text for the location"
           },
           "items": {
             "type": "array",
@@ -7183,6 +7284,10 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
           },
           "items": {
             "type": "array",

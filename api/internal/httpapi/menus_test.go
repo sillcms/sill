@@ -91,6 +91,29 @@ func TestMenuAPI(t *testing.T) {
 	if got.ID != created.ID || len(got.Items) != 2 {
 		t.Fatalf("unexpected admin get: %+v", got)
 	}
+	draftItem := got.Items[0].Children[0]
+	if draftItem.Href != "/menu-api-draft-"+unique+"/" || draftItem.Entry == nil || draftItem.Entry.Status != "draft" ||
+		draftItem.Entry.Title != "Menu API fixture" {
+		t.Fatalf("admin get did not resolve the draft entry: %+v (entry %+v)", draftItem, draftItem.Entry)
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert french language: %v", err)
+	}
+	copyPath := "/api/v1/admin/menus/" + location + "/fr/copy-from/en"
+	status, raw = apiRequest(t, app, http.MethodPost, copyPath, editorToken, nil)
+	if status != fiber.StatusCreated {
+		t.Fatalf("copy status = %d body %s, want 201", status, raw)
+	}
+	if copied := decodeData[menus.Menu](t, raw); copied.Lang != "fr" || len(copied.Items) != 2 {
+		t.Fatalf("unexpected copied menu: %+v", copied)
+	}
+	if status, raw = apiRequest(t, app, http.MethodPost, copyPath, editorToken, nil); status != fiber.StatusConflict {
+		t.Fatalf("second copy status = %d body %s, want 409", status, raw)
+	}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/menus/missing"+unique+"/fr/copy-from/en", editorToken, nil); status != fiber.StatusNotFound {
+		t.Fatalf("copy of a missing menu status = %d body %s, want 404", status, raw)
+	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/menus/"+location+"/en", "", nil)
 	if status != fiber.StatusOK {
@@ -173,8 +196,8 @@ func TestMenuAPIValidationAndCapability(t *testing.T) {
 		{"both targets", "/api/v1/admin/menus/both" + unique + "/en", map[string]any{"name": "Bad", "items": []any{
 			map[string]any{"label": "Bad", "entry_id": entryID, "url": "/also/"},
 		}}},
-		{"neither target", "/api/v1/admin/menus/neither" + unique + "/en", map[string]any{"name": "Bad", "items": []any{
-			map[string]any{"label": "Bad"},
+		{"unknown kind", "/api/v1/admin/menus/kind" + unique + "/en", map[string]any{"name": "Bad", "items": []any{
+			map[string]any{"label": "Bad", "kind": "button"},
 		}}},
 		{"bad url", "/api/v1/admin/menus/url" + unique + "/en", map[string]any{"name": "Bad", "items": []any{
 			map[string]any{"label": "Bad", "url": "not-a-url"},
