@@ -49,6 +49,9 @@ type Deps struct {
 	// TwoFactorEnabled exposes the two-step verification endpoints. The auth
 	// store is configured separately because its secrets are only needed then.
 	TwoFactorEnabled bool
+	// PasskeysEnabled exposes the passkey endpoints. The auth store carries
+	// the WebAuthn relying-party configuration.
+	PasskeysEnabled bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -107,6 +110,7 @@ func New(d Deps) *fiber.App {
 	if d.TwoFactorEnabled {
 		registerTwoFactorRoutes(app, d)
 	}
+	registerPasskeyRoutes(app, d)
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
 	registerSessionRoutes(adm, d)
 	registerRedirectRoutes(adm, d)

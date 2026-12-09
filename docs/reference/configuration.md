@@ -34,6 +34,9 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `TWO_FACTOR_ENABLED` | `false` | Enables the two-step verification API. It is off by default until the admin screens ship. While off, sign-in skips the authenticator code even for enrolled users; turning it back on restores the code step for them |
 | `TOTP_ENCRYPTION_KEY` | required in production when enabled | Secret (at least 16 characters) encrypting authenticator TOTP secrets in the database; use an independent long random value. In development, empty generates a random key for each process |
 | `TOTP_ISSUER` | `Go CMS` | Issuer authenticator apps show for CMS accounts |
+| `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
+| `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
+| `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
 | `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions (Go duration) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |

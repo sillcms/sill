@@ -133,8 +133,14 @@ The supported scopes are the capability names used by the admin API:
 | `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
-| `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password` or `reauth_totp` |
+| `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password`, `reauth_totp` or `passkey` |
+| `POST /api/v1/admin/session/passkey/begin` | none | Start a usernameless passkey sign-in and return WebAuthn assertion options; passkey routes are 404 when `PASSKEYS_ENABLED` is false |
+| `POST /api/v1/admin/session/passkey/finish` | none | Sign in with the browser's PublicKeyCredential JSON; sets a verified `cms_session` cookie and satisfies two-step verification |
 | `POST /api/v1/admin/session/two-factor` | pending session | Complete a password sign-in with either `code` (six-digit authenticator code) or `recovery_code`; rotates the pending `cms_session` cookie into a verified session |
+| `GET /api/v1/admin/security/passkeys` | session cookie | List the signed-in user's passkeys; API tokens are refused |
+| `POST /api/v1/admin/security/passkeys/register/begin` | session cookie | Start adding a passkey with the current password and return WebAuthn creation options; API tokens are refused |
+| `POST /api/v1/admin/security/passkeys/register/finish` | session cookie | Store a passkey attestation with an optional display `name`; API tokens are refused |
+| `PATCH/DELETE /api/v1/admin/security/passkeys/:id` | session cookie | Rename or remove one of the signed-in user's passkeys; delete requires the current password and API tokens are refused |
 | `GET/POST/DELETE /api/v1/admin/security/two-factor` | session cookie | Read two-step verification status, start authenticator enrollment with the current password (the response shows the otpauth URI and ten recovery codes once), or disable it with the current password or current `code` when policy does not require the user's role; API tokens are refused |
 | `POST /api/v1/admin/security/two-factor/verify` | session cookie | Enable a pending authenticator enrollment with `code`; rate limited; API tokens are refused |
 | `POST /api/v1/admin/security/two-factor/recovery-codes` | session cookie | Replace recovery codes with the current password or current `code` and return the new plaintext set once; API tokens are refused |

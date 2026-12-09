@@ -200,12 +200,18 @@ func main() {
 			fatal("two-factor encryption key", err)
 		}
 	}
+	if cfg.PasskeysEnabled {
+		if err := authStore.ConfigurePasskeys(cfg.WebAuthnRPID, cfg.WebAuthnOrigins); err != nil {
+			fatal("passkey configuration", err)
+		}
+	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
 		Store:            content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
 		Redirects:        redirectStore,
 		Auth:             authStore,
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
+		PasskeysEnabled:  cfg.PasskeysEnabled,
 		Deploys:          notifier,
 		SiteURL:          cfg.SiteURL,
 		Media:            mediaStore,
