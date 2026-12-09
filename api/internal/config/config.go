@@ -319,6 +319,9 @@ func Load() (Config, error) {
 			if !isHeaderName(c.CDNPurgeAuthHeader) || !isHeaderName(c.CDNTagHeader) {
 				return c, errors.New("CDN_PURGE_AUTH_HEADER and CDN_TAG_HEADER must be HTTP header names")
 			}
+			if strings.ContainsFunc(string(c.CDNPurgeAuth), func(r rune) bool { return r < ' ' || r == 0x7f }) {
+				return c, errors.New("CDN_PURGE_AUTH must not contain control characters")
+			}
 		case "webhook":
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")

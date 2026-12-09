@@ -47,7 +47,7 @@ func cdnPublisher(cfg config.Config, staticActive func(context.Context) (bool, e
 	})
 	static := slices.Contains(cfg.Publishers, "static")
 	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
-		event.Tags = sitecache.PublishTags(event.Tags)
+		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)
 		if static {
 			// Like StaticPublisher, no mode check means always static. An
 			// unreadable mode purges site too: a wider purge is only slower.

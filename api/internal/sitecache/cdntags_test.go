@@ -3,6 +3,7 @@ package sitecache
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,5 +119,28 @@ func TestStaticFilesCarrySiteTagForCDN(t *testing.T) {
 	status, header, _ := request(t, app, http.MethodGet, "/", nil)
 	if status != http.StatusOK || header.Get("Cache-Tag") != "site" {
 		t.Fatalf("GET / = %d, Cache-Tag %q, want 200 with site", status, header.Get("Cache-Tag"))
+	}
+}
+
+func TestCDNTagsOverBudgetFallBackToEveryPublish(t *testing.T) {
+	tags := []string{"entry:0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", "site"}
+	for i := range 400 {
+		tags = append(tags, fmt.Sprintf("term:00000000-0000-4000-8000-%012d", i))
+	}
+	var renders atomic.Int64
+	server := httptest.NewServer(htmlOrigin(&renders, strings.Join(tags, ", ")))
+	t.Cleanup(server.Close)
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second, CDNTagHeader: "Cache-Tag"})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	for _, state := range []string{"miss", "hit"} {
+		status, header, _ := request(t, app, http.MethodGet, "/tagged/", nil)
+		if status != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", state, status)
+		}
+		if got := header.Get("Cache-Tag"); got != CDNFallbackTag {
+			t.Fatalf("%s Cache-Tag is %d bytes, want %q for a tag list over budget", state, len(got), CDNFallbackTag)
+		}
 	}
 }

@@ -489,6 +489,7 @@ func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 		"GET method":      {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
 		"bad auth header": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
 		"bad tag header":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
+		"auth with CRLF":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -828,12 +828,25 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 	return c.Status(fiber.StatusOK).Send(entry.Body)
 }
 
+// cdnTagBudget keeps the tag header well under the 16 KiB that Cloudflare and
+// Fastly index; past it they drop the remaining tags without an error.
+const cdnTagBudget = 4096
+
+// CDNFallbackTag stands in for a tag list over cdnTagBudget. The cdn publisher
+// purges it on every publish, so such a page is purged too often, never too little.
+const CDNFallbackTag = "every-publish"
+
 // setCDNTags lets a CDN in front file the response under the tags a publish
 // purges, so it never keeps a copy the CMS cannot purge.
 func (d *frontDoor) setCDNTags(c fiber.Ctx, tags []string) {
-	if d.cdnTagHeader != "" && len(tags) > 0 {
-		c.Set(d.cdnTagHeader, strings.Join(tags, d.cdnTagSep))
+	if d.cdnTagHeader == "" || len(tags) == 0 {
+		return
 	}
+	value := strings.Join(tags, d.cdnTagSep)
+	if len(value) > cdnTagBudget {
+		value = CDNFallbackTag
+	}
+	c.Set(d.cdnTagHeader, value)
 }
 
 // cdnTagSeparator joins tags the way the named header expects: Fastly's

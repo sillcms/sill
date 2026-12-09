@@ -144,6 +144,11 @@ CDN on publish instead of waiting for that lifetime to run out. It works in two 
 | `robots.txt` from the site settings | `site` |
 | Static mode files | `site`, which every publish purges while the site is in static mode |
 
+A response whose tag list would pass 4 KiB, such as a page that references hundreds of terms or
+images, is tagged `every-publish` instead. CDNs drop tags past 16 KiB without an error, so a long
+list would be only partly purgeable. The driver adds `every-publish` to every purge, so such a page
+is refetched after any publish.
+
 Every page carries the `site` tag, and menu and settings changes publish it, so they purge the whole
 CDN cache for the site. The API discovery documents and the bot key directory change only with a
 new release of the server, so they carry no tag.

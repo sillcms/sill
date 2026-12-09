@@ -40,8 +40,8 @@ func purgedTags(t *testing.T, publishers []string, staticActive func(context.Con
 
 func TestCDNPublisherPurgesPublicAPIWithChangedTags(t *testing.T) {
 	got := purgedTags(t, []string{"cache", "cdn"}, nil)
-	if !slices.Equal(got, []string{"entry:1", "public-api"}) {
-		t.Fatalf("purged tags = %v, want [entry:1 public-api]", got)
+	if !slices.Equal(got, []string{"entry:1", "every-publish", "public-api"}) {
+		t.Fatalf("purged tags = %v, want [entry:1 every-publish public-api]", got)
 	}
 }
 
@@ -55,9 +55,9 @@ func TestCDNPublisherRunsAfterStaticAndPurgesSiteInStaticMode(t *testing.T) {
 		active func(context.Context) (bool, error)
 		want   []string
 	}{
-		{"static", func(context.Context) (bool, error) { return true, nil }, []string{"entry:1", "public-api", "site"}},
-		{"live", func(context.Context) (bool, error) { return false, nil }, []string{"entry:1", "public-api"}},
-		{"unreadable mode", func(context.Context) (bool, error) { return false, errors.New("db down") }, []string{"entry:1", "public-api", "site"}},
+		{"static", func(context.Context) (bool, error) { return true, nil }, []string{"entry:1", "every-publish", "public-api", "site"}},
+		{"live", func(context.Context) (bool, error) { return false, nil }, []string{"entry:1", "every-publish", "public-api"}},
+		{"unreadable mode", func(context.Context) (bool, error) { return false, errors.New("db down") }, []string{"entry:1", "every-publish", "public-api", "site"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
