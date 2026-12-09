@@ -22,7 +22,7 @@ const (
 // apiDiscoveryEnabled is decided per request, because a static build has no
 // public API and the render mode can change while the server runs.
 func (d *frontDoor) apiDiscoveryEnabled(c fiber.Ctx) bool {
-	return !d.publicAPIOff && !d.servesStatic(c)
+	return !d.publicAPIOff && !d.staticMode(c)
 }
 
 // byAPIDiscovery serves the handler built for this request's discovery state.
@@ -38,7 +38,7 @@ func (d *frontDoor) byAPIDiscovery(build func(apiDiscovery bool) http.Handler) f
 
 func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
 	if !d.apiDiscoveryEnabled(c) {
-		return d.handle(c)
+		return d.staticOff(c)
 	}
 	if c.Method() != http.MethodGet && c.Method() != http.MethodHead {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")
@@ -55,7 +55,7 @@ func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
 
 func (d *frontDoor) serveOpenAPI(c fiber.Ctx) error {
 	if !d.apiDiscoveryEnabled(c) {
-		return d.handle(c)
+		return d.staticOff(c)
 	}
 	if c.Method() != http.MethodGet && c.Method() != http.MethodHead {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")

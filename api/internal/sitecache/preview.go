@@ -31,8 +31,8 @@ const previewNotReadyPage = `<!doctype html>
 // and tells browsers and CDNs not to keep it either.
 func (d *frontDoor) servePreview(c fiber.Ctx) error {
 	// A static build has no renderer to draw drafts with.
-	if d.servesStatic(c) {
-		return d.handle(c)
+	if d.staticMode(c) {
+		return d.staticOff(c)
 	}
 	logging.SetCacheStatus(c, "bypass")
 	path := c.Path()

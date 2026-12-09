@@ -139,7 +139,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		// cache is purged on publish.
 		defer c.Set(fiber.HeaderCacheControl, publicAPISearchCacheControl)
 	}
-	if d.publicAPIOff || d.servesStatic(c) || !publicAPIRouteAllowed(c.Path()) {
+	if d.publicAPIOff || d.staticMode(c) || !publicAPIRouteAllowed(c.Path()) {
 		setPublicAPIHeaders(c)
 		return publicAPIProblem(c, fiber.StatusNotFound, "not_found", "not found")
 	}

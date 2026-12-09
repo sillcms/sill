@@ -156,6 +156,9 @@ func TestRenderModeSwitchesBetweenRendererAndStaticBuild(t *testing.T) {
 	if status, body := get("/about/"); status != http.StatusOK || body != "rendered /about/" {
 		t.Fatalf("static mode before the first build = %d %q, want the rendered page", status, body)
 	}
+	if status, body := get("/preview/token/"); status != http.StatusNotFound || strings.Contains(body, "rendered") {
+		t.Fatalf("static preview before the first build = %d %q, want 404 without rendering", status, body)
+	}
 }
 
 func TestSiteBehaviorReadErrorWithStaticDir(t *testing.T) {

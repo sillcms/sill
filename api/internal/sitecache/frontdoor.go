@@ -444,10 +444,9 @@ func mediaNotModified(c fiber.Ctx, etag string, lastModified time.Time) bool {
 	return err == nil && !lastModified.Truncate(time.Second).After(since)
 }
 
-// servesStatic reports whether the static build answers the request rather
-// than the renderer. Until the first build exists the renderer keeps serving,
-// so switching a running site to static does not take it down.
-func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
+// staticMode reports whether the site is in static mode, built or not. The
+// public API, API discovery and previews are off in static mode.
+func (d *frontDoor) staticMode(c fiber.Ctx) bool {
 	if d.static == nil {
 		return false
 	}
@@ -455,7 +454,24 @@ func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
 		return true
 	}
 	b, err := d.siteBehavior(requestContext(c))
-	return (err != nil || b.Static) && d.static.built()
+	return err != nil || b.Static
+}
+
+// servesStatic reports whether the static build answers a page request rather
+// than the renderer. Until the first build exists the renderer keeps serving
+// pages, so switching a running site to static does not take it down.
+func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
+	return d.staticMode(c) && d.static.built()
+}
+
+// staticOff answers a request for a feature that is off in static mode, as
+// the static build would; before the first build it is a plain 404, so the
+// request never reaches the renderer.
+func (d *frontDoor) staticOff(c fiber.Ctx) error {
+	if d.static.built() {
+		return d.handle(c)
+	}
+	return c.SendStatus(fiber.StatusNotFound)
 }
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
