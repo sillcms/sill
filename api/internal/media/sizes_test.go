@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/gif"
@@ -151,7 +153,7 @@ func TestSizesJobFromUploadToDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(args) != 1 || args[0].MediaID != item.ID {
+	if len(args) != 1 || args[0].MediaID != item.ID || args[0].StorageKey != item.StorageKey {
 		t.Fatalf("queued jobs = %+v, want one for %s only", args, item.ID)
 	}
 
@@ -168,6 +170,13 @@ func TestSizesJobFromUploadToDelete(t *testing.T) {
 	}
 	if len(got.Sizes) != 2 || got.Sizes[0].Width != 320 || got.Sizes[1].Width != 640 || got.Sizes[1].Height != 320 {
 		t.Fatalf("sizes = %+v, want 320 and 640x320", got.Sizes)
+	}
+	found, err := store.Search(ctx, "photo", "", 10, 0)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(found) != 1 || len(found[0].Sizes) != 2 {
+		t.Fatalf("Search = %+v, want the photo with its 2 sizes", found)
 	}
 	var keys []string
 	for _, sz := range got.Sizes {
@@ -193,5 +202,63 @@ func TestSizesJobFromUploadToDelete(t *testing.T) {
 		if _, ok := driver.objects[key]; ok {
 			t.Fatalf("a job for deleted media wrote %s", key)
 		}
+	}
+}
+
+// failingDeleteDriver fails every Delete.
+type failingDeleteDriver struct{ memoryDriver }
+
+func (d *failingDeleteDriver) Delete(context.Context, string) error {
+	return errors.New("storage unavailable")
+}
+
+func TestSizesCopiesWithoutRowsAreRemoved(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	driver := &memoryDriver{objects: map[string][]byte{}}
+	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	item, err := store.Create(ctx, "photo.jpg", "", "", bytes.NewReader(encodeJPEG(t, halves(700, 350))), 1<<22, user)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	// An attempt that wrote a copy and then failed before recording it.
+	partial := sizeKey(item.StorageKey, 640, "image/jpeg")
+	driver.objects[partial] = []byte{1}
+	if err := store.Delete(ctx, item.ID, user); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, ok := driver.objects[partial]; ok {
+		t.Fatal("Delete left a copy no media_sizes row recorded")
+	}
+
+	// A copy written after the delete, by an attempt that then failed.
+	driver.objects[partial] = []byte{1}
+	job := &river.Job[GenerateSizesArgs]{Args: GenerateSizesArgs{MediaID: item.ID, StorageKey: item.StorageKey}}
+	if err := NewSizesWorker(pool, driver).Work(ctx, job); err != nil {
+		t.Fatalf("Work: %v", err)
+	}
+	if _, ok := driver.objects[partial]; ok {
+		t.Fatal("the retry of a job for deleted media left its copy")
+	}
+
+	failing := &failingDeleteDriver{memoryDriver{objects: map[string][]byte{}}}
+	if err := NewSizesWorker(pool, failing).Work(ctx, job); err == nil {
+		t.Fatal("Work succeeded although its copies could not be removed, so River would not retry")
+	}
+}
+
+func TestJPEGOrientationAfterFillBytes(t *testing.T) {
+	raw := encodeJPEG(t, halves(16, 8))
+	padded := append([]byte{}, raw[:2]...)
+	padded = append(padded, 0xff, 0xff)
+	padded = append(padded, jpegSegment(0xe1, jpegEXIF())...)
+	padded = append(padded, raw[2:]...)
+	data, _, _, err := sanitizeUpload(padded, "image/jpeg")
+	if err != nil {
+		t.Fatalf("sanitizeUpload: %v", err)
+	}
+	if got := jpegFileOrientation(data); got != 6 {
+		t.Fatalf("orientation = %d, want 6", got)
 	}
 }

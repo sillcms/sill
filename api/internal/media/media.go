@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -159,7 +160,7 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.
 		if err != nil {
 			return err
 		}
-		if err := s.enqueueSizes(ctx, tx, id, mime); err != nil {
+		if err := s.enqueueSizes(ctx, tx, id, key, mime); err != nil {
 			return err
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
@@ -372,9 +373,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		}
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
-		var key string
+		var key, mime string
 		var owner *uuid.UUID
-		err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
+		err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,mime,uploaded_by`, id).Scan(&key, &mime, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -384,18 +385,21 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return nil, ErrForbidden
 		}
-		return append([]string{key}, sizeKeys...), s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		keys := append([]string{key}, sizeKeys...)
+		if resizable(mime) {
+			// A sizes job that failed part way leaves copies no row records.
+			for _, k := range possibleSizeKeys(key) {
+				if !slices.Contains(keys, k) {
+					keys = append(keys, k)
+				}
+			}
+		}
+		return keys, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, key := range keys {
-		if err := s.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	return deleteObjects(ctx, s.driver, keys)
 }
 
 func canManage(user *auth.User, owner *uuid.UUID) bool {

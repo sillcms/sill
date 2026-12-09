@@ -36,5 +36,9 @@ func (s *Store) Search(ctx context.Context, q, lang string, limit, offset int) (
 		return nil, err
 	}
 	defer rows.Close()
-	return scanRows(rows)
+	items, err := scanRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, s.attachSizes(ctx, items)
 }

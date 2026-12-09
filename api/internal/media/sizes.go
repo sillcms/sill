@@ -53,12 +53,38 @@ func (s *Store) SetSizeJobs(jobs JobInserter) {
 }
 
 // enqueueSizes is called inside the transaction that makes an upload live.
-func (s *Store) enqueueSizes(ctx context.Context, tx pgx.Tx, id uuid.UUID, mime string) error {
+func (s *Store) enqueueSizes(ctx context.Context, tx pgx.Tx, id uuid.UUID, key, mime string) error {
 	if s.sizeJobs == nil || !resizable(mime) {
 		return nil
 	}
-	_, err := s.sizeJobs.InsertTx(ctx, tx, GenerateSizesArgs{MediaID: id}, nil)
+	_, err := s.sizeJobs.InsertTx(ctx, tx, GenerateSizesArgs{MediaID: id, StorageKey: key}, nil)
 	return err
+}
+
+// sizeKey names the copy of the object at key that is width pixels wide.
+func sizeKey(key string, width int, mime string) string {
+	return fmt.Sprintf("%s-%dw%s", strings.TrimSuffix(key, path.Ext(key)), width, allowed[mime])
+}
+
+// possibleSizeKeys lists every key a copy of the object at key can have, so
+// copies can be removed even when no media_sizes row recorded them.
+func possibleSizeKeys(key string) []string {
+	keys := make([]string, 0, 2*len(sizeWidths))
+	for _, width := range sizeWidths {
+		keys = append(keys, sizeKey(key, width, "image/jpeg"), sizeKey(key, width, "image/png"))
+	}
+	return keys
+}
+
+// deleteObjects removes keys, treating an object already gone as removed.
+func deleteObjects(ctx context.Context, driver storage.Driver, keys []string) error {
+	var errs []error
+	for _, key := range keys {
+		if err := driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // resizable reports whether the standard library and x/image can decode the
@@ -73,6 +99,9 @@ func resizable(mime string) bool {
 
 type GenerateSizesArgs struct {
 	MediaID uuid.UUID `json:"media_id"`
+	// StorageKey lets a job whose media is already deleted find the copies
+	// an earlier attempt wrote.
+	StorageKey string `json:"storage_key"`
 }
 
 func (GenerateSizesArgs) Kind() string { return "media_sizes" }
@@ -98,7 +127,7 @@ func (w *SizesWorker) Work(ctx context.Context, job *river.Job[GenerateSizesArgs
 	var key, mime string
 	err := w.pool.QueryRow(ctx, `SELECT storage_key,mime FROM media WHERE id=$1 AND status='live'`, id).Scan(&key, &mime)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return w.removeCopies(ctx, job.Args.StorageKey)
 	}
 	if err != nil {
 		return err
@@ -126,10 +155,9 @@ func (w *SizesWorker) Work(ctx context.Context, job *river.Job[GenerateSizesArgs
 		return fmt.Errorf("resize media %s: %w", id, err)
 	}
 
-	base := strings.TrimSuffix(key, path.Ext(key))
 	sizes := make([]storedSize, 0, len(variants))
 	for _, v := range variants {
-		k := fmt.Sprintf("%s-%dw%s", base, v.width, allowed[v.mime])
+		k := sizeKey(key, v.width, v.mime)
 		if err := w.driver.Put(ctx, k, bytes.NewReader(v.data), int64(len(v.data)), v.mime); err != nil {
 			return err
 		}
@@ -162,11 +190,18 @@ func (w *SizesWorker) Work(ctx context.Context, job *river.Job[GenerateSizesArgs
 	}
 	if !live {
 		// The media was deleted while the copies were being written.
-		for _, sz := range sizes {
-			_ = w.driver.Delete(ctx, sz.key)
-		}
+		return w.removeCopies(ctx, key)
 	}
 	return nil
+}
+
+// removeCopies deletes every copy of a deleted media object. A failure is
+// returned so River retries the job.
+func (w *SizesWorker) removeCopies(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	return deleteObjects(ctx, w.driver, possibleSizeKeys(key))
 }
 
 type storedSize struct {
@@ -303,18 +338,32 @@ func orient(src *image.RGBA, orientation int) *image.RGBA {
 // sanitizeUpload has already checked, or 0 when it has none.
 func jpegFileOrientation(data []byte) int {
 	pos := 2
-	for pos+4 <= len(data) && data[pos] == 0xff {
-		marker := data[pos+1]
-		if marker == 0xda || marker == 0xd9 {
+	for pos < len(data) && data[pos] == 0xff {
+		// Any number of 0xff fill bytes may come before a marker.
+		for pos < len(data) && data[pos] == 0xff {
+			pos++
+		}
+		if pos == len(data) {
 			return 0
 		}
-		length := int(binary.BigEndian.Uint16(data[pos+2 : pos+4]))
-		end := pos + 2 + length
+		marker := data[pos]
+		pos++
+		if jpegStandalone(marker) {
+			if marker == 0xd9 {
+				return 0
+			}
+			continue
+		}
+		if marker == 0xda || pos+2 > len(data) {
+			return 0
+		}
+		length := int(binary.BigEndian.Uint16(data[pos : pos+2]))
+		end := pos + length
 		if length < 2 || end > len(data) {
 			return 0
 		}
 		if marker == 0xe1 {
-			if o := jpegOrientation(data[pos+4 : end]); o != 0 {
+			if o := jpegOrientation(data[pos+2 : end]); o != 0 {
 				return o
 			}
 		}

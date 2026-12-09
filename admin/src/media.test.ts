@@ -35,6 +35,7 @@ const item: Media = {
   uploaded_by: null,
   created_at: '2026-12-09T10:00:00Z',
   url: '/media/a.png',
+  sizes: [],
 };
 const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
 
