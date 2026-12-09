@@ -237,6 +237,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an entry's editor, reviewer and due date
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
+         */
+        put: operations["assignEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/assignees/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a user from an entry's editor and reviewer roles
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.
+         */
+        delete: operations["unassignEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/terms": {
         parameters: {
             query?: never;
@@ -1841,6 +1881,25 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
+            /**
+             * Format: uuid
+             * @description Admin list reads only, present when the entry has an assigned editor.
+             */
+            editor_id?: string;
+            /** @description Admin list reads only, the assigned editor's display name. */
+            editor_name?: string;
+            /**
+             * Format: uuid
+             * @description Admin list reads only, present when the entry has an assigned reviewer.
+             */
+            reviewer_id?: string;
+            /** @description Admin list reads only, the assigned reviewer's display name. */
+            reviewer_name?: string;
+            /**
+             * Format: date-time
+             * @description Admin list reads only, present when the entry's assignment has a due date.
+             */
+            due_at?: string;
         };
         EntryInput: {
             /** @enum {string} */
@@ -1859,6 +1918,35 @@ export interface components {
              * @enum {string}
              */
             translation_status?: "in_progress" | "needs_review" | "done";
+        };
+        Assignment: {
+            /** Format: uuid */
+            entry_id: string;
+            /** Format: uuid */
+            editor_id: string | null;
+            editor_name: string | null;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: date-time */
+            due_at: string | null;
+            /**
+             * Format: uuid
+             * @description The user who last set the assignment
+             */
+            assigned_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AssignmentInput: {
+            /** Format: uuid */
+            editor_id?: string | null;
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            /** Format: date-time */
+            due_at?: string | null;
         };
         TranslationProgress: {
             lang: string;
@@ -3021,6 +3109,8 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
+                assignee?: string;
             };
             header?: never;
             path?: never;
@@ -3351,6 +3441,70 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    assignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unassignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

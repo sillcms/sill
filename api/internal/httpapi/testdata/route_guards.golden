@@ -1,4 +1,5 @@
 DELETE /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/entries/:id/assignees/:userId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -106,6 +107,7 @@ POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributo
 POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed

@@ -378,6 +378,15 @@
               "type": "boolean"
             },
             "description": "true lists only entries whose working draft is scheduled to go live; false excludes them"
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
           }
         ],
         "responses": {
@@ -970,6 +979,62 @@
           }
         },
         "description": "Bumps the entry version; does not take If-Match."
+      }
+    },
+    "/api/v1/admin/entries/{id}/assignees": {
+      "put": {
+        "operationId": "assignEntry",
+        "summary": "Set an entry's editor, reviewer and due date",
+        "tags": ["entries"],
+        "description": "Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AssignmentInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Assignment"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/assignees/{userId}": {
+      "delete": {
+        "operationId": "unassignEntry",
+        "summary": "Remove a user from an entry's editor and reviewer roles",
+        "tags": ["entries"],
+        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Id"},
+          {"name": "userId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Assignment"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
       }
     },
     "/api/v1/admin/entries/{id}/terms": {
@@ -7492,6 +7557,29 @@
           "draft_needs_review_reason": {
             "type": "string",
             "description": "Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content."
+          },
+          "editor_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin list reads only, present when the entry has an assigned editor."
+          },
+          "editor_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned editor's display name."
+          },
+          "reviewer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin list reads only, present when the entry has an assigned reviewer."
+          },
+          "reviewer_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned reviewer's display name."
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Admin list reads only, present when the entry's assignment has a due date."
           }
         },
         "required": [
@@ -7561,6 +7649,29 @@
           "lang",
           "title"
         ]
+      },
+      "Assignment": {
+        "type": "object",
+        "properties": {
+          "entry_id": {"type": "string", "format": "uuid"},
+          "editor_id": {"type": ["string", "null"], "format": "uuid"},
+          "editor_name": {"type": ["string", "null"]},
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_name": {"type": ["string", "null"]},
+          "due_at": {"type": ["string", "null"], "format": "date-time"},
+          "assigned_by": {"type": ["string", "null"], "format": "uuid", "description": "The user who last set the assignment"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["entry_id", "editor_id", "editor_name", "reviewer_id", "reviewer_name", "due_at", "assigned_by", "created_at", "updated_at"]
+      },
+      "AssignmentInput": {
+        "type": "object",
+        "properties": {
+          "editor_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "due_at": {"type": ["string", "null"], "format": "date-time"}
+        }
       },
       "TranslationProgress": {
         "type": "object",
