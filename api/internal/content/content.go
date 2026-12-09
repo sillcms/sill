@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -274,17 +275,25 @@ type TermSummary struct {
 }
 
 // GetPublished returns a published entry with its published translations and
-// its terms in the entry's language.
-func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry, []Translation, []TermSummary, error) {
+// its terms in the entry's language. With fb, a slug lang lacks is served by
+// the default language's entry, if lang has no translation of it.
+func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fallback) (Entry, []Translation, []TermSummary, error) {
 	var e Entry
 	termList := []TermSummary{}
+	fallbackLang := lang
+	if fb.appliesTo(lang) && slices.Contains(fb.Types, typ) {
+		fallbackLang = fb.Lang
+	}
 	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
 			WHERE et.entry_id = entries.id), '[]'::json)
 		FROM entries
-		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug).Scan(
+		WHERE status = 'published' AND type = $2 AND slug = $3 AND lang IN ($1, $4)
+		  AND (lang = $1 OR `+untranslatedIn+`)
+		ORDER BY lang = $1 DESC
+		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
 		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
