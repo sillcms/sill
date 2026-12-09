@@ -238,9 +238,20 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 		var familyID, userID uuid.UUID
 		var scopes []string
 		var usedAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT family_id, user_id, scopes, used_at FROM oauth_refresh_tokens
+		err := tx.QueryRow(ctx, `SELECT family_id FROM oauth_refresh_tokens
+			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now()`, hash[:], clientID).Scan(&familyID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return rotateResult{}, ErrInvalidToken
+		}
+		if err != nil {
+			return rotateResult{}, err
+		}
+		if err := lockOAuthFamily(ctx, tx, familyID); err != nil {
+			return rotateResult{}, err
+		}
+		err = tx.QueryRow(ctx, `SELECT user_id, scopes, used_at FROM oauth_refresh_tokens
 			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now() FOR UPDATE`, hash[:], clientID).
-			Scan(&familyID, &userID, &scopes, &usedAt)
+			Scan(&userID, &scopes, &usedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return rotateResult{}, ErrInvalidToken
 		}
@@ -265,7 +276,18 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 	return result.grant, nil
 }
 
+// lockOAuthFamily serializes rotation and revocation within one token family
+// until the transaction ends. Without it, a revocation's statements cannot see
+// the successor tokens of a rotation that commits while they run.
+func lockOAuthFamily(ctx context.Context, tx pgx.Tx, familyID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('oauth_family:' || $1::text, 0))`, familyID)
+	return err
+}
+
 func revokeOAuthFamily(ctx context.Context, tx pgx.Tx, familyID uuid.UUID) error {
+	if err := lockOAuthFamily(ctx, tx, familyID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE family_id = $1`, familyID); err != nil {
 		return err
 	}
