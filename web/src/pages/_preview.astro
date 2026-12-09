@@ -1,0 +1,42 @@
+---
+// A share link's page: the entry's working copy, unpublished draft included,
+// drawn with the active theme. Served only in server mode, at /preview/<token>/.
+import { languages, previewEntry, siteSettings } from "../lib/cms";
+import { getTheme, type EntryProps, type NotFoundProps, type ThemeComponent } from "../themes";
+import { themeTemplate } from "../themes/template-modules";
+
+const [preview, langs, settings] = await Promise.all([previewEntry(Astro.params.token ?? ""), languages(), siteSettings()]);
+Astro.response.headers.set("Cache-Control", "private, no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+Astro.response.headers.set("Referrer-Policy", "no-referrer");
+if (preview.state === "expired") Astro.response.status = 410;
+if (preview.state === "not-found") Astro.response.status = 404;
+
+const theme = getTheme();
+const ThemeLayout = theme.Layout;
+const entry = preview.state === "ok" ? preview.entry : undefined;
+const EntryTemplate = ((entry &&
+  themeTemplate(theme.meta.key, entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug })
+    ?.component) ??
+  theme.Entry) as ThemeComponent<EntryProps>;
+const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
+const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
+---
+{entry ? (
+  <ThemeLayout lang={entry.lang} langs={langs} settings={settings}>
+    <title slot="head">{entry.title}</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <EntryTemplate entry={entry} langs={langs} settings={settings} />
+  </ThemeLayout>
+) : preview.state === "expired" ? (
+  <ThemeLayout lang={lang} langs={langs} settings={settings}>
+    <title slot="head">Preview link expired</title>
+    <meta slot="head" name="robots" content="noindex, nofollow" />
+    <main>
+      <h1>This preview link has expired</h1>
+      <p>Ask the person who shared it for a new link.</p>
+    </main>
+  </ThemeLayout>
+) : (
+  <NotFoundTemplate langs={langs} settings={settings} />
+)}

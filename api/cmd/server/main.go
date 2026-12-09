@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
@@ -229,6 +230,7 @@ func main() {
 		Menus:            menuStore,
 		Terms:            terms.NewStore(pool, notifier),
 		Webhooks:         webhooks.NewStore(pool),
+		Previews:         previews.NewStore(pool),
 		TrustedProxies:   trustedProxies,
 		Settings:         settingsStore,
 		Languages:        languages.NewStore(pool, notifier),

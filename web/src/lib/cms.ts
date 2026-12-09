@@ -215,6 +215,26 @@ export async function publishedEntry(
   return result ? { entry: result.data, translations: result.data.translations ?? [], terms: result.data.terms ?? [] } : null;
 }
 
+export type PreviewResult =
+  | { state: "ok"; entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] }
+  | { state: "expired" }
+  | { state: "not-found" };
+
+// Resolves a share link's token into the entry's working copy. The API counts
+// each call as one open. The token goes in the body so request logs never hold it.
+export async function previewEntry(token: string, fetcher: typeof fetch = fetch): Promise<PreviewResult> {
+  const res = await fetcher(`${publicAPIBase}/preview`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  if (res.status === 410) return { state: "expired" };
+  if (res.status === 404) return { state: "not-found" };
+  if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
+  const { data } = (await res.json()) as { data: Entry };
+  return { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] };
+}
+
 export type HomeRef = { type: "post" | "page"; slug: string };
 export type LanguageSettings = { site_name?: string; tagline?: string; description?: string; home?: HomeRef };
 export type SeoTypeDefaults = { title?: string; description?: string; noindex?: boolean };
