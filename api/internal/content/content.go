@@ -356,9 +356,6 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	if author == nil {
 		return Entry{}, ErrForbidden
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
 		existing, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries
@@ -374,10 +371,18 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
-	return e, mapErr(err)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+			return Entry{}, err
+		}
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
+			uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
+		return e, mapErr(err)
+	})
 }
 
 // SaveOptions controls a save. IfVersion, when not zero, refuses the save with a
@@ -402,9 +407,6 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	allowed := func(before Entry) bool {
 		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err
 	}
@@ -419,6 +421,9 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
 		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
@@ -497,6 +502,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -505,7 +513,8 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 	})
 }
 
-// writeLockedTx is write with the entries row already locked in tx.
+// writeLockedTx is write with redirects.LockAddressesTx held and the entries
+// row already locked in tx.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	id := before.ID
@@ -651,10 +660,12 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
-// checkReservedPath rejects entries whose public path is a blog index or
-// language home, which the site renders itself.
-func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
-	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+// checkReservedPathTx rejects entries whose public path is a blog index or
+// language home, which the site renders itself. tx must hold
+// redirects.LockAddressesTx: a page slug can collide with a language URL
+// prefix, which languages.Store checks after taking a conflicting lock.
+func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
+	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}

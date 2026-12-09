@@ -15,6 +15,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 // Queue keeps scheduled publishing off the deploy queue, where one static
@@ -74,6 +75,9 @@ func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
 
 func (w *Worker) publishDueEntries(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `WITH due AS (
 			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
 			ORDER BY publish_at FOR UPDATE SKIP LOCKED

@@ -10,6 +10,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // ScheduleDraft makes a published entry's working draft go live at publishAt.
@@ -105,6 +106,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 	var publishAt *time.Time
 	var scheduledVersion *int
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE SKIP LOCKED`, id))
 		if errors.Is(err, ErrNotFound) {
 			return nil

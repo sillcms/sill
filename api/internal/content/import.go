@@ -26,6 +26,9 @@ type ImportEntry struct {
 // one is announced to outgoing webhooks as published.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		langs, err := redirects.ActiveLanguages(ctx, tx)
 		if err != nil {
 			return err

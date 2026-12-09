@@ -10,6 +10,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // ErrNoDraft is returned when publishing or discarding a working draft that
@@ -91,6 +92,9 @@ func checkKept(before Entry, in Input) error {
 // its version. It returns errNotLive when the entry is not published.
 func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -105,6 +109,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
 		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		// The unique keys are only checked when the draft is published, so a
