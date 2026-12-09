@@ -2,15 +2,26 @@ package media
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	"gocms/api/internal/content"
 )
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // Search returns live media whose filename, or alt text or caption in lang,
 // contains q case-insensitively, with % and _ taken literally. Empty lang
-// means the default language.
+// means the default language. A q longer than content.MaxListQuery characters,
+// or one that is not valid UTF-8 or holds NUL, is a ValidationError.
 func (s *Store) Search(ctx context.Context, q, lang string, limit, offset int) ([]Item, error) {
+	switch {
+	case utf8.RuneCountInString(q) > content.MaxListQuery:
+		return nil, ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", content.MaxListQuery), Field: "q"}
+	case !utf8.ValidString(q) || strings.ContainsRune(q, 0):
+		return nil, ValidationError{Msg: "q must be valid text", Field: "q"}
+	}
 	lang, isDefault, err := s.language(ctx, lang)
 	if err != nil {
 		return nil, err
