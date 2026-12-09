@@ -14,12 +14,13 @@ Tasks in a wave branch from the same commit and touch a few shared files, so the
 
 Do not spawn sub-agents. Do not commit until the check passes.
 
-## 1. Find the conflicts
+## 1. Merge and read the result
 
 ```sh
-git merge main            # in the task's worktree, or: land <task> --plan <plan>
-git diff --name-only --diff-filter=U
+scripts/land.sh
 ```
+
+The script fetches and merges `origin/main`. When the merge conflicts it prints the conflicted files grouped by the table below and exits 1. Resolve those files, `git add` them and run the command again; with a merge open it checks for unmerged files and leftover conflict markers, then runs `scripts/check.sh`. Do not commit until it prints `land: check ok`.
 
 ## 2. Resolve by file
 
@@ -36,15 +37,9 @@ Both branches almost always added something; the answer is nearly always "keep b
 | `content` package shared helpers | Prefer `main`'s version of anything already landed (for example an exported `TagsForChange`) and adapt the branch's callers to it. |
 | Anything else | Keep `main`'s bug fixes, keep the branch's feature, adapt the branch to `main`'s APIs. When unsure, prefer `main`: it has been reviewed. |
 
-Then confirm the resolution is mechanically clean:
-
-```sh
-skills/landing-branches/scripts/check-merge-resolution.sh
-```
-
 ## 3. Make the check pass
 
-Run `scripts/check.sh`. For each failure:
+When `scripts/land.sh` reports a check failure, read the log path in its summary line. For each failure:
 
 1. Look at what the merge changed first (`git diff main...HEAD -- <file>`), not the whole package.
 2. Make the smallest fix. Common causes: a function signature changed on `main` (`Store.Update` gained an editor argument), a table needs adding to `TRUNCATE`, two tests share a fixture name.
