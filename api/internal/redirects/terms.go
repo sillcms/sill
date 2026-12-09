@@ -87,7 +87,8 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 // the old address that RecordTermMoveTx would, but leaves those at `to` alone:
 // the term never served that address. Because `to` can already lead elsewhere
 // through other redirects, it skips each redirect it would write that would
-// close a loop, rather than failing the delete. It reports whether a redirect
+// close a loop, rather than failing the delete, and removes a redirect from
+// `to` to the old address instead of pointing it at itself. It reports whether a redirect
 // from the old address now points at `to`.
 func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
 	if from == to {
@@ -119,15 +120,25 @@ func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, 
 	// id, uuid.Nil for the new row at from.
 	planned := map[string]uuid.UUID{}
 	var atFrom *rule
+	var dropped []uuid.UUID
 	list := make([]Redirect, 0, len(rules))
 	for i, r := range rules {
-		list = append(list, r.Redirect)
 		owned := r.termID != nil && *r.termID == termID
-		if r.SourcePath == from {
+		switch {
+		case r.SourcePath == from:
 			atFrom = &rules[i]
-		} else if r.Target == from && (manageRedirects || owned) {
+		case r.Target == from && (manageRedirects || owned) && r.SourcePath == to:
+			// Pointed at `to` it would redirect to itself, which the static
+			// export would still write out as a looping rule.
+			dropped = append(dropped, r.ID)
+			continue
+		case r.Target == from && (manageRedirects || owned):
 			planned[r.SourcePath] = r.ID
 		}
+		list = append(list, r.Redirect)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE id = ANY($1)`, dropped); err != nil {
+		return false, err
 	}
 	// As in RecordTermMoveTx, a row owned by anything else at the old address,
 	// or a pattern matching it with no exact row there, stays in charge.

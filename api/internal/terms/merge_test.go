@@ -580,3 +580,51 @@ func TestDeleteInInactiveLanguageKeepsItsPrefix(t *testing.T) {
 		t.Fatalf("/sv/tag/%s/ redirects to %q, want /sv/blog/", slug, target)
 	}
 }
+
+func TestDeleteRemovesBlogRedirectToDeletedArchive(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	paged := createTerm(t, store, tagInput(uniqueSlug("paged"), "en"))
+	for range 11 {
+		entry := createEntry(t, pool, contentStore, uniqueSlug("paged-entry"))
+		if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{paged.ID}); err != nil {
+			t.Fatalf("tag entry: %v", err)
+		}
+		if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+			t.Fatalf("publish entry: %v", err)
+		}
+	}
+	german := createTerm(t, store, tagInput(uniqueSlug("german"), "de"))
+	for _, in := range []redirects.Input{
+		{SourcePath: "/blog/", Target: "/tag/" + paged.Slug + "/page/2/", Status: 301},
+		{SourcePath: "/de/blog/", Target: "/de/tag/" + german.Slug + "/", Status: 301},
+	} {
+		if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+			t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+		}
+	}
+
+	if err := store.BulkDelete(ctx, []uuid.UUID{paged.ID, german.ID}, true); err != nil {
+		t.Fatalf("bulk delete: %v", err)
+	}
+	for _, source := range []string{"/blog/", "/de/blog/"} {
+		if target, _, ok := redirectRow(t, pool, source); ok {
+			t.Fatalf("%s still redirects to %q, want the redirect removed", source, target)
+		}
+	}
+	var selfRules int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM redirects WHERE source_path = target`).Scan(&selfRules); err != nil {
+		t.Fatalf("count self redirects: %v", err)
+	}
+	if selfRules != 0 {
+		t.Fatalf("%d redirects point at their own source", selfRules)
+	}
+	if target, _, _ := redirectRow(t, pool, "/de/tag/"+german.Slug+"/"); target != "/de/blog/" {
+		t.Fatalf("deleted German archive redirects to %q, want /de/blog/", target)
+	}
+}
