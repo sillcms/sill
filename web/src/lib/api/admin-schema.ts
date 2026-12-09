@@ -860,7 +860,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs entries:edit_own and access to the entry. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise); contributors get 403. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
          */
         post: operations["createPreviewLink"];
         delete?: never;

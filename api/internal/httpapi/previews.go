@@ -19,8 +19,9 @@ type createdPreviewLink struct {
 }
 
 // previewEntryID reads the entry id of a preview-link route and checks that
-// the caller may see that entry.
-func previewEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
+// the caller may see that entry, or publish it when publish is set: a share
+// link makes unpublished content public.
+func previewEntryID(c fiber.Ctx, d Deps, publish bool) (uuid.UUID, error) {
 	id, err := uuidParam(c, "id")
 	if err != nil {
 		return id, err
@@ -30,7 +31,11 @@ func previewEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
 		return id, err
 	}
 	u, _ := auth.UserFromContext(c)
-	if !auth.CanAccessEntry(u, e.AuthorID) {
+	allowed := auth.CanAccessEntry(u, e.AuthorID)
+	if publish {
+		allowed = auth.CanPublishEntry(u, e.AuthorID)
+	}
+	if !allowed {
 		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 	return id, nil
@@ -38,7 +43,7 @@ func previewEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
 
 func registerPreviewRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries/:id/preview-links", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d)
+		id, err := previewEntryID(c, d, false)
 		if err != nil {
 			return err
 		}
@@ -52,8 +57,8 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/entries/:id/preview-links", auth.Require(auth.CapEntriesEditOwn), idempotentCreate(d), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d)
+	adm.Post("/entries/:id/preview-links", auth.Require(auth.CapEntriesPublishOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+		id, err := previewEntryID(c, d, true)
 		if err != nil {
 			return err
 		}
@@ -75,7 +80,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusCreated, createdPreviewLink{Link: link, Token: token, URL: url})
 	})
 	adm.Delete("/entries/:id/preview-links/:linkId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
-		id, err := previewEntryID(c, d)
+		id, err := previewEntryID(c, d, false)
 		if err != nil {
 			return err
 		}

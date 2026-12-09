@@ -128,3 +128,25 @@ func TestPreviewLinksFollowEntryAccess(t *testing.T) {
 		t.Fatalf("missing entry: %d, want 404", status)
 	}
 }
+
+func TestCreatingPreviewLinkNeedsPublishRights(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	contributor := tokenFor(t, pool, "contributor")
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", contributor,
+		map[string]any{"type": "post", "slug": "mine-" + uuid.NewString()[:8], "lang": "en", "title": "Contributor's draft"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	links := "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String() + "/preview-links"
+
+	if status, raw := apiRequest(t, app, http.MethodPost, links, contributor, nil); status != http.StatusForbidden {
+		t.Fatalf("contributor sharing own draft: %d %s, want 403", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, links, contributor, nil); status != http.StatusOK {
+		t.Fatalf("contributor listing own entry's links: %d %s, want 200", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, links, editor, nil); status != http.StatusCreated {
+		t.Fatalf("editor sharing the draft: %d %s, want 201", status, raw)
+	}
+}
