@@ -17,7 +17,7 @@ import (
 
 func listPublished(t *testing.T, store *content.Store, lang, typ string) []content.Entry {
 	t.Helper()
-	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil)
+	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil, content.Fallback{})
 	if err != nil {
 		t.Fatalf("ListPublishedKeyset: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
 		t.Fatalf("draft published list len = %d, want 0", len(list))
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("draft GetPublished error = %v, want ErrNotFound", err)
 	}
 
@@ -255,7 +255,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if len(list) != 1 || list[0].ID != entry.ID {
 		t.Fatalf("published list = %#v, want the entry", list)
 	}
-	if got, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); err != nil || got.ID != entry.ID {
+	if got, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); err != nil || got.ID != entry.ID {
 		t.Fatalf("published GetPublished id/error = %v/%v", got.ID, err)
 	}
 
@@ -265,7 +265,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
 		t.Fatalf("private published list len = %d, want 0", len(list))
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("private GetPublished error = %v, want ErrNotFound", err)
 	}
 }
@@ -302,7 +302,7 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 		}
 	}
 
-	_, translations, _, err := store.GetPublished(ctx, "post", "en", "hello")
+	_, translations, _, err := store.GetPublished(ctx, "post", "en", "hello", content.Fallback{})
 	if err != nil {
 		t.Fatalf("GetPublished: %v", err)
 	}
