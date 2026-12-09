@@ -1207,7 +1207,7 @@ export interface paths {
         put?: never;
         /**
          * Replace one of the caller's tokens with a new secret
-         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused.
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
          */
         post: operations["rotateToken"];
         delete?: never;
@@ -2665,6 +2665,7 @@ export interface components {
              * @enum {string}
              */
             effective_render_mode: "live" | "static";
+            language_fallback: components["schemas"]["LanguageFallback"];
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2706,10 +2707,24 @@ export interface components {
              * @enum {string|null}
              */
             render_mode?: "live" | "static" | null;
+            /** @description Per content type: hide or default. A missing or empty rule means hide */
+            language_fallback?: {
+                /** @enum {string} */
+                post?: "" | "hide" | "default";
+                /** @enum {string} */
+                page?: "" | "hide" | "default";
+            };
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+        };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
         };
         PublicSiteSettings: {
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
@@ -2732,6 +2747,7 @@ export interface components {
             site_url?: string;
             maintenance_mode?: boolean;
             robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -5818,7 +5834,10 @@ export interface operations {
     rotateToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -5841,6 +5860,8 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

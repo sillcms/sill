@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List published entries */
+        /**
+         * List published entries
+         * @description Lists the entries published in lang. When the type's language fallback is default, the list and counts also hold the default language's published entries that have no published translation in lang; those keep their own lang and url.
+         */
         get: operations["listEntries"];
         put?: never;
         post?: never;
@@ -28,7 +31,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one published entry */
+        /**
+         * Read one published entry
+         * @description When lang has no published entry with this slug and the type's language fallback is default, returns the default language's entry with this slug, provided lang has no published translation of it. Its lang and url are the default language's.
+         */
         get: operations["getEntry"];
         put?: never;
         post?: never;
@@ -337,6 +343,7 @@ export interface components {
             site_url?: string;
             maintenance_mode?: boolean;
             robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
         };
         TermTranslation: {
             /** Format: uuid */
@@ -354,6 +361,13 @@ export interface components {
             next_cursor: string | null;
             term: components["schemas"]["CountedTerm"];
             translations: components["schemas"]["TermTranslation"][];
+        };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
         };
     };
     responses: {

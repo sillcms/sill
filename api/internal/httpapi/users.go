@@ -181,7 +181,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, tok)
 	})
-	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
+	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

@@ -203,3 +203,30 @@ func tokenData[T any](t *testing.T, raw []byte) T {
 	}
 	return envelope.Data
 }
+
+func TestRotateRetryWithTheSameKeyDoesNotRotateAgain(t *testing.T) {
+	app, pool := newApp(t)
+	store := auth.NewStore(pool)
+	admin, _, err := store.ResolveToken(t.Context(), adminToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tok, err := store.IssueToken(t.Context(), admin.ID, auth.NewToken{Name: "automation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/admin/tokens/" + tok.ID.String() + "/rotate"
+
+	status, body, _ := keyedPost(t, app, path, "rotate-1", "")
+	if status != http.StatusCreated {
+		t.Fatalf("rotate = %d %s, want 201", status, body)
+	}
+	replacement := tokenData[createdTokenBody](t, body)
+	status, body, _ = keyedPost(t, app, path, "rotate-1", "")
+	if status != http.StatusConflict || strings.Contains(string(body), auth.TokenPrefix) {
+		t.Fatalf("retried rotate = %d %s, want 409 without a secret", status, body)
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/entries", replacement.Plaintext, ""); status != http.StatusOK {
+		t.Fatalf("replacement after a retried rotate = %d, want 200", status)
+	}
+}
