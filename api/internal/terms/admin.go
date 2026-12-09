@@ -137,6 +137,9 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		deleted, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY lang, id FOR UPDATE`, ids))
 		if err != nil {
@@ -230,6 +233,9 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		return nil, ValidationError{Msg: "lang is required", Field: "lang"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return nil, err
+		}
 		sources, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY created_at, id FOR SHARE`, ids))
 		if err != nil {
