@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Language } from "./cms";
 import { termPath } from "./paths";
 import { PAGE_SIZE } from "./pagination";
-import { archiveAlternates, renderTermTemplate, resolveTermSeo, termVersions } from "./terms";
+import { archiveAlternates, renderTermTemplate, resolveTermSeo, termNoindex, termVersions } from "./terms";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -91,4 +91,12 @@ test("resolveTermSeo applies term, type and site-default precedence", () => {
     description: "Term SEO description",
   });
   expect(resolveTermSeo(term, {}, "My Site")).toEqual({ title: "News", description: "Term description" });
+  expect(resolveTermSeo({ ...term, description: "" }, {}, "My Site", "Site default")).toEqual({ title: "News", description: "Site default" });
+});
+
+test("termNoindex follows the taxonomy's SEO default", () => {
+  const templates = { tag: { noindex: true } };
+  expect(termNoindex({ taxonomy: "tag" }, templates)).toBe(true);
+  expect(termNoindex({ taxonomy: "category" }, templates)).toBe(false);
+  expect(termNoindex({ taxonomy: "tag" }, undefined)).toBe(false);
 });
