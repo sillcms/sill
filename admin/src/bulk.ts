@@ -4,12 +4,14 @@
 // them all at once.
 export async function runLimited<T>(items: readonly T[], limit: number, run: (item: T) => Promise<unknown>): Promise<T[]> {
   const failed = new Set<number>();
-  let next = 0;
+  const pending = items.entries();
   async function worker() {
-    while (next < items.length) {
-      const index = next++;
+    for (;;) {
+      const next = pending.next();
+      if (next.done) return;
+      const [index, item] = next.value;
       try {
-        await run(items[index]);
+        await run(item);
       } catch {
         failed.add(index);
       }

@@ -26,7 +26,7 @@ test("redirectLine drops sources the host would read as nested wildcards, placeh
 });
 
 test("redirectLine drops sources and targets that are not site paths", () => {
-  for (const [source, target] of [
+  const cases: [string, string][] = [
     ["//evil.example/x", "/"],
     ["/\\evil.example", "/"],
     ["old", "/"],
@@ -35,17 +35,19 @@ test("redirectLine drops sources and targets that are not site paths", () => {
     ["/old/", "javascript:alert(1)"],
     ["/old\u0000/", "/"],
     ["/old/", "/new\u0085/"],
-  ]) {
+  ];
+  for (const [source, target] of cases) {
     expect(redirectLine(redirect(source, target))).toBeNull();
   }
 });
 
 test("redirectLine drops splat targets that cannot expand safely", () => {
-  for (const [source, target] of [
+  const cases: [string, string][] = [
     ["/old/", "/new/:splat"],
     ["/old/*", "/new/?x=:splat"],
     ["/old/*", "https://:splat.example.test/"],
-  ]) {
+  ];
+  for (const [source, target] of cases) {
     expect(redirectLine(redirect(source, target))).toBeNull();
   }
 });

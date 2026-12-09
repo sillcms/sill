@@ -93,11 +93,12 @@ export function BodyEditor({
     const from = $from.start();
     const coords = ed.view.coordsAtPos(from);
     const box = wrapRef.current?.getBoundingClientRect();
+    const query = match[1] ?? '';
     setSlash((prev) => ({
-      query: match[1],
+      query,
       from,
       to: $from.pos,
-      index: prev && prev.query === match[1] ? prev.index : 0,
+      index: prev && prev.query === query ? prev.index : 0,
       top: coords.bottom - (box?.top ?? 0) + 4,
       left: coords.left - (box?.left ?? 0),
     }));
@@ -129,7 +130,8 @@ export function BodyEditor({
       return true;
     }
     if (event.key === 'Enter' || event.key === 'Tab') {
-      chooseSlash(options[Math.min(current.index, options.length - 1)]);
+      const choice = options[Math.min(current.index, options.length - 1)];
+      if (choice) chooseSlash(choice);
       return true;
     }
     return false;
@@ -146,8 +148,10 @@ export function BodyEditor({
     const next =
       e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
     for (const item of items) item.tabIndex = -1;
-    items[next].tabIndex = 0;
-    items[next].focus();
+    const item = items[next];
+    if (!item) return;
+    item.tabIndex = 0;
+    item.focus();
   }
 
   useEffect(() => {
@@ -157,6 +161,8 @@ export function BodyEditor({
 
   if (!editor || !state) return null;
   const options = slash ? matchBlockTypes(slash.query) : [];
+  const slashIndex = slash ? Math.min(slash.index, options.length - 1) : 0;
+  const slashChoice = slash && options.length > 0 ? options[slashIndex] : undefined;
   const indentable = state.listItem !== null;
 
   return (
@@ -259,9 +265,7 @@ export function BodyEditor({
         </ul>
       )}
       <div className="visually-hidden" aria-live="polite">
-        {slash && options.length > 0
-          ? `${options[Math.min(slash.index, options.length - 1)].label}, ${Math.min(slash.index, options.length - 1) + 1} of ${options.length}. Enter to choose, Escape to close.`
-          : ''}
+        {slashChoice ? `${slashChoice.label}, ${slashIndex + 1} of ${options.length}. Enter to choose, Escape to close.` : ''}
       </div>
 
       <LinkDialog

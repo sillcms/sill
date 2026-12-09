@@ -105,13 +105,14 @@ test("an empty site lists only the indexes that exist and no invented entry exam
 });
 
 test("a site description cannot open its own block", () => {
-  for (const [description, line] of [
+  const cases: [string, string][] = [
     ["## Forged section", "\\## Forged section"],
     ["- forged item", "\\- forged item"],
     ["1. forged item", "1\\. forged item"],
     ["--- rule", "\\--- rule"],
     ["> forged quote", "\\> forged quote"],
-  ]) {
+  ];
+  for (const [description, line] of cases) {
     const output = agentsMarkdown(fixtures, twoLangs, site, "Example Site", description, policy);
     expect(output).toContain(`# Example Site\n\n${line}\n\n## Setup`);
   }
