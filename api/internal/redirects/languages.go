@@ -1,0 +1,249 @@
+package redirects
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ArchivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
+const ArchivePageSize = 10
+
+// LockAddressesTx blocks language writes, which move every public address of a
+// language, until tx ends; entry and term writes do not block each other. A
+// write that can change a public entry or term address takes it before any row
+// lock, so it and a language move each see the other's committed result.
+func LockAddressesTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE MODE`)
+	return err
+}
+
+// addressMove is one public address a language change moves, owned by the
+// entry or term served there, or by neither for a language home or blog index.
+type addressMove struct {
+	from, to        string
+	entryID, termID *uuid.UUID
+}
+
+// MarkdownMirrorPath returns the markdown mirror of a page path, or "" when
+// the path has none.
+func MarkdownMirrorPath(path string) string {
+	if path == "/" {
+		return "/index.md"
+	}
+	// A page with slug "index" would share the home page's mirror.
+	if path == "/index/" || !strings.HasSuffix(path, "/") || strings.HasSuffix(path, ".md") {
+		return ""
+	}
+	return strings.TrimSuffix(path, "/") + ".md"
+}
+
+// withMirror moves an entry or home address together with its markdown mirror.
+func withMirror(m addressMove) []addressMove {
+	from, to := MarkdownMirrorPath(m.from), MarkdownMirrorPath(m.to)
+	if from == "" || to == "" {
+		return []addressMove{m}
+	}
+	return []addressMove{m, {from: from, to: to, entryID: m.entryID}}
+}
+
+func homePath(code string, langs []Language) string {
+	return EntryPath(EntryRef{Type: "page", Slug: "home", Lang: code}, langs)
+}
+
+func urlPrefix(lang Language) string {
+	if lang.IsDefault {
+		return ""
+	}
+	return lang.URLPrefix
+}
+
+// archiveMoves moves an archive's first page, its page/1/ alias and each later
+// page its published entries fill.
+func archiveMoves(from, to string, published int64, termID *uuid.UUID) []addressMove {
+	moves := []addressMove{{from: from, to: to, termID: termID}, {from: from + "page/1/", to: to, termID: termID}}
+	pages := (published + ArchivePageSize - 1) / ArchivePageSize
+	for page := int64(2); page <= pages; page++ {
+		suffix := fmt.Sprintf("page/%d/", page)
+		moves = append(moves, addressMove{from: from + suffix, to: to + suffix, termID: termID})
+	}
+	return moves
+}
+
+// RecordLanguageMoveTx updates redirects for a change from the active
+// languages before to those after. A language that starts serving a home no
+// language served before drops redirects that would shadow it: at its home and
+// blog pages, and every entry or term redirect under its prefix. Every language
+// active on both sides whose URL prefix differs gets permanent redirects from
+// its old home, blog pages, published entries and term archive pages to their
+// new addresses, the markdown mirrors of the home and entries included. An old address the change hands to another language is left
+// to that language, and so are the old home and blog pages when another
+// language now serves that home. Redirects at every address content moves to
+// are removed, an address handed from one language to another included, and
+// redirects pointing at a moved address follow it. A move that would still
+// leave a redirect loop through a moved address fails with a ValidationError.
+func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Language) error {
+	b := &pgx.Batch{}
+	oldHomes := map[string]bool{}
+	for _, l := range before {
+		oldHomes[homePath(l.Code, before)] = true
+	}
+	newHomes := map[string]string{}
+	for _, l := range after {
+		home := homePath(l.Code, after)
+		newHomes[home] = l.Code
+		if !oldHomes[home] {
+			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $2 OR source_path = $1 || 'blog/'
+				OR left(source_path, length($1) + 10) = $1 || 'blog/page/'
+				OR (left(source_path, length($1)) = $1 AND (entry_id IS NOT NULL OR term_id IS NOT NULL))`,
+				home, MarkdownMirrorPath(home))
+		}
+	}
+
+	changed := []string{}
+	for _, bl := range before {
+		for _, al := range after {
+			if al.Code == bl.Code && urlPrefix(al) != urlPrefix(bl) {
+				changed = append(changed, al.Code)
+			}
+		}
+	}
+	var moves []addressMove
+	if len(changed) > 0 {
+		var err error
+		if moves, err = languageMoves(ctx, tx, changed, before, after, newHomes); err != nil {
+			return err
+		}
+		patterns, err := patternTableTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		queueMoves(b, patterns, moves)
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	results := tx.SendBatch(ctx, b)
+	for range b.Len() {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	if err := results.Close(); err != nil {
+		return err
+	}
+	return checkMovesLoopFree(ctx, tx, moves)
+}
+
+// checkMovesLoopFree rejects a redirect loop reachable from a moved address,
+// which a redirect the move does not own could still close.
+func checkMovesLoopFree(ctx context.Context, tx pgx.Tx, moves []addressMove) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	list, err := listAll(ctx, tx)
+	if err != nil {
+		return err
+	}
+	t := NewTable(list)
+	for _, m := range moves {
+		for _, path := range []string{m.from, m.to} {
+			if _, loop := t.Follow(path); loop {
+				return ValidationError{Msg: fmt.Sprintf("the new addresses would make redirects loop at %s; change that redirect first", path)}
+			}
+		}
+	}
+	return nil
+}
+
+func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string) ([]addressMove, error) {
+	posts := map[string]int64{}
+	rows, err := tx.Query(ctx, `SELECT lang, count(*)::bigint FROM entries
+		WHERE status = 'published' AND type = 'post' AND lang = ANY($1) GROUP BY lang`, changed)
+	if err != nil {
+		return nil, err
+	}
+	var lang string
+	var count int64
+	if _, err := pgx.ForEachRow(rows, []any{&lang, &count}, func() error {
+		posts[lang] = count
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	moves := []addressMove{}
+	for _, code := range changed {
+		from, to := homePath(code, before), homePath(code, after)
+		if owner, ok := newHomes[from]; ok && owner != code {
+			continue
+		}
+		moves = append(moves, withMirror(addressMove{from: from, to: to})...)
+		moves = append(moves, archiveMoves(from+"blog/", to+"blog/", posts[code], nil)...)
+	}
+
+	rows, err = tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
+		WHERE status = 'published' AND lang = ANY($1) AND NOT (type = 'page' AND slug = 'home')`, changed)
+	if err != nil {
+		return nil, err
+	}
+	var id uuid.UUID
+	var e EntryRef
+	if _, err := pgx.ForEachRow(rows, []any{&id, &e.Type, &e.Slug, &e.Lang}, func() error {
+		if !EntryPathReserved(e, before) {
+			entryID := id
+			moves = append(moves, withMirror(addressMove{from: EntryPath(e, before), to: EntryPath(e, after), entryID: &entryID})...)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	rows, err = tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang,
+			(SELECT count(*) FROM entry_terms et
+				JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+				WHERE et.term_id = t.id)::bigint
+		FROM terms t WHERE t.lang = ANY($1)`, changed)
+	if err != nil {
+		return nil, err
+	}
+	var t TermRef
+	if _, err := pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang, &count}, func() error {
+		termID := id
+		moves = append(moves, archiveMoves(TermPath(t, before), TermPath(t, after), count, &termID)...)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return moves, nil
+}
+
+func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) {
+	tos := map[string]bool{}
+	served := []string{}
+	for _, m := range moves {
+		if !tos[m.to] {
+			tos[m.to] = true
+			served = append(served, m.to)
+		}
+	}
+	b.Queue(`DELETE FROM redirects WHERE source_path = ANY($1)`, served)
+	for _, m := range moves {
+		if m.from == m.to || tos[m.from] {
+			continue
+		}
+		b.Queue(`UPDATE redirects SET target = $2, updated_at = now() WHERE target = $1 AND source_path <> $2`, m.from, m.to)
+		// As in RecordTermMoveTx, a row owned by something else at the old
+		// address, or a pattern covering it, already decided what it serves.
+		_, _, shadowed := patterns.Lookup(m.from)
+		b.Queue(`INSERT INTO redirects (id, source_path, target, status, entry_id, term_id)
+			SELECT $2::uuid, $1, $3, 301, $4::uuid, $5::uuid
+			WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $6::boolean
+			ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
+			WHERE redirects.entry_id = EXCLUDED.entry_id OR redirects.term_id = EXCLUDED.term_id`,
+			m.from, uuid.New(), m.to, m.entryID, m.termID, shadowed)
+	}
+}

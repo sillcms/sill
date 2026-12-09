@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/config"
@@ -8,7 +10,7 @@ import (
 	"gocms/api/internal/sitecache"
 )
 
-func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settings) []deploy.Publisher {
+func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settings, staticActive func(context.Context) (bool, error)) []deploy.Publisher {
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -24,7 +26,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 			publishers = append(publishers, &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
 				BuildCmd: cfg.StaticBuildCmd, Timeout: cfg.StaticBuildTimeout,
-				APIURL: cfg.CMSAPIURL,
+				APIURL: cfg.CMSAPIURL, Active: staticActive,
 			})
 		}
 	}

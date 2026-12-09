@@ -155,12 +155,12 @@ func TestBulkDelete(t *testing.T) {
 	keep := createTerm(t, store, validInput(uniqueSlug("keep"), "en"))
 	notifier.Reset()
 
-	requireValidationError(t, store.BulkDelete(ctx, []uuid.UUID{parent.ID, uuid.New()}))
+	requireValidationError(t, store.BulkDelete(ctx, []uuid.UUID{parent.ID, uuid.New()}, false))
 	if _, err := store.Get(ctx, parent.ID); err != nil {
 		t.Fatalf("failed bulk delete removed a term: %v", err)
 	}
 
-	if err := store.BulkDelete(ctx, []uuid.UUID{parent.ID, other.ID}); err != nil {
+	if err := store.BulkDelete(ctx, []uuid.UUID{parent.ID, other.ID}, false); err != nil {
 		t.Fatalf("bulk delete: %v", err)
 	}
 	for _, id := range []uuid.UUID{parent.ID, other.ID} {

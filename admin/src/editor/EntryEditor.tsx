@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -9,6 +9,7 @@ import { type Entry, entryKeys } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
+import { createPreviewLink } from '../preview';
 import { slugify } from '../slug';
 import { BodyEditor } from './BodyEditor';
 import { Dialog } from './Dialog';
@@ -114,6 +115,10 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
   }, [conflict]);
 
   const unsaved = isDirty || saving;
+  const preview = useMutation({
+    mutationFn: () => createPreviewLink(entry.id),
+    meta: { errorToast: false },
+  });
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,
@@ -203,7 +208,33 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
               <span className="hint">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</span>
             )}
           </div>
-          <p className="hint">No preview yet: the CMS has no signed preview links.</p>
+          <div className="save-bar">
+            <button
+              type="button"
+              className="secondary"
+              disabled={unsaved || conflict || preview.isPending}
+              aria-describedby="preview-help"
+              onClick={() => preview.mutate()}
+            >
+              {preview.isPending ? 'Preparing preview…' : 'Preview'}
+            </button>
+            {preview.data && !preview.isPending && !unsaved && (
+              <a href={preview.data.url} target="_blank" rel="noopener noreferrer">
+                Open preview
+              </a>
+            )}
+          </div>
+          <p id="preview-help" className="hint" aria-live="polite">
+            {preview.error
+              ? preview.error instanceof ApiError && preview.error.status === 403
+                ? "You can preview this entry if you can publish it, or if it's your own draft."
+                : `Preview failed: ${preview.error instanceof ApiError ? preview.error.message : 'could not reach the server.'}`
+              : unsaved
+                ? 'Save to preview your changes.'
+                : preview.data
+                  ? `Shows the saved draft in the site's theme. The link works until ${new Date(preview.data.expires_at).toLocaleTimeString()}.`
+                  : "Shows the saved draft in the site's theme."}
+          </p>
         </form>
 
         <aside className="side-panels" aria-label="Entry settings">

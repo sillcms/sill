@@ -1,4 +1,5 @@
 DELETE /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/entries/:id/assignees/:userId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -19,6 +20,7 @@ DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed cont
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -27,8 +29,10 @@ GET /api/v1/admin/entries/:id/revisions none=401 administrator=passed author=pas
 GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
@@ -42,6 +46,7 @@ GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor
 GET /api/v1/admin/redirects/counts none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
@@ -67,13 +72,14 @@ POST /api/v1/admin/email-change/confirm none=403 administrator=403 author=403 co
 POST /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/draft/publish none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
-POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/seen none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -102,6 +108,7 @@ POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributo
 POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed

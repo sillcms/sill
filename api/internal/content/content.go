@@ -90,6 +90,13 @@ type Entry struct {
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
 	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
+	// EditorID, ReviewerID, their names and DueAt are set only on admin list
+	// reads, from the entry's assignment.
+	EditorID     *uuid.UUID `json:"editor_id,omitempty"`
+	EditorName   *string    `json:"editor_name,omitempty"`
+	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
+	ReviewerName *string    `json:"reviewer_name,omitempty"`
+	DueAt        *time.Time `json:"due_at,omitempty"`
 	// Cover and Author are set only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
@@ -318,8 +325,10 @@ type ListFilter struct {
 	Q                string
 	TranslationGroup *uuid.UUID
 	ScheduledChange  *bool
-	Limit            int
-	Offset           int
+	// Assignee matches entries whose editor or reviewer is this user.
+	Assignee *uuid.UUID
+	Limit    int
+	Offset   int
 }
 
 // MaxListQuery is the longest q an admin entry list accepts, in characters.
@@ -372,12 +381,17 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 		  AND ($6::uuid IS NULL OR translation_group = $6)
 		  AND ($7::boolean IS NULL OR EXISTS (SELECT 1 FROM entry_drafts d
 			WHERE d.entry_id = entries.id AND d.publish_at IS NOT NULL) = $7)
+		  AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_assignments a
+			WHERE a.entry_id = entries.id AND (a.editor_id = $10 OR a.reviewer_id = $10)))
 		ORDER BY updated_at DESC, id LIMIT $8 OFFSET $9`,
-		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset))
+		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset, f.Assignee))
 	if err != nil {
 		return nil, err
 	}
 	if list, err = s.draftFlags(ctx, list); err != nil {
+		return nil, err
+	}
+	if list, err = s.assignmentFields(ctx, list); err != nil {
 		return nil, err
 	}
 	return s.listDetails(ctx, list)
@@ -401,13 +415,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		authorID = *in.AuthorID
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	in.fill(Entry{})
-	if err := checkCover(ctx, s.pool, in.CoverMediaID.ID); err != nil {
-		return Entry{}, err
-	}
 	group := uuid.New()
 	if in.TranslationGroup != nil {
 		existing, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries
@@ -423,12 +431,24 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
-		in.CoverMediaID.ID, *in.Excerpt))
+	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
+			return Entry{}, err
+		}
+		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
+			return Entry{}, err
+		}
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
+			uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
+			in.CoverMediaID.ID, *in.Excerpt))
+		return e, mapErr(err)
+	})
 	if err != nil {
-		return Entry{}, mapErr(err)
+		return Entry{}, err
 	}
 	return s.WithDetails(ctx, e)
 }
@@ -463,9 +483,6 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	allowed := func(before Entry) bool {
 		return editor == nil || auth.CanEditEntry(editor, before.AuthorID, before.Status)
 	}
-	if err := s.checkReservedPath(ctx, in); err != nil {
-		return Entry{}, err
-	}
 	if e, err := s.saveDraft(ctx, id, in, editor, opts); !errors.Is(err, errNotLive) {
 		return e, err
 	}
@@ -480,6 +497,9 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
 		if err := checkKept(before, in); err != nil {
+			return Entry{}, err
+		}
+		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
 		if err := checkReassign(before, in, editor); err != nil {
@@ -567,6 +587,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -575,15 +598,16 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 	})
 }
 
-// writeLockedTx is write with the entries row already locked in tx.
+// writeLockedTx is write with redirects.LockAddressesTx held and the entries
+// row already locked in tx.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	id := before.ID
 	if allowed != nil && !allowed(before) {
 		return Entry{}, ErrForbidden
 	}
-	// Menu items are cascaded away with their entry, so membership must be
-	// checked before the mutation for delete to see it.
+	// Deleting an entry clears entry_id on its menu items, so membership must
+	// be checked before the mutation for delete to see it.
 	inMenu, err := entryInAnyMenuTx(ctx, tx, id)
 	if err != nil {
 		return Entry{}, err
@@ -726,10 +750,12 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 	return exists, err
 }
 
-// checkReservedPath rejects entries whose public path is a blog index or
-// language home, which the site renders itself.
-func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
-	langs, err := redirects.ActiveLanguages(ctx, s.pool)
+// checkReservedPathTx rejects entries whose public path is a blog index or
+// language home, which the site renders itself. tx must hold
+// redirects.LockAddressesTx: a page slug can collide with a language URL
+// prefix, which languages.Store checks after taking a conflicting lock.
+func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
+	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}

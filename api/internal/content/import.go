@@ -29,6 +29,9 @@ type ImportEntry struct {
 // entries as type/lang/slug.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverless []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		langs, err := redirects.ActiveLanguages(ctx, tx)
 		if err != nil {
 			return err

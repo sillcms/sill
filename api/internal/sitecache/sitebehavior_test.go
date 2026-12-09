@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,6 +101,102 @@ func TestRobotsTxtOverride(t *testing.T) {
 	}
 	if renders.Load() != before {
 		t.Fatal("robots.txt override reached the renderer")
+	}
+}
+
+func TestRenderModeSwitchesBetweenRendererAndStaticBuild(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "rendered "+r.URL.Path)
+	}))
+	t.Cleanup(origin.Close)
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	behavior := &SiteBehavior{}
+	app, err := NewApp(Config{
+		Origin:    origin.URL,
+		Cache:     NewMemoryStore(1 << 20),
+		Timeout:   time.Second,
+		StaticDir: outputDir,
+		SiteBehavior: func(context.Context) (SiteBehavior, error) {
+			return *behavior, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	get := func(path string) (int, string) {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(body)
+	}
+
+	if status, body := get("/about/"); status != http.StatusOK || body != "rendered /about/" {
+		t.Fatalf("live mode = %d %q, want the rendered page", status, body)
+	}
+	if status, body := get("/preview/token/"); status != http.StatusOK || body != "rendered /preview/token/" {
+		t.Fatalf("live preview = %d %q, want the rendered preview", status, body)
+	}
+
+	behavior.Static = true
+	if status, body := get("/about/"); status != http.StatusOK || body != "<h1>about</h1>" {
+		t.Fatalf("static mode = %d %q, want the built page", status, body)
+	}
+	if status, body := get("/preview/token/"); status != http.StatusNotFound || strings.Contains(body, "rendered") {
+		t.Fatalf("static preview = %d %q, want the static 404 without rendering", status, body)
+	}
+
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := get("/about/"); status != http.StatusOK || body != "rendered /about/" {
+		t.Fatalf("static mode before the first build = %d %q, want the rendered page", status, body)
+	}
+	if status, body := get("/preview/token/"); status != http.StatusNotFound || strings.Contains(body, "rendered") {
+		t.Fatalf("static preview before the first build = %d %q, want 404 without rendering", status, body)
+	}
+}
+
+func TestSiteBehaviorReadErrorWithStaticDir(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "rendered "+r.URL.Path)
+	}))
+	t.Cleanup(origin.Close)
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	app, err := NewApp(Config{
+		Origin:    origin.URL,
+		Cache:     NewMemoryStore(1 << 20),
+		Timeout:   time.Second,
+		StaticDir: outputDir,
+		SiteBehavior: func(context.Context) (SiteBehavior, error) {
+			return SiteBehavior{}, errors.New("settings unavailable")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	get := func() string {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/about/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return string(body)
+	}
+	if body := get(); body != "<h1>about</h1>" {
+		t.Fatalf("failed read with a static build = %q, want the built page", body)
+	}
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); body != "rendered /about/" {
+		t.Fatalf("failed read without a static build = %q, want the rendered page", body)
 	}
 }
 

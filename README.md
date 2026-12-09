@@ -153,6 +153,8 @@ scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
 
 The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
 
+Outgoing webhooks only reach public addresses. To test them against a receiver on your own machine, set `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development` in `.env`. It is off by default, and the server refuses to start with it on in production.
+
 Read [AGENTS.md](AGENTS.md) before changing code: it holds the rules for people and coding agents alike. [CONTRIBUTING.md](CONTRIBUTING.md) covers issues, branches, pull requests and who merges.
 
 ```text

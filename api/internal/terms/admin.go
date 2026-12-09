@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 // AdminTerm is a term as the admin list shows it.
@@ -128,47 +129,91 @@ func (s *Store) Move(ctx context.Context, ids []uuid.UUID) error {
 	})
 }
 
-// BulkDelete deletes every listed term in one transaction. An unknown id is a
-// ValidationError and deletes nothing.
-func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID) error {
+// BulkDelete deletes every listed term in one transaction, with the redirects
+// Delete records. An unknown id is a ValidationError and deletes nothing.
+func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects bool) error {
 	ids, err := validateBulkIDs(ids)
 	if err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT lang FROM terms WHERE id = ANY($1) ORDER BY lang FOR UPDATE`, ids)
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
+		deleted, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
+			WHERE id = ANY($1) ORDER BY lang, id FOR UPDATE`, ids))
 		if err != nil {
 			return err
 		}
-		langs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		if len(langs) != len(ids) {
+		if len(deleted) != len(ids) {
 			return ValidationError{Msg: "unknown term id", Field: "term_ids"}
 		}
-		langs = slices.Compact(langs)
-		// Children lose their parent through ON DELETE SET NULL.
-		tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
-			WHERE parent_id = ANY($1) AND NOT id = ANY($1) ORDER BY id`, ids)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
-			return err
-		}
-		sortUUIDs(ids)
-		for _, id := range ids {
-			tags = append(tags, "term:"+id.String())
-		}
-		for _, lang := range langs {
-			tags = append(tags, "list:post:"+lang)
-		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		return nil
+		return s.deleteTx(ctx, tx, deleted, manageRedirects)
 	})
+}
+
+// deleteTx deletes the locked terms, sorted by language, and redirects each
+// one's archive address, and the pages it has, to the blog index of its
+// language.
+func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageRedirects bool) error {
+	configured, err := redirects.AllLanguages(ctx, tx)
+	if err != nil {
+		return err
+	}
+	ids := make([]uuid.UUID, 0, len(deleted))
+	var langs []string
+	for _, term := range deleted {
+		ids = append(ids, term.ID)
+		langs = append(langs, term.Lang)
+		if err := recordDeleteTx(ctx, tx, configured, term, manageRedirects); err != nil {
+			return err
+		}
+	}
+	langs = slices.Compact(langs)
+	// Children lose their parent through ON DELETE SET NULL.
+	tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+		WHERE parent_id = ANY($1) AND NOT id = ANY($1) ORDER BY id`, ids)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
+		return err
+	}
+	sortUUIDs(ids)
+	for _, id := range ids {
+		tags = append(tags, "term:"+id.String())
+	}
+	for _, lang := range langs {
+		tags = append(tags, "list:post:"+lang)
+	}
+	tags = append(tags, "redirects")
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		return fmt.Errorf("queue publish: %w", err)
+	}
+	return nil
+}
+
+// recordDeleteTx redirects term's archive address, its page/1/ alias and each
+// later page its published entries fill to the blog index of its language.
+// Every page goes to the first blog page, because the blog's pages list other
+// entries.
+func recordDeleteTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, term Term, manageRedirects bool) error {
+	pages, err := archivePagesTx(ctx, tx, term)
+	if err != nil {
+		return err
+	}
+	source := redirects.TermPath(redirects.TermRef{Taxonomy: term.Taxonomy, Slug: term.Slug, Lang: term.Lang}, langs)
+	target := redirects.EntryPath(redirects.EntryRef{Type: "page", Slug: "home", Lang: term.Lang}, langs) + "blog/"
+	sources := []string{source, source + "page/1/"}
+	for page := int64(2); page <= pages; page++ {
+		sources = append(sources, source+fmt.Sprintf("page/%d/", page))
+	}
+	for _, from := range sources {
+		if _, err := redirects.RecordTermDeleteTx(ctx, tx, term.ID, from, target, manageRedirects); err != nil {
+			return fmt.Errorf("record term redirect: %w", err)
+		}
+	}
+	return nil
 }
 
 // BulkTranslate creates a term in lang for each listed term whose translation
@@ -188,6 +233,9 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		return nil, ValidationError{Msg: "lang is required", Field: "lang"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return nil, err
+		}
 		sources, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY created_at, id FOR SHARE`, ids))
 		if err != nil {

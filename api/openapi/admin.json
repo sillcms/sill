@@ -59,6 +59,9 @@
       "name": "languages"
     },
     {
+      "name": "integrations"
+    },
+    {
       "name": "oauth"
     },
     {
@@ -375,6 +378,15 @@
               "type": "boolean"
             },
             "description": "true lists only entries whose working draft is scheduled to go live; false excludes them"
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
           }
         ],
         "responses": {
@@ -967,6 +979,62 @@
           }
         },
         "description": "Bumps the entry version; does not take If-Match."
+      }
+    },
+    "/api/v1/admin/entries/{id}/assignees": {
+      "put": {
+        "operationId": "assignEntry",
+        "summary": "Set an entry's editor, reviewer and due date",
+        "tags": ["entries"],
+        "description": "Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AssignmentInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Assignment"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/assignees/{userId}": {
+      "delete": {
+        "operationId": "unassignEntry",
+        "summary": "Remove a user from an entry's editor and reviewer roles",
+        "tags": ["entries"],
+        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Id"},
+          {"name": "userId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Assignment"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
       }
     },
     "/api/v1/admin/entries/{id}/terms": {
@@ -1787,6 +1855,70 @@
         }
       }
     },
+    "/api/v1/admin/menus/{location}/{lang}/copy-from/{source_lang}": {
+      "post": {
+        "operationId": "copyMenu",
+        "summary": "Create a menu as a copy of the same location in another language",
+        "description": "Entry links point at the entry's translation in lang when one exists and keep the source entry otherwise.",
+        "tags": [
+          "menus"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LocationPath"
+          },
+          {
+            "$ref": "#/components/parameters/LangPath"
+          },
+          {
+            "name": "source_lang",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Menu"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/not-found": {
       "get": {
         "operationId": "listNotFound",
@@ -2125,6 +2257,166 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/counts": {
+      "get": {
+        "operationId": "adminShellCounts",
+        "summary": "Sidebar counts: pages, posts, assigned to me and open comments",
+        "tags": [
+          "entries"
+        ],
+        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. Callers without entries:edit_any count only their own entries, as the entry list shows them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LangQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminShellCounts"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/search": {
+      "get": {
+        "operationId": "adminShellSearch",
+        "summary": "Command palette search across entries, media and settings",
+        "tags": [
+          "entries"
+        ],
+        "description": "Matches q as a case-insensitive substring: entry title or slug, media filename, alt text or caption, and settings field labels and names. One language is searched, the default when lang is omitted. limit and offset page each group separately. A group the caller's role cannot open is an empty array: media needs media:upload, settings needs settings:manage, and entries follow the entry list's own-entries rule.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminShellSearch"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/maintenance": {
+      "get": {
+        "operationId": "adminMaintenanceState",
+        "summary": "Whether the public site is in maintenance mode",
+        "tags": [
+          "settings"
+        ],
+        "description": "Readable by every role, unlike GET /settings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "maintenance_mode"
+                      ],
+                      "properties": {
+                        "maintenance_mode": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3779,6 +4071,74 @@
         }
       }
     },
+    "/api/v1/admin/integrations": {
+      "get": {
+        "operationId": "integrationDirectory",
+        "summary": "Integration directory with connection status",
+        "description": "Every provider the CMS can connect to, in display order, with its last known status: connected, attention or not_connected (no status stored). stale is true when a connected or attention status was never checked or was last checked more than 24 hours ago. status and category filter items; counts always cover every provider, so a filter that matches nothing returns an empty items array with the full counts. Status only: no credentials or tokens. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "connected",
+                "attention",
+                "not_connected"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "analytics",
+                "messaging",
+                "translation"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/IntegrationDirectory"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -3967,7 +4327,7 @@
       "post": {
         "operationId": "bulkDeleteTerms",
         "summary": "Delete several terms",
-        "description": "Deletes every listed term or, when an id is unknown, none.",
+        "description": "Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.",
         "tags": [
           "terms"
         ],
@@ -4208,6 +4568,7 @@
       "delete": {
         "operationId": "deleteTerm",
         "summary": "Delete a term",
+        "description": "Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.",
         "tags": [
           "terms"
         ],
@@ -5287,7 +5648,7 @@
       "post": {
         "operationId": "createPreviewLink",
         "summary": "Create a preview share link for an entry",
-        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise); contributors get 403. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.",
+        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.",
         "tags": [
           "entries"
         ],
@@ -6968,6 +7329,99 @@
           }
         }
       },
+      "Integration": {
+        "type": "object",
+        "required": [
+          "provider",
+          "name",
+          "category",
+          "description",
+          "status",
+          "summary",
+          "last_checked_at",
+          "stale"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "analytics",
+              "messaging",
+              "translation"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "connected",
+              "attention",
+              "not_connected"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line on the connection's state; empty when not connected"
+          },
+          "last_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IntegrationDirectory": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Integration"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "description": "Providers per status, before filtering",
+            "required": [
+              "connected",
+              "attention",
+              "not_connected",
+              "total"
+            ],
+            "properties": {
+              "connected": {
+                "type": "integer"
+              },
+              "attention": {
+                "type": "integer"
+              },
+              "not_connected": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
       "LanguageProgress": {
         "type": "object",
         "required": [
@@ -7200,6 +7654,29 @@
               "name": {"type": "string", "description": "The author's display name, or their name when they have not set one."},
               "avatar_url": {"type": "string", "description": "Site path of the author's profile photo; absent when they have none."}
             }
+          },
+          "editor_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin list reads only, present when the entry has an assigned editor."
+          },
+          "editor_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned editor's display name."
+          },
+          "reviewer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin list reads only, present when the entry has an assigned reviewer."
+          },
+          "reviewer_name": {
+            "type": "string",
+            "description": "Admin list reads only, the assigned reviewer's display name."
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Admin list reads only, present when the entry's assignment has a due date."
           }
         },
         "required": [
@@ -7285,6 +7762,29 @@
           "lang",
           "title"
         ]
+      },
+      "Assignment": {
+        "type": "object",
+        "properties": {
+          "entry_id": {"type": "string", "format": "uuid"},
+          "editor_id": {"type": ["string", "null"], "format": "uuid"},
+          "editor_name": {"type": ["string", "null"]},
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_name": {"type": ["string", "null"]},
+          "due_at": {"type": ["string", "null"], "format": "date-time"},
+          "assigned_by": {"type": ["string", "null"], "format": "uuid", "description": "The user who last set the assignment"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "updated_at": {"type": "string", "format": "date-time"}
+        },
+        "required": ["entry_id", "editor_id", "editor_name", "reviewer_id", "reviewer_name", "due_at", "assigned_by", "created_at", "updated_at"]
+      },
+      "AssignmentInput": {
+        "type": "object",
+        "properties": {
+          "editor_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "due_at": {"type": ["string", "null"], "format": "date-time"}
+        }
       },
       "TranslationProgress": {
         "type": "object",
@@ -7695,6 +8195,15 @@
           "label": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "entry",
+              "url",
+              "heading"
+            ],
+            "description": "Optional on input: inferred from entry_id or url, and heading when neither is set"
+          },
           "entry_id": {
             "type": "string",
             "format": "uuid"
@@ -7707,7 +8216,31 @@
           },
           "href": {
             "type": "string",
-            "description": "Resolved link; set on read"
+            "description": "Resolved link; set when a single menu is read, saved or copied, not in the menu list"
+          },
+          "entry": {
+            "type": "object",
+            "description": "The linked entry; set when a single menu is read, saved or copied, not in the menu list",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "lang": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "status",
+              "lang"
+            ]
+          },
+          "entry_deleted": {
+            "type": "boolean",
+            "description": "An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list"
           },
           "children": {
             "type": "array",
@@ -7722,7 +8255,7 @@
           "new_tab",
           "children"
         ],
-        "description": "Exactly one of entry_id or url is set"
+        "description": "An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither"
       },
       "Menu": {
         "type": "object",
@@ -7739,6 +8272,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Help text for the location"
           },
           "items": {
             "type": "array",
@@ -7768,6 +8305,10 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
           },
           "items": {
             "type": "array",
@@ -8711,6 +9252,124 @@
           }
         ]
       },
+      "AdminShellCounts": {
+        "type": "object",
+        "required": [
+          "lang",
+          "pages",
+          "posts",
+          "assigned_to_me",
+          "open_comments"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "integer"
+          },
+          "posts": {
+            "type": "integer"
+          },
+          "assigned_to_me": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Always null until the CMS stores editorial assignments"
+          },
+          "open_comments": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Always null until the CMS stores comments"
+          }
+        }
+      },
+      "AdminShellSearch": {
+        "type": "object",
+        "required": [
+          "lang",
+          "entries",
+          "media",
+          "settings"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "type",
+                "lang",
+                "slug",
+                "title",
+                "status",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "post",
+                    "page"
+                  ]
+                },
+                "lang": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "Field name in GET /settings"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "properties": {
@@ -8787,6 +9446,10 @@
           "current_version": {
             "type": "integer",
             "description": "The entry's current version; set when code is stale_version"
+          },
+          "required_capability": {
+            "type": "string",
+            "description": "The role capability the caller lacks, such as media:upload; set on a 403 from a route's capability check"
           }
         },
         "required": [
@@ -8973,7 +9636,9 @@
           "site_url",
           "maintenance_mode",
           "robots_txt",
-          "scheduled_publishing"
+          "scheduled_publishing",
+          "render_mode",
+          "effective_render_mode"
         ],
         "properties": {
           "default_share_image_id": {
@@ -9003,6 +9668,26 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
+          },
+          "render_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "Saved rendering mode override; null follows the server environment"
+          },
+          "effective_render_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "static"
+            ],
+            "description": "Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher"
           },
           "google_site_verification": {
             "type": "string"
@@ -9081,6 +9766,18 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "Missing means true"
+          },
+          "render_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it"
           },
           "languages": {
             "type": "object",

@@ -19,6 +19,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 var (
@@ -185,6 +186,9 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		return Term{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Term{}, err
+		}
 		group := uuid.New()
 		if in.TranslationGroup != nil {
 			if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
@@ -226,6 +230,9 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 	}
 	var moved *Redirect
 	term, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Term{}, err
+		}
 		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Term{}, err
@@ -299,25 +306,19 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 	return term, moved, nil
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+// Delete deletes a term and redirects its archive address, its page/1/ alias
+// and each later page it has to the blog index of its language;
+// manageRedirects is as for Update.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
 		}
-		// Children lose their parent through ON DELETE SET NULL.
-		children, err := termTagsTx(ctx, tx, `SELECT id FROM terms WHERE parent_id = $1 ORDER BY id`, id)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
-			return err
-		}
-		tags := append([]string{"term:" + id.String(), "list:post:" + term.Lang}, children...)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		return nil
+		return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
 	})
 }
 
@@ -326,6 +327,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 // archives whose membership changed.
 func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		var entryLang, entryStatus string
 		err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
