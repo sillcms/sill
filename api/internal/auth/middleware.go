@@ -121,7 +121,7 @@ func Require(capability Capability) fiber.Handler {
 			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
 		if !u.Has(capability) {
-			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+			return MissingCapabilityError{Capability: capability}
 		}
 		return c.Next()
 	}
@@ -143,6 +143,17 @@ func RequireAny(capabilities ...Capability) fiber.Handler {
 		return fiber.NewError(fiber.StatusForbidden, "forbidden")
 	}
 }
+
+// MissingCapabilityError is the 403 Require returns. Capability names are part
+// of the documented role model, so the API may show the missing one to callers.
+type MissingCapabilityError struct {
+	Capability Capability
+}
+
+func (e MissingCapabilityError) Error() string { return "forbidden" }
+
+// Unwrap lets any Fiber error handler answer 403.
+func (e MissingCapabilityError) Unwrap() error { return fiber.ErrForbidden }
 
 func SessionFromContext(c fiber.Ctx) (*Session, bool) {
 	sess, ok := c.Locals(sessionLocalsKey).(*Session)

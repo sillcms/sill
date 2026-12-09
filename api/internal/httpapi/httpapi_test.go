@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/integrations"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -48,15 +49,16 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	}
 	adminToken = plaintext
 	deps := httpapi.Deps{
-		Pool:      pool,
-		Store:     store,
-		Deploys:   deploys,
-		Auth:      authStore,
-		Redirects: redirects.NewStore(pool, &testdb.Notifier{}),
-		Menus:     menus.NewStore(pool, &testdb.Notifier{}),
-		Terms:     terms.NewStore(pool, &testdb.Notifier{}),
-		Webhooks:  webhooks.NewStore(pool),
-		Previews:  previews.NewStore(pool),
+		Pool:         pool,
+		Store:        store,
+		Deploys:      deploys,
+		Auth:         authStore,
+		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),
+		Menus:        menus.NewStore(pool, &testdb.Notifier{}),
+		Terms:        terms.NewStore(pool, &testdb.Notifier{}),
+		Webhooks:     webhooks.NewStore(pool),
+		Previews:     previews.NewStore(pool),
+		Integrations: integrations.NewStore(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)
