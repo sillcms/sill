@@ -106,7 +106,18 @@ func TestInputValidation(t *testing.T) {
 		{"splat target in query", Input{SourcePath: "/old/*", Target: "/new/?x=:splat", Status: 301}, false},
 		{"splat target in host", Input{SourcePath: "/old/*", Target: "https://:splat.example.com/", Status: 301}, false},
 		{"embedded wildcard source", Input{SourcePath: "/old/*/x", Target: "/", Status: 301}, false},
-		{"placeholder source", Input{SourcePath: "/blog/:slug", Target: "/", Status: 301}, false},
+		{"placeholder source", Input{SourcePath: "/blog/:slug", Target: "/", Status: 301}, true},
+		{"placeholder target", Input{SourcePath: "/blog/:year/:slug/", Target: "/posts/:slug/", Status: 301}, true},
+		{"placeholder and splat", Input{SourcePath: "/:lang/docs/*", Target: "https://docs.example.com/:lang/:splat", Status: 302}, true},
+		{"placeholder starting with a digit", Input{SourcePath: "/blog/:1st", Target: "/", Status: 301}, false},
+		{"empty placeholder", Input{SourcePath: "/blog/:", Target: "/", Status: 301}, false},
+		{"repeated placeholder", Input{SourcePath: "/:a/:a", Target: "/", Status: 301}, false},
+		{"placeholder named splat", Input{SourcePath: "/blog/:splat", Target: "/", Status: 301}, false},
+		{"placeholder target in query", Input{SourcePath: "/blog/:slug", Target: "/posts/?q=:slug", Status: 301}, false},
+		{"placeholder target in host", Input{SourcePath: "/blog/:slug", Target: "https://:slug.example.com/", Status: 301}, false},
+		{"splat target without splat source", Input{SourcePath: "/blog/:slug", Target: "/posts/:splat", Status: 301}, false},
+		{"placeholder target matched by source", Input{SourcePath: "/blog/:slug", Target: "/blog/x", Status: 301}, false},
+		{"identity placeholder target", Input{SourcePath: "/blog/:slug", Target: "/blog/:slug", Status: 301}, false},
 		{"force-flag source", Input{SourcePath: "/old!", Target: "/", Status: 301}, false},
 		{"colon inside a segment", Input{SourcePath: "/wiki/Special:Random", Target: "/", Status: 301}, true},
 		{"bang inside a path", Input{SourcePath: "/hey!/there", Target: "/", Status: 301}, true},
@@ -184,7 +195,8 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	source := "/old-" + token() + "/"
 	target := "/new-" + token() + "/"
 
-	r, err := store.Create(context.Background(), Input{SourcePath: source, Target: target, Status: 301})
+	saved, err := store.Create(context.Background(), Input{SourcePath: source, Target: target, Status: 301}, nil)
+	r := saved.Redirect
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -197,11 +209,12 @@ func TestStoreCreateUpdateDeleteAndNotify(t *testing.T) {
 	if len(notify.Calls()) != 1 || len(notify.Calls()[0]) != 1 || notify.Calls()[0][0] != "redirects" {
 		t.Fatalf("redirect create tags = %#v, want exactly redirects", notify.Calls())
 	}
-	if _, err := store.Create(context.Background(), Input{SourcePath: source, Target: "/elsewhere/", Status: 301}); !errors.Is(err, ErrConflict) {
+	if _, err := store.Create(context.Background(), Input{SourcePath: source, Target: "/elsewhere/", Status: 301}, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate create error = %v, want ErrConflict", err)
 	}
 
-	updated, err := store.Update(context.Background(), r.ID, Input{SourcePath: source, Target: "https://example.com/new", Status: 302})
+	saved, err = store.Update(context.Background(), r.ID, Input{SourcePath: source, Target: "https://example.com/new", Status: 302})
+	updated := saved.Redirect
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -250,7 +263,7 @@ func TestStoreGetBySourcePathMatchesPatterns(t *testing.T) {
 		{SourcePath: base + "/*", Target: "/new/:splat", Status: 301},
 		{SourcePath: base + "/deep/*", Target: "/deep/:splat", Status: 302},
 	} {
-		if _, err := store.Create(context.Background(), in); err != nil {
+		if _, err := store.Create(context.Background(), in, nil); err != nil {
 			t.Fatalf("create %s: %v", in.SourcePath, err)
 		}
 	}

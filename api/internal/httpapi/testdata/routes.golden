@@ -33,6 +33,7 @@ GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
+GET /api/v1/admin/redirects/export 2
 GET /api/v1/admin/redirects/counts 2
 GET /api/v1/admin/not-found 2
 GET /api/v1/admin/not-found/export 2
@@ -96,6 +97,9 @@ POST /api/v1/admin 1
 POST /api/v1/admin/session/email-change 1
 POST /api/v1/admin/session/email-change/resend 1
 POST /api/v1/admin/redirects 3
+POST /api/v1/admin/redirects/test 2
+POST /api/v1/admin/redirects/import 2
+POST /api/v1/admin/redirects/bulk 2
 POST /api/v1/admin/not-found/seen 2
 POST /api/v1/admin/not-found/ignore 2
 POST /api/v1/admin/not-found/:path/ignore 2

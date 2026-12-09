@@ -2288,6 +2288,40 @@
           },
           {
             "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring of source_path or target",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "pattern"
+              ]
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Redirect status",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                301,
+                302,
+                307,
+                410,
+                451
+              ]
+            }
           }
         ],
         "responses": {
@@ -2298,7 +2332,8 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "totals"
                   ],
                   "properties": {
                     "data": {
@@ -2306,6 +2341,9 @@
                       "items": {
                         "$ref": "#/components/schemas/Redirect"
                       }
+                    },
+                    "totals": {
+                      "$ref": "#/components/schemas/RedirectTotals"
                     }
                   }
                 }
@@ -2314,6 +2352,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2348,15 +2389,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Redirect"
-                    }
-                  }
+                  "$ref": "#/components/schemas/RedirectSaved"
                 }
               }
             }
@@ -2436,6 +2469,215 @@
         }
       }
     },
+    "/api/v1/admin/redirects/export": {
+      "get": {
+        "operationId": "exportRedirects",
+        "summary": "Export redirects as CSV",
+        "tags": [
+          "redirects"
+        ],
+        "responses": {
+          "200": {
+            "description": "source_path,target,status rows under a header row",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/redirects/test": {
+      "post": {
+        "operationId": "testRedirect",
+        "summary": "Test which redirect a path gets",
+        "tags": [
+          "redirects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedirectTestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RedirectTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/redirects/import": {
+      "post": {
+        "operationId": "importRedirects",
+        "summary": "Import redirects from CSV",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "true checks the rows without saving them",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string",
+                "description": "source_path,target,status rows, at most 1000; a header row is skipped and a missing status means 301"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RedirectRowResult"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/redirects/bulk": {
+      "post": {
+        "operationId": "bulkCreateRedirects",
+        "summary": "Create many redirects",
+        "tags": [
+          "redirects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedirectBulkInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RedirectRowResult"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/redirects/{id}": {
       "put": {
         "operationId": "updateRedirect",
@@ -2464,15 +2706,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Redirect"
-                    }
-                  }
+                  "$ref": "#/components/schemas/RedirectSaved"
                 }
               }
             }
@@ -7520,6 +7754,46 @@
               451
             ]
           },
+          "match_kind": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "pattern"
+            ]
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A pattern's :name parameters in source order, then splat for a final /*"
+          },
+          "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set when an entry's URL change created the redirect and no editor has changed it since"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hits_30d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times the front door served it in the last 30 days"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -7534,9 +7808,246 @@
           "source_path",
           "target",
           "status",
+          "match_kind",
+          "params",
+          "entry_id",
+          "created_by",
+          "created_by_name",
+          "hits_30d",
           "created_at",
           "updated_at"
         ]
+      },
+      "RedirectSaved": {
+        "type": "object",
+        "required": [
+          "data",
+          "check"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Redirect"
+          },
+          "check": {
+            "$ref": "#/components/schemas/RedirectTestResult"
+          }
+        }
+      },
+      "RedirectTotals": {
+        "type": "object",
+        "required": [
+          "total",
+          "all",
+          "exact",
+          "pattern"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Redirects matching the filter"
+          },
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exact": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pattern": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RedirectTestInput": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/RedirectInput"
+          },
+          "rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The redirect rule replaces; omit to test rule as a new redirect"
+          }
+        }
+      },
+      "RedirectHop": {
+        "type": "object",
+        "required": [
+          "path",
+          "rule",
+          "target"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Redirect"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "RedirectTargetEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "lang",
+          "slug",
+          "status",
+          "published"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "published": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RedirectTestResult": {
+        "type": "object",
+        "required": [
+          "path",
+          "rule",
+          "chain",
+          "loop",
+          "destination",
+          "target_entry"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Redirect"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rule that wins for path"
+          },
+          "target": {
+            "type": "string",
+            "description": "The winning rule's target with path's parameters filled in"
+          },
+          "chain": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RedirectHop"
+            }
+          },
+          "loop": {
+            "type": "boolean"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Site path the chain ends on; empty when it ends off the site, on 410 or 451, or in a loop"
+          },
+          "target_entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RedirectTargetEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RedirectRowResult": {
+        "type": "object",
+        "required": [
+          "row",
+          "source_path",
+          "target",
+          "status",
+          "result"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "created",
+              "exists",
+              "invalid"
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RedirectBulkInput": {
+        "type": "object",
+        "required": [
+          "redirects"
+        ],
+        "properties": {
+          "redirects": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/RedirectInput"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
       },
       "RedirectInput": {
         "type": "object",

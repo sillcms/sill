@@ -45,20 +45,26 @@ type Redirect struct {
 	SourcePath string    `json:"source_path"`
 	Target     string    `json:"target"`
 	Status     int       `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	// MatchKind is MatchExact or MatchPattern; Params lists a pattern's
+	// :name parameters in source order, then splat for a final /*.
+	MatchKind string   `json:"match_kind"`
+	Params    []string `json:"params"`
+	// EntryID is set when an entry move created the redirect and no editor
+	// has changed it since.
+	EntryID       *uuid.UUID `json:"entry_id"`
+	CreatedBy     *uuid.UUID `json:"created_by"`
+	CreatedByName *string    `json:"created_by_name"`
+	// Hits30d counts the times the front door served the redirect in the
+	// last 30 days, today included, up to the last hit flush.
+	Hits30d   int64     `json:"hits_30d"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Input struct {
 	SourcePath string `json:"source_path"`
 	Target     string `json:"target"`
 	Status     int    `json:"status"`
-}
-
-// IsPatternSource reports whether source is a pattern matching every path under
-// the prefix before its final asterisk.
-func IsPatternSource(source string) bool {
-	return strings.HasSuffix(source, "/*")
 }
 
 type NotFound struct {
@@ -126,14 +132,21 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 	return &Store{pool: pool, notify: deploy.RequireNotifier(notify)}
 }
 
-const cols = `id, source_path, target, status, created_at, updated_at`
+const selectRedirects = `SELECT r.id, r.source_path, r.target, r.status, r.match_kind, r.entry_id,
+	r.created_by, u.name,
+	coalesce((SELECT sum(h.hits) FROM redirect_hit_days h
+		WHERE h.redirect_id = r.id AND h.day > current_date - 30), 0)::bigint,
+	r.created_at, r.updated_at
+	FROM redirects r LEFT JOIN users u ON u.id = r.created_by`
 
 func scan(row pgx.Row) (Redirect, error) {
 	var r Redirect
-	err := row.Scan(&r.ID, &r.SourcePath, &r.Target, &r.Status, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.SourcePath, &r.Target, &r.Status, &r.MatchKind, &r.EntryID,
+		&r.CreatedBy, &r.CreatedByName, &r.Hits30d, &r.CreatedAt, &r.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
+	r.Params = sourceParams(r.SourcePath)
 	return r, err
 }
 
@@ -144,67 +157,173 @@ func collect(rows pgx.Rows, err error) ([]Redirect, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Redirect, error) { return scan(row) })
 }
 
+// List returns every redirect, ordered by source path.
 func (s *Store) List(ctx context.Context) ([]Redirect, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM redirects ORDER BY source_path`))
+	return listAll(ctx, s.pool)
 }
 
-// ListPage returns one page of redirects for the admin list.
-func (s *Store) ListPage(ctx context.Context, limit, offset int) ([]Redirect, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM redirects ORDER BY source_path
-		LIMIT $1 OFFSET $2`, limit, offset))
+func listAll(ctx context.Context, q Querier) ([]Redirect, error) {
+	return collect(q.Query(ctx, selectRedirects+` ORDER BY r.source_path`))
+}
+
+// lockedRules reads every redirect after blocking other writers until tx ends,
+// so two saves cannot each pass the loop check and then form a loop together.
+// Readers, the front door's reload included, are not blocked.
+func lockedRules(ctx context.Context, tx pgx.Tx) ([]Redirect, error) {
+	if _, err := tx.Exec(ctx, `LOCK TABLE redirects IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, err
+	}
+	return listAll(ctx, tx)
+}
+
+// Filter narrows the admin redirect list. Query matches source_path or target
+// as a case-insensitive substring, Match is MatchExact or MatchPattern, and
+// Status is one redirect status; zero values do not filter.
+type Filter struct {
+	Query  string
+	Match  string
+	Status int
+	Limit  int
+	Offset int
+}
+
+// Totals counts redirects for the admin list: Total matches the filter, the
+// others count the whole table.
+type Totals struct {
+	Total   int64 `json:"total"`
+	All     int64 `json:"all"`
+	Exact   int64 `json:"exact"`
+	Pattern int64 `json:"pattern"`
+}
+
+const filterSQL = `($1 = '' OR r.source_path ILIKE $1 OR r.target ILIKE $1)
+	AND ($2 = '' OR r.match_kind = $2) AND ($3 = 0 OR r.status = $3)`
+
+// ListPage returns one page of redirects for the admin list and the counts
+// its filter chips show. It returns a ValidationError for an unknown match
+// kind or status.
+func (s *Store) ListPage(ctx context.Context, f Filter) ([]Redirect, Totals, error) {
+	if f.Match != "" && f.Match != MatchExact && f.Match != MatchPattern {
+		return nil, Totals{}, ValidationError{Msg: "match must be exact or pattern", Field: "match"}
+	}
+	if f.Status != 0 && !validStatus[f.Status] {
+		return nil, Totals{}, ValidationError{Msg: "type must be one of 301, 302, 307, 410 or 451", Field: "type"}
+	}
+	like := ""
+	if f.Query != "" {
+		like = "%" + likeEscaper.Replace(f.Query) + "%"
+	}
+	list, err := collect(s.pool.Query(ctx, selectRedirects+` WHERE `+filterSQL+`
+		ORDER BY r.source_path LIMIT $4 OFFSET $5`, like, f.Match, f.Status, f.Limit, f.Offset))
+	if err != nil {
+		return nil, Totals{}, err
+	}
+	var t Totals
+	err = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE `+filterSQL+`), count(*),
+		count(*) FILTER (WHERE r.match_kind = 'exact'), count(*) FILTER (WHERE r.match_kind = 'pattern')
+		FROM redirects r`, like, f.Match, f.Status).Scan(&t.Total, &t.All, &t.Exact, &t.Pattern)
+	return list, t, err
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
-	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
+	return scan(s.pool.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, id))
 }
 
 // patternMatchesPath is the SQL condition under which a pattern row's
 // source_path matches the site path in $1.
 const patternMatchesPath = `source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1)`
 
-// GetBySourcePath returns the managed redirect for one site path, expanding
-// the longest matching pattern when no exact redirect exists.
+// GetBySourcePath returns the redirect that wins for one site path, with a
+// pattern's parameters filled into Target, or ErrNotFound.
 func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
-	r, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects
-		WHERE source_path = $1 OR (`+patternMatchesPath+`)
-		ORDER BY (source_path = $1) DESC, length(source_path) DESC LIMIT 1`, path))
+	list, err := collect(s.pool.Query(ctx, selectRedirects+` WHERE r.source_path = $1 OR r.match_kind = 'pattern'`, path))
 	if err != nil {
 		return Redirect{}, err
 	}
-	if IsPatternSource(r.SourcePath) {
-		prefix := strings.TrimSuffix(r.SourcePath, "*")
-		target, valid := ExpandPatternTarget(r.Target, strings.TrimPrefix(path, prefix))
-		if !valid {
-			return Redirect{}, ErrNotFound
-		}
-		r.Target = target
+	r, target, ok := NewTable(list).Lookup(path)
+	if !ok {
+		return Redirect{}, ErrNotFound
 	}
+	r.Target = target
 	return r, nil
 }
 
-func (s *Store) Create(ctx context.Context, in Input) (Redirect, error) {
+// Saved is a saved redirect and what a visitor to its source would get.
+type Saved struct {
+	Redirect Redirect
+	Check    TestResult
+}
+
+// Create saves a redirect added by createdBy, which is nil for a caller
+// without a user. It returns a ValidationError for invalid input or a rule
+// that would close a redirect loop, and ErrConflict for a taken source path.
+func (s *Store) Create(ctx context.Context, in Input, createdBy *uuid.UUID) (Saved, error) {
 	if err := in.validate(); err != nil {
-		return Redirect{}, err
+		return Saved{}, err
 	}
-	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
-		return scan(tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status)
-			VALUES ($1, $2, $3, $4) RETURNING `+cols, uuid.New(), in.SourcePath, in.Target, in.Status))
+	return s.save(ctx, uuid.Nil, in, func(tx pgx.Tx) (uuid.UUID, error) {
+		var id uuid.UUID
+		err := tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status, created_by)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, uuid.New(), in.SourcePath, in.Target, in.Status, createdBy).Scan(&id)
+		return id, err
 	})
 }
 
-func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, error) {
+// Update replaces a redirect's rule and clears its entry origin. It returns
+// the errors Create does, and ErrNotFound for an unknown id.
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Saved, error) {
 	if err := in.validate(); err != nil {
-		return Redirect{}, err
+		return Saved{}, err
 	}
-	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
-		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
-			entry_id = NULL, term_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+	return s.save(ctx, id, in, func(tx pgx.Tx) (uuid.UUID, error) {
+		err := tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
+			entry_id = NULL, term_id = NULL, updated_at = now() WHERE id = $1 RETURNING id`, id, in.SourcePath, in.Target, in.Status).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return id, ErrNotFound
+		}
+		return id, err
+	})
+}
+
+// save runs a redirect write and its deploy notification in one transaction.
+func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx.Tx) (uuid.UUID, error)) (Saved, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Saved, error) {
+		list, err := lockedRules(ctx, tx)
+		if err != nil {
+			return Saved{}, err
+		}
+		if err := checkLoop(list, id, in); err != nil {
+			return Saved{}, err
+		}
+		savedID, err := write(tx)
+		if err != nil {
+			return Saved{}, mapErr(err)
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+			return Saved{}, fmt.Errorf("queue publish: %w", err)
+		}
+		r, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, savedID))
+		if err != nil {
+			return Saved{}, err
+		}
+		check, err := checkRule(ctx, tx, NewTable(withRule(list, r)), r)
+		return Saved{Redirect: r, Check: check}, err
 	})
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
-		return scan(tx.QueryRow(ctx, `DELETE FROM redirects WHERE id = $1 RETURNING `+cols, id))
+	_, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (struct{}, error) {
+		tag, err := tx.Exec(ctx, `DELETE FROM redirects WHERE id = $1`, id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return struct{}{}, ErrNotFound
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+			return struct{}{}, fmt.Errorf("queue publish: %w", err)
+		}
+		return struct{}{}, nil
 	})
 	return err
 }
@@ -355,36 +474,23 @@ func (s *Store) pruneNotFoundLog(ctx context.Context) error {
 	return err
 }
 
-// write runs a redirect change and its deploy notification in one transaction.
-func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Redirect, error)) (Redirect, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Redirect, error) {
-		r, err := fn(tx)
-		if err != nil {
-			return Redirect{}, mapErr(err)
-		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
-			return Redirect{}, fmt.Errorf("queue publish: %w", err)
-		}
-		return r, nil
-	})
-}
-
 var validStatus = map[int]bool{301: true, 302: true, 307: true, 410: true, 451: true}
 
 func (in Input) validate() error {
 	if !validSitePath(in.SourcePath) {
 		return ValidationError{Msg: "source_path must be a site path starting with /", Field: "source_path"}
 	}
-	if !validSourceSyntax(in.SourcePath) {
-		return ValidationError{Msg: "source_path must be a site path, optionally ending in /*", Field: "source_path"}
+	p, ok := parseSource(in.SourcePath)
+	if !ok || strings.HasSuffix(in.SourcePath, "!") {
+		return ValidationError{Msg: "source_path must be a site path; a pattern uses :name segments and may end in /*", Field: "source_path"}
 	}
-	if !validInputTarget(in.SourcePath, in.Target) {
+	if !validInputTarget(p, in.Target) {
 		return ValidationError{Msg: "target must be a site path or an absolute http(s) URL", Field: "target"}
 	}
 	if !validStatus[in.Status] {
 		return ValidationError{Msg: "status must be one of 301, 302, 307, 410 or 451", Field: "status"}
 	}
-	if sendsLocation(in.Status) && targetMatchedBySource(in.SourcePath, in.Target) {
+	if sendsLocation(in.Status) && targetMatchedBySource(p, in.Target) {
 		return ValidationError{Msg: "target must not be matched by source_path", Field: "target"}
 	}
 	return nil
@@ -394,15 +500,13 @@ func sendsLocation(status int) bool {
 	return status == 301 || status == 302 || status == 307
 }
 
-func targetMatchedBySource(source, target string) bool {
+func targetMatchedBySource(p sourcePattern, target string) bool {
 	targetPath, local := localTargetPath(target)
 	if !local {
 		return false
 	}
-	if IsPatternSource(source) {
-		return strings.HasPrefix(targetPath, strings.TrimSuffix(source, "*"))
-	}
-	return targetPath == source
+	_, matched := p.match(targetPath)
+	return matched
 }
 
 // TargetMatchesPath reports whether target is the same site path as path,
@@ -438,59 +542,24 @@ func validSitePath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.HasPrefix(path, "/\\") && !hasSpaceOrControl(path)
 }
 
-func validSourceSyntax(path string) bool {
-	if strings.Contains(path, "/:") || strings.HasSuffix(path, "!") {
+// validInputTarget allows a source's parameters only in the target's path, so
+// a request cannot choose the host, query or fragment.
+func validInputTarget(p sourcePattern, target string) bool {
+	if strings.Contains(target, ":splat") && !p.splat {
 		return false
 	}
-	if !strings.Contains(path, "*") {
-		return true
-	}
-	return strings.Count(path, "*") == 1 && IsPatternSource(path)
-}
-
-func validInputTarget(source, target string) bool {
-	if !strings.Contains(target, ":splat") {
+	if !p.isPattern() {
 		return ValidTarget(target)
 	}
-	if !IsPatternSource(source) || !splatOnlyInPath(target) {
+	if tokensOutsidePath(target, p.params) {
 		return false
 	}
-	return ValidTarget(strings.ReplaceAll(target, ":splat", "splat"))
-}
-
-func splatOnlyInPath(target string) bool {
-	total := strings.Count(target, ":splat")
-	pathStart := 0
-	if !strings.HasPrefix(target, "/") {
-		schemeEnd := strings.Index(target, "://")
-		if schemeEnd < 0 {
-			return false
-		}
-		authority := target[schemeEnd+3:]
-		slash := strings.IndexByte(authority, '/')
-		if slash < 0 {
-			return false
-		}
-		pathStart = schemeEnd + 3 + slash
+	placeholders := map[string]string{}
+	for _, name := range p.params {
+		placeholders[name] = name
 	}
-	pathEnd := len(target)
-	if i := strings.IndexAny(target[pathStart:], "?#"); i >= 0 {
-		pathEnd = pathStart + i
-	}
-	return strings.Count(target[pathStart:pathEnd], ":splat") == total
-}
-
-// ExpandPatternTarget carries a pattern match's remaining path into target.
-// The expanded target is validated because the request path controls it.
-func ExpandPatternTarget(target, splat string) (string, bool) {
-	if !strings.Contains(target, ":splat") {
-		return target, true
-	}
-	expanded := strings.ReplaceAll(target, ":splat", splat)
-	if !ValidTarget(expanded) {
-		return "", false
-	}
-	return expanded, true
+	expanded, ok := expandTarget(target, placeholders)
+	return ok && ValidTarget(expanded)
 }
 
 func hasSpaceOrControl(s string) bool {
