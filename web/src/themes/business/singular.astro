@@ -17,7 +17,8 @@ const { entry, settings } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
 const cta = home ? navLinks(headerMenu, [])[0] : undefined;
-const heroCandidate = heroImageSrc(entry.seo.og_image ?? "", mediaOrigin, Astro.site?.origin);
+const cover = home ? undefined : entry.cover;
+const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || "", mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });
 const published = entry.type === "post" && entry.published_at ? new Date(entry.published_at) : null;
@@ -58,7 +59,7 @@ const sections = home ? homeSections(entry.body) : [];
       <h1>{entry.title}</h1>
     </header>
     {heroSrc && (
-      <Image class="business-article-image" src={heroSrc} alt={entry.title} width={1200} height={630} priority />
+      <Image class="business-article-image" src={heroSrc} alt={cover ? cover.alt : entry.title} width={cover?.width ?? 1200} height={cover?.height ?? 630} priority />
     )}
     <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />
   </article>

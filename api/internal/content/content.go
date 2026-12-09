@@ -98,7 +98,7 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
-	// Cover and Author are set only on admin reads.
+	// Cover is set on admin and public reads, Author only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
 }
@@ -284,7 +284,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 	if fb.appliesTo(lang) && slices.Contains(fb.Types, typ) {
 		fallbackLang = fb.Lang
 	}
-	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`,
+	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
@@ -295,7 +295,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.Cover, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
