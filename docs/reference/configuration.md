@@ -19,7 +19,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
 | `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
-| `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
+| `SITE_RENDER_MODE` | `live` | Public rendering mode, `live` or `static`, until an administrator saves the `render_mode` site setting |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
@@ -38,6 +38,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
 | `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
 | `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
+| `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |

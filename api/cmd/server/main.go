@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -102,13 +103,18 @@ func main() {
 		}
 	}
 	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
-	publishers := newPublishers(cfg, pool, settings)
+	// The deploy worker starts with jobs.Start, after settingsStore is set.
+	var settingsStore *sitesettings.Store
+	publishers := newPublishers(cfg, pool, settings, func(ctx context.Context) (bool, error) {
+		mode, err := settingsStore.RenderMode(ctx)
+		return mode == sitesettings.RenderStatic, err
+	})
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
-	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
+	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
 	mailer, adminURL := newMailer()
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
@@ -128,6 +134,9 @@ func main() {
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
+	settingsStore = sitesettings.NewStore(pool, notifier)
+	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
+	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -146,7 +155,6 @@ func main() {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
 
-	settingsStore := sitesettings.NewStore(pool, notifier)
 	var publicSettings sitesettings.PublicSource = settingsStore
 	// The front door reads maintenance mode and robots.txt from this cache on
 	// every request, so it exists even when the page cache is off.
@@ -200,10 +208,13 @@ func main() {
 		BotAuthKey:     signingKey,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
 			p, err := settingsCache.Public(ctx)
-			return sitecache.SiteBehavior{MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt}, err
+			return sitecache.SiteBehavior{
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				Static: p.RenderMode == sitesettings.RenderStatic,
+			}, err
 		},
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		siteConfig.StaticDir = cfg.StaticOutputDir
 	}
 	trustedProxies, err := sitecache.ParseTrustedProxies(cfg.TrustedProxies)
@@ -242,7 +253,7 @@ func main() {
 		LogRequests:      cfg.LogRequests,
 		Menus:            menuStore,
 		Terms:            terms.NewStore(pool, notifier),
-		Webhooks:         webhooks.NewStore(pool),
+		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
 		Previews:         previews.NewStore(pool),
 		TrustedProxies:   trustedProxies,
 		Settings:         settingsStore,
@@ -255,8 +266,11 @@ func main() {
 	if err != nil {
 		fatal("site front door", err)
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
+			if p, err := settingsCache.Public(ctx); err != nil || p.RenderMode != sitesettings.RenderStatic {
+				return nil
+			}
 			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {
 				if err := notifier.Trigger(ctx); err != nil {
 					slog.Error("queue initial static build", "event", "deploy.queue_failed", "err", err)

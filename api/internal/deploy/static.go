@@ -29,6 +29,10 @@ type StaticPublisher struct {
 	BuildCmd  string
 	Timeout   time.Duration
 	APIURL    string
+	// Active reports whether the site is in static mode; when it is set and
+	// reports false, a publish builds nothing, so live mode never waits for a
+	// build.
+	Active func(context.Context) (bool, error)
 }
 
 func (p *StaticPublisher) buildTimeout() time.Duration {
@@ -39,6 +43,15 @@ func (p *StaticPublisher) buildTimeout() time.Duration {
 }
 
 func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
+	if p.Active != nil {
+		active, err := p.Active(ctx)
+		if err != nil {
+			return fmt.Errorf("static build: read render mode: %w", err)
+		}
+		if !active {
+			return nil
+		}
+	}
 	if p.Pool == nil {
 		return errors.New("static build: database pool is not configured")
 	}

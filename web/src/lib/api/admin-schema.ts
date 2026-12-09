@@ -1393,7 +1393,7 @@ export interface paths {
         put?: never;
         /**
          * Create a preview share link for an entry
-         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise); contributors get 403. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
          */
         post: operations["createPreviewLink"];
         delete?: never;
@@ -2559,6 +2559,16 @@ export interface components {
             robots_txt: string;
             /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
             scheduled_publishing: boolean;
+            /**
+             * @description Saved rendering mode override; null follows the server environment
+             * @enum {string|null}
+             */
+            render_mode: "live" | "static" | null;
+            /**
+             * @description Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher
+             * @enum {string}
+             */
+            effective_render_mode: "live" | "static";
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2595,6 +2605,11 @@ export interface components {
             robots_txt?: string;
             /** @description Missing means true */
             scheduled_publishing?: boolean;
+            /**
+             * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
+             * @enum {string|null}
+             */
+            render_mode?: "live" | "static" | null;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };

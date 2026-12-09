@@ -160,7 +160,7 @@ func TestPublicAPIPurgeAndDisabledModes(t *testing.T) {
 
 	for name, configure := range map[string]func(*Config){
 		"rate disabled":  func(cfg *Config) { cfg.PublicAPIOff = true },
-		"static offline": func(cfg *Config) { cfg.StaticDir = t.TempDir() },
+		"static offline": func(cfg *Config) { cfg.StaticDir, _ = staticSite(t, staticFixtureFiles()) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var disabledHits atomic.Int64

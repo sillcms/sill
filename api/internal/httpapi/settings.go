@@ -22,7 +22,8 @@ func registerSettingsRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		s, err := d.Settings.Put(c.Context(), in)
+		u, _ := auth.UserFromContext(c)
+		s, err := d.Settings.Put(c.Context(), u.ID, in)
 		if err != nil {
 			return err
 		}
