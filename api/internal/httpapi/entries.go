@@ -70,7 +70,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		f := content.ListFilter{Type: c.Query("type"), Lang: c.Query("lang"), Status: c.Query("status"), Q: c.Query("q"),
-			Limit: limit, Offset: offset}
+			Sort: c.Query("sort"), Limit: limit, Offset: offset}
 		if raw := c.Query("translation_group"); raw != "" {
 			group, err := uuid.Parse(raw)
 			if err != nil {
@@ -92,14 +92,47 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.Assignee = &assignee
 		}
+		for _, id := range []struct {
+			name string
+			dst  **uuid.UUID
+		}{{"author", &f.Author}, {"tag", &f.Tag}} {
+			if raw := c.Query(id.name); raw != "" {
+				v, err := uuid.Parse(raw)
+				if err != nil {
+					return content.ValidationError{Msg: id.name + " must be a UUID", Field: id.name}
+				}
+				*id.dst = &v
+			}
+		}
+		for _, date := range []struct {
+			name string
+			dst  **time.Time
+			add  time.Duration
+		}{{"updated_from", &f.UpdatedFrom, 0}, {"updated_to", &f.UpdatedTo, 24 * time.Hour}} {
+			if raw := c.Query(date.name); raw != "" {
+				day, err := time.Parse(time.DateOnly, raw)
+				if err != nil {
+					return content.ValidationError{Msg: date.name + " must be a date (YYYY-MM-DD)", Field: date.name}
+				}
+				day = day.Add(date.add)
+				*date.dst = &day
+			}
+		}
+		if raw := c.Query("publish_month"); raw != "" {
+			month, err := time.Parse("2006-01", raw)
+			if err != nil {
+				return content.ValidationError{Msg: "publish_month must be a month (YYYY-MM)", Field: "publish_month"}
+			}
+			f.PublishMonth = &month
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}
-		list, err := d.Store.ListAll(c.Context(), f)
+		page, err := d.Store.ListPage(c.Context(), f)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return c.JSON(page)
 	})
 	adm.Get("/entries/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

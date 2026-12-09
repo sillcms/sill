@@ -106,7 +106,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -1992,6 +1992,8 @@ export interface components {
              * @description Admin list reads only, present when the entry's assignment has a due date.
              */
             due_at?: string;
+            /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
+            tags?: components["schemas"]["TermSummary"][];
         };
         EntryInput: {
             /** @enum {string} */
@@ -3281,6 +3283,18 @@ export interface operations {
                 scheduled_change?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
+                /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
+                author?: string;
+                /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
+                tag?: string;
+                /** @description Lists entries last edited on or after this UTC day (YYYY-MM-DD) */
+                updated_from?: string;
+                /** @description Lists entries last edited on or before this UTC day (YYYY-MM-DD) */
+                updated_to?: string;
+                /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
+                publish_month?: string;
+                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
+                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
             header?: never;
             path?: never;
@@ -3296,6 +3310,35 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"][];
+                        /**
+                         * Format: int64
+                         * @description Entries matching every filter, across all pages
+                         */
+                        total: number;
+                        /** @description Entries per status, with every filter applied except status; every status is present */
+                        status_counts: {
+                            /** Format: int64 */
+                            draft: number;
+                            /** Format: int64 */
+                            scheduled: number;
+                            /** Format: int64 */
+                            published: number;
+                            /** Format: int64 */
+                            private: number;
+                            /** Format: int64 */
+                            trash: number;
+                        };
+                        /** @description Entries per author, with every filter applied except author, most entries first */
+                        author_counts: {
+                            /**
+                             * Format: uuid
+                             * @description null for entries whose author was deleted
+                             */
+                            id: string | null;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
                     };
                 };
             };
