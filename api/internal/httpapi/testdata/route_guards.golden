@@ -23,6 +23,7 @@ GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed autho
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -74,6 +75,7 @@ POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=40
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
