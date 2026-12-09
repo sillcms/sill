@@ -3,9 +3,12 @@ name: linked-issue
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  # The pull request was checked before it entered the queue; the queue's
+  # commit only needs the required status to report.
+  merge_group:
 
 concurrency:
-  group: linked-issue-${{ github.event.pull_request.number }}
+  group: linked-issue-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,6 +21,8 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: The pull request closes an issue and its title names it
+        # Dependabot's version bumps have no issue to close.
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

@@ -37,13 +37,14 @@ export default defineConfig({
   outDir,
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
+  build: {
+    inlineStylesheets: "never",
+  },
   integrations: [policyFiles()],
   // Resizing is only allowed for the media host baked in here, so pages must use the same one.
   vite: {
     build: {
-      // Astro inlines small processed scripts into the HTML. Keep them as files so the
-      // pre-paint color-scheme read stays the only inline script (strict script-src CSP).
-      assetsInlineLimit: (filePath) => (filePath.endsWith(".js") ? false : undefined),
+      assetsInlineLimit: 0,
     },
     define: {
       __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),

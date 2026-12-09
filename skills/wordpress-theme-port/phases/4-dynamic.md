@@ -10,7 +10,7 @@ Separate theme presentation from application behavior. Put request-time presenta
 - Convert a fixed sidebar or widget to an Astro component. Editor-managed widget areas are not built.
 - Convert a trusted, known shortcode's presentation during content migration or in the Portable Text renderer. There is no shortcode or custom-block extension API.
 
-Search and comments are also absent. Track these surfaces in the **Content features** epic instead of adding placeholders that imply persistence or administration.
+Comments are absent. Track that surface in the **Content features** epic instead of adding placeholders that imply persistence or administration.
 
 ## Separate plugin behavior
 

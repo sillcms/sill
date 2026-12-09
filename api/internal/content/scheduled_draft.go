@@ -199,9 +199,14 @@ func scheduledUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User,
 }
 
 func permanentApplyReason(err error) (string, bool) {
-	var validation interface{ ValidationField() string }
+	var validation interface {
+		error
+		ValidationField() string
+	}
 	switch {
-	case errors.As(err, &validation), errors.Is(err, db.ErrConflict), errors.Is(err, ErrForbidden):
+	case errors.As(err, &validation):
+		return validation.Error(), true
+	case errors.Is(err, db.ErrConflict), errors.Is(err, ErrForbidden):
 		return err.Error(), true
 	case db.IsUniqueViolation(err):
 		return "the scheduled change conflicts with existing content", true

@@ -486,6 +486,32 @@ func TestPublicAPIMediaTextKeepsBlockValues(t *testing.T) {
 	}
 }
 
+func TestPublicAPIMediaTextKeepsDecorativeImageAltEmpty(t *testing.T) {
+	app, pool := testApp(t)
+	lang := publicAPILanguage(t, pool)
+	key := "2026/12/" + uuid.NewString() + ".png"
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status)
+		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live')`, uuid.New(), key); err != nil {
+		t.Fatalf("insert media: %v", err)
+	}
+	published := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	body := `[{"_type":"image","src":"/media/` + key + `","alt":"","decorative":true,"width":1200,"height":800}]`
+	insertPublicAPIEntry(t, pool, lang, "decorative-media", "published", &published, nil, body, "")
+
+	status, raw := apiRequest(t, app, http.MethodGet, "/api/public/v1/entries/post/"+lang+"/decorative-media", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body %s", status, raw)
+	}
+	entry := decodePublicAPIBody(t, raw)["data"].(map[string]any)
+	image := entry["body"].([]any)[0].(map[string]any)
+	if image["alt"] != "" {
+		t.Fatalf("decorative image alt = %v, want empty", image["alt"])
+	}
+	if image["caption"] != "library caption" {
+		t.Fatalf("decorative image caption = %v, want library caption", image["caption"])
+	}
+}
+
 func TestPublicAPIResolvesMediaTextByLanguage(t *testing.T) {
 	app, pool := testApp(t)
 	translatedLang := publicAPILanguage(t, pool)
