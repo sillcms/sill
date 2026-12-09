@@ -1,6 +1,7 @@
 // XML sitemap generation. Kept free of Astro APIs so Bun tests can exercise it directly.
 import type { Entry, Language, SiteSettings, Term } from "./cms";
 import { blogPath, entryPath, termPath } from "./paths";
+import { termHasNoindex } from "./terms";
 
 export type SitemapAlternate = { hreflang: string; href: string };
 export type SitemapUrl = { loc: string; lastmod?: string | undefined; alternates: SitemapAlternate[] };
@@ -62,9 +63,11 @@ function blogIndexUrl(entries: Entry[], langs: Language[], site: string | URL, l
 }
 
 // Term archives with no published entries are left out as thin pages, and so
-// are their hreflang references.
+// are noindex archives and the hreflang references to both.
 function termUrls(terms: Term[], langs: Language[], site: string | URL, lang: string): SitemapUrl[] {
-  const listed = terms.filter((term) => (term.count ?? 0) > 0 && langs.some((candidate) => candidate.code === term.lang));
+  const listed = terms.filter(
+    (term) => (term.count ?? 0) > 0 && !termHasNoindex(term) && langs.some((candidate) => candidate.code === term.lang),
+  );
   const defaultLang = langs.find((candidate) => candidate.is_default)?.code;
   const order = new Map(langs.map((candidate, index) => [candidate.code, index]));
   return listed

@@ -2468,7 +2468,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Term"
+                        "$ref": "#/components/schemas/AdminTerm"
                       }
                     }
                   }
@@ -2521,7 +2521,7 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Term"
+                      "$ref": "#/components/schemas/AdminTerm"
                     }
                   }
                 }
@@ -2555,6 +2555,53 @@
       }
     },
     "/api/v1/admin/terms/{id}": {
+      "get": {
+        "operationId": "getTerm",
+        "summary": "Get a term",
+        "tags": [
+          "terms"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminTerm"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "put": {
         "operationId": "updateTerm",
         "summary": "Update a term",
@@ -2589,7 +2636,7 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Term"
+                      "$ref": "#/components/schemas/AdminTerm"
                     }
                   }
                 }
@@ -5295,6 +5342,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "robots": {
+            "type": "string",
+            "description": "Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap"
           }
         },
         "description": "Term SEO metadata; title and description override the matching archive template"
@@ -5356,6 +5407,45 @@
           "translation_group",
           "created_at",
           "updated_at"
+        ]
+      },
+      "AdminTerm": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Term"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "search_appearance": {
+                "$ref": "#/components/schemas/TermSearchAppearance"
+              }
+            },
+            "required": [
+              "search_appearance"
+            ]
+          }
+        ]
+      },
+      "TermSearchAppearance": {
+        "type": "object",
+        "description": "Which search fields the term sets itself; a title or description it leaves blank uses the archive templates",
+        "properties": {
+          "own_title": {
+            "type": "boolean"
+          },
+          "own_description": {
+            "type": "boolean"
+          },
+          "noindex": {
+            "type": "boolean",
+            "description": "seo.robots contains noindex"
+          }
+        },
+        "required": [
+          "own_title",
+          "own_description",
+          "noindex"
         ]
       },
       "CountedTerm": {

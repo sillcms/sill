@@ -18,7 +18,11 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		out := make([]terms.AdminTerm, len(list))
+		for i, term := range list {
+			out[i] = terms.ForAdmin(term)
+		}
+		return sendData(c, fiber.StatusOK, out)
 	})
 	adm.Post("/terms", auth.Require(auth.CapTermsManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[terms.Input](c)
@@ -29,7 +33,18 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusCreated, term)
+		return sendData(c, fiber.StatusCreated, terms.ForAdmin(term))
+	})
+	adm.Get("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		term, err := d.Terms.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, terms.ForAdmin(term))
 	})
 	adm.Put("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -44,7 +59,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, term)
+		return sendData(c, fiber.StatusOK, terms.ForAdmin(term))
 	})
 	adm.Delete("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

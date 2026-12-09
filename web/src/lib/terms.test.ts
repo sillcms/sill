@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Language } from "./cms";
 import { termPath } from "./paths";
 import { PAGE_SIZE } from "./pagination";
-import { archiveAlternates, renderTermTemplate, resolveTermSeo, termVersions } from "./terms";
+import { archiveAlternates, archiveRobots, renderTermTemplate, resolveTermSeo, termVersions } from "./terms";
 
 const langs: Language[] = [
   { code: "en", url_prefix: "", is_default: true, direction: "ltr" },
@@ -40,6 +40,23 @@ const news = { taxonomy: "category" as const, lang: "en", slug: "news", name: "N
 test("an empty archive offers no alternates even when a translation has entries", () => {
   const archive = { term: { ...news, count: 0 }, entries: [], translations: [{ id: "t2", lang: "de", slug: "neuigkeiten", count: 3 }] };
   expect(archiveAlternates(archive, langs, 1)).toEqual([]);
+});
+
+test("a noindex archive offers no alternates", () => {
+  const entry = { id: "e1" } as never;
+  const translations = [{ id: "t2", lang: "de", slug: "neuigkeiten", count: 3 }];
+  const indexed = { term: { ...news, count: 3 }, entries: [entry], translations };
+  expect(archiveAlternates(indexed, langs, 1)).not.toEqual([]);
+  const hidden = { ...indexed, term: { ...indexed.term, seo: { robots: "noindex" } } };
+  expect(archiveAlternates(hidden, langs, 1)).toEqual([]);
+});
+
+test("archiveRobots uses the term's robots value and marks an empty archive noindex", () => {
+  expect(archiveRobots({}, false)).toBe("");
+  expect(archiveRobots({ seo: { robots: " noindex, nofollow " } }, false)).toBe("noindex, nofollow");
+  expect(archiveRobots({ seo: { robots: "nofollow" } }, false)).toBe("nofollow");
+  expect(archiveRobots({ seo: { robots: "nofollow" } }, true)).toBe("noindex");
+  expect(archiveRobots({ seo: { robots: "noindex, nofollow" } }, true)).toBe("noindex, nofollow");
 });
 
 test("a later archive page keeps its page number only where the translation has that page", () => {

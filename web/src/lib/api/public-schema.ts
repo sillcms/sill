@@ -234,6 +234,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */

@@ -872,6 +872,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "robots": {
+            "type": "string",
+            "description": "Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap"
           }
         },
         "description": "Term SEO metadata; title and description override the matching archive template"

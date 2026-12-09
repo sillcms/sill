@@ -122,6 +122,16 @@ test("languageSitemapXml lists term archives with entries and their translations
   expect(xml).not.toContain("/category/empty/");
 });
 
+test("languageSitemapXml leaves out noindex term archives and their hreflang references", () => {
+  const en = makeTerm({});
+  const de = makeTerm({ id: "term-2", lang: "de", slug: "neuigkeiten", seo: { robots: "NoIndex, follow" } });
+  const enXml = languageSitemapXml([], langs, "https://example.test", "en", { terms: [en, de] });
+  expect(enXml).toContain("<loc>https://example.test/category/news/</loc>");
+  expect(enXml).not.toContain("neuigkeiten");
+  const deXml = languageSitemapXml([], langs, "https://example.test", "de", { terms: [en, de] });
+  expect(deXml).not.toContain("neuigkeiten");
+});
+
 test("blogIndexAlternates lists every language's blog index and x-default, as the sitemap does", () => {
   const alternates = blogIndexAlternates(langs, "https://example.test");
   expect(alternates).toEqual([

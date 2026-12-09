@@ -11,7 +11,7 @@ import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCach
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { archiveAlternates, archiveVersions, resolveTermSeo } from "../lib/terms";
+import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
@@ -190,7 +190,7 @@ const listNav = listBase ? pageNeighbours(listBase, listPage, listTotal) : {};
 const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
 const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
-const archiveEmpty = archive ? archive.entries.length === 0 : false;
+const archiveRobotsContent = archive ? archiveRobots(archive.term, archive.entries.length === 0) : "";
 const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
 const archiveSeo = archive ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang)) : undefined;
 const theme = getTheme();
@@ -225,7 +225,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {archiveSeo!.description && <meta slot="head" name="description" content={archiveSeo!.description} />}
-    {archiveEmpty && <meta slot="head" name="robots" content="noindex" />}
+    {archiveRobotsContent && <meta slot="head" name="robots" content={archiveRobotsContent} />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
     <ArchiveTemplate
       posts={archive.entries}

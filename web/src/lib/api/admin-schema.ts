@@ -579,7 +579,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get a term */
+        get: operations["getTerm"];
         /**
          * Update a term
          * @description Language and taxonomy cannot change while entries or child terms use the term.
@@ -1303,6 +1304,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -1322,6 +1325,16 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             seo: components["schemas"]["TermSeo"];
+        };
+        AdminTerm: components["schemas"]["Term"] & {
+            search_appearance: components["schemas"]["TermSearchAppearance"];
+        };
+        /** @description Which search fields the term sets itself; a title or description it leaves blank uses the archive templates */
+        TermSearchAppearance: {
+            own_title: boolean;
+            own_description: boolean;
+            /** @description seo.robots contains noindex */
+            noindex: boolean;
         };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
@@ -3308,7 +3321,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"][];
+                        data: components["schemas"]["AdminTerm"][];
                     };
                 };
             };
@@ -3342,7 +3355,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["AdminTerm"];
                     };
                 };
             };
@@ -3351,6 +3364,35 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminTerm"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3376,7 +3418,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["AdminTerm"];
                     };
                 };
             };

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,38 @@ type Term struct {
 	ParentID         *uuid.UUID      `json:"parent_id,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
+}
+
+// SearchAppearance says which search fields a term sets itself; a title or
+// description it leaves blank falls back to the site's archive templates.
+// Noindex uses the renderer's and sitemap's test: seo.robots contains
+// "noindex" in any case.
+type SearchAppearance struct {
+	OwnTitle       bool `json:"own_title"`
+	OwnDescription bool `json:"own_description"`
+	Noindex        bool `json:"noindex"`
+}
+
+// AdminTerm is the term shape of the admin API.
+type AdminTerm struct {
+	Term
+	SearchAppearance SearchAppearance `json:"search_appearance"`
+}
+
+// ForAdmin adds the term's search appearance. Stored SEO that does not decode
+// counts as unset.
+func ForAdmin(t Term) AdminTerm {
+	var seo struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Robots      string `json:"robots"`
+	}
+	_ = json.Unmarshal(t.SEO, &seo)
+	return AdminTerm{Term: t, SearchAppearance: SearchAppearance{
+		OwnTitle:       strings.TrimSpace(seo.Title) != "",
+		OwnDescription: strings.TrimSpace(seo.Description) != "",
+		Noindex:        strings.Contains(strings.ToLower(seo.Robots), "noindex"),
+	}}
 }
 
 // Summary is the term shape embedded in a public entry response.
@@ -487,7 +520,7 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
-	for _, key := range []string{"title", "description"} {
+	for _, key := range []string{"title", "description", "robots"} {
 		if v, present := seo[key]; present {
 			if _, ok := v.(string); !ok {
 				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}

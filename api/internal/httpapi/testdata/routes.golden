@@ -39,6 +39,7 @@ GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
 GET /api/v1/admin/menus/:id 2
 GET /api/v1/admin/terms 2
+GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/webhooks 2

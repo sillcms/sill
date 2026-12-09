@@ -29,7 +29,7 @@ export type SearchHit = {
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string; url?: string };
 export type Taxonomy = "category" | "tag";
-export type TermSeo = { title?: string; description?: string };
+export type TermSeo = { title?: string; description?: string; robots?: string };
 export type Term = {
   id: string;
   taxonomy: Taxonomy;
