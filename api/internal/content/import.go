@@ -25,7 +25,7 @@ type ImportEntry struct {
 // created, the deploy notifier runs once with their combined tags.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := lockLanguagesTx(ctx, tx); err != nil {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
 		langs, err := redirects.ActiveLanguages(ctx, tx)

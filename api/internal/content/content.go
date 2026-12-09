@@ -358,6 +358,9 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		group = *in.TranslationGroup
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
@@ -485,6 +488,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Entry{}, err
@@ -493,7 +499,8 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 	})
 }
 
-// writeLockedTx is write with the entries row already locked in tx.
+// writeLockedTx is write with redirects.LockAddressesTx held and the entries
+// row already locked in tx.
 func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	id := before.ID
@@ -640,16 +647,10 @@ func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, 
 }
 
 // checkReservedPathTx rejects entries whose public path is a blog index or
-// language home, which the site renders itself. A page's slug can collide with
-// a language URL prefix, so for a page it first blocks language writes until
-// tx ends: languages.Store takes a conflicting lock before checking its
-// prefixes against pages, so one of the two checks sees the other's write.
+// language home, which the site renders itself. tx must hold
+// redirects.LockAddressesTx: a page slug can collide with a language URL
+// prefix, which languages.Store checks after taking a conflicting lock.
 func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
-	if in.Type == "page" {
-		if err := lockLanguagesTx(ctx, tx); err != nil {
-			return err
-		}
-	}
 	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
 		return err
@@ -658,13 +659,6 @@ func checkReservedPathTx(ctx context.Context, tx pgx.Tx, in Input) error {
 		return ValidationError{Msg: "slug would take over the blog index or a language home page", Field: "slug"}
 	}
 	return nil
-}
-
-// lockLanguagesTx keeps language writes out until tx ends while letting other
-// entry writes through.
-func lockLanguagesTx(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE MODE`)
-	return err
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)

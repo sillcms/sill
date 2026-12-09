@@ -39,6 +39,9 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 		return MergeResult{}, ValidationError{Msg: "a term cannot be merged into itself", Field: "into_id"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (MergeResult, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return MergeResult{}, err
+		}
 		locked, err := collect(tx.Query(ctx, `SELECT `+cols+` FROM terms
 			WHERE id = ANY($1) ORDER BY id FOR UPDATE`, []uuid.UUID{id, intoID}))
 		if err != nil {
@@ -121,9 +124,6 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 	})
 }
 
-// archivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
-const archivePageSize = 10
-
 // recordMoveTx records redirects from from's archive address to to's, owned by
 // owner: one for the first page, one for its page/1/ alias, and one for each
 // later page from's published entries fill now. It returns the first-page redirect, or nil when none was
@@ -151,7 +151,7 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 	if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+"page/1/", target, manageRedirects); err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
 	}
-	pages := (published + archivePageSize - 1) / archivePageSize
+	pages := (published + redirects.ArchivePageSize - 1) / redirects.ArchivePageSize
 	for page := int64(2); page <= pages; page++ {
 		suffix := fmt.Sprintf("page/%d/", page)
 		if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+suffix, target+suffix, manageRedirects); err != nil {

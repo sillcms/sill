@@ -2,16 +2,33 @@ package redirects
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// ArchivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
+const ArchivePageSize = 10
+
+// LockAddressesTx blocks language writes, which move every public address of a
+// language, until tx ends; entry and term writes do not block each other. A
+// write that can change a public entry or term address takes it before any row
+// lock, so it and a language move each see the other's committed result.
+func LockAddressesTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `LOCK TABLE languages IN SHARE MODE`)
+	return err
+}
 
 // addressMove is one public address a language change moves, owned by the
 // entry or term served there, or by neither for a language home or blog index.
 type addressMove struct {
 	from, to        string
 	entryID, termID *uuid.UUID
+}
+
+func homePath(code string, langs []Language) string {
+	return EntryPath(EntryRef{Type: "page", Slug: "home", Lang: code}, langs)
 }
 
 func urlPrefix(lang Language) string {
@@ -21,63 +38,135 @@ func urlPrefix(lang Language) string {
 	return lang.URLPrefix
 }
 
-// RecordLanguageMoveTx records permanent redirects for every language active
-// both before and after a change whose URL prefix differs: from its home, blog
-// index, published entries and term archives to their new addresses. An old
-// address the change hands to another language is left to that language.
-// Redirects at addresses nothing served before are removed, since content now
-// lives there, and redirects pointing at a moved address follow it.
+// archiveMoves moves an archive's first page, its page/1/ alias and each later
+// page its published entries fill.
+func archiveMoves(from, to string, published int64, termID *uuid.UUID) []addressMove {
+	moves := []addressMove{{from: from, to: to, termID: termID}, {from: from + "page/1/", to: to, termID: termID}}
+	pages := (published + ArchivePageSize - 1) / ArchivePageSize
+	for page := int64(2); page <= pages; page++ {
+		suffix := fmt.Sprintf("page/%d/", page)
+		moves = append(moves, addressMove{from: from + suffix, to: to + suffix, termID: termID})
+	}
+	return moves
+}
+
+// RecordLanguageMoveTx updates redirects for a change from the active
+// languages before to those after. A language that starts serving a home no
+// language served before drops redirects that would shadow it: at its home and
+// blog pages, and every entry or term redirect under its prefix. Every language
+// active on both sides whose URL prefix differs gets permanent redirects from
+// its old home, blog pages, published entries and term archive pages to their
+// new addresses. An old address the change hands to another language is left
+// to that language, and so are the old home and blog pages when another
+// language now serves that home. Redirects at addresses nothing served before
+// are removed, and redirects pointing at a moved address follow it.
 func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Language) error {
+	b := &pgx.Batch{}
+	oldHomes := map[string]bool{}
+	for _, l := range before {
+		oldHomes[homePath(l.Code, before)] = true
+	}
+	newHomes := map[string]string{}
+	for _, l := range after {
+		home := homePath(l.Code, after)
+		newHomes[home] = l.Code
+		if !oldHomes[home] {
+			b.Queue(`DELETE FROM redirects WHERE source_path = $1 OR source_path = $1 || 'blog/'
+				OR left(source_path, length($1) + 10) = $1 || 'blog/page/'
+				OR (left(source_path, length($1)) = $1 AND (entry_id IS NOT NULL OR term_id IS NOT NULL))`, home)
+		}
+	}
+
 	changed := []string{}
-	for _, b := range before {
-		for _, a := range after {
-			if a.Code == b.Code && urlPrefix(a) != urlPrefix(b) {
-				changed = append(changed, a.Code)
+	for _, bl := range before {
+		for _, al := range after {
+			if al.Code == bl.Code && urlPrefix(al) != urlPrefix(bl) {
+				changed = append(changed, al.Code)
 			}
 		}
 	}
-	if len(changed) == 0 {
+	if len(changed) > 0 {
+		moves, err := languageMoves(ctx, tx, changed, before, after, newHomes)
+		if err != nil {
+			return err
+		}
+		queueMoves(b, moves)
+	}
+	if b.Len() == 0 {
 		return nil
+	}
+	results := tx.SendBatch(ctx, b)
+	for range b.Len() {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	return results.Close()
+}
+
+func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string) ([]addressMove, error) {
+	posts := map[string]int64{}
+	rows, err := tx.Query(ctx, `SELECT lang, count(*)::bigint FROM entries
+		WHERE status = 'published' AND type = 'post' AND lang = ANY($1) GROUP BY lang`, changed)
+	if err != nil {
+		return nil, err
+	}
+	var lang string
+	var count int64
+	if _, err := pgx.ForEachRow(rows, []any{&lang, &count}, func() error {
+		posts[lang] = count
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	moves := []addressMove{}
 	for _, code := range changed {
-		home := EntryRef{Type: "page", Slug: "home", Lang: code}
-		from, to := EntryPath(home, before), EntryPath(home, after)
-		moves = append(moves, addressMove{from: from, to: to}, addressMove{from: from + "blog/", to: to + "blog/"})
+		from, to := homePath(code, before), homePath(code, after)
+		if owner, ok := newHomes[from]; ok && owner != code {
+			continue
+		}
+		moves = append(moves, addressMove{from: from, to: to})
+		moves = append(moves, archiveMoves(from+"blog/", to+"blog/", posts[code], nil)...)
 	}
 
-	rows, err := tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
+	rows, err = tx.Query(ctx, `SELECT id, type, slug, lang FROM entries
 		WHERE status = 'published' AND lang = ANY($1) AND NOT (type = 'page' AND slug = 'home')`, changed)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var id uuid.UUID
 	var e EntryRef
-	_, err = pgx.ForEachRow(rows, []any{&id, &e.Type, &e.Slug, &e.Lang}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &e.Type, &e.Slug, &e.Lang}, func() error {
 		if !EntryPathReserved(e, before) {
 			entryID := id
 			moves = append(moves, addressMove{from: EntryPath(e, before), to: EntryPath(e, after), entryID: &entryID})
 		}
 		return nil
-	})
-	if err != nil {
-		return err
+	}); err != nil {
+		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT id, taxonomy, slug, lang FROM terms WHERE lang = ANY($1)`, changed)
+	rows, err = tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang,
+			(SELECT count(*) FROM entry_terms et
+				JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
+				WHERE et.term_id = t.id)::bigint
+		FROM terms t WHERE t.lang = ANY($1)`, changed)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var t TermRef
-	_, err = pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&id, &t.Taxonomy, &t.Slug, &t.Lang, &count}, func() error {
 		termID := id
-		moves = append(moves, addressMove{from: TermPath(t, before), to: TermPath(t, after), termID: &termID})
+		moves = append(moves, archiveMoves(TermPath(t, before), TermPath(t, after), count, &termID)...)
 		return nil
-	})
-	if err != nil {
-		return err
+	}); err != nil {
+		return nil, err
 	}
+	return moves, nil
+}
 
+func queueMoves(b *pgx.Batch, moves []addressMove) {
 	froms := map[string]bool{}
 	tos := map[string]bool{}
 	for _, m := range moves {
@@ -90,7 +179,6 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 			newlyServed = append(newlyServed, to)
 		}
 	}
-	b := &pgx.Batch{}
 	b.Queue(`DELETE FROM redirects WHERE source_path = ANY($1)`, newlyServed)
 	for _, m := range moves {
 		if m.from == m.to || tos[m.from] {
@@ -107,12 +195,4 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 			WHERE redirects.entry_id = EXCLUDED.entry_id OR redirects.term_id = EXCLUDED.term_id`,
 			m.from, uuid.New(), m.to, m.entryID, m.termID)
 	}
-	results := tx.SendBatch(ctx, b)
-	for range b.Len() {
-		if _, err := results.Exec(); err != nil {
-			_ = results.Close()
-			return err
-		}
-	}
-	return results.Close()
 }

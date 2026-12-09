@@ -56,8 +56,17 @@ func TestPrefixChangeRedirectsOldAddresses(t *testing.T) {
 	insertPublished(t, pool, "page", "de", "about")
 	insertPublished(t, pool, "post", "de", "hello")
 	insertPage(t, pool, "de", "unpublished")
-	if _, err := pool.Exec(ctx, `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
-		VALUES (gen_random_uuid(), 'category', 'de', 'news', 'News', gen_random_uuid())`); err != nil {
+	// Eleven posts in news fill two pages of the blog index and of its archive.
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, title, status, published_at)
+		SELECT gen_random_uuid(), 'post', 'post-' || n, 'de', gen_random_uuid(), 'Post', 'published', now()
+		FROM generate_series(1, 10) n`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `WITH term AS (
+			INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
+			VALUES (gen_random_uuid(), 'category', 'de', 'news', 'News', gen_random_uuid()) RETURNING id)
+		INSERT INTO entry_terms (entry_id, term_id)
+		SELECT e.id, term.id FROM entries e, term WHERE e.lang = 'de' AND e.type = 'post'`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -77,6 +86,13 @@ func TestPrefixChangeRedirectsOldAddresses(t *testing.T) {
 		"/de/blog/hello/":    "/deu/blog/hello/",
 		"/de/category/news/": "/deu/category/news/",
 		"/de/unpublished/":   "",
+
+		"/de/blog/page/1/":          "/deu/blog/",
+		"/de/blog/page/2/":          "/deu/blog/page/2/",
+		"/de/blog/page/3/":          "",
+		"/de/category/news/page/1/": "/deu/category/news/",
+		"/de/category/news/page/2/": "/deu/category/news/page/2/",
+		"/de/category/news/page/3/": "",
 	})
 
 	// Going back must not leave /de/about/ redirecting to /deu/about/ and back.
@@ -88,6 +104,19 @@ func TestPrefixChangeRedirectsOldAddresses(t *testing.T) {
 		"/deu/about/": "/de/about/",
 		"/de/":        "",
 		"/deu/":       "/de/",
+	})
+
+	// Another language taking over the vacated /deu/ prefix serves it, so the
+	// redirects the move left there go.
+	if _, err := s.Create(ctx, Input{Code: "nl", Name: "Nederlands", URLPrefix: ptr("deu")}); err != nil {
+		t.Fatal(err)
+	}
+	wantTargets(t, pool, map[string]string{
+		"/deu/":               "",
+		"/deu/about/":         "",
+		"/deu/blog/page/2/":   "",
+		"/deu/category/news/": "",
+		"/de/about/":          "",
 	})
 }
 
