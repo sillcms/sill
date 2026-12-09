@@ -451,15 +451,47 @@ func TestLeaveSitePasswordGuessesAreLimited(t *testing.T) {
 
 func TestOAuthTokenCannotChangeTheAccount(t *testing.T) {
 	app, pool := newApp(t)
-	userID, _, _ := passwordUser(t, pool, auth.RoleEditor)
+	userID, email, _ := passwordUser(t, pool, auth.RoleEditor)
+	mediaID := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+		VALUES ($1, $2, 'f', 'image/png', 1, 'x')`, mediaID, "2026/12/"+mediaID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO email_changes (user_id, new_email, expires_at)
+		VALUES ($1, 'pending@example.test', now() + interval '1 hour')`, userID); err != nil {
+		t.Fatal(err)
+	}
 	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
 	for _, r := range []struct{ method, path, body string }{
 		{http.MethodPatch, "/api/v1/admin/session", `{"name":"Agent"}`},
+		{http.MethodPut, "/api/v1/admin/session/avatar", `{"media_id":"` + mediaID.String() + `"}`},
+		{http.MethodDelete, "/api/v1/admin/session/avatar", ""},
 		{http.MethodPost, "/api/v1/admin/session/email-change", `{"new_email":"agent@example.test","current_password":"` + sessionPassword + `"}`},
+		{http.MethodPost, "/api/v1/admin/session/email-change/resend", ""},
+		{http.MethodDelete, "/api/v1/admin/session/email-change", ""},
 		{http.MethodDelete, "/api/v1/admin/session/account", `{"current_password":"` + sessionPassword + `"}`},
 	} {
 		if status, body := request(t, app, r.method, r.path, token, r.body); status != http.StatusForbidden {
 			t.Errorf("%s %s with an OAuth token = %d %s, want 403", r.method, r.path, status, body)
 		}
+	}
+	var name, pendingEmail string
+	var avatar *uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT u.name, u.avatar_media_id, c.new_email
+		FROM users u JOIN email_changes c ON c.user_id = u.id WHERE u.id = $1`, userID).Scan(&name, &avatar, &pendingEmail); err != nil {
+		t.Fatalf("account or pending change gone after OAuth calls: %v", err)
+	}
+	if name != "Person" || avatar != nil || pendingEmail != "pending@example.test" {
+		t.Fatalf("OAuth calls changed the account: name %q, avatar %v, pending %q", name, avatar, pendingEmail)
+	}
+
+	cookie := sessionCookie(t, login(t, app, email, sessionPassword)).Value
+	resp := cookieRequest(t, app, http.MethodPatch, "/api/v1/admin/session", cookie, true, `{"name":"Person Again"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH with the session cookie = %d, want 200", resp.StatusCode)
+	}
+	resp = cookieRequest(t, app, http.MethodPut, "/api/v1/admin/session/avatar", cookie, true, `{"media_id":"`+mediaID.String()+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT avatar with the session cookie = %d, want 200", resp.StatusCode)
 	}
 }
