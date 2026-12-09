@@ -101,7 +101,7 @@ func TestRedirectToolsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != fiber.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/csv") ||
 		string(body) != "source_path,target,status\n/news/:slug/,/blog/:slug/,301\n/old-a/,/a/,301\n/old-b/,/b/,302\n" {
@@ -118,7 +118,7 @@ func csvRequest(t *testing.T, app *fiber.App, path, token, body string) (int, []
 	if err != nil {
 		t.Fatalf("POST %s: %v", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
