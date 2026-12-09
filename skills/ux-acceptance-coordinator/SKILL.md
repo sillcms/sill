@@ -19,8 +19,8 @@ The journeys in `acceptance/journeys/` describe editor tasks in the admin app. U
 1. Read the selected journey in `acceptance/journeys/`.
 2. Check its `status` and `requires` frontmatter. If the status is `needs-profile`, report the missing requirements and stop. Do not substitute a simpler setup or relax the journey.
 3. Read the tester instructions in `acceptance/tester/SKILL.md`.
-4. Start one disposable stack with its own database, for example `docker compose -p ux-<run-id> --profile app up -d`, then create the journey's users with `cms user create` and its content through the admin API using the administrator token.
-5. Record the run ID, the start URL (the admin app's login page) and a run-data file under `acceptance/runs/<run-id>/` holding the tokens and seeded IDs. Never send the run-data file or any token to the tester.
+4. Run `scripts/acceptance-stack.sh up <run-id>`. It starts the compose services and the admin dev server with their own project, database and ports, waits for `/readyz`, writes `acceptance/runs/<run-id>/run.json` and prints the start URL. Use the file's `database_url` with `cms user create` for the journey's users, then seed its content through the admin API using the administrator token.
+5. Add the tokens and seeded IDs to the run-data file under `acceptance/runs/<run-id>/`. Never send the run-data file or any token to the tester.
 
 ## Isolate the tester
 
@@ -49,4 +49,4 @@ Classify the run as one of:
 
 Report the functional result separately from UX findings, with the path taken, failed or confusing actions, evidence and check results. File each confirmed UX issue as a GitHub issue with its screenshot.
 
-Stop the exact stack after collecting evidence, even when the journey fails: `docker compose -p ux-<run-id> down -v`. Keep it running only when the owner asks to inspect it.
+Stop the exact stack after collecting evidence, even when the journey fails: `scripts/acceptance-stack.sh down <run-id>`. Keep it running only when the owner asks to inspect it.
