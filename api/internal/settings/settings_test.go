@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
@@ -474,14 +475,14 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	if err != nil || got.SiteURL != "https://moved.example" {
 		t.Fatalf("put new address = %+v, %v", got, err)
 	}
-	if calls := notify.Calls(); len(calls) != 1 {
-		t.Fatalf("notified tags after an address-only change = %v, want no new republish", calls)
+	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
+		t.Fatalf("notified tags after an address-only change = %v, want a second site purge", calls)
 	}
 	if _, err := store.Put(ctx, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
 		t.Fatalf("put maintenance off: %v", err)
 	}
-	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
-		t.Fatalf("notified tags after turning maintenance off = %v, want a second site purge", calls)
+	if calls := notify.Calls(); len(calls) != 3 || calls[2][0] != "site" {
+		t.Fatalf("notified tags after turning maintenance off = %v, want a third site purge", calls)
 	}
 
 	if _, err := store.Put(ctx, Input{}); err != nil {
@@ -489,5 +490,41 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	}
 	if got, err = store.Get(ctx); err != nil || !got.ScheduledPublishing || got.MaintenanceMode || got.SiteURL != "" {
 		t.Fatalf("after put without the fields = %+v, %v; want defaults", got, err)
+	}
+}
+
+func TestPutRefusesStaleRead(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	ctx := t.Context()
+
+	if _, err := store.Put(ctx, Input{}); err != nil {
+		t.Fatalf("first put: %v", err)
+	}
+	read, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if _, err := store.Put(ctx, Input{MaintenanceMode: true, UpdatedAt: read.UpdatedAt}); err != nil {
+		t.Fatalf("put with a current read: %v", err)
+	}
+	calls := len(notify.Calls())
+	_, err = store.Put(ctx, Input{RobotsTxt: "User-agent: *\n", UpdatedAt: read.UpdatedAt})
+	if !errors.Is(err, ErrStale) || !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("put with a stale read = %v, want ErrStale", err)
+	}
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get after stale put: %v", err)
+	}
+	if !got.MaintenanceMode || got.RobotsTxt != "" {
+		t.Fatalf("after stale put = %+v, want the newer save kept", got)
+	}
+	if len(notify.Calls()) != calls {
+		t.Fatalf("stale put notified %v", notify.Calls()[calls:])
+	}
+	if _, err := store.Put(ctx, Input{MaintenanceMode: false}); err != nil {
+		t.Fatalf("put without updated_at: %v", err)
 	}
 }
