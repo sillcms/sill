@@ -55,7 +55,17 @@ func (w *Worker) WithEntryEvents(n content.EntryEventNotifier) *Worker {
 	return w
 }
 
+// Work publishes due entries and applies due scheduled changes. While the
+// scheduled_publishing site setting is off it does nothing, so everything that
+// fell due meanwhile goes out on the first run after it is turned back on.
 func (w *Worker) Work(ctx context.Context, _ *river.Job[PublishDueArgs]) error {
+	var enabled bool
+	if err := w.pool.QueryRow(ctx, `SELECT COALESCE((SELECT scheduled_publishing FROM site_settings), true)`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
+	}
 	if err := w.publishDueEntries(ctx); err != nil {
 		return err
 	}
