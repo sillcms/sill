@@ -14,8 +14,9 @@ export type NavLink = { label: string; href?: string; newTab: boolean; children:
 function toLinks(items: MenuItem[]): NavLink[] {
   return items.flatMap((item) => {
     const children = toLinks(item.children ?? []);
-    if (!item.href && children.length === 0) return [];
-    return [{ label: item.label, href: item.href, newTab: item.new_tab, children }];
+    const link: NavLink = { label: item.label, newTab: item.new_tab, children };
+    if (item.href) return [{ ...link, href: item.href }];
+    return children.length > 0 ? [link] : [];
   });
 }
 

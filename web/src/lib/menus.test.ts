@@ -70,7 +70,6 @@ test("navLinks keeps a label-only heading with its children and drops an empty o
   expect(links).toEqual([
     {
       label: "Products",
-      href: undefined,
       newTab: false,
       children: [{ label: "Widgets", href: "/widgets/", newTab: false, children: [] }],
     },
