@@ -36,6 +36,7 @@ type Config struct {
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
+	ExportDir              string
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -82,6 +83,7 @@ func Load() (Config, error) {
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
+		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),

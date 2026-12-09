@@ -62,6 +62,9 @@
       "name": "integrations"
     },
     {
+      "name": "exports"
+    },
+    {
       "name": "oauth"
     },
     {
@@ -4139,6 +4142,221 @@
         }
       }
     },
+    "/api/v1/admin/exports": {
+      "get": {
+        "operationId": "listExports",
+        "summary": "Export run history",
+        "description": "Export runs, newest first. Needs exports:manage (administrators).",
+        "tags": [
+          "exports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExportRun"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "startExport",
+        "summary": "Start a content export",
+        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `cms entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).",
+        "tags": [
+          "exports"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/exports/{id}": {
+      "get": {
+        "operationId": "getExport",
+        "summary": "One export run with its status and progress",
+        "tags": [
+          "exports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/exports/{id}/download": {
+      "get": {
+        "operationId": "downloadExport",
+        "summary": "Download a finished export",
+        "description": "The export file as an attachment. 409 until the run has succeeded, 410 once it has expired. Needs exports:manage (administrators).",
+        "tags": [
+          "exports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON lines, one entry per line",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "description": "The export has expired and its file is gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -7380,6 +7598,189 @@
           },
           "stale": {
             "type": "boolean"
+          }
+        }
+      },
+      "ExportInput": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "wxr"
+            ]
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "post",
+                "page"
+              ]
+            },
+            "description": "Empty means every type"
+          },
+          "langs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Language codes; empty means every language"
+          },
+          "include_drafts": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ExportRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "filters",
+          "status",
+          "total",
+          "counts",
+          "progress",
+          "size_bytes",
+          "error",
+          "created_by",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "expires_at",
+          "downloadable"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "wxr"
+            ]
+          },
+          "filters": {
+            "type": "object",
+            "required": [
+              "types",
+              "langs",
+              "include_drafts"
+            ],
+            "properties": {
+              "types": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "post",
+                    "page"
+                  ]
+                },
+                "description": "Empty means every type"
+              },
+              "langs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Language codes; empty means every language"
+              },
+              "include_drafts": {
+                "type": "boolean"
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "description": "Matching entries when the run was created"
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "types",
+              "languages"
+            ],
+            "properties": {
+              "types": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "languages": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Matching entries per type and per language when the run was created"
+          },
+          "progress": {
+            "type": "integer",
+            "description": "Entries written so far"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the last attempt failed; empty when none did"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "downloadable": {
+            "type": "boolean",
+            "description": "Succeeded and not yet expired"
           }
         }
       },
