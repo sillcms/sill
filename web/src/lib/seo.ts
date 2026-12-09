@@ -1,0 +1,28 @@
+// Entry SEO with the site's per-type defaults applied, shared by the page head
+// and the sitemap so both agree on what is noindex. Kept free of Astro APIs so
+// Bun tests can exercise it directly.
+import type { Entry, Seo, SiteSettings } from "./cms";
+import { firstText, renderTermTemplate } from "./terms";
+
+// An entry's own robots value wins, even one without noindex; only an empty
+// value falls back to its type's default.
+export function entryRobots(entry: Pick<Entry, "type" | "seo">, settings: SiteSettings | undefined): string {
+  if (entry.seo.robots?.trim()) return entry.seo.robots;
+  return settings?.seo_templates?.[entry.type]?.noindex ? "noindex" : "";
+}
+
+// Templates take %title% (the entry title), %description% (its own SEO
+// description) and %site%. A page with no description of its own or from its
+// type's template gets the language's default description.
+export function resolveEntrySeo(entry: Pick<Entry, "type" | "lang" | "title" | "seo">, settings: SiteSettings | undefined, siteName: string): Seo {
+  const type = settings?.seo_templates?.[entry.type];
+  const vars = { name: entry.title, description: entry.seo.description ?? "" };
+  const render = (template: string | undefined) => (template ? renderTermTemplate(template, vars, siteName) : "");
+  return {
+    ...entry.seo,
+    title: firstText([entry.seo.title, render(type?.title), entry.title]),
+    description: firstText([entry.seo.description, render(type?.description), settings?.languages[entry.lang]?.description]),
+    robots: entryRobots(entry, settings),
+    og_image: firstText([entry.seo.og_image, settings?.default_share_image]),
+  };
+}
