@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -488,6 +489,45 @@ func TestDeleteOtherSessionsKeepsCurrent(t *testing.T) {
 	}
 	if status, _ := request(t, app, http.MethodDelete, "/api/v1/admin/sessions", adminToken, ""); status != http.StatusBadRequest {
 		t.Fatalf("delete others with an API token = %d, want 400", status)
+	}
+}
+
+func TestOAuthTokenCannotUseOwnAccountSessionRoutes(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "scoped@example.test")
+	cookie := sessionCookie(t, login(t, app, "scoped@example.test", sessionPassword))
+	var userID uuid.UUID
+	var sessionID string
+	if err := pool.QueryRow(t.Context(), `SELECT u.id, s.id FROM users u JOIN admin_sessions s ON s.user_id = u.id WHERE u.email = $1`, "scoped@example.test").Scan(&userID, &sessionID); err != nil {
+		t.Fatalf("find user and session: %v", err)
+	}
+	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
+
+	routes := []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/admin/sessions"},
+		{http.MethodDelete, "/api/v1/admin/sessions"},
+		{http.MethodDelete, "/api/v1/admin/sessions/" + sessionID},
+		{http.MethodGet, "/api/v1/admin/login-history"},
+	}
+	for _, r := range routes {
+		if status, body := request(t, app, r.method, r.path, token, ""); status != http.StatusForbidden {
+			t.Errorf("OAuth token %s %s = %d %s, want 403", r.method, r.path, status, body)
+		}
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/session", token, ""); status != http.StatusOK {
+		t.Errorf("OAuth token GET session = %d, want 200", status)
+	}
+
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", cookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("session after OAuth requests = %d, want 200", r.StatusCode)
+	}
+	for _, path := range []string{"/api/v1/admin/sessions", "/api/v1/admin/login-history"} {
+		if resp := cookieRequest(t, app, http.MethodGet, path, cookie.Value, false, ""); resp.StatusCode != http.StatusOK {
+			t.Errorf("cookie GET %s = %d, want 200", path, resp.StatusCode)
+		}
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/sessions/"+sessionID, cookie.Value, true, ""); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("cookie DELETE own session = %d, want 204", resp.StatusCode)
 	}
 }
 

@@ -31,6 +31,9 @@ type problemDetails struct {
 type problemFieldError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
+	// Path and BlockType locate an invalid entry body block.
+	Path      string `json:"path,omitempty"`
+	BlockType string `json:"block_type,omitempty"`
 }
 
 type errorMapping struct {
@@ -38,6 +41,8 @@ type errorMapping struct {
 	detail   string
 	code     string
 	field    string
+	path     string
+	block    string
 	logCause bool
 	version  *int
 }
@@ -63,7 +68,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 		CurrentVersion: mapping.version,
 	}
 	if mapping.field != "" {
-		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail}}
+		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
 	}
 	return c.Status(mapping.status).JSON(problem, "application/problem+json")
 }
@@ -83,7 +88,11 @@ func mapError(err error) errorMapping {
 		return mapping
 	}
 	if detail, field, ok := validationError(err); ok {
-		return errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
+		mapping := errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
+		if block, ok := errors.AsType[blockValidationFailure](err); ok {
+			mapping.path, mapping.block = block.ValidationPath(), block.ValidationBlockType()
+		}
+		return mapping
 	}
 	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
 		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
@@ -106,6 +115,13 @@ func mapError(err error) errorMapping {
 type validationFailure interface {
 	error
 	ValidationField() string
+}
+
+// blockValidationFailure locates a validation failure inside an entry body.
+type blockValidationFailure interface {
+	error
+	ValidationPath() string
+	ValidationBlockType() string
 }
 
 func validationError(err error) (string, string, bool) {
