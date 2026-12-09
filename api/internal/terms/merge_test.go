@@ -341,6 +341,9 @@ func TestMoveRedirectsEveryArchivePage(t *testing.T) {
 		t.Fatalf("rename term: %v", err)
 	}
 	oldBase, newBase, keptBase := "/tag/"+oldSlug+"/", "/tag/"+term.Slug+"/", "/tag/"+kept.Slug+"/"
+	if target, _, _ := redirectRow(t, pool, oldBase+"page/1/"); target != newBase {
+		t.Fatalf("page 1 alias redirects to %q, want %s", target, newBase)
+	}
 	if target, _, _ := redirectRow(t, pool, oldBase+"page/2/"); target != newBase+"page/2/" {
 		t.Fatalf("page 2 redirects to %q, want %spage/2/", target, newBase)
 	}
@@ -354,6 +357,11 @@ func TestMoveRedirectsEveryArchivePage(t *testing.T) {
 	for _, source := range []string{oldBase + "page/2/", newBase + "page/2/"} {
 		if target, _, _ := redirectRow(t, pool, source); target != keptBase+"page/2/" {
 			t.Fatalf("%s redirects to %q, want %spage/2/", source, target, keptBase)
+		}
+	}
+	for _, source := range []string{oldBase + "page/1/", newBase + "page/1/"} {
+		if target, _, _ := redirectRow(t, pool, source); target != keptBase {
+			t.Fatalf("%s redirects to %q, want %s", source, target, keptBase)
 		}
 	}
 }

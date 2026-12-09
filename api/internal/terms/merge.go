@@ -125,8 +125,8 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 const archivePageSize = 10
 
 // recordMoveTx records redirects from from's archive address to to's, owned by
-// owner: one for the first page and one for each later page from's published
-// entries fill now. It returns the first-page redirect, or nil when none was
+// owner: one for the first page, one for its page/1/ alias, and one for each
+// later page from's published entries fill now. It returns the first-page redirect, or nil when none was
 // recorded. The target has at least as many pages: a rename keeps the entries
 // and a merge adds them to the kept term.
 func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
@@ -145,6 +145,10 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 	target := redirects.TermPath(redirects.TermRef{Taxonomy: to.Taxonomy, Slug: to.Slug, Lang: to.Lang}, langs)
 	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, manageRedirects)
 	if err != nil {
+		return nil, fmt.Errorf("record term redirect: %w", err)
+	}
+	// The renderer answers page/1/ with a redirect to the first page.
+	if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+"page/1/", target, manageRedirects); err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
 	}
 	pages := (published + archivePageSize - 1) / archivePageSize
