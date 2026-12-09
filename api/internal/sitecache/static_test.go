@@ -135,15 +135,18 @@ func TestStaticMissingPathServesBuilt404AndRecordsHit(t *testing.T) {
 	outputDir, _ := staticSite(t, staticFixtureFiles())
 	app, notFound := newStaticTestApp(t, outputDir, nil, nil, nil)
 
-	status, header, body := request(t, app, http.MethodGet, "/missing/", nil)
+	status, header, body := request(t, app, http.MethodGet, "/missing/", map[string]string{
+		"Referer": "https://example.com/links", "User-Agent": "Mozilla/5.0 (Macintosh)",
+	})
 	if status != http.StatusNotFound || string(body) != "<h1>custom missing</h1>" {
 		t.Fatalf("static 404 = %d %q", status, body)
 	}
 	if got := header.Get("Content-Type"); got != "text/html; charset=utf-8" {
 		t.Fatalf("static 404 Content-Type = %q", got)
 	}
-	if !notFound.recorded("/missing/") {
-		t.Fatalf("/missing/ was not recorded: %+v", notFound.paths)
+	want := redirects.NotFoundHit{Path: "/missing/", Referrer: "https://example.com/links"}
+	if len(notFound.hits) != 1 || notFound.hits[0] != want {
+		t.Fatalf("recorded hits = %+v, want %+v", notFound.hits, want)
 	}
 }
 

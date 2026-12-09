@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"gocms/api/internal/redirects"
 )
 
@@ -30,11 +32,19 @@ func newNotFoundBudget(next NotFoundRecorder, now func() time.Time) *notFoundBud
 	return &notFoundBudget{next: next, now: now, seen: make(map[string]struct{})}
 }
 
-func (b *notFoundBudget) RecordNotFound(ctx context.Context, path string) (redirects.NotFound, error) {
-	if !b.allow(path) {
-		return redirects.NotFound{Path: path}, nil
+func (b *notFoundBudget) RecordNotFound(ctx context.Context, hit redirects.NotFoundHit) (redirects.NotFound, error) {
+	if !b.allow(hit.Path) {
+		return redirects.NotFound{Path: hit.Path}, nil
 	}
-	return b.next.RecordNotFound(ctx, path)
+	return b.next.RecordNotFound(ctx, hit)
+}
+
+func notFoundHit(c fiber.Ctx, path string) redirects.NotFoundHit {
+	return redirects.NotFoundHit{
+		Path:     path,
+		Referrer: c.Get(fiber.HeaderReferer),
+		Bot:      redirects.LooksLikeBot(c.Get(fiber.HeaderUserAgent)),
+	}
 }
 
 func (b *notFoundBudget) allow(path string) bool {
