@@ -123,7 +123,7 @@ func spanFieldsProblem(b map[string]any) *blockProblem {
 			if !ok {
 				return &blockProblem{at, "children must be objects"}
 			}
-			if child["_type"] != "span" {
+			if t, present := child["_type"]; present && t != "span" {
 				return &blockProblem{at + "._type", "child _type must be span"}
 			}
 			if _, ok := child["text"].(string); !ok {
