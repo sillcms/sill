@@ -4139,6 +4139,95 @@
         ]
       }
     },
+    "/api/v1/admin/me/preferences": {
+      "get": {
+        "operationId": "getMyPreferences",
+        "summary": "Read the signed-in user's admin preferences",
+        "description": "A user who has saved none gets an empty admin_locale and an empty home_sections list.",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserPreferences"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMyPreferences",
+        "summary": "Replace the signed-in user's admin preferences",
+        "description": "Replaces every preference; an omitted field is reset. An unknown key is rejected.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/UserPreferences"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/login-history": {
       "get": {
         "operationId": "listLoginHistory",
@@ -6386,7 +6475,11 @@
           "google_site_verification",
           "bing_site_verification",
           "languages",
-          "timezone"
+          "timezone",
+          "site_url",
+          "maintenance_mode",
+          "robots_txt",
+          "scheduled_publishing"
         ],
         "properties": {
           "default_share_image_id": {
@@ -6400,6 +6493,22 @@
           "default_language": {
             "type": "string",
             "description": "Language served without a URL prefix; read-only"
+          },
+          "site_url": {
+            "type": "string",
+            "description": "Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address"
+          },
+          "maintenance_mode": {
+            "type": "boolean",
+            "description": "When true the front door answers page requests with 503 and Retry-After"
+          },
+          "robots_txt": {
+            "type": "string",
+            "description": "Served verbatim at /robots.txt; empty keeps the generated file"
+          },
+          "scheduled_publishing": {
+            "type": "boolean",
+            "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
           },
           "google_site_verification": {
             "type": "string"
@@ -6452,6 +6561,24 @@
             "type": "string",
             "maxLength": 64,
             "description": "IANA time zone name such as Europe/Berlin; empty or missing means UTC"
+          },
+          "site_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
+          },
+          "maintenance_mode": {
+            "type": "boolean",
+            "description": "Missing means false"
+          },
+          "robots_txt": {
+            "type": "string",
+            "maxLength": 10000,
+            "description": "Full robots.txt text; empty keeps the generated file"
+          },
+          "scheduled_publishing": {
+            "type": "boolean",
+            "description": "Missing means true"
           },
           "languages": {
             "type": "object",
@@ -6520,6 +6647,15 @@
                 }
               }
             }
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "type": "boolean"
+          },
+          "robots_txt": {
+            "type": "string"
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
@@ -6795,6 +6931,43 @@
         "required": ["required_roles"],
         "properties": {
           "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}}
+        }
+      },
+      "UserPreferences": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "admin_locale": {
+            "type": "string",
+            "maxLength": 35,
+            "pattern": "^([a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3})?$",
+            "description": "Admin interface language tag such as en or he; empty means the admin default"
+          },
+          "home_sections": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "Home sections in display order; ids are unique",
+            "items": {
+              "$ref": "#/components/schemas/HomeSection"
+            }
+          }
+        }
+      },
+      "HomeSection": {
+        "type": "object",
+        "required": [
+          "id",
+          "visible"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "visible": {
+            "type": "boolean"
+          }
         }
       },
       "SessionPolicy": {
