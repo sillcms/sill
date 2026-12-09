@@ -1,9 +1,12 @@
 package sitecache
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -199,6 +202,61 @@ func TestAPIDiscoveryStaticModeOff(t *testing.T) {
 	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
 
 	assertAPIDiscoveryOff(t, app, "<h1>custom missing</h1>", "<h1>home</h1>")
+}
+
+func TestPublicAPIAndDiscoveryFollowRenderMode(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	behavior := &SiteBehavior{}
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.SiteURL = "https://example.com"
+		cfg.StaticDir = outputDir
+		cfg.SiteBehavior = func(context.Context) (SiteBehavior, error) { return *behavior, nil }
+	})
+
+	if status, _, body := request(t, app, http.MethodGet, "/api/public/v1/languages", nil); status != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("live public API = %d %s, upstream hits %d; want it proxied", status, body, hits.Load())
+	}
+	for _, path := range []string{apiCatalogPath, openAPIDiscoveryPath, "/.well-known/ard.json"} {
+		if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+			t.Fatalf("live GET %s = %d %s, want 200", path, status, body)
+		}
+	}
+	if _, header, _ := request(t, app, http.MethodGet, "/", nil); !strings.Contains(strings.Join(header.Values("Link"), ","), `rel="api-catalog"`) {
+		t.Fatalf("live homepage Link headers = %v, want the api-catalog link", header.Values("Link"))
+	}
+
+	behavior.Static = true
+	before := hits.Load()
+	if status, _, _ := request(t, app, http.MethodGet, "/api/public/v1/languages", nil); status != http.StatusNotFound || hits.Load() != before {
+		t.Fatalf("static public API = %d, upstream hits %d; want 404 without proxying", status, hits.Load()-before)
+	}
+	assertAPIDiscoveryOff(t, app, "<h1>custom missing</h1>", "<h1>home</h1>")
+
+	// Before the first build pages render live, but the API and discovery stay off.
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	before = hits.Load()
+	if status, _, _ := request(t, app, http.MethodGet, "/api/public/v1/languages", nil); status != http.StatusNotFound || hits.Load() != before {
+		t.Fatalf("unbuilt static public API = %d, upstream hits %d; want 404 without proxying", status, hits.Load()-before)
+	}
+	for _, path := range []string{apiCatalogPath, openAPIDiscoveryPath, "/.well-known/ard.json"} {
+		if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusNotFound {
+			t.Fatalf("unbuilt static GET %s = %d %s, want 404", path, status, body)
+		}
+	}
+	if hits.Load() != before {
+		t.Fatalf("unbuilt static discovery reached the renderer %d times", hits.Load()-before)
+	}
+	status, header, _ := request(t, app, http.MethodGet, "/", nil)
+	if status != http.StatusOK || hits.Load() != before+1 {
+		t.Fatalf("unbuilt static homepage = %d, renderer hits %d; want the live page", status, hits.Load()-before)
+	}
+	if links := strings.Join(header.Values("Link"), ","); strings.Contains(links, `rel="api-catalog"`) {
+		t.Fatalf("unbuilt static homepage Link headers = %v, want no api-catalog link", header.Values("Link"))
+	}
 }
 
 func assertAPIDiscoveryOff(t *testing.T, app *fiber.App, missingBody, homeBody string) {

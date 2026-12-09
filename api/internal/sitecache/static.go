@@ -252,6 +252,11 @@ func (s *staticFiles) resolveOne(rel string) string {
 	return s.resolveCandidate(root, rel)
 }
 
+func (s *staticFiles) built() bool {
+	_, err := s.currentRoot()
+	return err == nil
+}
+
 func (s *staticFiles) currentRoot() (string, error) {
 	root, err := filepath.EvalSymlinks(filepath.Join(s.root, "current"))
 	if err != nil {

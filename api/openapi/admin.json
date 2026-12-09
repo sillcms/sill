@@ -5648,7 +5648,7 @@
       "post": {
         "operationId": "createPreviewLink",
         "summary": "Create a preview share link for an entry",
-        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise); contributors get 403. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.",
+        "description": "Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.",
         "tags": [
           "entries"
         ],
@@ -9588,7 +9588,9 @@
           "site_url",
           "maintenance_mode",
           "robots_txt",
-          "scheduled_publishing"
+          "scheduled_publishing",
+          "render_mode",
+          "effective_render_mode"
         ],
         "properties": {
           "default_share_image_id": {
@@ -9618,6 +9620,26 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
+          },
+          "render_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "Saved rendering mode override; null follows the server environment"
+          },
+          "effective_render_mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "static"
+            ],
+            "description": "Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher"
           },
           "google_site_verification": {
             "type": "string"
@@ -9696,6 +9718,18 @@
           "scheduled_publishing": {
             "type": "boolean",
             "description": "Missing means true"
+          },
+          "render_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it"
           },
           "languages": {
             "type": "object",

@@ -30,6 +30,10 @@ const previewNotReadyPage = `<!doctype html>
 // to whoever holds the token, so it bypasses the page cache in both directions
 // and tells browsers and CDNs not to keep it either.
 func (d *frontDoor) servePreview(c fiber.Ctx) error {
+	// A static build has no renderer to draw drafts with.
+	if d.staticMode(c) {
+		return d.staticOff(c)
+	}
 	logging.SetCacheStatus(c, "bypass")
 	path := c.Path()
 	if !strings.HasSuffix(path, "/") {
