@@ -2785,6 +2785,7 @@
       "get": {
         "operationId": "listTerms",
         "summary": "List categories and tags",
+        "description": "Ordered by taxonomy, language, position and name. total counts every term that matches the filters.",
         "tags": [
           "terms"
         ],
@@ -2794,6 +2795,23 @@
           },
           {
             "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Case-insensitive substring of the name or slug"
+          },
+          {
+            "name": "unused",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "When true, only terms with no entries"
           },
           {
             "$ref": "#/components/parameters/Limit"
@@ -2810,14 +2828,19 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "total"
                   ],
                   "properties": {
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Term"
+                        "$ref": "#/components/schemas/AdminTerm"
                       }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "format": "int64"
                     }
                   }
                 }
@@ -2902,6 +2925,165 @@
         ]
       }
     },
+    "/api/v1/admin/terms/move": {
+      "post": {
+        "operationId": "moveTerms",
+        "summary": "Set the manual order of terms",
+        "description": "Each term's position becomes its index in term_ids. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered. The public site does not use the order.",
+        "tags": [
+          "terms"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermIDsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/terms/bulk-delete": {
+      "post": {
+        "operationId": "bulkDeleteTerms",
+        "summary": "Delete several terms",
+        "description": "Deletes every listed term or, when an id is unknown, none.",
+        "tags": [
+          "terms"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermIDsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/terms/bulk-translate": {
+      "post": {
+        "operationId": "bulkTranslateTerms",
+        "summary": "Create translations of several terms",
+        "description": "Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied. Each listed term's translation in lang, created or existing, gets its parent's translation in lang as parent when one exists and it has none yet. Returns only the created terms.",
+        "tags": [
+          "terms"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "term_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "lang": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "term_ids",
+                  "lang"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Term"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms/{id}": {
       "put": {
         "operationId": "updateTerm",
@@ -2909,7 +3091,7 @@
         "tags": [
           "terms"
         ],
-        "description": "Language and taxonomy cannot change while entries or child terms use the term.",
+        "description": "Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -2933,11 +3115,22 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "redirect"
                   ],
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/Term"
+                    },
+                    "redirect": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/TermRedirect"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   }
                 }
@@ -2990,6 +3183,78 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/terms/{id}/merge": {
+      "post": {
+        "operationId": "mergeTerm",
+        "summary": "Merge a term into another",
+        "tags": [
+          "terms"
+        ],
+        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "into_id"
+                ],
+                "properties": {
+                  "into_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TermMergeResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5814,6 +6079,55 @@
           }
         ]
       },
+      "AdminTerm": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Term"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "position": {
+                "type": "integer"
+              },
+              "entry_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Entries in the term's language that are not in the trash"
+              },
+              "languages": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Languages of the term's translation group, its own included"
+              }
+            },
+            "required": [
+              "position",
+              "entry_count",
+              "languages"
+            ]
+          }
+        ]
+      },
+      "TermIDsInput": {
+        "type": "object",
+        "properties": {
+          "term_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "term_ids"
+        ]
+      },
       "TermInput": {
         "type": "object",
         "properties": {
@@ -5853,6 +6167,48 @@
           "lang",
           "slug",
           "name"
+        ]
+      },
+      "TermRedirect": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_path",
+          "target"
+        ]
+      },
+      "TermMergeResult": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "$ref": "#/components/schemas/Term"
+          },
+          "entries_moved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "redirect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermRedirect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "term",
+          "entries_moved",
+          "redirect"
         ]
       },
       "MenuItem": {
@@ -6477,6 +6833,14 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "JSON path of the invalid value in an entry body, such as body[2].images[0].src"
+                },
+                "block_type": {
+                  "type": "string",
+                  "description": "_type of the invalid entry body block; omitted when the block has none"
                 }
               },
               "required": [

@@ -158,12 +158,15 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
 }
 
+// patternMatchesPath is the SQL condition under which a pattern row's
+// source_path matches the site path in $1.
+const patternMatchesPath = `source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1)`
+
 // GetBySourcePath returns the managed redirect for one site path, expanding
 // the longest matching pattern when no exact redirect exists.
 func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
 	r, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects
-		WHERE source_path = $1
-		OR (source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1))
+		WHERE source_path = $1 OR (`+patternMatchesPath+`)
 		ORDER BY (source_path = $1) DESC, length(source_path) DESC LIMIT 1`, path))
 	if err != nil {
 		return Redirect{}, err
@@ -195,7 +198,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, e
 	}
 	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
-			entry_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+			entry_id = NULL, term_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
 	})
 }
 
