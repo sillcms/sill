@@ -51,6 +51,13 @@ GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
 GET /api/v1/admin/integrations 2
+GET /api/v1/admin/backups 2
+GET /api/v1/admin/backups/status 2
+GET /api/v1/admin/backups/drills 2
+GET /api/v1/admin/backups/drills/:id 2
+GET /api/v1/admin/backups/:id 2
+GET /api/v1/admin/backups/:id/download 2
+GET /api/v1/admin/backups/:id/restore-preview 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -121,6 +128,9 @@ POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/languages 3
+POST /api/v1/admin/backups 3
+POST /api/v1/admin/backups/drills 3
+POST /api/v1/admin/backups/:id/restore 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
@@ -166,6 +176,7 @@ DELETE /api/v1/admin/entries/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
+DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
 DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2

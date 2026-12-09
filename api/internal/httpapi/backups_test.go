@@ -1,0 +1,272 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/backups"
+	"gocms/api/internal/content"
+	"gocms/api/internal/httpapi"
+	"gocms/api/internal/settings"
+	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
+)
+
+type backupEnv struct {
+	app      *fiber.App
+	pool     *pgxpool.Pool
+	store    *backups.Store
+	notifier *testdb.Notifier
+}
+
+func newBackupApp(t *testing.T) backupEnv {
+	t.Helper()
+	dir := t.TempDir()
+	driver, err := storage.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := backupEnv{notifier: &testdb.Notifier{}}
+	env.app, env.pool = newApp(t, func(d *httpapi.Deps) {
+		jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(d.Pool), &river.Config{})
+		if err != nil {
+			t.Fatalf("river client: %v", err)
+		}
+		env.store = backups.NewStore(d.Pool, jobs, driver, backups.Config{
+			Dir: dir, Retention: 24 * 60 * 60 * 1e9, Media: media,
+			Maintenance: settings.NewStore(d.Pool, env.notifier),
+		})
+		d.Backups = env.store
+	})
+	return env
+}
+
+// needTools skips when this machine cannot run pg_dump against the test
+// database, as CI runners with an older client cannot.
+func needTools(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if problem := backups.ToolsProblem(t.Context(), pool); problem != "" {
+		t.Skip(problem)
+	}
+}
+
+func runBackupJob(t *testing.T, s *backups.Store, id uuid.UUID) error {
+	t.Helper()
+	return backups.NewBackupWorker(s).Work(t.Context(), &river.Job[backups.BackupArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
+		Args:   backups.BackupArgs{BackupID: id},
+	})
+}
+
+func runRestoreJob(t *testing.T, s *backups.Store, id uuid.UUID) error {
+	t.Helper()
+	return backups.NewRunWorker(s).Work(t.Context(), &river.Job[backups.RunArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
+		Args:   backups.RunArgs{RunID: id},
+	})
+}
+
+func takeBackup(t *testing.T, env backupEnv) backups.Backup {
+	t.Helper()
+	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups", adminToken, "")
+	if code != http.StatusAccepted {
+		t.Fatalf("create backup = %d %s", code, out)
+	}
+	b := dataOf[backups.Backup](t, out)
+	if err := runBackupJob(t, env.store, b.ID); err != nil {
+		t.Fatalf("backup job: %v", err)
+	}
+	code, out = request(t, env.app, http.MethodGet, "/api/v1/admin/backups/"+b.ID.String(), adminToken, "")
+	if code != http.StatusOK {
+		t.Fatalf("get backup = %d %s", code, out)
+	}
+	b = dataOf[backups.Backup](t, out)
+	if b.Status != "succeeded" || !b.Downloadable || b.SizeBytes == 0 || b.SchemaVersion == 0 {
+		t.Fatalf("backup after job = %+v", b)
+	}
+	return b
+}
+
+func TestBackupRoutesNeedTheBackupsCapability(t *testing.T) {
+	env := newBackupApp(t)
+	editor := roleToken(t, env.pool, "editor")
+	for _, path := range []string{"/api/v1/admin/backups", "/api/v1/admin/backups/status"} {
+		if code, _ := request(t, env.app, http.MethodGet, path, editor, ""); code != http.StatusForbidden {
+			t.Fatalf("editor GET %s = %d, want 403", path, code)
+		}
+		if code, out := request(t, env.app, http.MethodGet, path, adminToken, ""); code != http.StatusOK {
+			t.Fatalf("admin GET %s = %d %s", path, code, out)
+		}
+	}
+	if code, _ := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+uuid.NewString()+"/restore", editor,
+		`{"confirm":"x"}`); code != http.StatusForbidden {
+		t.Fatalf("editor restore = %d, want 403", code)
+	}
+}
+
+func TestBackupDownloadStatusAndDelete(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	b := takeBackup(t, env)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/backups/"+b.ID.String()+"/download", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err := env.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !bytes.HasPrefix(body, []byte("PGDMP")) || int64(len(body)) != b.SizeBytes {
+		t.Fatalf("download = %d, %d bytes, prefix %q", resp.StatusCode, len(body), body[:min(5, len(body))])
+	}
+
+	code, out := request(t, env.app, http.MethodGet, "/api/v1/admin/backups/status", adminToken, "")
+	st := dataOf[backups.Status](t, out)
+	if code != http.StatusOK || st.LastBackup == nil || st.LastBackup.ID != b.ID || st.Storage.UsedBytes != b.SizeBytes || st.Storage.Files != 1 {
+		t.Fatalf("status = %d %s", code, out)
+	}
+
+	if code, out := request(t, env.app, http.MethodDelete, "/api/v1/admin/backups/"+b.ID.String(), adminToken, ""); code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", code, out)
+	}
+	if code, _ := request(t, env.app, http.MethodGet, "/api/v1/admin/backups/"+b.ID.String(), adminToken, ""); code != http.StatusNotFound {
+		t.Fatalf("get deleted backup = %d, want 404", code)
+	}
+}
+
+func TestRestoreDrillReportsUnreadableMediaFiles(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	if _, err := env.pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+		VALUES ($1, 'missing/photo.jpg', 'photo.jpg', 'image/jpeg', 10, 'x')`, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	b := takeBackup(t, env)
+
+	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/drills", adminToken, "")
+	if code != http.StatusAccepted {
+		t.Fatalf("start drill = %d %s", code, out)
+	}
+	run := dataOf[backups.Run](t, out)
+	if run.BackupID == nil || *run.BackupID != b.ID {
+		t.Fatalf("drill backup = %v, want the newest backup %s", run.BackupID, b.ID)
+	}
+	if err := runRestoreJob(t, env.store, run.ID); err != nil {
+		t.Fatalf("drill job: %v", err)
+	}
+	_, out = request(t, env.app, http.MethodGet, "/api/v1/admin/backups/drills/"+run.ID.String(), adminToken, "")
+	run = dataOf[backups.Run](t, out)
+	want := []backups.Problem{{Kind: "file", Subject: "missing/photo.jpg", Detail: "could not be read"}}
+	if run.Status != "succeeded" || run.Result != "problems" || run.TablesChecked == 0 || run.FilesChecked != 1 || !slices.Equal(run.Problems, want) {
+		t.Fatalf("drill = %s", out)
+	}
+	var leftover int
+	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname LIKE 'cms_drill_%'`).Scan(&leftover); err != nil || leftover != 0 {
+		t.Fatalf("scratch databases left = %d, err %v", leftover, err)
+	}
+}
+
+func TestRestoreNeedsTypedConfirmationAndRestoresTheBackup(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	createEntryWithStatusForBackup(t, env.app, `{"type":"post","slug":"kept","lang":"en","title":"Kept"}`)
+	b := takeBackup(t, env)
+	createEntryWithStatusForBackup(t, env.app, `{"type":"post","slug":"added-later","lang":"en","title":"Added later"}`)
+	if _, err := env.pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at)
+		SELECT $1, id, 'h', now() + interval '1 day' FROM users LIMIT 1`, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := request(t, env.app, http.MethodGet, "/api/v1/admin/backups/"+b.ID.String()+"/restore-preview", adminToken, "")
+	p := dataOf[backups.Preview](t, out)
+	if code != http.StatusOK || !p.CanRestore || p.Impact.EntriesCreated != 1 || p.Impact.EntriesPublished != 1 || p.ConfirmPhrase != backups.ConfirmPhrase(b) {
+		t.Fatalf("preview = %d %s", code, out)
+	}
+
+	path := "/api/v1/admin/backups/" + b.ID.String() + "/restore"
+	if code, out := request(t, env.app, http.MethodPost, path, adminToken, `{"confirm":"RESTORE"}`); code != http.StatusUnprocessableEntity {
+		t.Fatalf("restore with a wrong confirmation = %d %s", code, out)
+	}
+	confirm, _ := json.Marshal(map[string]string{"confirm": p.ConfirmPhrase})
+	code, out = request(t, env.app, http.MethodPost, path, adminToken, string(confirm))
+	if code != http.StatusAccepted {
+		t.Fatalf("restore = %d %s", code, out)
+	}
+	run := dataOf[backups.Run](t, out)
+	if code, out := request(t, env.app, http.MethodPost, path, adminToken, string(confirm)); code != http.StatusConflict {
+		t.Fatalf("second restore while one is queued = %d %s", code, out)
+	}
+	if err := runRestoreJob(t, env.store, run.ID); err != nil {
+		t.Fatalf("restore job: %v", err)
+	}
+
+	_, out = request(t, env.app, http.MethodGet, "/api/v1/admin/backups/drills/"+run.ID.String(), adminToken, "")
+	run = dataOf[backups.Run](t, out)
+	if run.Status != "succeeded" || run.PreRestoreBackupID == nil {
+		t.Fatalf("restore run = %s", out)
+	}
+	_, out = request(t, env.app, http.MethodGet, "/api/v1/admin/backups/drills?kind=restore", adminToken, "")
+	if runs := dataOf[[]backups.Run](t, out); len(runs) != 1 || runs[0].ID != run.ID {
+		t.Fatalf("restores listed = %s", out)
+	}
+	var slugs []string
+	rows, err := env.pool.Query(t.Context(), `SELECT slug FROM entries WHERE lang = 'en' ORDER BY slug`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slugs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(slugs, []string{"kept"}) {
+		t.Fatalf("entries after restore = %v, want [kept]", slugs)
+	}
+	var sessions int
+	var maintenance bool
+	if err := env.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM admin_sessions),
+		coalesce((SELECT maintenance_mode FROM site_settings), false)`).Scan(&sessions, &maintenance); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 || maintenance {
+		t.Fatalf("after restore: %d sessions, maintenance %v; want 0, false", sessions, maintenance)
+	}
+	if calls := env.notifier.Calls(); len(calls) != 2 || !slices.Equal(calls[1], []string{"site"}) {
+		t.Fatalf("publish calls = %v, want maintenance on and off with the site tag", calls)
+	}
+	pre, err := env.store.Get(t.Context(), *run.PreRestoreBackupID)
+	if err != nil || pre.Kind != "pre_restore" || pre.Status != "succeeded" {
+		t.Fatalf("pre-restore backup = %+v, err %v", pre, err)
+	}
+}
+
+func createEntryWithStatusForBackup(t *testing.T, app *fiber.App, body string) {
+	t.Helper()
+	code, out := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, body)
+	if code != http.StatusCreated {
+		t.Fatalf("create entry = %d %s", code, out)
+	}
+	id := dataOf[content.Entry](t, out).ID.String()
+	if code, out := request(t, app, http.MethodPost, "/api/v1/admin/entries/"+id+"/status", adminToken, `{"status":"published"}`); code != http.StatusOK {
+		t.Fatalf("publish entry = %d %s", code, out)
+	}
+}

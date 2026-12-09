@@ -1,0 +1,138 @@
+package backups
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// pgEnv passes the connection to pg_dump and pg_restore through libpq's
+// environment variables: a URL on the command line would show the password in
+// the process list.
+func pgEnv(pool *pgxpool.Pool, database string) []string {
+	cc := pool.Config().ConnConfig
+	env := append(os.Environ(),
+		"PGHOST="+cc.Host,
+		"PGPORT="+strconv.Itoa(int(cc.Port)),
+		"PGUSER="+cc.User,
+		"PGPASSWORD="+cc.Password,
+		"PGDATABASE="+database,
+	)
+	if u, err := url.Parse(pool.Config().ConnString()); err == nil {
+		if mode := u.Query().Get("sslmode"); mode != "" {
+			env = append(env, "PGSSLMODE="+mode)
+		}
+	}
+	return env
+}
+
+// toolError keeps pg_dump or pg_restore output out of the message shown to
+// admins; the worker logs it.
+type toolError struct {
+	tool   string
+	err    error
+	stderr string
+}
+
+func (e *toolError) Error() string { return e.tool + ": " + e.err.Error() + ": " + e.stderr }
+func (e *toolError) Unwrap() error { return e.err }
+
+func (e *toolError) noSpace() bool {
+	return strings.Contains(e.stderr, "No space left on device")
+}
+
+func runTool(ctx context.Context, env []string, tool string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := stderr.String()
+		if len(msg) > 2000 {
+			msg = msg[:2000]
+		}
+		return "", &toolError{tool: tool, err: err, stderr: strings.TrimSpace(msg)}
+	}
+	return stdout.String(), nil
+}
+
+var majorVersion = regexp.MustCompile(`\(PostgreSQL\) (\d+)`)
+
+// ToolsProblem says why this server cannot run backups, or returns "" when
+// pg_dump and pg_restore are installed and pg_dump is at least as new as the
+// database server, which pg_dump requires.
+func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
+	for _, tool := range []string{"pg_dump", "pg_restore"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return tool + " is not installed on the API server"
+		}
+	}
+	out, err := runTool(ctx, os.Environ(), "pg_dump", "--version")
+	if err != nil {
+		return "pg_dump could not be run"
+	}
+	m := majorVersion.FindStringSubmatch(out)
+	if m == nil {
+		return "pg_dump reported an unknown version"
+	}
+	client, _ := strconv.Atoi(m[1]) // the pattern only matches digits
+	var serverNum int
+	if err := pool.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&serverNum); err != nil {
+		return "could not read the database server version"
+	}
+	if server := serverNum / 10000; client < server {
+		return fmt.Sprintf("pg_dump %d is older than the database server (PostgreSQL %d)", client, server)
+	}
+	return ""
+}
+
+// skippedOnRestore names the objects a restore leaves alone: the backup
+// history and River's job tables, so the running restore job and its record
+// survive it.
+func skippedOnRestore(name string) bool {
+	name = strings.TrimSuffix(strings.Trim(name, `"`), "()")
+	for _, table := range []string{"backups", "restore_drills"} {
+		if name == table || strings.HasPrefix(name, table+"_") {
+			return true
+		}
+	}
+	return strings.HasPrefix(name, "river_")
+}
+
+// restoreList filters a `pg_restore --list` table of contents down to the
+// entries a restore over the live database applies. An entry line reads
+// "<id>; <oid> <oid> <type words> <schema> <name words> <owner>"; any name
+// word naming a skipped object drops it, which covers its table, data,
+// sequences, indexes, constraints, functions and types.
+func restoreList(toc string) string {
+	var b strings.Builder
+	for line := range strings.Lines(toc) {
+		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, ";") {
+			b.WriteString(line)
+			continue
+		}
+		_, rest, ok := strings.Cut(line, ";")
+		fields := strings.Fields(rest)
+		skip := false
+		if ok && len(fields) > 3 {
+			for _, f := range fields[2 : len(fields)-1] {
+				if skippedOnRestore(f) {
+					skip = true
+					break
+				}
+			}
+		}
+		if !skip {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}

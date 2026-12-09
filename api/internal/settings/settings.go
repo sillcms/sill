@@ -526,6 +526,28 @@ func (s *Store) lockedRenderMode(ctx context.Context, tx pgx.Tx) (string, error)
 	return s.renderMode(stored), nil
 }
 
+// SetMaintenance turns maintenance mode on or off and returns the value it
+// replaced. The "site" tag republishes and purges every page, so it also
+// serves after a database restore changed the whole site.
+func (s *Store) SetMaintenance(ctx context.Context, on bool) (bool, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (bool, error) {
+		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+			return false, err
+		}
+		var before bool
+		if err := tx.QueryRow(ctx, `SELECT maintenance_mode FROM site_settings FOR UPDATE`).Scan(&before); err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE site_settings SET maintenance_mode = $1, updated_at = now()`, on); err != nil {
+			return false, err
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+			return false, fmt.Errorf("queue publish: %w", err)
+		}
+		return before, nil
+	})
+}
+
 // RenderMode reads the effective render mode.
 func (s *Store) RenderMode(ctx context.Context) (string, error) {
 	var stored *string

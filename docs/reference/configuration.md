@@ -50,6 +50,9 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
+| `BACKUP_DIR` | `./data/backups` | Where admin backups are stored. It must not be inside `MEDIA_DIR`, `STATIC_OUTPUT_DIR` or `WEB_DIR`; the server refuses to start otherwise. The Docker image uses `/data/backups` |
+| `BACKUP_INTERVAL` | empty (off) | Time between scheduled backups (Go duration, at least `1h`, e.g. `24h`). An hourly job starts one when no backup was taken within the interval |
+| `BACKUP_RETENTION` | `720h` (30 days) | How long a backup file is kept before the hourly job deletes it; the backup stays in the history (Go duration, at least `1h`) |
 | `LOG_FORMAT` | `json` | Log output format: `json` or `text` |
 | `LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn` or `error` |
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |

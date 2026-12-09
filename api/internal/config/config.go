@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,9 @@ type Config struct {
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
+	BackupDir              string
+	BackupInterval         time.Duration
+	BackupRetention        time.Duration
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -82,6 +86,8 @@ func Load() (Config, error) {
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
+		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
+		BackupRetention:        30 * 24 * time.Hour,
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -158,6 +164,26 @@ func Load() (Config, error) {
 			return c, errors.New("SESSION_RETENTION must be positive")
 		}
 		c.SessionRetention = d
+	}
+	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_INTERVAL: " + err.Error())
+		}
+		if d != 0 && d < time.Hour {
+			return c, errors.New("BACKUP_INTERVAL must be 0 (off) or at least 1h")
+		}
+		c.BackupInterval = d
+	}
+	if v := os.Getenv("BACKUP_RETENTION"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_RETENTION: " + err.Error())
+		}
+		if d < time.Hour {
+			return c, errors.New("BACKUP_RETENTION must be at least 1h")
+		}
+		c.BackupRetention = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -347,7 +373,30 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
+	served := []string{c.StaticOutputDir, c.WebDir}
+	if c.MediaDriver == "local" {
+		served = append(served, c.MediaDir)
+	}
+	for _, dir := range served {
+		if within(c.BackupDir, dir) {
+			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+		}
+	}
 	return c, nil
+}
+
+// within reports whether path is dir or inside it.
+func within(path, dir string) bool {
+	if path == "" || dir == "" {
+		return false
+	}
+	a, errA := filepath.Abs(path)
+	b, errB := filepath.Abs(dir)
+	if errA != nil || errB != nil {
+		return false
+	}
+	rel, err := filepath.Rel(b, a)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func getenv(k, def string) string {

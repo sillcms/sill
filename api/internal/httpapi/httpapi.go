@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/health"
@@ -45,6 +46,7 @@ type Deps struct {
 	Settings      *settings.Store
 	Languages     *languages.Store
 	Integrations  *integrations.Store
+	Backups       *backups.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
 	Webhooks     *webhooks.Store
@@ -132,6 +134,7 @@ func New(d Deps) *fiber.App {
 	registerSettingsRoutes(adm, d)
 	registerLanguageRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
+	registerBackupRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerDeployRoutes(adm, d)

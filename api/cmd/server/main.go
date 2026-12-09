@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
@@ -35,6 +36,7 @@ import (
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 )
@@ -119,12 +121,17 @@ func main() {
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
 	}
+	backupDriver, err := storage.NewLocal(cfg.BackupDir)
+	if err != nil {
+		fatal("backup storage", err)
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), backups.MaintenancePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			"deploy":        {MaxWorkers: 1},
 			scheduler.Queue: {MaxWorkers: 1},
 			"webhooks":      {MaxWorkers: 4},
+			backups.Queue:   {MaxWorkers: 1},
 		},
 		Workers: workers,
 	})
@@ -137,6 +144,13 @@ func main() {
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
+	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
+		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
+		Media: mediaDriver, Maintenance: settingsStore,
+	})
+	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
+	river.AddWorker(workers, backups.NewRunWorker(backupStore))
+	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -259,6 +273,7 @@ func main() {
 		Settings:         settingsStore,
 		Languages:        languages.NewStore(pool, notifier),
 		Integrations:     integrations.NewStore(pool),
+		Backups:          backupStore,
 		SiteSettings:     publicSettings,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
