@@ -133,6 +133,42 @@ func TestUpdateSlugRespectsManagedRedirect(t *testing.T) {
 	}
 }
 
+func TestUpdateSlugRespectsRedirectPatterns(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	from, blocked, free := uniqueSlug("from"), uniqueSlug("blocked"), uniqueSlug("free")
+	term, err := store.Create(ctx, tagInput(from, "en"))
+	if err != nil {
+		t.Fatalf("create term: %v", err)
+	}
+	for _, source := range []string{"/tag/" + blocked + "/*", "/tag/" + from + "/*"} {
+		if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: source, Target: "/away/", Status: 301}); err != nil {
+			t.Fatalf("create pattern %s: %v", source, err)
+		}
+	}
+	for _, manage := range []bool{false, true} {
+		_, _, err := store.Update(ctx, term.ID, tagInput(blocked, "en"), manage)
+		var validation redirects.ValidationError
+		if !errors.As(err, &validation) || validation.Field != "slug" {
+			t.Fatalf("rename under a pattern (manage %v) error = %T %v, want a slug ValidationError", manage, err, err)
+		}
+	}
+
+	_, redirect, err := store.Update(ctx, term.ID, tagInput(free, "en"), false)
+	if err != nil {
+		t.Fatalf("rename away from a patterned address: %v", err)
+	}
+	if redirect != nil {
+		t.Fatalf("redirect = %+v, want none while a pattern covers the old address", redirect)
+	}
+	if _, _, ok := redirectRow(t, pool, "/tag/"+from+"/"); ok {
+		t.Fatal("exact redirect recorded over the pattern that covers the old address")
+	}
+}
+
 func TestMergeMovesEntriesTranslationsAndAddress(t *testing.T) {
 	pool := testdb.Open(t)
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
