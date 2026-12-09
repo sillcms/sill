@@ -1,0 +1,393 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"gocms/api/internal/auth"
+)
+
+// passwordUser creates a user with role and sessionPassword and returns its id,
+// email and an API token.
+func passwordUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) (uuid.UUID, string, string) {
+	t.Helper()
+	store := auth.NewStore(pool)
+	email := uuid.NewString() + "@example.test"
+	u, err := store.CreateUser(t.Context(), email, "Person", role)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	reset, _, err := store.CreateResetToken(t.Context(), email)
+	if err != nil {
+		t.Fatalf("reset token: %v", err)
+	}
+	if err := store.ResetPassword(t.Context(), reset, sessionPassword); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	token, _, err := store.CreateToken(t.Context(), u.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	return u.ID, email, token
+}
+
+func decodeProfile(t *testing.T, body []byte) auth.Profile {
+	t.Helper()
+	var out struct{ Data auth.Profile }
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode profile %s: %v", body, err)
+	}
+	return out.Data
+}
+
+func TestProfileUpdate(t *testing.T) {
+	app, pool := newApp(t)
+	_, email, token := passwordUser(t, pool, auth.RoleEditor)
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	p := decodeProfile(t, body)
+	if status != http.StatusOK || p.Email != email || p.Theme != "system" || p.EmailManagedBy != nil || p.AvatarURL != nil {
+		t.Fatalf("GET session = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPatch, "/api/v1/admin/session", token,
+		`{"name":" Dana Cohen ","display_name":"Dana","admin_language":"he","time_zone":"Asia/Jerusalem","theme":"dark"}`)
+	p = decodeProfile(t, body)
+	if status != http.StatusOK || p.Name != "Dana Cohen" || p.DisplayName != "Dana" || p.AdminLanguage != "he" ||
+		p.TimeZone != "Asia/Jerusalem" || p.Theme != "dark" {
+		t.Fatalf("PATCH session = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPatch, "/api/v1/admin/session", token, `{"theme":"light"}`)
+	p = decodeProfile(t, body)
+	if status != http.StatusOK || p.Theme != "light" || p.DisplayName != "Dana" || p.TimeZone != "Asia/Jerusalem" {
+		t.Fatalf("partial PATCH changed other fields: %d %s", status, body)
+	}
+
+	for _, tc := range []struct{ body, field string }{
+		{`{"name":"  "}`, "name"},
+		{`{"display_name":"` + strings.Repeat("x", 201) + `"}`, "display_name"},
+		{`{"admin_language":"Hebrew"}`, "admin_language"},
+		{`{"time_zone":"Mars/Olympus"}`, "time_zone"},
+		{`{"time_zone":"Local"}`, "time_zone"},
+		{`{"theme":"neon"}`, "theme"},
+	} {
+		status, body := request(t, app, http.MethodPatch, "/api/v1/admin/session", token, tc.body)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"`+tc.field+`"`) {
+			t.Errorf("PATCH %s = %d %s, want 422 on %s", tc.body, status, body, tc.field)
+		}
+	}
+	_, body = request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	if p := decodeProfile(t, body); p.Name != "Dana Cohen" || p.Theme != "light" {
+		t.Fatalf("rejected PATCH changed the profile: %s", body)
+	}
+}
+
+func TestProfileAvatar(t *testing.T) {
+	app, pool := newApp(t)
+	_, _, token := passwordUser(t, pool, auth.RoleAuthor)
+	insertMedia := func(mime string) uuid.UUID {
+		id := uuid.New()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+			VALUES ($1, $2, 'f', $3, 1, 'x')`, id, "2026/12/"+id.String(), mime); err != nil {
+			t.Fatalf("insert media: %v", err)
+		}
+		return id
+	}
+	png := insertMedia("image/png")
+	pdf := insertMedia("application/pdf")
+
+	status, body := request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+pdf.String()+`"}`)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"media_id"`) {
+		t.Fatalf("PDF avatar = %d %s, want 422", status, body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+uuid.NewString()+`"}`)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown media avatar = %d %s, want 422", status, body)
+	}
+
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/session/avatar", token, `{"media_id":"`+png.String()+`"}`)
+	p := decodeProfile(t, body)
+	if status != http.StatusOK || p.AvatarMediaID == nil || *p.AvatarMediaID != png || p.AvatarURL == nil ||
+		*p.AvatarURL != "/media/2026/12/"+png.String() {
+		t.Fatalf("PNG avatar = %d %s", status, body)
+	}
+
+	status, body = request(t, app, http.MethodDelete, "/api/v1/admin/session/avatar", token, "")
+	if p := decodeProfile(t, body); status != http.StatusOK || p.AvatarMediaID != nil || p.AvatarURL != nil {
+		t.Fatalf("DELETE avatar = %d %s", status, body)
+	}
+	var stillThere bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM media WHERE id = $1)`, png).Scan(&stillThere); err != nil || !stillThere {
+		t.Fatalf("removing the avatar deleted the media item: %v", err)
+	}
+}
+
+type recordingMailer struct {
+	mu   sync.Mutex
+	sent []auth.Mail
+}
+
+func (m *recordingMailer) Send(_ context.Context, mail auth.Mail) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = append(m.sent, mail)
+	return nil
+}
+
+// runEmailJobs works every queued email change job through mailer and removes it.
+func runEmailJobs(t *testing.T, pool *pgxpool.Pool, mailer auth.Mailer) {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `DELETE FROM river_job WHERE kind = $1 RETURNING args`, auth.EmailChangeMailArgs{}.Kind())
+	if err != nil {
+		t.Fatalf("take email jobs: %v", err)
+	}
+	var queued []auth.EmailChangeMailArgs
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var args auth.EmailChangeMailArgs
+		if err := json.Unmarshal(raw, &args); err != nil {
+			t.Fatal(err)
+		}
+		queued = append(queued, args)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	worker := auth.NewEmailChangeWorker(pool, mailer, "https://admin.example/")
+	for _, args := range queued {
+		if err := worker.Work(t.Context(), &river.Job[auth.EmailChangeMailArgs]{Args: args}); err != nil {
+			t.Fatalf("work email job: %v", err)
+		}
+	}
+}
+
+var confirmToken = regexp.MustCompile(`https://admin\.example/confirm-email#token=([0-9a-f]{64})`)
+
+func linkToken(t *testing.T, m auth.Mail) string {
+	t.Helper()
+	match := confirmToken.FindStringSubmatch(m.Text)
+	if match == nil {
+		t.Fatalf("no confirmation link in %q", m.Text)
+	}
+	return match[1]
+}
+
+func TestEmailChangeRequestAndConfirm(t *testing.T) {
+	app, pool := newApp(t)
+	userID, oldEmail, token := passwordUser(t, pool, auth.RoleEditor)
+	_, otherEmail, _ := passwordUser(t, pool, auth.RoleAuthor)
+	const path = "/api/v1/admin/session/email-change"
+
+	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"wrong password"}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"current_password"`) {
+		t.Fatalf("wrong password = %d %s, want 422", status, body)
+	}
+	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"`+otherEmail+`","current_password":"`+sessionPassword+`"}`); status != http.StatusConflict {
+		t.Fatalf("taken email = %d %s, want 409", status, body)
+	}
+	if status, body := request(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
+		t.Fatalf("rejected requests left a pending change: %d %s", status, body)
+	}
+
+	status, body := request(t, app, http.MethodPost, path, token, `{"new_email":" New@Example.test ","current_password":"`+sessionPassword+`"}`)
+	if status != http.StatusAccepted || !strings.Contains(string(body), `"new_email":"new@example.test"`) {
+		t.Fatalf("request = %d %s", status, body)
+	}
+	if status, body := request(t, app, http.MethodGet, path, token, ""); status != http.StatusOK || !strings.Contains(string(body), "new@example.test") {
+		t.Fatalf("show = %d %s", status, body)
+	}
+
+	mailer := &recordingMailer{}
+	runEmailJobs(t, pool, mailer)
+	if len(mailer.sent) != 2 {
+		t.Fatalf("sent %d mails, want confirmation and notice: %+v", len(mailer.sent), mailer.sent)
+	}
+	var link string
+	var noticed bool
+	for _, m := range mailer.sent {
+		switch m.To {
+		case "new@example.test":
+			link = linkToken(t, m)
+		case oldEmail:
+			noticed = strings.Contains(m.Text, "new@example.test") && !confirmToken.MatchString(m.Text)
+		}
+	}
+	if link == "" || !noticed {
+		t.Fatalf("mail = %+v, want a link to the new address and a link-free notice to %s", mailer.sent, oldEmail)
+	}
+
+	confirm := func(token string) (int, []byte) {
+		resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/email-change/confirm", "", true, `{"token":"`+token+`"}`)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, body
+	}
+	if status, body := confirm(strings.Repeat("0", 64)); status != http.StatusBadRequest {
+		t.Fatalf("unknown token = %d %s, want 400", status, body)
+	}
+	if status, body := confirm(link); status != http.StatusOK || !strings.Contains(string(body), `"email":"new@example.test"`) {
+		t.Fatalf("confirm = %d %s", status, body)
+	}
+	var email string
+	if err := pool.QueryRow(t.Context(), `SELECT email FROM users WHERE id = $1`, userID).Scan(&email); err != nil || email != "new@example.test" {
+		t.Fatalf("email after confirm = %q, %v", email, err)
+	}
+	if status, _ := confirm(link); status != http.StatusBadRequest {
+		t.Fatalf("second use of the link = %d, want 400", status)
+	}
+	if status, _ := request(t, app, http.MethodGet, path, token, ""); status != http.StatusNotFound {
+		t.Fatalf("pending change survived its confirmation: %d", status)
+	}
+}
+
+func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
+	app, pool := newApp(t)
+	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	const path = "/api/v1/admin/session/email-change"
+	confirm := func(token string) int {
+		return cookieRequest(t, app, http.MethodPost, "/api/v1/admin/email-change/confirm", "", true, `{"token":"`+token+`"}`).StatusCode
+	}
+	requestChange := func(to string) string {
+		t.Helper()
+		if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"`+to+`","current_password":"`+sessionPassword+`"}`); status != http.StatusAccepted {
+			t.Fatalf("request = %d %s", status, body)
+		}
+		mailer := &recordingMailer{}
+		runEmailJobs(t, pool, mailer)
+		for _, m := range mailer.sent {
+			if m.To == to {
+				return linkToken(t, m)
+			}
+		}
+		t.Fatalf("no confirmation mail to %s", to)
+		return ""
+	}
+
+	expired := requestChange("later@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE email_changes SET expires_at = now() - interval '1 minute' WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if status := confirm(expired); status != http.StatusGone {
+		t.Fatalf("expired link = %d, want 410", status)
+	}
+
+	first := requestChange("taken@example.test")
+	status, body := request(t, app, http.MethodPost, path+"/resend", token, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("resend = %d %s", status, body)
+	}
+	mailer := &recordingMailer{}
+	runEmailJobs(t, pool, mailer)
+	if len(mailer.sent) != 1 || mailer.sent[0].To != "taken@example.test" {
+		t.Fatalf("resend sent %+v, want one confirmation to the new address", mailer.sent)
+	}
+	second := linkToken(t, mailer.sent[0])
+	if status := confirm(first); status != http.StatusBadRequest {
+		t.Fatalf("link replaced by resend = %d, want 400", status)
+	}
+
+	if _, err := auth.NewStore(pool).CreateUser(t.Context(), "taken@example.test", "Someone", auth.RoleAuthor); err != nil {
+		t.Fatal(err)
+	}
+	if status := confirm(second); status != http.StatusConflict {
+		t.Fatalf("confirm to an address taken meanwhile = %d, want 409", status)
+	}
+
+	if status, body := request(t, app, http.MethodDelete, path, token, ""); status != http.StatusNoContent {
+		t.Fatalf("cancel = %d %s", status, body)
+	}
+	if status := confirm(second); status != http.StatusBadRequest {
+		t.Fatalf("link after cancel = %d, want 400", status)
+	}
+	if status, _ := request(t, app, http.MethodDelete, path, token, ""); status != http.StatusNotFound {
+		t.Fatalf("second cancel = %d, want 404", status)
+	}
+	if status, _ := request(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusNotFound {
+		t.Fatalf("resend without a pending change = %d, want 404", status)
+	}
+}
+
+func TestEmailManagedByIdentityProviderIsReadOnly(t *testing.T) {
+	app, pool := newApp(t)
+	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Google' WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	_, body := request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	if p := decodeProfile(t, body); p.EmailManagedBy == nil || *p.EmailManagedBy != "Google" {
+		t.Fatalf("GET session = %s, want email_managed_by Google", body)
+	}
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token,
+		`{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`)
+	if status != http.StatusForbidden {
+		t.Fatalf("change of a managed email = %d %s, want 403", status, body)
+	}
+}
+
+func TestEmailChangeRequestsAreRateLimited(t *testing.T) {
+	app, pool := newApp(t)
+	_, _, token := passwordUser(t, pool, auth.RoleEditor)
+	body := `{"new_email":"new@example.test","current_password":"` + sessionPassword + `"}`
+	for i := range 5 {
+		if status, out := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change", token, body); status != http.StatusAccepted {
+			t.Fatalf("request %d = %d %s", i+1, status, out)
+		}
+	}
+	if status, _ := request(t, app, http.MethodPost, "/api/v1/admin/session/email-change/resend", token, ""); status != http.StatusTooManyRequests {
+		t.Fatalf("sixth mail in an hour = %d, want 429", status)
+	}
+}
+
+func TestLeaveSite(t *testing.T) {
+	app, pool := newApp(t)
+	adminID, _, adminTok := passwordUser(t, pool, auth.RoleAdministrator)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM users WHERE id <> $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/admin/session/account"
+	if status, body := request(t, app, http.MethodDelete, path, adminTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "administrator") {
+		t.Fatalf("last administrator leaving = %d %s, want 422", status, body)
+	}
+
+	editorID, _, editorTok := passwordUser(t, pool, auth.RoleEditor)
+	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"wrong password"}`); status != http.StatusUnprocessableEntity {
+		t.Fatalf("leave with wrong password = %d %s, want 422", status, body)
+	}
+	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusNoContent {
+		t.Fatalf("leave = %d %s, want 204", status, body)
+	}
+	var exists bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, editorID).Scan(&exists); err != nil || exists {
+		t.Fatalf("user still exists after leaving: %v", err)
+	}
+}
+
+func TestOAuthTokenCannotChangeTheAccount(t *testing.T) {
+	app, pool := newApp(t)
+	userID, _, _ := passwordUser(t, pool, auth.RoleEditor)
+	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
+	for _, r := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/v1/admin/session", `{"name":"Agent"}`},
+		{http.MethodPost, "/api/v1/admin/session/email-change", `{"new_email":"agent@example.test","current_password":"` + sessionPassword + `"}`},
+		{http.MethodDelete, "/api/v1/admin/session/account", `{"current_password":"` + sessionPassword + `"}`},
+	} {
+		if status, body := request(t, app, r.method, r.path, token, r.body); status != http.StatusForbidden {
+			t.Errorf("%s %s with an OAuth token = %d %s, want 403", r.method, r.path, status, body)
+		}
+	}
+}

@@ -106,6 +106,8 @@ func main() {
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
+	// No mail transport or admin URL is configured yet, so the worker logs and drops each message.
+	river.AddWorker(workers, auth.NewEmailChangeWorker(pool, nil, ""))
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
 		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
@@ -192,6 +194,7 @@ func main() {
 	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
+	authStore.SetEmailJobs(jobs)
 	if err := authStore.EnableSessionRotation(sessionSecret); err != nil {
 		fatal("session encryption key", err)
 	}
