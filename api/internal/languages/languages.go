@@ -189,6 +189,10 @@ func (s *Store) Update(ctx context.Context, code string, in Update) (Language, e
 			makeDefault = *in.IsDefault && !l.IsDefault
 		}
 		if makeDefault {
+			// Moving the default away later gives this language its code as prefix.
+			if !validPrefix(strings.ToLower(l.Code)) {
+				return Language{}, ValidationError{Msg: "a language whose code cannot be a URL prefix cannot be the default", Field: "is_default"}
+			}
 			l.IsDefault = true
 		}
 		if l.IsDefault {
@@ -209,6 +213,9 @@ func (s *Store) Update(ctx context.Context, code string, in Update) (Language, e
 			if err := tx.QueryRow(ctx, `UPDATE languages SET is_default = false, url_prefix = lower(code)
 				WHERE is_default RETURNING code`).Scan(&previous); err != nil {
 				return Language{}, err
+			}
+			if !validPrefix(strings.ToLower(previous)) {
+				return Language{}, ValidationError{Msg: fmt.Sprintf("the current default %s cannot move: its code cannot be a URL prefix", previous), Field: "is_default"}
 			}
 			touched = append(touched, previous)
 		}
@@ -240,10 +247,14 @@ func (l *Language) normalize() error {
 	if l.IsDefault {
 		return nil
 	}
-	if !prefixRe.MatchString(l.URLPrefix) || reservedPrefixes[l.URLPrefix] {
+	if !validPrefix(l.URLPrefix) {
 		return ValidationError{Msg: "url_prefix must be a lower-case language tag such as de or pt-br", Field: "url_prefix"}
 	}
 	return nil
+}
+
+func validPrefix(prefix string) bool {
+	return prefixRe.MatchString(prefix) && !reservedPrefixes[prefix]
 }
 
 // lock serializes language writes so the checks below see a stable set.

@@ -191,3 +191,32 @@ func TestUpdateMovesTheDefaultLanguage(t *testing.T) {
 		t.Fatalf("notified %v, want site", notifier.Tags())
 	}
 }
+
+func TestDefaultMoveNeverGivesAReservedPrefix(t *testing.T) {
+	s, pool, _ := newStore(t)
+	ctx := t.Context()
+	testdb.RemoveLanguages(t, pool, "tag", "mcp")
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "tag", "mcp") })
+
+	if _, err := s.Create(ctx, Input{Code: "tag", Name: "Example", URLPrefix: ptr("tg")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Update(ctx, "tag", Update{IsDefault: ptr(true)})
+	wantField(t, err, "is_default")
+
+	// A default set before these checks existed.
+	for _, q := range []string{
+		`INSERT INTO languages (code, name, url_prefix) VALUES ('mcp', 'Legacy', 'mc')`,
+		`UPDATE languages SET is_default = false WHERE code = 'en'`,
+		`UPDATE languages SET is_default = true, url_prefix = '' WHERE code = 'mcp'`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.Update(ctx, "en", Update{IsDefault: ptr(true)})
+	wantField(t, err, "is_default")
+	if list, _ := s.List(ctx, 100, 0); list[0].Code != "mcp" {
+		t.Fatalf("rejected move changed the default: %+v", list[0])
+	}
+}
