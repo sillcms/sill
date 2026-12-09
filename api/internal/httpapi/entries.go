@@ -34,6 +34,24 @@ func redactTranslationProgress(u *auth.User, list []content.TranslationProgress)
 	return out
 }
 
+// assignableEntryID reads the entry id of an assignment route and checks that
+// the caller may edit that entry.
+func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
+	id, err := uuidParam(c, "id")
+	if err != nil {
+		return id, err
+	}
+	e, err := d.Store.Get(c.Context(), id)
+	if err != nil {
+		return id, err
+	}
+	u, _ := auth.UserFromContext(c)
+	if !auth.CanEditEntry(u, e.AuthorID, e.Status) {
+		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+	return id, nil
+}
+
 func registerEntryRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/entries", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
@@ -56,6 +74,13 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 				return content.ValidationError{Msg: "scheduled_change must be true or false", Field: "scheduled_change"}
 			}
 			f.ScheduledChange = &scheduled
+		}
+		if raw := c.Query("assignee"); raw != "" {
+			assignee, err := uuid.Parse(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "assignee must be a UUID", Field: "assignee"}
+			}
+			f.Assignee = &assignee
 		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
@@ -166,6 +191,38 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, e)
+	})
+	adm.Put("/entries/:id/assignees", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := assignableEntryID(c, d)
+		if err != nil {
+			return err
+		}
+		in, err := bindBody[content.AssignmentInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		a, err := d.Store.Assign(c.Context(), id, in, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, a)
+	})
+	adm.Delete("/entries/:id/assignees/:userId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := assignableEntryID(c, d)
+		if err != nil {
+			return err
+		}
+		userID, err := uuidParam(c, "userId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		a, err := d.Store.Unassign(c.Context(), id, userID, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, a)
 	})
 	adm.Delete("/entries/:id", auth.Require(auth.CapEntriesDeleteOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

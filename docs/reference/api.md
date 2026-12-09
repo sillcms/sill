@@ -105,7 +105,7 @@ The supported scopes are the capability names used by the admin API:
 | Media | `media:upload`, `media:manage_any` |
 | Taxonomy and navigation | `terms:manage`, `menus:manage`, `redirects:manage` |
 | Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any`, `preferences:manage_own` |
-| Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage` |
+| Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage`, `integrations:read` |
 
 ## Two-step verification
 
@@ -189,6 +189,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/POST /api/v1/admin/languages` | administrator | List every language, inactive ones included, default first (`code`, `name`, `url_prefix`, `is_default`, `active`, `direction`); or add one from `{"code","name","url_prefix","direction","active"}`. The prefix defaults to the lower-cased code and must be a lower-case language tag that no other language and no default-language page uses, trashed pages and unpublished draft slugs included. Fixed first segments such as `api`, `mcp`, `tag` and `blog` are reserved |
 | `PATCH /api/v1/admin/languages/:code` | administrator | Change `name`, `url_prefix`, `direction`, `active` or set `is_default: true`. The default language cannot be switched off, given a prefix or unset; moving the default gives the previous default its lower-cased code as prefix. Every change purges the public site, and existing URLs are not redirected |
 | `GET /api/v1/admin/translations/summary` | editor | Per language: `total` translation groups and the counts `not_started`, `in_progress`, `needs_review`, `done` and `source_changed`; trashed entries are not counted |
+| `GET /api/v1/admin/integrations` | editor | Integration directory: every provider (`provider`, `name`, `category`, `description`) with `status` (`connected`, `attention` or `not_connected`), `summary`, `last_checked_at` and `stale` (a connected or attention status not checked in 24 hours). Filters `status` and `category` narrow `items`; `counts` per status always cover every provider. Status only, never credentials. Needs `integrations:read` |
 | `GET /api/v1/admin/not-found` | editor | Not-found paths by hits, with `hits_30d`, latest `referrer`, `bot`, `ignored_at` and `seen_at`. Filters: `q` (path substring), `min_hits`, `from`/`to` (UTC dates, inclusive, on last seen), `new=true` (not yet marked seen), `ignored=true` (ignored paths instead of the rest), `bots=true` (include paths only crawlers requested); `limit` default 50, max 100, and `offset` |
 | `GET /api/v1/admin/not-found/export` | editor | The same filtered rows as CSV (`path,hits,hits_30d,first_seen,last_seen,referrer,bot,ignored_at,seen_at`), without paging |
 | `POST /api/v1/admin/not-found/:path/ignore` | editor | Ignore one logged path, escaped as a single segment (`/old/` is `%2Fold%2F`); `404` when it is not in the log |

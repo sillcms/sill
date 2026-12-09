@@ -50,6 +50,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
+GET /api/v1/admin/integrations 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -59,6 +60,9 @@ GET /api/v1/admin/users 2
 GET /api/v1/admin/users/:id/tokens 2
 GET /api/v1/admin/oauth/grants 2
 GET /api/v1/admin/tokens 2
+GET /api/v1/admin/counts 2
+GET /api/v1/admin/search 2
+GET /api/v1/admin/maintenance 2
 HEAD / 2
 HEAD /mcp 1
 HEAD /api/public/v1 1
@@ -140,6 +144,7 @@ PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/entries/:id 2
+PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/users/:id/role 2
 DELETE / 2
 DELETE /mcp 1
@@ -162,6 +167,7 @@ DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
+DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
