@@ -3,7 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"strings"
+	"regexp"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,8 +32,11 @@ func (q *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 
 type mediaQueryCounter struct{ n atomic.Int64 }
 
+// mediaTableRef matches a read of the media tables, not columns such as cover_media_id.
+var mediaTableRef = regexp.MustCompile(`(?i)\b(from|join)\s+media(_translations)?\b`)
+
 func (q *mediaQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, "media") {
+	if mediaTableRef.MatchString(data.SQL) {
 		q.n.Add(1)
 	}
 	return ctx

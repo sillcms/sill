@@ -82,6 +82,10 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
 - Any response other than 2xx, a timeout or a connection error is retried with River's backoff
   (attempt⁴ seconds plus jitter), up to 10 attempts over about five hours.
 - One attempt may take at most 10 seconds. Redirects are not followed: a 3xx counts as a failure.
-- The URL must resolve to a public address. Loopback, private, link-local, CGNAT and other
-  special-purpose ranges are refused when the connection is made, so a DNS name that later points
+- The URL must resolve to a public address. Saving an endpoint whose host is a non-public IP
+  address or `localhost` returns 422 on `url`. Loopback, private, link-local, CGNAT and other
+  special-purpose ranges are also refused when the connection is made, so a DNS name that points
   inside your network is still blocked. This is the same filter the Web Bot Auth directory fetch uses.
+  For local development against a receiver on your own machine, set
+  `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development`. The server refuses to start
+  with it set while `APP_ENV` is `production`.

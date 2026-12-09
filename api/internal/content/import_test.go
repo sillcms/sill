@@ -22,7 +22,7 @@ func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	first := validInput("imported-first", "en")
 	first.PublishAt = &publishAt
 	second := validInput("imported-second", "en")
-	err := store.ImportEntries(t.Context(), []content.ImportEntry{
+	_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
 		{Input: first, Status: "published", PublishedAt: &publishedAt},
 		{Input: second, Status: "published"},
 	})
@@ -70,7 +70,7 @@ func TestImportEntriesAnnouncesEachPublishedEntry(t *testing.T) {
 	events := &recordedEvents{}
 	store := content.NewStore(pool, &testdb.Notifier{}).WithEntryEvents(events)
 
-	err := store.ImportEntries(t.Context(), []content.ImportEntry{
+	_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
 		{Input: validInput("imported-live", "en"), Status: "published"},
 		{Input: validInput("imported-draft", "en"), Status: "draft"},
 		{Input: validInput("imported-also-live", "en"), Status: "published"},

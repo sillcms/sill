@@ -124,7 +124,7 @@ go run ./cmd/cms entries import --dry-run entries.jsonl
 <details>
 <summary>Import and export details</summary>
 
-`entries export` writes one JSON object per line, with the fields the admin API returns, ordered by entry ID so that edits made while it runs never skip or repeat an entry. `entries import` reads the same format. It creates new entries with new IDs and no author, and keeps each entry's type, language, slug, translation group, title, body, SEO fields, status, `published_at` and `publish_at`. The whole file imports in one transaction: if any line fails, nothing is written. Each imported published entry sends an `entry.published` outgoing webhook, as publishing from the admin does; the CLI reads `SITE_URL` for the webhook's entry URL. `--dry-run` validates without writing and reports the first error with its line number. Exit code `0` means success, `1` failure and `2` a usage error.
+`entries export` writes one JSON object per line, with the fields the admin API returns, ordered by entry ID so that edits made while it runs never skip or repeat an entry. `entries import` reads the same format. It creates new entries with new IDs and no author, and keeps each entry's type, language, slug, translation group, title, body, SEO fields, excerpt, cover image, status, `published_at` and `publish_at`. A cover whose media item is not in this site's library is left out, and the import lists those entries on stderr. The whole file imports in one transaction: if any line fails, nothing is written. Each imported published entry sends an `entry.published` outgoing webhook, as publishing from the admin does; the CLI reads `SITE_URL` for the webhook's entry URL. `--dry-run` validates without writing and reports the first error with its line number. Exit code `0` means success, `1` failure and `2` a usage error.
 
 </details>
 
@@ -152,6 +152,8 @@ scripts/check.sh    # gofmt, go vet, Go tests, web type check and tests
 ```
 
 The check needs PostgreSQL from `docker compose up -d`. Database tests skip when `TEST_DATABASE_URL` is unset; the script creates a test database per checkout. Run Go builds one package at a time (`go test -p 1`, `go vet -p 1`).
+
+Outgoing webhooks only reach public addresses. To test them against a receiver on your own machine, set `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development` in `.env`. It is off by default, and the server refuses to start with it on in production.
 
 Read [AGENTS.md](AGENTS.md) before changing code: it holds the rules for people and coding agents alike. [CONTRIBUTING.md](CONTRIBUTING.md) covers issues, branches, pull requests and who merges.
 
