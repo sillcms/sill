@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
 import { entriesPage, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { mustAt } from "../test-utils";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -17,7 +18,7 @@ describe("searchEntries", () => {
     const { calls, fetch } = recorder(200, { data: [hit] });
     const result = await searchEntries("en", "hello world", 20, fetch);
     expect(result).toEqual({ ok: true, hits: [hit] });
-    const url = new URL(calls[0].url);
+    const url = new URL(mustAt(calls, 0).url);
     expect(url.pathname).toBe("/api/public/v1/search");
     expect(url.searchParams.get("q")).toBe("hello world");
     expect(url.searchParams.get("lang")).toBe("en");
@@ -83,7 +84,7 @@ describe("keyset-backed site reads", () => {
       expect(page.counts).toEqual({ en: 25 });
     });
     expect(calls).toHaveLength(1);
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
   test("entriesPage walks cursors only as far as its offset requires", async () => {
@@ -103,11 +104,11 @@ describe("keyset-backed site reads", () => {
       expect(page.counts).toEqual({ en: 105 });
     });
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toContain("/api/public/v1/entries?");
-    expect(calls[0]).toContain("limit=100");
-    expect(calls[0]).not.toContain("cursor=");
-    expect(calls[1]).toContain("cursor=page-2");
-    expect(calls[1]).toContain("limit=5");
+    expect(mustAt(calls, 0)).toContain("/api/public/v1/entries?");
+    expect(mustAt(calls, 0)).toContain("limit=100");
+    expect(mustAt(calls, 0)).not.toContain("cursor=");
+    expect(mustAt(calls, 1)).toContain("cursor=page-2");
+    expect(mustAt(calls, 1)).toContain("limit=5");
   });
 
 
@@ -149,7 +150,7 @@ describe("keyset-backed site reads", () => {
       expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
     });
     expect(calls).toHaveLength(1);
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
   test("termArchive preserves the offset contract over cursored API pages", async () => {
@@ -174,8 +175,8 @@ describe("keyset-backed site reads", () => {
       const archive = await termArchive("tag", "en", "news", 10, 95);
       expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
     });
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("100");
-    expect(new URL(calls[1], "https://cms.test").searchParams.get("limit")).toBe("5");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("100");
+    expect(new URL(mustAt(calls, 1), "https://cms.test").searchParams.get("limit")).toBe("5");
   });
 
   test("publishedEntry reads embedded translations and terms", async () => {

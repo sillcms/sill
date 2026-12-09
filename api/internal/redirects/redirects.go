@@ -62,10 +62,24 @@ func IsPatternSource(source string) bool {
 }
 
 type NotFound struct {
-	Path      string    `json:"path"`
-	Hits      int64     `json:"hits"`
-	FirstSeen time.Time `json:"first_seen"`
-	LastSeen  time.Time `json:"last_seen"`
+	Path      string     `json:"path"`
+	Hits      int64      `json:"hits"`
+	Hits30d   int64      `json:"hits_30d"`
+	FirstSeen time.Time  `json:"first_seen"`
+	LastSeen  time.Time  `json:"last_seen"`
+	Referrer  string     `json:"referrer"`
+	Bot       bool       `json:"bot"`
+	IgnoredAt *time.Time `json:"ignored_at"`
+	SeenAt    *time.Time `json:"seen_at"`
+}
+
+// NotFoundHit is one visitor request that ended in a 404.
+type NotFoundHit struct {
+	Path string
+	// Referrer is the raw Referer header; RecordNotFound keeps only its
+	// http(s) origin and path.
+	Referrer string
+	Bot      bool
 }
 
 // EntryRef is the part of an entry that determines its public URL.
@@ -144,12 +158,15 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Redirect, error) {
 	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects WHERE id = $1`, id))
 }
 
+// patternMatchesPath is the SQL condition under which a pattern row's
+// source_path matches the site path in $1.
+const patternMatchesPath = `source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1)`
+
 // GetBySourcePath returns the managed redirect for one site path, expanding
 // the longest matching pattern when no exact redirect exists.
 func (s *Store) GetBySourcePath(ctx context.Context, path string) (Redirect, error) {
 	r, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM redirects
-		WHERE source_path = $1
-		OR (source_path LIKE '%/*' AND left($1, length(source_path)-1) = left(source_path, length(source_path)-1))
+		WHERE source_path = $1 OR (`+patternMatchesPath+`)
 		ORDER BY (source_path = $1) DESC, length(source_path) DESC LIMIT 1`, path))
 	if err != nil {
 		return Redirect{}, err
@@ -181,7 +198,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Redirect, e
 	}
 	return s.write(ctx, func(tx pgx.Tx) (Redirect, error) {
 		return scan(tx.QueryRow(ctx, `UPDATE redirects SET source_path = $2, target = $3, status = $4,
-			entry_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
+			entry_id = NULL, term_id = NULL, updated_at = now() WHERE id = $1 RETURNING `+cols, id, in.SourcePath, in.Target, in.Status))
 	})
 }
 
@@ -286,7 +303,10 @@ const (
 	notFoundPruneEvery = 100
 )
 
-func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, error) {
+// RecordNotFound counts one hit on a missing path. Scanner probes are
+// validated but not stored, and return a NotFound with zero hits.
+func (s *Store) RecordNotFound(ctx context.Context, hit NotFoundHit) (NotFound, error) {
+	path := hit.Path
 	if err := ValidateNotFoundPath(path); err != nil {
 		return NotFound{}, err
 	}
@@ -294,10 +314,19 @@ func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, erro
 		return NotFound{Path: path}, nil
 	}
 	var nf NotFound
-	err := s.pool.QueryRow(ctx, `INSERT INTO not_found_log (path, hits)
-		VALUES ($1, 1)
-		ON CONFLICT (path) DO UPDATE SET hits = not_found_log.hits + 1, last_seen = now()
-		RETURNING path, hits, first_seen, last_seen`, path).
+	err := s.pool.QueryRow(ctx, `WITH logged AS (
+			INSERT INTO not_found_log (path, hits, referrer, bot)
+			VALUES ($1, 1, $2, $3)
+			ON CONFLICT (path) DO UPDATE SET hits = not_found_log.hits + 1, last_seen = now(),
+				referrer = coalesce(EXCLUDED.referrer, not_found_log.referrer),
+				bot = not_found_log.bot AND EXCLUDED.bot
+			RETURNING path, hits, first_seen, last_seen
+		), counted AS (
+			INSERT INTO not_found_events (path, day, hits)
+			SELECT path, (now() AT TIME ZONE 'UTC')::date, 1 FROM logged
+			ON CONFLICT (path, day) DO UPDATE SET hits = not_found_events.hits + 1
+		)
+		SELECT path, hits, first_seen, last_seen FROM logged`, path, cleanReferrer(hit.Referrer), hit.Bot).
 		Scan(&nf.Path, &nf.Hits, &nf.FirstSeen, &nf.LastSeen)
 	if err != nil {
 		return NotFound{}, err
@@ -311,33 +340,19 @@ func (s *Store) RecordNotFound(ctx context.Context, path string) (NotFound, erro
 	return nf, nil
 }
 
-// pruneNotFoundLog keeps the best rows: most hits, then most recently seen.
+// pruneNotFoundLog keeps the best rows: most hits, then most recently seen,
+// and drops daily counts older than the recent window. It runs on a visitor's
+// 404, so both deletes share one statement and one round trip.
 func (s *Store) pruneNotFoundLog(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `WITH ranked AS (
+	_, err := s.pool.Exec(ctx, `WITH old_events AS (
+		DELETE FROM not_found_events WHERE day < (now() AT TIME ZONE 'UTC')::date - $2::int
+	), ranked AS (
 		SELECT path, row_number() OVER (ORDER BY hits DESC, last_seen DESC, path) AS keep_rank
 		FROM not_found_log
 	)
 	DELETE FROM not_found_log USING ranked
-	WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap)
+	WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap, notFoundRecentDays)
 	return err
-}
-
-func (s *Store) ListNotFound(ctx context.Context) ([]NotFound, error) {
-	rows, err := s.pool.Query(ctx, `SELECT path, hits, first_seen, last_seen
-		FROM not_found_log ORDER BY hits DESC, path LIMIT 100`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []NotFound{}
-	for rows.Next() {
-		var nf NotFound
-		if err := rows.Scan(&nf.Path, &nf.Hits, &nf.FirstSeen, &nf.LastSeen); err != nil {
-			return nil, err
-		}
-		out = append(out, nf)
-	}
-	return out, rows.Err()
 }
 
 // write runs a redirect change and its deploy notification in one transaction.

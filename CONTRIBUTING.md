@@ -55,6 +55,26 @@ deleted.
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
 | A database migration, login or tokens, deploy or the front door (Dockerfiles, compose, `sitecache`), or a new dependency | the owner |
 
+## Dependencies
+
+- **Wait for two releases.** Take a version only after two newer releases have followed it: when
+  TypeScript 7.0.2 is the newest release, it waits. `scripts/dep-settled.sh <pr>` checks a
+  Dependabot pull request and prints the newest settled version of each package it bumps; merge it
+  only when the script exits 0. When it holds, bump to the settled version it prints instead, or wait.
+- **Security fixes skip the wait.** An update that moves a package from below to at or past the
+  patched version of an open Dependabot alert (a CVE or GitHub advisory) for the same manifest lands
+  once the check passes; the script lets it through. An alert with no patched release yet exempts
+  nothing.
+- **Cooldowns stay on.** Dependabot waits 7 days after a release (14 for a major version), and bun
+  refuses package versions younger than 3 days when it resolves a version range (`minimumReleaseAge`
+  in `web/bunfig.toml` and `admin/bunfig.toml`); an exact version pin skips that gate, so pin only
+  versions that pass `scripts/dep-settled.sh`.
+- **No TypeScript suppressions.** Fix the type instead of silencing it. `scripts/ts-suppressions.sh`
+  (part of `scripts/check.sh`) fails on `@ts-ignore` anywhere in `web/`, `admin/` and `scripts/`, on
+  `@ts-expect-error` outside `*.test.ts` and `*.test.tsx` files, and on `@ts-nocheck` outside
+  `*.gen.ts` files. Use `@ts-expect-error` only in a test that proves a call must not type-check. A `!` or `as` cast that hides an error is banned too; review catches those,
+  the script does not.
+
 ## After merging
 
 Close the issue if the merge did not close it, and mark the work done wherever it is tracked.

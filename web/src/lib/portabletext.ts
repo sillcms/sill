@@ -13,7 +13,7 @@ const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
 const styles = new Map([["normal", "p"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["blockquote", "blockquote"]]);
 
-export type PTImage = { src: string; alt: string; caption?: string; width: number; height: number };
+export type PTImage = { src: string; alt: string; caption?: string | undefined; width: number; height: number };
 
 export function imageBlock(block: PTBlock, allowedOrigin: string): PTImage | null {
   if (block._type !== "image" || !block.src || !Number.isInteger(block.width) || !Number.isInteger(block.height)) return null;

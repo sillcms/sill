@@ -15,10 +15,10 @@ export const TYPES: readonly Entry['type'][] = ['post', 'page'];
 
 export type EntryListFilters = {
   page: number;
-  type?: Entry['type'];
-  lang?: string;
-  status?: EntryStatus;
-  q?: string;
+  type?: Entry['type'] | undefined;
+  lang?: string | undefined;
+  status?: EntryStatus | undefined;
+  q?: string | undefined;
 };
 
 export const entryKeys = {

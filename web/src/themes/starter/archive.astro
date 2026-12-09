@@ -13,8 +13,8 @@ interface Props {
   title?: string;
   description?: string;
   empty?: string;
-  prev?: string;
-  next?: string;
+  prev?: string | undefined;
+  next?: string | undefined;
 }
 const { posts, langs, settings, lang, eyebrow = "Blog", title = "Blog", description = "", empty = "No posts have been published yet.", prev, next } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });

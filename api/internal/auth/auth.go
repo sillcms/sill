@@ -76,6 +76,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesEditOwn,
 		CapEntriesDeleteOwn,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 	),
 	RoleAuthor: capabilitySet(
 		CapEntriesRead,
@@ -84,6 +85,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesPublishOwn,
 		CapEntriesDeleteOwn,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 		CapMediaUpload,
 	),
 	RoleEditor: capabilitySet(
@@ -101,6 +103,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapMenusManage,
 		CapTermsManage,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -113,6 +116,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesDeleteAny,
 		CapUsersManage,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 		CapTokensManageAny,
 		CapDeploysManage,
 		CapRedirectsManage,

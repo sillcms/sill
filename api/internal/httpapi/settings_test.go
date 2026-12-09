@@ -82,6 +82,7 @@ func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
 			"description": "%description%",
 			"category":    map[string]any{"title": "Category: %title% · %site%"},
 			"tag":         map[string]any{"description": "Tagged %title%"},
+			"post":        map[string]any{"title": "Post: %title%", "noindex": true},
 		},
 	}
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)
@@ -101,10 +102,33 @@ func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
 			token = "public-token-123456"
 		}
 		status, raw = apiRequest(t, app, http.MethodGet, path, token, nil)
-		if status != fiber.StatusOK || !strings.Contains(string(raw), "Category: %title% · %site%") {
-			t.Fatalf("%s = %d %s, want saved category template", path, status, raw)
+		if status != fiber.StatusOK || !strings.Contains(string(raw), "Category: %title% · %site%") ||
+			!strings.Contains(string(raw), `"post":{"title":"Post: %title%","noindex":true}`) {
+			t.Fatalf("%s = %d %s, want saved category template and post defaults", path, status, raw)
 		}
 	}
+
+	body["site_url"] = "https://example.org/"
+	body["maintenance_mode"] = true
+	body["robots_txt"] = "User-agent: *\nDisallow: /tmp/\n"
+	body["scheduled_publishing"] = false
+	if status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body); status != fiber.StatusOK {
+		t.Fatalf("put site behavior settings = %d %s, want 200", status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/settings", token, nil)
+	for _, want := range []string{`"site_url":"https://example.org"`, `"maintenance_mode":true`, `"robots_txt":"User-agent: *\nDisallow: /tmp/\n"`, `"scheduled_publishing":false`} {
+		if status != fiber.StatusOK || !strings.Contains(string(raw), want) {
+			t.Fatalf("admin get = %d %s, want %s", status, raw, want)
+		}
+	}
+	body["site_url"] = "https://example.org/blog"
+	if status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body); status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "site_url") {
+		t.Fatalf("site_url with a path = %d %s, want 422 naming site_url", status, raw)
+	}
+	delete(body, "site_url")
+	delete(body, "maintenance_mode")
+	delete(body, "robots_txt")
+	delete(body, "scheduled_publishing")
 
 	body["seo_templates"].(map[string]any)["category"].(map[string]any)["unknown"] = "x"
 	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)

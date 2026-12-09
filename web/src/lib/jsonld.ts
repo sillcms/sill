@@ -8,7 +8,7 @@ export type JsonLdOptions = {
   site: string | URL;
   canonical: string;
   siteName: string;
-  logoUrl?: string;
+  logoUrl?: string | undefined;
 };
 
 export function jsonLdGraph({ entry, langs, settings, site, canonical, siteName, logoUrl }: JsonLdOptions) {

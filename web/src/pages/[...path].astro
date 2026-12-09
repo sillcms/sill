@@ -7,11 +7,11 @@
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
+import { cacheTagsHeader, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
 import { resolveRequestPath, type BlogResolution, type EntryResolution, type PathResolution, type TermResolution } from "../lib/resolve";
-import { archiveAlternates, archiveVersions, resolveTermSeo } from "../lib/terms";
+import { archiveAlternates, archiveRobots, archiveVersions, resolveTermSeo } from "../lib/terms";
 import { PAGE_SIZE, listAlternates, pageCount, pageNeighbours, pageOffset, pageSlice, pagedPath, pagedVersions } from "../lib/pagination";
 import { siteNameFor } from "../lib/site";
 import { getTheme, type EntryProps, type ListProps, type NotFoundProps, type SearchProps, type ThemeComponent } from "../themes";
@@ -144,7 +144,10 @@ if (resolution.kind === "search") {
   // The front door caches a 200 search page for every visitor; a busy or refused search must not be one.
   if (searchResult && !searchResult.ok) Astro.response.status = searchResult.reason === "busy" ? 503 : 422;
 } else if (entry) {
-  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(entryCacheTags(entry, entryTerms)));
+  Astro.response.headers.set(
+    "X-Cache-Tags",
+    cacheTagsHeader([...entryCacheTags(entry, entryTerms), ...shareImageCacheTags(entry, settings.default_share_image)]),
+  );
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (archive) {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(termCacheTags(archive.term, archive.translations)));
@@ -190,9 +193,12 @@ const listNav = listBase ? pageNeighbours(listBase, listPage, listTotal) : {};
 const listUrl = listBase ? absolute(pagedPath(listBase, listPage)) : "";
 const pageSuffix = listPage > 1 ? ` (page ${listPage})` : "";
 const blogAlternates = resolution.kind === "blog" ? listAlternates(languageLinks, langs.find((lang) => lang.is_default)?.code) : [];
-const archiveEmpty = archive ? archive.entries.length === 0 : false;
-const archiveLinks = archive ? archiveAlternates(archive, langs, listPage) : [];
-const archiveSeo = archive ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang)) : undefined;
+const archiveRobotsContent = archive ? archiveRobots(archive.term, settings.seo_templates, archive.entries.length === 0) : "";
+const archiveLinks = archive ? archiveAlternates(archive, langs, listPage, settings.seo_templates) : [];
+const archiveSeo = archive
+  ? resolveTermSeo(archive.term, settings.seo_templates, siteNameFor(settings, archive.term.lang), settings.languages[archive.term.lang]?.description)
+  : undefined;
+const blogDescription = resolution.kind === "blog" ? settings.languages[resolution.lang]?.description : undefined;
 const theme = getTheme();
 function componentFor<Props>(context: TemplateContext, fallback: ThemeComponent<Props>): ThemeComponent<Props> {
   return (themeTemplate(theme.meta.key, context)?.component ?? fallback) as ThemeComponent<Props>;
@@ -225,7 +231,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}
     {archiveSeo!.description && <meta slot="head" name="description" content={archiveSeo!.description} />}
-    {archiveEmpty && <meta slot="head" name="robots" content="noindex" />}
+    {archiveRobotsContent && <meta slot="head" name="robots" content={archiveRobotsContent} />}
     {archiveLinks.map((alternate) => <link slot="head" rel="alternate" hreflang={alternate.hreflang} href={absolute(alternate.href)} />)}
     <ArchiveTemplate
       posts={archive.entries}
@@ -249,6 +255,7 @@ const NotFoundTemplate = componentFor<NotFoundProps>({ kind: "not-found" }, them
 ) : resolution.kind === "blog" ? (
   <ThemeLayout lang={resolution.lang} langs={langs} settings={settings} languageLinks={languageLinks}>
     <title slot="head">Blog{pageSuffix}</title>
+    {blogDescription && <meta slot="head" name="description" content={blogDescription} />}
     <link slot="head" rel="canonical" href={listUrl} />
     {listNav.prev && <link slot="head" rel="prev" href={absolute(listNav.prev)} />}
     {listNav.next && <link slot="head" rel="next" href={absolute(listNav.next)} />}

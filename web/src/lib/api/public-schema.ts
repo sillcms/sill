@@ -234,6 +234,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -310,12 +312,15 @@ export interface components {
             }[];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */
@@ -324,6 +329,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
         };
         TermTranslation: {
             /** Format: uuid */
@@ -332,6 +340,8 @@ export interface components {
             slug: string;
             /** Format: int64 */
             count: number;
+            /** @description The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate */
+            robots: string;
         };
         TermArchivePage: {
             data: components["schemas"]["PublicEntry"][];

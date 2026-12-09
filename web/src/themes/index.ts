@@ -22,10 +22,10 @@ export type ListProps = {
   title?: string;
   description?: string;
   empty?: string;
-  prev?: string;
-  next?: string;
+  prev?: string | undefined;
+  next?: string | undefined;
 };
-export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult };
+export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult | undefined };
 export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
 
 export interface Theme {
@@ -41,7 +41,7 @@ export interface Theme {
 const starter: Theme = starterTheme;
 const business: Theme = businessTheme;
 
-export const themes: Record<string, Theme> = {
+export const themes: Record<string, Theme> & { starter: Theme; business: Theme } = {
   starter,
   business,
 };
@@ -51,5 +51,6 @@ export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.e
 }
 
 export function getTheme(key = getThemeKey()): Theme {
-  return Object.hasOwn(themes, key) ? themes[key] : starter;
+  if (!Object.hasOwn(themes, key)) return starter;
+  return themes[key] ?? starter;
 }
