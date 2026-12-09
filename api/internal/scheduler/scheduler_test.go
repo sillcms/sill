@@ -1,6 +1,7 @@
 package scheduler_test
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -32,11 +33,11 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	}
 
 	store := content.NewStore(pool, &testdb.Notifier{})
-	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil)
+	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil, content.Fallback{})
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("scheduled ListPublishedKeyset len/error = %d/%v, want 0/nil", len(entries), err)
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due"); err != content.ErrNotFound {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("scheduled GetPublished error = %v, want ErrNotFound", err)
 	}
 
@@ -244,7 +245,7 @@ func TestWorkerAppliesDueDraftChange(t *testing.T) {
 	store := content.NewStore(pool, notify)
 	scheduled := scheduledDraftFixture(t, pool, store, "due-change")
 
-	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "due-change")
+	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "due-change", content.Fallback{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestWorkerAppliesDueDraftChange(t *testing.T) {
 	if err := worker.Work(t.Context(), &river.Job[scheduler.PublishDueArgs]{}); err != nil {
 		t.Fatalf("work: %v", err)
 	}
-	public, _, _, err = store.GetPublished(t.Context(), "post", "en", "due-change")
+	public, _, _, err = store.GetPublished(t.Context(), "post", "en", "due-change", content.Fallback{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +397,7 @@ func TestWorkerSkipsPoisonedDraftChangeAndAppliesLaterOne(t *testing.T) {
 	if poisonedTitle != "Live title" || poisonedSlug != "poisoned-live" || !needsReview || reason == nil || *reason == "" {
 		t.Fatalf("poisoned change left title %q slug %q needs_review %v reason %v, want the live entry unchanged and a review reason", poisonedTitle, poisonedSlug, needsReview, reason)
 	}
-	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "good-live")
+	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "good-live", content.Fallback{})
 	if err != nil {
 		t.Fatalf("read good entry: %v", err)
 	}

@@ -9590,7 +9590,8 @@
           "robots_txt",
           "scheduled_publishing",
           "render_mode",
-          "effective_render_mode"
+          "effective_render_mode",
+          "language_fallback"
         ],
         "properties": {
           "default_share_image_id": {
@@ -9640,6 +9641,9 @@
               "static"
             ],
             "description": "Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher"
+          },
+          "language_fallback": {
+            "$ref": "#/components/schemas/LanguageFallback"
           },
           "google_site_verification": {
             "type": "string"
@@ -9731,6 +9735,29 @@
             ],
             "description": "live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it"
           },
+          "language_fallback": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Per content type: hide or default. A missing or empty rule means hide",
+            "properties": {
+              "post": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "hide",
+                  "default"
+                ]
+              },
+              "page": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "hide",
+                  "default"
+                ]
+              }
+            }
+          },
           "languages": {
             "type": "object",
             "propertyNames": {
@@ -9742,6 +9769,30 @@
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
+          }
+        }
+      },
+      "LanguageFallback": {
+        "type": "object",
+        "description": "What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version",
+        "required": [
+          "post",
+          "page"
+        ],
+        "properties": {
+          "post": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
           }
         }
       },
@@ -9807,6 +9858,9 @@
           },
           "robots_txt": {
             "type": "string"
+          },
+          "language_fallback": {
+            "$ref": "#/components/schemas/LanguageFallback"
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"
