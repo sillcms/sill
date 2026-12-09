@@ -22,24 +22,31 @@ export function renderTermTemplate(template: string, term: Pick<Term, "name" | "
   });
 }
 
-function firstText(values: (string | undefined)[]): string {
+export function firstText(values: (string | undefined)[]): string {
   for (const value of values) if (value?.trim()) return value;
   return "";
 }
 
 // Per-term text wins over its taxonomy's template, which wins over the
-// site-wide template; empty text keeps the archive's historical fallback.
+// site-wide template; empty text keeps the archive's historical fallback, then
+// the language's default description.
 export function resolveTermSeo(
   term: Pick<Term, "taxonomy" | "name" | "description" | "seo">,
   templates: TermSeoTemplates | undefined,
   siteName: string,
+  defaultDescription?: string,
 ): { title: string; description: string } {
   const type = term.taxonomy === "category" ? templates?.category : templates?.tag;
   const render = (template: string | undefined) => (template ? renderTermTemplate(template, term, siteName) : "");
   return {
     title: firstText([term.seo?.title, render(type?.title), render(templates?.title), term.name]),
-    description: firstText([term.seo?.description, render(type?.description), render(templates?.description), term.description]),
+    description: firstText([term.seo?.description, render(type?.description), render(templates?.description), term.description, defaultDescription]),
   };
+}
+
+// Terms have no robots value of their own, so their taxonomy's default decides.
+export function termNoindex(term: Pick<Term, "taxonomy">, templates: TermSeoTemplates | undefined): boolean {
+  return templates?.[term.taxonomy]?.noindex === true;
 }
 
 export type TermVersion = { lang: string; href: string; current: boolean };

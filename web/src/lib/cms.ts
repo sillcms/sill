@@ -216,17 +216,21 @@ export async function publishedEntry(
 }
 
 export type HomeRef = { type: "post" | "page"; slug: string };
-export type LanguageSettings = { site_name?: string; tagline?: string; home?: HomeRef };
+export type LanguageSettings = { site_name?: string; tagline?: string; description?: string; home?: HomeRef };
+export type SeoTypeDefaults = { title?: string; description?: string; noindex?: boolean };
 export type TermSeoTemplates = {
   title?: string;
   description?: string;
-  category?: { title?: string; description?: string };
-  tag?: { title?: string; description?: string };
+  category?: SeoTypeDefaults;
+  tag?: SeoTypeDefaults;
+  post?: SeoTypeDefaults;
+  page?: SeoTypeDefaults;
 };
 export type SiteSettings = {
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;
+  default_share_image?: string;
   languages: Record<string, LanguageSettings>;
 };
 
