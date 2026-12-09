@@ -117,7 +117,7 @@ func TestUpdateMovesTranslationGroup(t *testing.T) {
 	update := validInput(moving.Slug, "de")
 	update.TranslationGroup = &target.TranslationGroup
 	notifier.Reset()
-	moved, err := store.Update(ctx, moving.ID, update)
+	moved, _, err := store.Update(ctx, moving.ID, update, true)
 	if err != nil {
 		t.Fatalf("move translation group: %v", err)
 	}
@@ -135,17 +135,17 @@ func TestUpdateMovesTranslationGroup(t *testing.T) {
 
 	clash := validInput(oldSibling.Slug, "en")
 	clash.TranslationGroup = &target.TranslationGroup
-	if _, err := store.Update(ctx, oldSibling.ID, clash); !errors.Is(err, terms.ErrConflict) {
+	if _, _, err := store.Update(ctx, oldSibling.ID, clash, true); !errors.Is(err, terms.ErrConflict) {
 		t.Fatalf("second english term in group error = %v, want ErrConflict", err)
 	}
 
 	unknown := uuid.New()
 	orphan := validInput(moving.Slug, "de")
 	orphan.TranslationGroup = &unknown
-	_, err = store.Update(ctx, moving.ID, orphan)
+	_, _, err = store.Update(ctx, moving.ID, orphan, true)
 	requireValidationError(t, err)
 
-	kept, err := store.Update(ctx, moving.ID, validInput(moving.Slug, "de"))
+	kept, _, err := store.Update(ctx, moving.ID, validInput(moving.Slug, "de"), true)
 	if err != nil {
 		t.Fatalf("update without translation_group: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestTranslationGroupKeepsOneTaxonomy(t *testing.T) {
 	move := tagInput
 	move.Slug = tag.Slug
 	move.TranslationGroup = &category.TranslationGroup
-	_, err = store.Update(ctx, tag.ID, move)
+	_, _, err = store.Update(ctx, tag.ID, move, true)
 	requireValidationError(t, err)
 }
 
@@ -204,7 +204,7 @@ func TestTaxonomyChangeKeepsGroupToOneTaxonomy(t *testing.T) {
 	}
 	toTag := validInput(german.Slug, "de")
 	toTag.Taxonomy = "tag"
-	_, err = store.Update(ctx, german.ID, toTag)
+	_, _, err = store.Update(ctx, german.ID, toTag, true)
 	requireValidationError(t, err)
 
 	alone, err := store.Create(ctx, validInput(uniqueSlug("alone"), "en"))
@@ -213,7 +213,7 @@ func TestTaxonomyChangeKeepsGroupToOneTaxonomy(t *testing.T) {
 	}
 	aloneToTag := validInput(alone.Slug, "en")
 	aloneToTag.Taxonomy = "tag"
-	if _, err := store.Update(ctx, alone.ID, aloneToTag); err != nil {
+	if _, _, err := store.Update(ctx, alone.ID, aloneToTag, true); err != nil {
 		t.Fatalf("a term alone in its group changes taxonomy: %v", err)
 	}
 }

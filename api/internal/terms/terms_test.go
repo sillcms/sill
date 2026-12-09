@@ -106,7 +106,7 @@ func TestCreateUpdateValidationAndConflict(t *testing.T) {
 	update.Name = "Renamed category"
 	update.ParentID = &parent.ID
 	notifier.Reset()
-	updated, err := store.Update(ctx, child.ID, update)
+	updated, _, err := store.Update(ctx, child.ID, update, true)
 	if err != nil {
 		t.Fatalf("update child: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestUpdateSEOPurgesTermArchive(t *testing.T) {
 
 	input.SEO = json.RawMessage(`{"title":"Changed search title","description":"Archive search description"}`)
 	notifier.Reset()
-	updated, err := store.Update(ctx, term.ID, input)
+	updated, _, err := store.Update(ctx, term.ID, input, true)
 	if err != nil {
 		t.Fatalf("update seo: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 	if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{linked.ID}); err != nil {
 		t.Fatalf("assign linked term: %v", err)
 	}
-	if _, err := store.Update(ctx, linked.ID, validInput(linked.Slug, "de")); err == nil {
+	if _, _, err := store.Update(ctx, linked.ID, validInput(linked.Slug, "de"), true); err == nil {
 		t.Fatal("language change with linked entries accepted")
 	} else {
 		requireValidationError(t, err)
@@ -378,7 +378,7 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 	}
 	parentUpdate := validInput(parent.Slug, "en")
 	parentUpdate.Taxonomy = "tag"
-	if _, err := store.Update(ctx, parent.ID, parentUpdate); err == nil {
+	if _, _, err := store.Update(ctx, parent.ID, parentUpdate, true); err == nil {
 		t.Fatal("taxonomy change with child terms accepted")
 	} else {
 		requireValidationError(t, err)
@@ -389,7 +389,7 @@ func TestUpdateRejectsIdentityChangeWhenEntriesOrChildrenUseTerm(t *testing.T) {
 		t.Fatalf("create unlinked term: %v", err)
 	}
 	notifier.Reset()
-	if _, err := store.Update(ctx, free.ID, validInput(free.Slug, "de")); err != nil {
+	if _, _, err := store.Update(ctx, free.ID, validInput(free.Slug, "de"), true); err != nil {
 		t.Fatalf("move unlinked term language: %v", err)
 	}
 	if len(notifier.Calls()) != 1 {
@@ -420,7 +420,7 @@ func TestUpdateRejectsParentCycle(t *testing.T) {
 
 	update := validInput(parent.Slug, "en")
 	update.ParentID = &child.ID
-	if _, err := store.Update(ctx, parent.ID, update); err == nil {
+	if _, _, err := store.Update(ctx, parent.ID, update, true); err == nil {
 		t.Fatal("parent cycle accepted")
 	} else {
 		requireValidationError(t, err)
