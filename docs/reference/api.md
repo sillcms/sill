@@ -64,7 +64,16 @@ administrators can work across authors. Every user can list, create and revoke t
 only administrators can manage users, trigger deploys and register webhooks. API tokens are 32 random bytes, hex-encoded
 with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored. Token lists include
 `last_used_at` (`null` until first use), updated at most once a minute. When `TOKEN_MAX_LIFETIME` is
-set, a new token's `expires_at` is capped to it and older tokens are refused.
+set, a new token's `expires_at` is capped to it and older tokens are refused. Lists also show
+`token_prefix` and `token_last4` (empty for tokens made before they were recorded), so a token can be
+recognised without its secret, and `expires_soon`, true while the token expires within seven days.
+
+A new token can be narrowed two ways. `access: "read"` allows only `GET` and `HEAD` requests (and
+read-only MCP tools); the default is `read_write`. `scopes` lists the capabilities the token may use,
+each one the owner's role has; like OAuth scopes, they are intersected with the owner's current role
+on every request, so a token never holds more than its owner, even after a demotion. A scoped token
+is refused on the routes no scope covers, like an OAuth token, and cannot create or replace tokens.
+Tokens without `scopes` keep the owner's full role.
 
 ## Agent sign-in with OAuth
 
@@ -139,8 +148,10 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `PUT /api/v1/admin/users/:id/role` | administrator | Change role |
 | `DELETE /api/v1/admin/users/:id` | administrator | Delete a user |
 | `GET/DELETE /api/v1/admin/users/:id/tokens` | administrator | List a user's tokens, revoke all of them (404 for an unknown user) |
-| `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one (plaintext token returned once) |
-| `DELETE /api/v1/admin/tokens/:id` | user | Revoke own token |
+| `GET /api/v1/admin/users/tokens` | administrator | List every user's tokens with `owner_name` and `owner_email`, newest first (`limit` default 50, max 100) |
+| `GET/POST /api/v1/admin/tokens` | user | List own tokens, create one with optional `name`, `expires_at`, `access` and `scopes` (plaintext token returned once) |
+| `PATCH/DELETE /api/v1/admin/tokens/:id` | user | Rename (`{"name"}`) or revoke own token |
+| `POST /api/v1/admin/tokens/:id/rotate` | user | Replace own token: the old secret stops working in the same transaction that creates the replacement, which keeps name, access and scopes, gets a new id and, when the old token had an expiry, the same lifetime again from now. The plaintext is returned once; scoped tokens are refused |
 | `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |

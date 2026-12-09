@@ -1183,6 +1183,15 @@
           },
           {
             "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422."
           }
         ],
         "responses": {
@@ -1209,6 +1218,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -1794,6 +1806,70 @@
       }
     },
     "/api/v1/admin/menus/{location}/{lang}": {
+      "post": {
+        "operationId": "createMenu",
+        "summary": "Create a whole nested menu",
+        "description": "Refuses with 409 when the location already has a menu in this language, so a create never replaces one.",
+        "tags": [
+          "menus"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LocationPath"
+          },
+          {
+            "$ref": "#/components/parameters/LangPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Menu"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "put": {
         "operationId": "putMenu",
         "summary": "Create or replace a whole nested menu",
@@ -4761,6 +4837,17 @@
                   "expires_at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "access": {
+                    "$ref": "#/components/schemas/TokenAccess"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Capabilities the token may use, each one the caller's role has. Omit for every capability of the role. A scoped token is refused on routes no capability covers"
                   }
                 }
               }
@@ -4813,6 +4900,75 @@
       }
     },
     "/api/v1/admin/tokens/{id}": {
+      "patch": {
+        "operationId": "renameToken",
+        "summary": "Rename one of the caller's tokens",
+        "tags": [
+          "tokens"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Token"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "delete": {
         "operationId": "revokeToken",
         "summary": "Revoke one of the caller's tokens",
@@ -4833,6 +4989,65 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/tokens/{id}/rotate": {
+      "post": {
+        "operationId": "rotateToken",
+        "summary": "Replace one of the caller's tokens with a new secret",
+        "description": "Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.",
+        "tags": [
+          "tokens"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created; the plaintext token is returned only here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CreatedToken"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5072,6 +5287,58 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/tokens": {
+      "get": {
+        "operationId": "listAllTokens",
+        "summary": "List every user's tokens with their owners",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OwnedToken"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9213,6 +9480,27 @@
           "name": {
             "type": "string"
           },
+          "token_prefix": {
+            "type": "string",
+            "description": "The token's scheme prefix, such as cms_"
+          },
+          "token_last4": {
+            "type": "string",
+            "description": "Last four characters of the token; empty for tokens created before they were recorded"
+          },
+          "access": {
+            "$ref": "#/components/schemas/TokenAccess"
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Capabilities the token is limited to; null for every capability of the owner's role"
+          },
           "last_used_at": {
             "type": "string",
             "format": "date-time"
@@ -9224,13 +9512,53 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "expires_soon": {
+            "type": "boolean",
+            "description": "True while the token expires within seven days"
           }
         },
         "required": [
           "id",
           "user_id",
           "name",
-          "created_at"
+          "token_prefix",
+          "token_last4",
+          "access",
+          "scopes",
+          "created_at",
+          "expires_soon"
+        ]
+      },
+      "TokenAccess": {
+        "type": "string",
+        "enum": [
+          "read",
+          "read_write"
+        ],
+        "description": "read allows only GET and HEAD requests and read-only MCP tools. Defaults to read_write"
+      },
+      "OwnedToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Token"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "owner_name": {
+                "type": "string"
+              },
+              "owner_email": {
+                "type": "string",
+                "format": "email"
+              }
+            },
+            "required": [
+              "owner_name",
+              "owner_email"
+            ]
+          }
         ]
       },
       "CreatedToken": {

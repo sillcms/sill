@@ -369,6 +369,11 @@ func addTool[In, Out any](server *mcp.Server, tools *[]toolMetadata, name, descr
 		OutputSchema: outputSchema[Out](),
 		Annotations:  annotations,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, toolOutput[Out], error) {
+		if annotations == nil || !annotations.ReadOnlyHint {
+			if u, err := userFromRequest(req); err == nil && u.ReadOnly {
+				return nil, toolOutput[Out]{}, safeToolError(ctx, name, errForbidden)
+			}
+		}
 		out, err := handler(ctx, req, in)
 		if err != nil {
 			return nil, toolOutput[Out]{}, safeToolError(ctx, name, err)
