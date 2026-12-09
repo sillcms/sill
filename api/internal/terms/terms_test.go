@@ -334,7 +334,7 @@ func TestPublicCountsAndEntryListsOnlyIncludePublishedEntries(t *testing.T) {
 	if len(page) != 1 || page[0].Version != live.Version {
 		t.Fatalf("keyset term entries = %#v, want version %d", page, live.Version)
 	}
-	_, _, summaries, err := contentStore.GetPublished(ctx, published.Type, published.Lang, published.Slug)
+	_, _, summaries, err := contentStore.GetPublished(ctx, published.Type, published.Lang, published.Slug, content.Fallback{})
 	if err != nil {
 		t.Fatalf("GetPublished: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestPublicReadsIgnoreMismatchedEntryLanguage(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("mismatched entries = %#v, want none", entries)
 	}
-	_, _, summaries, err := contentStore.GetPublished(ctx, entry.Type, "de", entry.Slug)
+	_, _, summaries, err := contentStore.GetPublished(ctx, entry.Type, "de", entry.Slug, content.Fallback{})
 	if err != nil {
 		t.Fatalf("GetPublished: %v", err)
 	}

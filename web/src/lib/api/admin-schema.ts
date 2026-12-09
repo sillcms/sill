@@ -2608,6 +2608,7 @@ export interface components {
              * @enum {string}
              */
             effective_render_mode: "live" | "static";
+            language_fallback: components["schemas"]["LanguageFallback"];
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2649,10 +2650,24 @@ export interface components {
              * @enum {string|null}
              */
             render_mode?: "live" | "static" | null;
+            /** @description Per content type: hide or default. A missing or empty rule means hide */
+            language_fallback?: {
+                /** @enum {string} */
+                post?: "" | "hide" | "default";
+                /** @enum {string} */
+                page?: "" | "hide" | "default";
+            };
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+        };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
         };
         PublicSiteSettings: {
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
@@ -2675,6 +2690,7 @@ export interface components {
             site_url?: string;
             maintenance_mode?: boolean;
             robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -3673,6 +3689,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -3694,6 +3712,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
