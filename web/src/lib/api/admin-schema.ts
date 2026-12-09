@@ -1563,7 +1563,7 @@ export interface components {
         SiteSettings: {
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
-            /** @description Public site address as an http(s) origin; empty means the SITE_URL the server was started with */
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
             site_url: string;
             /** @description When true the front door answers page requests with 503 and Retry-After */
             maintenance_mode: boolean;
@@ -1589,7 +1589,7 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
-            /** @description http(s) origin such as https://example.com, without a path; empty uses SITE_URL */
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
             site_url?: string;
             /** @description Missing means false */
             maintenance_mode?: boolean;

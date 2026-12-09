@@ -6153,7 +6153,7 @@
           },
           "site_url": {
             "type": "string",
-            "description": "Public site address as an http(s) origin; empty means the SITE_URL the server was started with"
+            "description": "Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",
@@ -6214,7 +6214,7 @@
           "site_url": {
             "type": "string",
             "maxLength": 2048,
-            "description": "http(s) origin such as https://example.com, without a path; empty uses SITE_URL"
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
           },
           "maintenance_mode": {
             "type": "boolean",

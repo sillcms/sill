@@ -143,6 +143,9 @@ func main() {
 	if err != nil {
 		fatal("settings cache", err)
 	}
+	go settingsCache.Run(ctx, func(err error) {
+		slog.Warn("settings cache reload", "event", "cache.redirect_reload_failed", "err", err)
+	})
 	if cfg.PageCache == "memory" {
 		publicSettings = settingsCache
 	}

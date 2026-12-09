@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -239,8 +241,14 @@ func normalSiteURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
+		u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
 		return "", invalid
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", invalid
+		}
 	}
 	return u.Scheme + "://" + u.Host, nil
 }
@@ -350,13 +358,18 @@ func nullable(s string) *string {
 }
 
 // Put replaces all settings and records the site-wide publish tag in the same
-// transaction: the site name, address and verification tags appear on every
-// page, so every page is republished.
+// transaction: the site name and verification tags appear on every page, so
+// every page is republished. A save that changes only SiteURL republishes
+// nothing, because no page uses it.
 func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
+		before, err := get(ctx, tx)
+		if err != nil {
+			return Settings{}, err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
 				seo_tag_title_template, seo_tag_description_template,
@@ -386,11 +399,27 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 				return Settings{}, mapErr(err)
 			}
 		}
+		after, err := get(ctx, tx)
+		if err != nil {
+			return Settings{}, err
+		}
+		if onlySiteURLChanged(before, after) {
+			return after, nil
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
-		return get(ctx, tx)
+		return after, nil
 	})
+}
+
+func onlySiteURLChanged(before, after Settings) bool {
+	if before.SiteURL == after.SiteURL {
+		return false
+	}
+	before.SiteURL, after.SiteURL = "", ""
+	before.UpdatedAt, after.UpdatedAt = nil, nil
+	return reflect.DeepEqual(before, after)
 }
 
 // Public reads the renderer's view in one round trip.
@@ -456,15 +485,38 @@ type PublicSource interface {
 // since publishing or moving the home entry changes it too; a failed reload
 // keeps the last good snapshot.
 type Cache struct {
-	source PublicSource
+	source         PublicSource
+	ReloadInterval time.Duration
 
 	mu   sync.RWMutex
 	snap Public
 }
 
 func NewCache(ctx context.Context, source PublicSource) (*Cache, error) {
-	c := &Cache{source: source}
+	c := &Cache{source: source, ReloadInterval: time.Minute}
 	return c, c.Reload(ctx)
+}
+
+// Run reloads every ReloadInterval until ctx ends, so a missed notification or
+// a failed reload cannot leave maintenance mode or robots.txt stale for good.
+// Reload errors keep the previous snapshot and are passed to report.
+func (c *Cache) Run(ctx context.Context, report func(error)) {
+	interval := c.ReloadInterval
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.Reload(ctx); err != nil && ctx.Err() == nil && report != nil {
+				report(err)
+			}
+		}
+	}
 }
 
 func (c *Cache) Reload(ctx context.Context) error {

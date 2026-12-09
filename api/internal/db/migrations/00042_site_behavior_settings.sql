@@ -1,5 +1,5 @@
 -- +goose Up
--- site_url: public address; empty means the SITE_URL the server started with.
+-- site_url: informational site address; SITE_URL stays the public address.
 ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS site_url text NOT NULL DEFAULT ''
     CHECK (char_length(site_url) <= 2048);
 ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS maintenance_mode boolean NOT NULL DEFAULT false;

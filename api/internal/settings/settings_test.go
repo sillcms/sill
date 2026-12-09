@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -240,6 +241,44 @@ func TestCacheReloadsOnPurge(t *testing.T) {
 	t.Fatal("settings cache did not reload after a purge")
 }
 
+type switchableSource struct {
+	mu sync.Mutex
+	p  Public
+}
+
+func (s *switchableSource) Public(context.Context) (Public, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.p, nil
+}
+
+func (s *switchableSource) set(p Public) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.p = p
+}
+
+func TestCacheSafetyNetReloadWithoutPurge(t *testing.T) {
+	source := &switchableSource{p: Public{MaintenanceMode: true}}
+	cache, err := NewCache(t.Context(), source)
+	if err != nil {
+		t.Fatalf("new cache: %v", err)
+	}
+	cache.ReloadInterval = 5 * time.Millisecond
+	source.set(Public{RobotsTxt: "User-agent: *\n"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go cache.Run(ctx, nil)
+	for ctx.Err() == nil {
+		if p, _ := cache.Public(ctx); !p.MaintenanceMode && p.RobotsTxt != "" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("cache kept maintenance mode on without a purge notification")
+}
+
 func TestDecodeInputRejectsTrailingData(t *testing.T) {
 	for _, body := range []string{`{}}`, `{} {}`, `{}]`, `{} x`} {
 		if _, err := DecodeInput(strings.NewReader(body)); err == nil {
@@ -295,6 +334,10 @@ func TestNormalizeSiteURLAndRobotsTxt(t *testing.T) {
 		{"empty", "", "", "", true},
 		{"origin", " https://example.com/ ", "", "https://example.com", true},
 		{"origin with port", "http://localhost:8080", "", "http://localhost:8080", true},
+		{"highest port", "https://example.com:65535", "", "https://example.com:65535", true},
+		{"port out of range", "https://example.com:65536", "", "", false},
+		{"port zero", "https://example.com:0", "", "", false},
+		{"empty port", "https://example.com:", "", "", false},
 		{"no scheme", "example.com", "", "", false},
 		{"other scheme", "ftp://example.com", "", "", false},
 		{"path", "https://example.com/blog", "", "", false},
@@ -356,6 +399,20 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	}
 	if pub.SiteURL != "https://example.com" || !pub.MaintenanceMode || pub.RobotsTxt != robots {
 		t.Fatalf("public = %+v, want the address, maintenance mode and robots.txt", pub)
+	}
+
+	got, err = store.Put(ctx, Input{SiteURL: "https://moved.example", MaintenanceMode: true, RobotsTxt: robots, ScheduledPublishing: &off})
+	if err != nil || got.SiteURL != "https://moved.example" {
+		t.Fatalf("put new address = %+v, %v", got, err)
+	}
+	if calls := notify.Calls(); len(calls) != 1 {
+		t.Fatalf("notified tags after an address-only change = %v, want no new republish", calls)
+	}
+	if _, err := store.Put(ctx, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
+		t.Fatalf("put maintenance off: %v", err)
+	}
+	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
+		t.Fatalf("notified tags after turning maintenance off = %v, want a second site purge", calls)
 	}
 
 	if _, err := store.Put(ctx, Input{}); err != nil {
