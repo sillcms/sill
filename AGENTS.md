@@ -45,6 +45,11 @@ Go CMS: `api/` is Go (Fiber v3, pgx/v5, goose, River), `web/` is an Astro 7 site
 - A bug fix comes with a test that fails without the fix, when the failure is deterministic.
 - A test must be able to fail on a real regression: no constants asserted back at themselves, no mocks
   returning the value under test. Never change a test only to make it pass; find out why it fails.
+- Dependency versions wait until two newer releases have followed them, unless they fix an open
+  security advisory; check a Dependabot pull request with `scripts/dep-settled.sh <pr>` (see
+  "Dependencies" in CONTRIBUTING.md).
+- TypeScript: fix the type instead of suppressing the error. No `@ts-ignore`, and no `!` or `as` cast
+  to silence an error; `@ts-expect-error` only in tests that prove a call must not type-check.
 - Comments are for future readers of the code (see `skills/writing-comments/`): only a non-obvious why. No narration, no justification,
   no references to tasks, issues or reviews.
 - Skills for this repo are in `skills/` (see `skills/README.md`). Load the one that fits the task.
