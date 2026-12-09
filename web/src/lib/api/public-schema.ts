@@ -334,6 +334,8 @@ export interface components {
             slug: string;
             /** Format: int64 */
             count: number;
+            /** @description The translation archive is noindex and is not offered as an hreflang alternate */
+            noindex: boolean;
         };
         TermArchivePage: {
             data: components["schemas"]["PublicEntry"][];

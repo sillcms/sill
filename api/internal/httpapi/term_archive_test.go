@@ -27,7 +27,8 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("create english term: %v", err)
 	}
 	group := english.TranslationGroup
-	german, err := termStore.Create(ctx, terms.Input{Taxonomy: "category", Lang: "de", Slug: termSlug("archiv"), Name: "Archiv", TranslationGroup: &group})
+	german, err := termStore.Create(ctx, terms.Input{Taxonomy: "category", Lang: "de", Slug: termSlug("archiv"), Name: "Archiv", TranslationGroup: &group,
+		SEO: json.RawMessage(`{"robots":"NoIndex, follow"}`)})
 	if err != nil {
 		t.Fatalf("create german term: %v", err)
 	}
@@ -77,7 +78,7 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if len(archive.Data) != 1 || archive.Data[0].ID != entry.ID {
 		t.Fatalf("archive entries = %+v, want %s", archive.Data, entry.ID)
 	}
-	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug}
+	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug, Noindex: true}
 	if len(archive.Translations) != 1 || archive.Translations[0] != want {
 		t.Fatalf("archive translations = %+v, want [%+v]", archive.Translations, want)
 	}

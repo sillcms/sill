@@ -124,12 +124,16 @@ type Translation struct {
 	Slug string    `json:"slug"`
 	// Count is the number of published entries in the archive, as in ListPublic.
 	Count int64 `json:"count"`
+	// Noindex is true when the translation's seo.robots contains "noindex",
+	// so archives leave it out of their hreflang alternates.
+	Noindex bool `json:"noindex"`
 }
 
 // Translations returns the other terms of the same taxonomy in the term's
 // translation group. It deliberately spans languages.
 func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint
+	rows, err := s.pool.Query(ctx, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint,
+			strpos(lower(coalesce(t.seo->>'robots', '')), 'noindex') > 0
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang
@@ -143,7 +147,7 @@ func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, err
 	out := []Translation{}
 	for rows.Next() {
 		var t Translation
-		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug, &t.Count); err != nil {
+		if err := rows.Scan(&t.ID, &t.Lang, &t.Slug, &t.Count, &t.Noindex); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

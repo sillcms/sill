@@ -1170,7 +1170,8 @@
           "id",
           "lang",
           "slug",
-          "count"
+          "count",
+          "noindex"
         ],
         "properties": {
           "id": {
@@ -1186,6 +1187,10 @@
           "count": {
             "type": "integer",
             "format": "int64"
+          },
+          "noindex": {
+            "type": "boolean",
+            "description": "The translation archive is noindex and is not offered as an hreflang alternate"
           }
         }
       },

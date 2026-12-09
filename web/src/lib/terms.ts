@@ -46,14 +46,15 @@ export function termHasNoindex(term: Pick<Term, "seo">): boolean {
   return (term.seo?.robots ?? "").toLowerCase().includes("noindex");
 }
 
-// The archive's robots meta content, or "" for none. An empty archive is
-// noindex whatever the term says.
+// The archive's robots meta content, or "" for none. An empty archive adds
+// noindex to the term's own directives.
 export function archiveRobots(term: Pick<Term, "seo">, empty: boolean): string {
   const own = term.seo?.robots?.trim() ?? "";
-  return empty && !termHasNoindex(term) ? "noindex" : own;
+  if (!empty || termHasNoindex(term)) return own;
+  return own ? `noindex, ${own}` : "noindex";
 }
 
-export type TermVersion ={ lang: string; href: string; current: boolean };
+export type TermVersion = { lang: string; href: string; current: boolean };
 
 // The archive in each active language, in the site's language order. Terms in
 // languages the site does not serve are dropped, and so are translations with
@@ -82,9 +83,11 @@ export function archiveVersions(archive: Pick<TermArchive, "term" | "translation
 }
 
 // An empty or noindex archive is left out of the sitemap and offers no
-// alternates; neither does an archive with no other language.
+// alternates; neither does an archive with no other language. Noindex
+// translations are not offered, matching the sitemap.
 export function archiveAlternates(archive: Pick<TermArchive, "term" | "translations" | "entries">, langs: Language[], page: number): ListAlternate[] {
   if (archive.entries.length === 0 || termHasNoindex(archive.term)) return [];
-  const versions = archiveVersions(archive, langs, page);
+  const translations = archive.translations.filter((translation) => !translation.noindex);
+  const versions = archiveVersions({ term: archive.term, translations }, langs, page);
   return versions.length > 1 ? listAlternates(versions, langs.find((lang) => lang.is_default)?.code) : [];
 }

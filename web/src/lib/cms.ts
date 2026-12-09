@@ -41,7 +41,7 @@ export type Term = {
   translation_group: string;
   count?: number;
 };
-export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
+export type TermTranslation = { id: string; lang: string; slug: string; count?: number; noindex?: boolean };
 export type EntryTerm = Pick<Term, "id" | "taxonomy" | "slug" | "name">;
 // The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
