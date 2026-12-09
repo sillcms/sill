@@ -13,22 +13,35 @@ import (
 )
 
 type translationProgressResponse struct {
-	Lang              string     `json:"lang"`
-	EntryExists       bool       `json:"entry_exists"`
-	EntryID           *uuid.UUID `json:"entry_id,omitempty"`
-	TranslationStatus string     `json:"translation_status,omitempty"`
-	SourceChanged     *bool      `json:"source_changed,omitempty"`
+	Lang              string          `json:"lang"`
+	Name              string          `json:"name"`
+	EntryExists       bool            `json:"entry_exists"`
+	EntryID           *uuid.UUID      `json:"entry_id,omitempty"`
+	Title             string          `json:"title,omitempty"`
+	Status            string          `json:"status,omitempty"`
+	TranslationStatus string          `json:"translation_status,omitempty"`
+	SourceChanged     *bool           `json:"source_changed,omitempty"`
+	UpdatedAt         *time.Time      `json:"updated_at,omitempty"`
+	Translator        *content.Author `json:"translator,omitempty"`
+	SourceChangedAt   *time.Time      `json:"source_changed_at,omitempty"`
+	SourceChangedBy   *content.Author `json:"source_changed_by,omitempty"`
 }
 
 func redactTranslationProgress(u *auth.User, list []content.TranslationProgress) []translationProgressResponse {
 	out := make([]translationProgressResponse, 0, len(list))
 	for _, item := range list {
-		progress := translationProgressResponse{Lang: item.Lang, EntryExists: item.EntryID != nil}
+		progress := translationProgressResponse{Lang: item.Lang, Name: item.Name, EntryExists: item.EntryID != nil}
 		if item.EntryID == nil || auth.CanAccessEntry(u, item.AuthorID) {
 			sourceChanged := item.SourceChanged
 			progress.EntryID = item.EntryID
+			progress.Title = item.Title
+			progress.Status = item.Status
 			progress.TranslationStatus = item.TranslationStatus
 			progress.SourceChanged = &sourceChanged
+			progress.UpdatedAt = item.UpdatedAt
+			progress.Translator = item.Translator
+			progress.SourceChangedAt = item.SourceChangedAt
+			progress.SourceChangedBy = item.SourceChangedBy
 		}
 		out = append(out, progress)
 	}

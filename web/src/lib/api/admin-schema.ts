@@ -163,6 +163,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/translation/up-to-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a translation as up to date with its source
+         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. Does not take If-Match.
+         */
+        post: operations["markTranslationUpToDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/revisions": {
         parameters: {
             query?: never;
@@ -958,6 +978,26 @@ export interface paths {
          * @description Changes the fields that are sent. The default language cannot be switched off, given a URL prefix or unset; setting is_default on another language moves the default there and gives the previous default its lower-cased code as URL prefix. Every change purges the public site.
          */
         patch: operations["updateLanguage"];
+        trace?: never;
+    };
+    "/api/v1/admin/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Translation groups with every language's state
+         * @description Lists translation groups that have an entry outside the trash, most recently edited first, each with every active language's state, so one request fills an overview page. Filters combine with AND. A type other than post or page, a missing that is not an active language or a source_changed that is not boolean is a 422.
+         */
+        get: operations["translationOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/translations/summary": {
@@ -2012,6 +2052,8 @@ export interface components {
         };
         TranslationProgress: {
             lang: string;
+            /** @description The language's display name. */
+            name: string;
             /** @description True when an entry exists in this language, including one the caller cannot access. */
             entry_exists: boolean;
             /**
@@ -2019,6 +2061,35 @@ export interface components {
              * @description Present when an entry exists in this language and the caller may access it.
              */
             entry_id?: string;
+            /** @description Present with entry_id. */
+            title?: string;
+            /**
+             * @description The entry's publication status; present with entry_id.
+             * @enum {string}
+             */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /**
+             * Format: date-time
+             * @description Present with entry_id.
+             */
+            updated_at?: string;
+            /** @description Present with entry_id: the user who made the entry's latest recorded content change, or its author when none was recorded. */
+            translator?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /**
+             * Format: date-time
+             * @description Present when source_changed: the time of the latest recorded change to the group's default-language entry.
+             */
+            source_changed_at?: string;
+            /** @description Present when source_changed and a user made that change; absent for a change the scheduler made. */
+            source_changed_by?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
             /**
              * @description Present for languages without an entry and entries the caller may access; omitted for an inaccessible entry.
              * @enum {string}
@@ -2026,6 +2097,17 @@ export interface components {
             translation_status?: "not_started" | "in_progress" | "needs_review" | "done";
             /** @description Present with translation_status; omitted for an inaccessible entry. */
             source_changed?: boolean;
+        };
+        TranslationGroupOverview: {
+            /** Format: uuid */
+            translation_group: string;
+            /**
+             * @description The default-language entry's type, or the oldest entry's when the group has none.
+             * @enum {string}
+             */
+            type: "post" | "page";
+            /** @description Every active language, default first. */
+            languages: components["schemas"]["TranslationProgress"][];
         };
         Translation: {
             lang: string;
@@ -3397,6 +3479,35 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["TranslationProgress"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    markTranslationUpToDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
                     };
                 };
             };
@@ -5236,6 +5347,42 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    translationOverview: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                type?: components["parameters"]["TypeQuery"];
+                /** @description Language code: lists only groups with no entry outside the trash in this language */
+                missing?: string;
+                /** @description true lists only groups with a translation whose source changed; false excludes them */
+                source_changed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationGroupOverview"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

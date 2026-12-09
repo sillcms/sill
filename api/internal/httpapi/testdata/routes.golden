@@ -50,6 +50,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
+GET /api/v1/admin/translations 2
 GET /api/v1/admin/integrations 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
@@ -121,6 +122,7 @@ POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/languages 3
+POST /api/v1/admin/entries/:id/translation/up-to-date 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
