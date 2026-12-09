@@ -139,6 +139,7 @@ PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/entries/:id 2
+PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/users/:id/role 2
 DELETE / 2
 DELETE /mcp 1
@@ -161,6 +162,7 @@ DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
+DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2

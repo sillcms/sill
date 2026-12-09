@@ -88,6 +88,11 @@ type Entry struct {
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
 	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
+	// EditorID, ReviewerID and DueAt are set only on admin list reads, from
+	// the entry's assignment.
+	EditorID   *uuid.UUID `json:"editor_id,omitempty"`
+	ReviewerID *uuid.UUID `json:"reviewer_id,omitempty"`
+	DueAt      *time.Time `json:"due_at,omitempty"`
 }
 
 // Translation points at another language version of the same entry (for hreflang).
@@ -269,8 +274,10 @@ type ListFilter struct {
 	Q                string
 	TranslationGroup *uuid.UUID
 	ScheduledChange  *bool
-	Limit            int
-	Offset           int
+	// Assignee matches entries whose editor or reviewer is this user.
+	Assignee *uuid.UUID
+	Limit    int
+	Offset   int
 }
 
 // MaxListQuery is the longest q an admin entry list accepts, in characters.
@@ -323,12 +330,17 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 		  AND ($6::uuid IS NULL OR translation_group = $6)
 		  AND ($7::boolean IS NULL OR EXISTS (SELECT 1 FROM entry_drafts d
 			WHERE d.entry_id = entries.id AND d.publish_at IS NOT NULL) = $7)
+		  AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_assignments a
+			WHERE a.entry_id = entries.id AND (a.editor_id = $10 OR a.reviewer_id = $10)))
 		ORDER BY updated_at DESC, id LIMIT $8 OFFSET $9`,
-		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset))
+		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset, f.Assignee))
 	if err != nil {
 		return nil, err
 	}
-	return s.draftFlags(ctx, list)
+	if list, err = s.draftFlags(ctx, list); err != nil {
+		return nil, err
+	}
+	return s.assignmentFields(ctx, list)
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
