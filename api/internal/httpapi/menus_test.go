@@ -114,6 +114,11 @@ func TestMenuAPI(t *testing.T) {
 	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/menus/missing"+unique+"/fr/copy-from/en", editorToken, nil); status != fiber.StatusNotFound {
 		t.Fatalf("copy of a missing menu status = %d body %s, want 404", status, raw)
 	}
+	for _, path := range []string{"/" + location + "/zz/copy-from/en", "/" + location + "/fr/copy-from/zz"} {
+		if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/menus"+path, editorToken, nil); status != fiber.StatusUnprocessableEntity {
+			t.Fatalf("copy %s status = %d body %s, want 422", path, status, raw)
+		}
+	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/menus/"+location+"/en", "", nil)
 	if status != fiber.StatusOK {

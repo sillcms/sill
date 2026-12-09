@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -142,7 +143,7 @@ func (s *Store) List(ctx context.Context) ([]Menu, error) {
 		return nil, err
 	}
 	for i := range out {
-		items, err := s.loadItems(ctx, out[i].ID)
+		items, err := loadItems(ctx, s.pool, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +159,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Menu, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.Items, err = s.loadItems(ctx, id); err != nil {
+	if m.Items, err = loadItems(ctx, s.pool, id); err != nil {
 		return m, err
 	}
 	return m, s.resolve(ctx, m.Items)
@@ -169,7 +170,7 @@ func (s *Store) byLocationLang(ctx context.Context, location, lang string) (Menu
 	if err != nil {
 		return m, err
 	}
-	m.Items, err = s.loadItems(ctx, m.ID)
+	m.Items, err = loadItems(ctx, s.pool, m.ID)
 	return m, err
 }
 
@@ -216,25 +217,36 @@ func (s *Store) CopyFrom(ctx context.Context, location, lang, sourceLang string)
 	if err := validateLocation(location); err != nil {
 		return Menu{}, err
 	}
-	if strings.TrimSpace(lang) == "" {
-		return Menu{}, ValidationError{Msg: "lang is required", Field: "lang"}
-	}
-	src, err := s.byLocationLang(ctx, location, sourceLang)
-	if err != nil {
-		return Menu{}, err
-	}
-	translations, err := s.translations(ctx, flattenItems(src.Items), lang)
-	if err != nil {
-		return Menu{}, err
-	}
-	items := retarget(src.Items, translations)
 	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+		for _, l := range []struct{ code, field string }{{lang, "lang"}, {sourceLang, "source_lang"}} {
+			var known bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1)`, l.code).Scan(&known); err != nil {
+				return Menu{}, err
+			}
+			if !known {
+				return Menu{}, ValidationError{Msg: "unknown language", Field: l.field}
+			}
+		}
+		// The share lock keeps a concurrent replace or delete of the source
+		// from mixing old menu fields with new items.
+		src, err := scanMenu(tx.QueryRow(ctx, `SELECT `+menuCols+` FROM menus WHERE location = $1 AND lang = $2 FOR SHARE`,
+			location, sourceLang))
+		if err != nil {
+			return src, err
+		}
+		if src.Items, err = loadItems(ctx, tx, src.ID); err != nil {
+			return src, err
+		}
+		translations, err := translations(ctx, tx, flattenItems(src.Items), lang)
+		if err != nil {
+			return src, err
+		}
 		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
 			VALUES ($1, $2, $3, $4, $5) RETURNING `+menuCols, uuid.New(), location, lang, src.Name, src.Description))
 		if err != nil {
 			return m, err
 		}
-		m.Items, err = insertItems(ctx, tx, m.ID, nil, items)
+		m.Items, err = insertItems(ctx, tx, m.ID, nil, retarget(src.Items, translations))
 		return m, err
 	})
 	if err != nil {
@@ -244,7 +256,7 @@ func (s *Store) CopyFrom(ctx context.Context, location, lang, sourceLang string)
 }
 
 // translations maps each linked entry to its translation in lang.
-func (s *Store) translations(ctx context.Context, items []Item, lang string) (map[uuid.UUID]uuid.UUID, error) {
+func translations(ctx context.Context, q redirects.Querier, items []Item, lang string) (map[uuid.UUID]uuid.UUID, error) {
 	ids := []uuid.UUID{}
 	for _, item := range items {
 		if item.EntryID != nil {
@@ -255,7 +267,7 @@ func (s *Store) translations(ctx context.Context, items []Item, lang string) (ma
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT src.id, tr.id FROM entries src
+	rows, err := q.Query(ctx, `SELECT src.id, tr.id FROM entries src
 		JOIN entries tr ON tr.translation_group = src.translation_group AND tr.lang = $2
 		WHERE src.id = ANY($1::uuid[])`, ids, lang)
 	if err != nil {
@@ -353,8 +365,8 @@ type itemRow struct {
 	MenuID uuid.UUID
 }
 
-func (s *Store) loadItems(ctx context.Context, menuID uuid.UUID) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, menu_id, parent_id, position, label, kind, entry_id, url, new_tab
+func loadItems(ctx context.Context, q redirects.Querier, menuID uuid.UUID) ([]Item, error) {
+	rows, err := q.Query(ctx, `SELECT id, menu_id, parent_id, position, label, kind, entry_id, url, new_tab
 		FROM menu_items WHERE menu_id = $1 ORDER BY position, id`, menuID)
 	if err != nil {
 		return nil, err
@@ -568,7 +580,7 @@ func (in Input) validate() error {
 	if len(in.Name) > 200 {
 		return ValidationError{Msg: "name must be at most 200 characters", Field: "name"}
 	}
-	if len(in.Description) > 500 {
+	if utf8.RuneCountInString(in.Description) > 500 {
 		return ValidationError{Msg: "description must be at most 500 characters", Field: "description"}
 	}
 	count := 0

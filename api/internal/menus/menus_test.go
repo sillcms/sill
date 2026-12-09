@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -58,6 +59,7 @@ func TestInputValidation(t *testing.T) {
 		{"deleted entry kept", Input{Name: "Main", Items: []Item{{Label: "Gone", Kind: KindEntry}}}, true},
 		{"unknown kind", Input{Name: "Main", Items: []Item{{Label: "Odd", Kind: "button"}}}, false},
 		{"500 character description", Input{Name: "Main", Description: strings.Repeat("d", 500)}, true},
+		{"500 Hebrew character description", Input{Name: "Main", Description: strings.Repeat("ש", 500)}, true},
 		{"long description", Input{Name: "Main", Description: strings.Repeat("d", 501)}, false},
 		{"both targets", Input{Name: "Main", Items: []Item{{Label: "Broken", EntryID: both, URL: &url}}}, false},
 		{"bad url", Input{Name: "Main", Items: []Item{{Label: "Broken", URL: urlPtr("not-a-path-or-url")}}}, false},
@@ -406,5 +408,71 @@ func TestCopyFromRetargetsTranslations(t *testing.T) {
 	}
 	if _, err := store.CopyFrom(ctx, "footer", "fr", "en"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("copy of a missing menu error = %v, want ErrNotFound", err)
+	}
+	for _, tc := range []struct{ lang, source, field string }{
+		{"zz", "en", "lang"},
+		{"fr", "zz", "source_lang"},
+	} {
+		var validation ValidationError
+		_, err := store.CopyFrom(ctx, "header", tc.lang, tc.source)
+		if !errors.As(err, &validation) || validation.Field != tc.field {
+			t.Fatalf("copy %s from %s error = %v, want a ValidationError on %s", tc.lang, tc.source, err, tc.field)
+		}
+	}
+}
+
+func TestCopyFromWaitsForSourceReplacement(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert french language: %v", err)
+	}
+	src, err := store.Put(ctx, "header", "en", Input{Name: "Old", Items: []Item{validItem("old")}})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE menus SET name = 'New' WHERE id = $1`, src.ID); err != nil {
+		t.Fatalf("update source: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM menu_items WHERE menu_id = $1`, src.ID); err != nil {
+		t.Fatalf("delete source items: %v", err)
+	}
+
+	type result struct {
+		m   Menu
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		m, err := store.CopyFrom(ctx, "header", "fr", "en")
+		done <- result{m, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("copy finished while the source was being replaced: %+v %v", r.m, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	for i, label := range []string{"new-a", "new-b"} {
+		if _, err := tx.Exec(ctx, `INSERT INTO menu_items (id, menu_id, position, label, kind, url) VALUES ($1, $2, $3, $4, 'url', $5)`,
+			uuid.New(), src.ID, i, label, "/"+label+"/"); err != nil {
+			t.Fatalf("insert source item: %v", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatalf("copy: %v", r.err)
+	}
+	if r.m.Name != "New" || len(r.m.Items) != 2 || r.m.Items[0].Label != "new-a" {
+		t.Fatalf("copy = %q %+v, want the replaced menu", r.m.Name, r.m.Items)
 	}
 }
