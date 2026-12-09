@@ -1164,6 +1164,15 @@
                 }
               }
             }
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "type": "boolean"
+          },
+          "robots_txt": {
+            "type": "string"
           }
         }
       },
