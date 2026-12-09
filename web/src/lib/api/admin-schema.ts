@@ -304,15 +304,84 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit outside 1..100 is rejected with 400 rather than clamped.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
         /**
          * Upload a file
-         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF.
+         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.
          */
         post: operations["uploadMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List media folders
+         * @description Lists the folders directly under parent_id, ordered by name. limit above 100 is clamped to 100.
+         */
+        get: operations["listMediaFolders"];
+        put?: never;
+        /**
+         * Create a media folder
+         * @description Folder names are unique among siblings, ignoring case. parent_id null or omitted creates a top-level folder.
+         */
+        post: operations["createMediaFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a media folder with its breadcrumb */
+        get: operations["getMediaFolder"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an empty media folder
+         * @description Returns 409 while the folder holds files, pending uploads or subfolders.
+         */
+        delete: operations["deleteMediaFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename or move a media folder
+         * @description parent_id null moves the folder to the top level; omitted keeps its parent. A folder cannot move into itself or its subfolders.
+         */
+        patch: operations["updateMediaFolder"];
+        trace?: never;
+    };
+    "/api/v1/admin/media/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move files into a folder
+         * @description Moves up to 100 files at once. folder_id null moves them to the library root. Every file must exist and be one the caller may manage, or nothing moves.
+         */
+        post: operations["moveMedia"];
         delete?: never;
         options?: never;
         head?: never;
@@ -384,7 +453,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read one file with its uploader's name */
+        get: operations["getMedia"];
         put?: never;
         post?: never;
         /** Delete media */
@@ -392,8 +462,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text or caption
-         * @description Updates the default-language text kept on the media row. At least one of alt or caption is required.
+         * Change default-language alt text, caption or folder
+         * @description Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -2398,6 +2468,36 @@ export interface components {
             created_at: string;
             url: string;
             caption: string;
+            /** Format: uuid */
+            folder_id: string | null;
+        };
+        MediaDetail: components["schemas"]["Media"] & {
+            /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
+            uploaded_by_name: string | null;
+        };
+        /** @description file_count and folder_count cover direct children only; file_count counts live files. */
+        MediaFolder: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            parent_id: string | null;
+            /** Format: int64 */
+            file_count: number;
+            /** Format: int64 */
+            folder_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MediaFolderDetail: components["schemas"]["MediaFolder"] & {
+            /** @description The path from the library root, this folder last. */
+            breadcrumb: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         MediaText: {
             lang: string;
@@ -3795,6 +3895,8 @@ export interface operations {
                 lang?: components["parameters"]["LangQuery"];
                 /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
                 q?: string;
+                /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
+                folder_id?: string;
             };
             header?: never;
             path?: never;
@@ -3810,6 +3912,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Media"][];
+                        /** Format: int64 */
+                        total: number;
+                        /** Format: int64 */
+                        total_bytes: number;
                     };
                 };
             };
@@ -3836,6 +3942,11 @@ export interface operations {
                     file: string;
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description The folder to upload into; omitted uploads to the library root.
+                     */
+                    folder_id?: string;
                 };
             };
         };
@@ -3859,6 +3970,203 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listMediaFolders: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                /** @description A folder id lists its subfolders; omitted or root lists the top-level folders. */
+                parent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolder"][];
+                        /** Format: int64 */
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** Format: uuid */
+                    folder_id: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     createSignedUpload: {
         parameters: {
             query?: never;
@@ -3876,6 +4184,8 @@ export interface operations {
                     content_type: string;
                     /** Format: int64 */
                     size: number;
+                    /** Format: uuid */
+                    folder_id?: string | null;
                 };
             };
         };
@@ -3998,6 +4308,35 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     deleteMedia: {
         parameters: {
             query?: never;
@@ -4038,6 +4377,11 @@ export interface operations {
                 "application/json": {
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description Moves the file into this folder; null moves it to the library root.
+                     */
+                    folder_id?: string | null;
                 };
             };
         };
