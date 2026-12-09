@@ -1660,17 +1660,23 @@ export interface components {
         SeoTypeTemplates: {
             title?: string;
             description?: string;
+            /** @description Mark pages of this type noindex and leave them out of the sitemap. An entry's own robots value overrides it. */
+            noindex?: boolean;
         };
-        /** @description Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults. */
+        /** @description SEO defaults per type. The only template variables are %title% (the term name or entry title), %description% (the term description or the entry's own SEO description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term or per-entry SEO text overrides the type template. The site-wide title and description apply to category and tag archives only. */
         SeoTemplates: {
             title?: string;
             description?: string;
             category?: components["schemas"]["SeoTypeTemplates"];
             tag?: components["schemas"]["SeoTypeTemplates"];
+            post?: components["schemas"]["SeoTypeTemplates"];
+            page?: components["schemas"]["SeoTypeTemplates"];
         };
         SiteLanguageSettings: {
             site_name?: string;
             tagline?: string;
+            /** @description Meta description for pages in this language that have none of their own or from a template */
+            description?: string;
             /**
              * Format: uuid
              * @description Published entry in the same language served at the language root; null uses the page with slug home
@@ -1678,6 +1684,11 @@ export interface components {
             home_entry_id?: string | null;
         };
         SiteSettings: {
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
             google_site_verification: string;
@@ -1692,6 +1703,11 @@ export interface components {
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         SiteSettingsInput: {
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
@@ -1704,12 +1720,15 @@ export interface components {
             seo_templates?: components["schemas"]["SeoTemplates"];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */

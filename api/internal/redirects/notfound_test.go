@@ -3,8 +3,13 @@ package redirects
 import (
 	"context"
 	"errors"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/testdb"
 )
@@ -204,5 +209,70 @@ func TestSuggestionReason(t *testing.T) {
 		if got := suggestionReason(tt.slug, tt.candidate, editDistance(tt.slug, tt.candidate)); got != tt.want {
 			t.Errorf("suggestionReason(%q, %q) = %q, want %q", tt.slug, tt.candidate, got, tt.want)
 		}
+	}
+}
+
+func TestNotFoundPruneDropsOldDailyCounts(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	path := "/old-events-" + token() + "/"
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits) VALUES ($1, 900000005)`, path); err != nil {
+		t.Fatalf("seed log row: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_events (path, day, hits) VALUES
+		($1, (now() AT TIME ZONE 'UTC')::date - 40, 5), ($1, (now() AT TIME ZONE 'UTC')::date - 3, 2)`, path); err != nil {
+		t.Fatalf("seed events: %v", err)
+	}
+	store := NewStore(pool, &testdb.Notifier{})
+	for range notFoundPruneEvery {
+		if _, err := store.RecordNotFound(ctx, NotFoundHit{Path: path}); err != nil {
+			t.Fatalf("record: %v", err)
+		}
+	}
+	var old, recent int
+	if err := pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE day < (now() AT TIME ZONE 'UTC')::date - 30),
+		count(*) FILTER (WHERE day >= (now() AT TIME ZONE 'UTC')::date - 30)
+		FROM not_found_events WHERE path = $1`, path).Scan(&old, &recent); err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+	if old != 0 || recent < 2 {
+		t.Fatalf("events after prune: %d old, %d recent; want 0 old and the recent days kept", old, recent)
+	}
+}
+
+type countingTracer struct{ queries atomic.Int64 }
+
+func (c *countingTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.queries.Add(1)
+	return ctx
+}
+
+func (*countingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The prune runs inside a visitor's 404 request, so it must stay one round trip.
+func TestNotFoundPruneIsOneStatement(t *testing.T) {
+	testPool(t)
+	ctx := context.Background()
+	cfg, err := pgxpool.ParseConfig(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("parse database URL: %v", err)
+	}
+	tracer := &countingTracer{}
+	cfg.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open traced pool: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+	before := tracer.queries.Load()
+	if err := NewStore(pool, &testdb.Notifier{}).pruneNotFoundLog(ctx); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if got := tracer.queries.Load() - before; got != 1 {
+		t.Fatalf("prune ran %d statements, want 1", got)
 	}
 }

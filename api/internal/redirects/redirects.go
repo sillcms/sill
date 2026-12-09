@@ -337,19 +337,18 @@ func (s *Store) RecordNotFound(ctx context.Context, hit NotFoundHit) (NotFound, 
 	return nf, nil
 }
 
-// pruneNotFoundLog keeps the best rows: most hits, then most recently seen.
+// pruneNotFoundLog keeps the best rows: most hits, then most recently seen,
+// and drops daily counts older than the recent window. It runs on a visitor's
+// 404, so both deletes share one statement and one round trip.
 func (s *Store) pruneNotFoundLog(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `WITH ranked AS (
+	_, err := s.pool.Exec(ctx, `WITH old_events AS (
+		DELETE FROM not_found_events WHERE day < (now() AT TIME ZONE 'UTC')::date - $2::int
+	), ranked AS (
 		SELECT path, row_number() OVER (ORDER BY hits DESC, last_seen DESC, path) AS keep_rank
 		FROM not_found_log
 	)
 	DELETE FROM not_found_log USING ranked
-	WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap)
-	if err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, `DELETE FROM not_found_events
-		WHERE day < (now() AT TIME ZONE 'UTC')::date - $1::int`, notFoundRecentDays)
+	WHERE not_found_log.path = ranked.path AND ranked.keep_rank > $1`, notFoundLogCap, notFoundRecentDays)
 	return err
 }
 
