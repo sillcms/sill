@@ -24,11 +24,12 @@ GET /api/v1/admin/security/two-factor 1
 GET /api/v1/admin/security/passkeys 1
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
-GET /api/v1/admin/sessions 1
-GET /api/v1/admin/login-history 1
+GET /api/v1/admin/sessions 2
+GET /api/v1/admin/login-history 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 2
+GET /api/v1/admin/me/preferences 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
 GET /api/v1/admin/not-found 2
@@ -93,7 +94,11 @@ POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
+POST /api/v1/admin/terms/move 2
+POST /api/v1/admin/terms/bulk-delete 2
+POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
+POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
@@ -108,6 +113,7 @@ PUT /api/v1/admin 1
 PUT /api/v1/admin/security/session-policy 2
 PUT /api/v1/admin/security/two-factor-policy 2
 PUT /api/v1/admin/security/password-policy 2
+PUT /api/v1/admin/me/preferences 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
@@ -124,8 +130,8 @@ DELETE /api/v1/admin/security/two-factor 1
 DELETE /api/v1/admin/security/passkeys/:id 1
 DELETE /api/v1/admin 1
 DELETE /api/v1/admin/session 1
-DELETE /api/v1/admin/sessions 1
-DELETE /api/v1/admin/sessions/:id 1
+DELETE /api/v1/admin/sessions 2
+DELETE /api/v1/admin/sessions/:id 2
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2

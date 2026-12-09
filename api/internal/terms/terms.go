@@ -179,11 +179,15 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 	})
 }
 
-func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error) {
+// Update replaces a term. When its archive address changes it records a
+// redirect from the old address and returns it; manageRedirects lets the
+// change replace redirects the term did not create (see RecordTermMoveTx).
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedirects bool) (Term, *Redirect, error) {
 	if err := in.validate(); err != nil {
-		return Term{}, err
+		return Term{}, nil, err
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+	var moved *Redirect
+	term, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
 		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Term{}, err
@@ -228,6 +232,12 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 			return Term{}, mapErr(err)
 		}
 		tags := tagsForUpdate(before, after)
+		if before.Taxonomy != after.Taxonomy || before.Lang != after.Lang || before.Slug != after.Slug {
+			if moved, err = recordMoveTx(ctx, tx, id, before, after, manageRedirects); err != nil {
+				return Term{}, err
+			}
+			tags = append(tags, "redirects")
+		}
 		if before.TranslationGroup != after.TranslationGroup {
 			// Archives in both groups list this term among their translations.
 			siblings, err := termTagsTx(ctx, tx, `SELECT id FROM terms
@@ -245,6 +255,10 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 		}
 		return after, nil
 	})
+	if err != nil {
+		return Term{}, nil, err
+	}
+	return term, moved, nil
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {

@@ -89,9 +89,11 @@ client's `redirect_uris` list. The CMS does not accept a client secret; agents a
 
 An OAuth token grants only the intersection of the requested scopes and the signed-in user's role.
 Requesting a known scope that the user lacks fails the authorization request; a token can never add
-a capability to the user's role. Reusing an authorization code or a rotated refresh token fails with
-`invalid_grant` and revokes every access and refresh token issued from that code. A failure on the
-server's side returns `500` with `server_error`; retry the request later.
+a capability to the user's role. OAuth tokens get `403` on the own-account session routes
+(`/api/v1/admin/sessions`, `/api/v1/admin/sessions/:id` and `/api/v1/admin/login-history`), which no
+scope covers. Reusing an authorization code or a rotated refresh token fails with `invalid_grant`
+and revokes every access and refresh token issued from that code. A failure on the server's side
+returns `500` with `server_error`; retry the request later.
 
 The supported scopes are the capability names used by the admin API:
 
@@ -100,7 +102,7 @@ The supported scopes are the capability names used by the admin API:
 | Entries | `entries:read`, `entries:create`, `entries:edit_own`, `entries:publish_own`, `entries:delete_own`, `entries:edit_any`, `entries:publish_any`, `entries:delete_any` |
 | Media | `media:upload`, `media:manage_any` |
 | Taxonomy and navigation | `terms:manage`, `menus:manage`, `redirects:manage` |
-| Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any` |
+| Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any`, `preferences:manage_own` |
 | Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage` |
 
 ## Two-step verification
@@ -141,6 +143,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
 | `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password`, `reauth_totp` or `passkey` |
+| `GET/PUT /api/v1/admin/me/preferences` | user | Read or replace the signed-in user's admin preferences (an OAuth token needs the `preferences:manage_own` scope): `admin_locale` (a language tag such as `he` or `en-US`; empty means the admin default) and `home_sections`, the Home sections in display order as `{"id","visible"}` (ids lower-case letters, digits, `-` or `_`, unique, at most 50). PUT replaces both; an omitted field is reset and an unknown key is rejected. A user who saved nothing gets `""` and `[]` |
 | `POST /api/v1/admin/session/passkey/begin` | none | Start a usernameless passkey sign-in and return WebAuthn assertion options; passkey routes are 404 when `PASSKEYS_ENABLED` is false |
 | `POST /api/v1/admin/session/passkey/finish` | none | Sign in with the browser's PublicKeyCredential JSON; sets a verified `cms_session` cookie and satisfies two-step verification |
 | `POST /api/v1/admin/session/two-factor` | pending session | Complete a password sign-in with either `code` (six-digit authenticator code) or `recovery_code`; rotates the pending `cms_session` cookie into a verified session |
@@ -157,14 +160,18 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
-| `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |
-| `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
+| `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags. The list filters by `taxonomy`, `lang`, `q` (name or slug) and `unused=true`, orders by taxonomy, language, `position` and name, and answers `{"data", "total"}`; each term adds `position`, `entry_count` (entries in its language, trash excluded) and `languages` (its translation group's languages) |
+| `POST /api/v1/admin/terms/move` | editor | Set the manual order from `{"term_ids"}`: each term's `position` becomes its index. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered (at most 100). The public site ignores the order |
+| `POST /api/v1/admin/terms/bulk-delete` | editor | Delete every term in `{"term_ids"}` (1 to 100), or none when an id is unknown |
+| `POST /api/v1/admin/terms/bulk-translate` | editor | For each term in `{"term_ids", "lang"}` whose translation group has no term in `lang`, create one there copying taxonomy, slug, name, description and SEO; each listed term's translation in `lang`, created or existing, gets its parent's translation in `lang` as parent when one exists and it has none yet. Returns the created terms |
+| `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it. When the archive address changes, PUT records a 301 redirect from the old address, and from each `page/N/` the archive has, and returns the first-page one beside `data` as `redirect` (`source_path`, `target`; null when none was recorded); a redirect pattern covering the new address refuses the change with 422 |
+| `POST /api/v1/admin/terms/:id/merge` | editor | Merge the term into `into_id` (same taxonomy and language): move its entries, redirect its archive address and pages to the kept term, move its translations into the kept term's group where that language is free, give its children its parent, then delete it. Returns `term`, `entries_moved` and `redirect` |
 | `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
-| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, and `languages.<code>.{site_name, tagline, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language |
+| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `site_url`, `maintenance_mode`, `robots_txt`, `scheduled_publishing`, `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library. A save republishes every page, unless `site_url` is the only value that changed |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
@@ -174,11 +181,51 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
 | `GET /preview/<token>/` | share link | The entry's working copy, draft included, in the active theme on the site listener. Every request is rendered and counted as one open; the page is never stored in the page cache and is sent with `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. An expired or turned-off link gets 410, an unknown one 404, and a renderer failure a 503 "not ready" page with `Retry-After`. Request logs show the path as `/preview/[redacted]/`. Not available with `SITE_RENDER_MODE=static` |
 
+Site behavior settings:
+
+- `site_url` is the public address as an http(s) origin such as `https://example.com`; a trailing slash is removed and a path, query, fragment or out-of-range port is rejected. It is informational for now: it is stored and returned in the admin and public settings, and nothing uses it yet. `SITE_URL` stays the public address for the renderer, OAuth issuer, bot sign-in and webhook links, so changing only `site_url` republishes no pages.
+- `maintenance_mode: true` makes the front door answer every page request with `503`, `Retry-After: 3600` and `Cache-Control: no-store`, without calling the renderer. `/robots.txt`, `/media/`, the public API and OAuth endpoints keep working. A missing value means `false`.
+- `robots_txt` (at most 10,000 characters; line breaks and tabs are the only control characters allowed) is served verbatim at `/robots.txt` by the front door, in server and static mode. Empty keeps the file the renderer generates.
+- `scheduled_publishing: false` pauses the scheduler: due scheduled entries and scheduled changes wait, and all of them go out on the first run (within a minute) after it is turned back on. A missing value means `true`.
+
+The front door reads maintenance mode and robots.txt from the in-memory settings cache, so there is no query per request. The purge listener reloads the cache after each purge and after it reconnects, and the cache also reloads every minute, so a missed notification is corrected within a minute.
+
 Alt text is limited to 1,000 runes and captions to 2,000 runes; NUL bytes and invalid UTF-8 are validation errors. Uploads accept JPEG, PNG, GIF, WebP, AVIF and PDF files. JPEG, PNG, GIF and WebP images whose header is unreadable, whose width or height exceeds 12,000 pixels, or whose area exceeds 40 megapixels are rejected with a 422 validation error. JPEG, PNG and WebP uploads are stored without EXIF, XMP, IPTC or text metadata and without re-encoding; a JPEG orientation tag is preserved so rotated photos stay upright, PNG color profiles are kept, and GIF bytes are unchanged.
 
 Bodies are Portable Text arrays; entry `seo` holds title, description, canonical, robots, og_image.
 
 Terms carry a smaller `seo` object with `title` and `description`. Those per-term values override the matching taxonomy template in site settings (`seo_templates.category` or `seo_templates.tag`), which overrides the site-wide `seo_templates.title` and `seo_templates.description`. Templates are plain text. The only variables are `%title%` (the term name), `%description%` (the term description) and `%site%` (the site name for the archive language). Any other lowercase `%name%` token is a validation error; percent text without that shape is left unchanged. Empty values fall through to the next level, then to the term name or description. The output is HTML-escaped by the renderer.
+
+SEO defaults per type sit beside the archive templates: `seo_templates.post`, `seo_templates.page`, `seo_templates.category` and `seo_templates.tag` each take `title`, `description` and `noindex`. For posts and pages, `%title%` is the entry title and `%description%` its own SEO description; the site-wide `seo_templates.title` and `seo_templates.description` apply to archives only.
+
+- **Title:** the entry or term's own SEO title, then its type's title template, then, for archives, the site-wide template, and last the entry title or term name.
+- **Description:** the entry or term's own SEO description, then its type's description template (archives: then the site-wide template and the term description), then `languages.<code>.description`. The blog index uses `languages.<code>.description` alone.
+- **Robots:** an entry's own `seo.robots` wins, even one without `noindex`. Without one, `noindex: true` on its type renders `<meta name="robots" content="noindex">` and leaves the entry out of the sitemap and its hreflang alternates. Terms have no robots field, so a `noindex` taxonomy marks all its archives noindex and leaves them out of the sitemap.
+- **Share image:** an entry without its own `seo.og_image` uses `default_share_image_id` for `og:image` and `twitter:image`. Deleting that media item clears the setting.
+
+Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `cms entries import` check every
+body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
+except `image`, `children`, when present, must be an array of spans (`_type`, when present, is `span`) with string `text` and
+string-array `marks`, and `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named
+here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
+
+| `_type` | Shape |
+|---|---|
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
+| `image` | See below |
+| `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
+| `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
+| `divider` | No other fields |
+| `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
+| `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
+| `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+
+The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
+that matches any version is accepted, so a body saved under an older shape can still be saved back.
+
+An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
+example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.
+
 An image block has this shape:
 
 ```text

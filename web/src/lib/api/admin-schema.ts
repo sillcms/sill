@@ -561,11 +561,74 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List categories and tags */
+        /**
+         * List categories and tags
+         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters.
+         */
         get: operations["listTerms"];
         put?: never;
         /** Create a category or tag */
         post: operations["createTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the manual order of terms
+         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered. The public site does not use the order.
+         */
+        post: operations["moveTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete several terms
+         * @description Deletes every listed term or, when an id is unknown, none.
+         */
+        post: operations["bulkDeleteTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create translations of several terms
+         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied. Each listed term's translation in lang, created or existing, gets its parent's translation in lang as parent when one exists and it has none yet. Returns only the created terms.
+         */
+        post: operations["bulkTranslateTerms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -582,12 +645,32 @@ export interface paths {
         get?: never;
         /**
          * Update a term
-         * @description Language and taxonomy cannot change while entries or child terms use the term.
+         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
          */
         put: operations["updateTerm"];
         post?: never;
         /** Delete a term */
         delete: operations["deleteTerm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge a term into another
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
+         */
+        post: operations["mergeTerm"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1015,6 +1098,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's admin preferences
+         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace the signed-in user's admin preferences
+         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/login-history": {
         parameters: {
             query?: never;
@@ -1371,6 +1478,19 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
+        AdminTerm: components["schemas"]["Term"] & {
+            position: number;
+            /**
+             * Format: int64
+             * @description Entries in the term's language that are not in the trash
+             */
+            entry_count: number;
+            /** @description Languages of the term's translation group, its own included */
+            languages: string[];
+        };
+        TermIDsInput: {
+            term_ids: string[];
+        };
         TermInput: {
             /** @enum {string} */
             taxonomy: "category" | "tag";
@@ -1383,6 +1503,16 @@ export interface components {
             /** Format: uuid */
             parent_id?: string;
             seo?: components["schemas"]["TermSeo"];
+        };
+        TermRedirect: {
+            source_path: string;
+            target: string;
+        };
+        TermMergeResult: {
+            term: components["schemas"]["Term"];
+            /** Format: int64 */
+            entries_moved: number;
+            redirect: components["schemas"]["TermRedirect"] | null;
         };
         /** @description Exactly one of entry_id or url is set */
         MenuItem: {
@@ -1587,6 +1717,10 @@ export interface components {
             errors?: {
                 field: string;
                 message: string;
+                /** @description JSON path of the invalid value in an entry body, such as body[2].images[0].src */
+                path?: string;
+                /** @description _type of the invalid entry body block; omitted when the block has none */
+                block_type?: string;
             }[];
             /** @description The entry's current version; set when code is stale_version */
             current_version?: number;
@@ -1615,17 +1749,23 @@ export interface components {
         SeoTypeTemplates: {
             title?: string;
             description?: string;
+            /** @description Mark pages of this type noindex and leave them out of the sitemap. An entry's own robots value overrides it. */
+            noindex?: boolean;
         };
-        /** @description Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults. */
+        /** @description SEO defaults per type. The only template variables are %title% (the term name or entry title), %description% (the term description or the entry's own SEO description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term or per-entry SEO text overrides the type template. The site-wide title and description apply to category and tag archives only. */
         SeoTemplates: {
             title?: string;
             description?: string;
             category?: components["schemas"]["SeoTypeTemplates"];
             tag?: components["schemas"]["SeoTypeTemplates"];
+            post?: components["schemas"]["SeoTypeTemplates"];
+            page?: components["schemas"]["SeoTypeTemplates"];
         };
         SiteLanguageSettings: {
             site_name?: string;
             tagline?: string;
+            /** @description Meta description for pages in this language that have none of their own or from a template */
+            description?: string;
             /**
              * Format: uuid
              * @description Published entry in the same language served at the language root; null uses the page with slug home
@@ -1633,8 +1773,21 @@ export interface components {
             home_entry_id?: string | null;
         };
         SiteSettings: {
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url: string;
+            /** @description When true the front door answers page requests with 503 and Retry-After */
+            maintenance_mode: boolean;
+            /** @description Served verbatim at /robots.txt; empty keeps the generated file */
+            robots_txt: string;
+            /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
+            scheduled_publishing: boolean;
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -1647,24 +1800,40 @@ export interface components {
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         SiteSettingsInput: {
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            site_url?: string;
+            /** @description Missing means false */
+            maintenance_mode?: boolean;
+            /** @description Full robots.txt text; empty keeps the generated file */
+            robots_txt?: string;
+            /** @description Missing means true */
+            scheduled_publishing?: boolean;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */
@@ -1673,6 +1842,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -1779,6 +1951,16 @@ export interface components {
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+        };
+        UserPreferences: {
+            /** @description Admin interface language tag such as en or he; empty means the admin default */
+            admin_locale?: string;
+            /** @description Home sections in display order; ids are unique */
+            home_sections?: components["schemas"]["HomeSection"][];
+        };
+        HomeSection: {
+            id: string;
+            visible: boolean;
         };
         SessionPolicy: {
             /** @description Seconds without a request after which a session ends */
@@ -3363,6 +3545,10 @@ export interface operations {
             query?: {
                 taxonomy?: components["parameters"]["TaxonomyQuery"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the name or slug */
+                q?: string;
+                /** @description When true, only terms with no entries */
+                unused?: boolean;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -3380,7 +3566,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"][];
+                        data: components["schemas"]["AdminTerm"][];
+                        /** Format: int64 */
+                        total: number;
                     };
                 };
             };
@@ -3426,6 +3614,95 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    moveTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkDeleteTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkTranslateTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    term_ids: string[];
+                    lang: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Term"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     updateTerm: {
         parameters: {
             query?: never;
@@ -3449,6 +3726,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"];
+                        redirect: components["schemas"]["TermRedirect"] | null;
                     };
                 };
             };
@@ -3484,6 +3762,43 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    mergeTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    into_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TermMergeResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -4425,6 +4740,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

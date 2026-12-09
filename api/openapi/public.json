@@ -1118,6 +1118,10 @@
           "languages"
         ],
         "properties": {
+          "default_share_image": {
+            "type": "string",
+            "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
           "google_site_verification": {
             "type": "string"
           },
@@ -1133,6 +1137,9 @@
                   "type": "string"
                 },
                 "tagline": {
+                  "type": "string"
+                },
+                "description": {
                   "type": "string"
                 },
                 "home": {
@@ -1157,6 +1164,15 @@
                 }
               }
             }
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "type": "boolean"
+          },
+          "robots_txt": {
+            "type": "string"
           }
         }
       },
