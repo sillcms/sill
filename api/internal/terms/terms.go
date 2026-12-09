@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,43 @@ type Term struct {
 	ParentID         *uuid.UUID      `json:"parent_id,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
+}
+
+// SearchAppearance says which search fields a term sets itself; a title or
+// description it leaves blank falls back to the site's archive templates.
+// Noindex is true when the term's own seo.robots contains "noindex" in any
+// case; the taxonomy's default is not included.
+type SearchAppearance struct {
+	OwnTitle       bool `json:"own_title"`
+	OwnDescription bool `json:"own_description"`
+	Noindex        bool `json:"noindex"`
+}
+
+// TermDetail is the term shape of the admin get, create and update responses.
+type TermDetail struct {
+	Term
+	SearchAppearance SearchAppearance `json:"search_appearance"`
+}
+
+// ForAdmin adds the term's search appearance.
+func ForAdmin(t Term) TermDetail {
+	return TermDetail{Term: t, SearchAppearance: searchAppearance(t.SEO)}
+}
+
+// searchAppearance treats a field that is not a string, such as a robots value
+// saved before robots was validated, as unset.
+func searchAppearance(raw json.RawMessage) SearchAppearance {
+	var seo map[string]any
+	_ = json.Unmarshal(raw, &seo)
+	text := func(key string) string {
+		s, _ := seo[key].(string)
+		return s
+	}
+	return SearchAppearance{
+		OwnTitle:       strings.TrimSpace(text("title")) != "",
+		OwnDescription: strings.TrimSpace(text("description")) != "",
+		Noindex:        strings.Contains(strings.ToLower(text("robots")), "noindex"),
+	}
 }
 
 // Summary is the term shape embedded in a public entry response.
@@ -501,7 +539,7 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
-	for _, key := range []string{"title", "description"} {
+	for _, key := range []string{"title", "description", "robots"} {
 		if v, present := seo[key]; present {
 			if _, ok := v.(string); !ok {
 				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}

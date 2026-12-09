@@ -22,7 +22,8 @@ type AdminTerm struct {
 	// EntryCount counts entries in the term's language that are not in the trash.
 	EntryCount int64 `json:"entry_count"`
 	// Languages lists every language of the term's translation group, the term's own included.
-	Languages []string `json:"languages"`
+	Languages        []string         `json:"languages"`
+	SearchAppearance SearchAppearance `json:"search_appearance"`
 }
 
 // AdminFilter selects terms for the admin list. Empty strings match every
@@ -80,6 +81,7 @@ func (s *Store) ListAdmin(ctx context.Context, f AdminFilter) ([]AdminTerm, int6
 		var t AdminTerm
 		err := row.Scan(&t.ID, &t.Taxonomy, &t.Lang, &t.Slug, &t.Name, &t.Description, &t.SEO,
 			&t.TranslationGroup, &t.ParentID, &t.CreatedAt, &t.UpdatedAt, &t.Position, &t.EntryCount, &t.Languages)
+		t.SearchAppearance = searchAppearance(t.SEO)
 		return t, err
 	})
 	if err != nil {

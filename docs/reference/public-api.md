@@ -22,7 +22,7 @@ The redirect table is not part of this API. The bundled static build reads it fr
 
 Menu locations are free lowercase slugs. The bundled site renders two: `main` in the header and `footer` in the footer, one menu per language. An unknown location returns an empty `items` list; the site then keeps its built-in Home and Blog header links and shows no footer links. Menu edits publish the `site` cache tag, which every rendered page carries.
 
-An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title and description overrides.
+An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title, description and robots overrides. Archive translations carry `robots`, the translation term's own robots value (empty when unset).
 
 ## Search
 

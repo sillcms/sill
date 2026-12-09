@@ -29,7 +29,7 @@ export type SearchHit = {
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string; url?: string };
 export type Taxonomy = "category" | "tag";
-export type TermSeo = { title?: string; description?: string };
+export type TermSeo = { title?: string; description?: string; robots?: string };
 export type Term = {
   id: string;
   taxonomy: Taxonomy;
@@ -41,7 +41,7 @@ export type Term = {
   translation_group: string;
   count?: number;
 };
-export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
+export type TermTranslation = { id: string; lang: string; slug: string; count?: number; robots?: string };
 export type EntryTerm = Pick<Term, "id" | "taxonomy" | "slug" | "name">;
 // The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };

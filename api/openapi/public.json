@@ -872,6 +872,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "robots": {
+            "type": "string",
+            "description": "Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap"
           }
         },
         "description": "Term SEO metadata; title and description override the matching archive template"
@@ -1182,7 +1186,8 @@
           "id",
           "lang",
           "slug",
-          "count"
+          "count",
+          "robots"
         ],
         "properties": {
           "id": {
@@ -1198,6 +1203,10 @@
           "count": {
             "type": "integer",
             "format": "int64"
+          },
+          "robots": {
+            "type": "string",
+            "description": "The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate"
           }
         }
       },
