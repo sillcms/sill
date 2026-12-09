@@ -19,6 +19,7 @@ DELETE /api/v1/admin/tokens/:id none=401 administrator=passed author=passed cont
 DELETE /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/webhooks/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -29,6 +30,7 @@ GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed 
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
@@ -42,6 +44,7 @@ GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor
 GET /api/v1/admin/redirects/counts none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403

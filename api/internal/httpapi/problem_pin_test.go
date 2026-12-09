@@ -73,6 +73,8 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 
 		{"content forbidden", content.ErrForbidden, forbidden},
 		{"media forbidden", media.ErrForbidden, forbidden},
+		{"missing capability", auth.MissingCapabilityError{Capability: auth.CapMenusManage},
+			`{"type":"about:blank","title":"Forbidden","status":403,"detail":"forbidden","error":"forbidden","instance":"/fail","code":"forbidden","request_id":"pin-1","required_capability":"menus:manage"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

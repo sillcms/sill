@@ -26,6 +26,8 @@ type problemDetails struct {
 
 	// CurrentVersion is set on a stale_version conflict.
 	CurrentVersion *int `json:"current_version,omitempty"`
+	// RequiredCapability names the capability a 403 from a route guard lacked.
+	RequiredCapability string `json:"required_capability,omitempty"`
 }
 
 type problemFieldError struct {
@@ -45,6 +47,7 @@ type errorMapping struct {
 	block    string
 	logCause bool
 	version  *int
+	required string
 }
 
 // errorHandler maps known errors to status codes and hides everything else.
@@ -65,7 +68,8 @@ func errorHandler(c fiber.Ctx, err error) error {
 		Code:      mapping.code,
 		RequestID: requestID,
 
-		CurrentVersion: mapping.version,
+		CurrentVersion:     mapping.version,
+		RequiredCapability: mapping.required,
 	}
 	if mapping.field != "" {
 		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
@@ -79,6 +83,9 @@ func mapError(err error) errorMapping {
 		detail:   "internal error",
 		code:     "internal",
 		logCause: true,
+	}
+	if missing, ok := errors.AsType[auth.MissingCapabilityError](err); ok {
+		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden", required: string(missing.Capability)}
 	}
 	var fe *fiber.Error
 	if errors.As(err, &fe) {
