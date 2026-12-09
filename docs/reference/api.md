@@ -156,7 +156,10 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
-| `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |
+| `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags. The list filters by `taxonomy`, `lang`, `q` (name or slug) and `unused=true`, orders by taxonomy, language, `position` and name, and answers `{"data", "total"}`; each term adds `position`, `entry_count` (entries in its language, trash excluded) and `languages` (its translation group's languages) |
+| `POST /api/v1/admin/terms/move` | editor | Set the manual order from `{"term_ids"}`: each term's `position` becomes its index. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered (at most 100). The public site ignores the order |
+| `POST /api/v1/admin/terms/bulk-delete` | editor | Delete every term in `{"term_ids"}` (1 to 100), or none when an id is unknown |
+| `POST /api/v1/admin/terms/bulk-translate` | editor | For each term in `{"term_ids", "lang"}` whose translation group has no term in `lang`, create one there copying taxonomy, slug, name, description and SEO; each listed term's translation in `lang`, created or existing, gets its parent's translation in `lang` as parent when one exists and it has none yet. Returns the created terms |
 | `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
 | `GET/PUT /api/v1/admin/entries/:id/terms` | user | Read or replace an entry's terms (same permission as editing the entry; at most 100, same language) |
 | `GET /api/v1/admin/menus`, `GET /api/v1/admin/menus/:id` | editor | List or read navigation menus |
