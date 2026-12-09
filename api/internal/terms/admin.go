@@ -129,10 +129,8 @@ func (s *Store) Move(ctx context.Context, ids []uuid.UUID) error {
 	})
 }
 
-// BulkDelete deletes every listed term in one transaction and redirects each
-// term's archive address, and the pages it has, to the blog index of its
-// language; manageRedirects is as for Update. An unknown id is a
-// ValidationError and deletes nothing.
+// BulkDelete deletes every listed term in one transaction, with the redirects
+// Delete records. An unknown id is a ValidationError and deletes nothing.
 func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects bool) error {
 	ids, err := validateBulkIDs(ids)
 	if err != nil {
@@ -147,40 +145,49 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 		if len(deleted) != len(ids) {
 			return ValidationError{Msg: "unknown term id", Field: "term_ids"}
 		}
-		active, err := redirects.ActiveLanguages(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var langs []string
-		for _, term := range deleted {
-			langs = append(langs, term.Lang)
-			if err := recordDeleteTx(ctx, tx, active, term, manageRedirects); err != nil {
-				return err
-			}
-		}
-		langs = slices.Compact(langs)
-		// Children lose their parent through ON DELETE SET NULL.
-		tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
-			WHERE parent_id = ANY($1) AND NOT id = ANY($1) ORDER BY id`, ids)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
-			return err
-		}
-		sortUUIDs(ids)
-		for _, id := range ids {
-			tags = append(tags, "term:"+id.String())
-		}
-		for _, lang := range langs {
-			tags = append(tags, "list:post:"+lang)
-		}
-		tags = append(tags, "redirects")
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		return nil
+		return s.deleteTx(ctx, tx, deleted, manageRedirects)
 	})
+}
+
+// deleteTx deletes the locked terms, sorted by language, and redirects each
+// one's archive address, and the pages it has, to the blog index of its
+// language.
+func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageRedirects bool) error {
+	active, err := redirects.ActiveLanguages(ctx, tx)
+	if err != nil {
+		return err
+	}
+	ids := make([]uuid.UUID, 0, len(deleted))
+	var langs []string
+	for _, term := range deleted {
+		ids = append(ids, term.ID)
+		langs = append(langs, term.Lang)
+		if err := recordDeleteTx(ctx, tx, active, term, manageRedirects); err != nil {
+			return err
+		}
+	}
+	langs = slices.Compact(langs)
+	// Children lose their parent through ON DELETE SET NULL.
+	tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+		WHERE parent_id = ANY($1) AND NOT id = ANY($1) ORDER BY id`, ids)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
+		return err
+	}
+	sortUUIDs(ids)
+	for _, id := range ids {
+		tags = append(tags, "term:"+id.String())
+	}
+	for _, lang := range langs {
+		tags = append(tags, "list:post:"+lang)
+	}
+	tags = append(tags, "redirects")
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		return fmt.Errorf("queue publish: %w", err)
+	}
+	return nil
 }
 
 // recordDeleteTx redirects term's archive address, its page/1/ alias and each

@@ -867,7 +867,10 @@ export interface paths {
          */
         put: operations["updateTerm"];
         post?: never;
-        /** Delete a term */
+        /**
+         * Delete a term
+         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept.
+         */
         delete: operations["deleteTerm"];
         options?: never;
         head?: never;

@@ -482,3 +482,32 @@ func TestBulkDeleteRedirectsArchiveAddresses(t *testing.T) {
 		t.Fatalf("bulk delete tags %v missing redirects", notifier.Tags())
 	}
 }
+
+func TestDeleteRedirectsArchiveAddress(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	notifier := &testdb.Notifier{}
+	store := terms.NewStore(pool, notifier)
+	ctx := t.Context()
+
+	oldSlug := uniqueSlug("old")
+	term := createTerm(t, store, tagInput(oldSlug, "de"))
+	term, _, err := store.Update(ctx, term.ID, tagInput(uniqueSlug("gone"), "de"), false)
+	if err != nil {
+		t.Fatalf("rename term: %v", err)
+	}
+	notifier.Reset()
+
+	if err := store.Delete(ctx, term.ID, false); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	base := "/de/tag/" + term.Slug + "/"
+	for _, source := range []string{base, base + "page/1/", "/de/tag/" + oldSlug + "/"} {
+		if target, _, ok := redirectRow(t, pool, source); !ok || target != "/de/blog/" {
+			t.Fatalf("%s redirects to %q (found %v), want /de/blog/", source, target, ok)
+		}
+	}
+	if !hasTag(notifier.Tags(), "redirects") {
+		t.Fatalf("delete tags %v missing redirects", notifier.Tags())
+	}
+}
