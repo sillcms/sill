@@ -56,6 +56,9 @@
       "name": "settings"
     },
     {
+      "name": "languages"
+    },
+    {
       "name": "oauth"
     },
     {
@@ -2774,6 +2777,230 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/languages": {
+      "get": {
+        "operationId": "listLanguages",
+        "summary": "List languages",
+        "description": "Every language, inactive ones included, default first.",
+        "tags": [
+          "languages"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminLanguage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createLanguage",
+        "summary": "Add a language",
+        "description": "A new language is never the default. Its URL prefix must be a lower-case language tag that no other language and no default-language page uses, trashed pages and unpublished draft slugs included, and not a fixed first segment such as api, tag or blog.",
+        "tags": [
+          "languages"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguageInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminLanguage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/languages/{code}": {
+      "patch": {
+        "operationId": "updateLanguage",
+        "summary": "Change a language",
+        "description": "Changes the fields that are sent. The default language cannot be switched off, given a URL prefix or unset; setting is_default on another language moves the default there and gives the previous default its lower-cased code as URL prefix. Every change purges the public site.",
+        "tags": [
+          "languages"
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguageUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminLanguage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/translations/summary": {
+      "get": {
+        "operationId": "translationSummary",
+        "summary": "Translation progress per language",
+        "description": "Counts entries outside the trash by translation_status for every language, default first. total is the number of translation groups; not_started is the groups the language has no entry in.",
+        "tags": [
+          "languages"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LanguageProgress"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -5874,6 +6101,138 @@
       }
     },
     "schemas": {
+      "AdminLanguage": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "url_prefix",
+          "is_default",
+          "active",
+          "direction"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "url_prefix": {
+            "type": "string",
+            "description": "Empty for the default language"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ltr",
+              "rtl"
+            ]
+          }
+        }
+      },
+      "LanguageInput": {
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Language tag such as de or pt-BR"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "url_prefix": {
+            "type": "string",
+            "description": "Defaults to the lower-cased code"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ltr",
+              "rtl"
+            ],
+            "default": "ltr"
+          },
+          "active": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "LanguageUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "url_prefix": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ltr",
+              "rtl"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Only true is accepted on a language that is not the default"
+          }
+        }
+      },
+      "LanguageProgress": {
+        "type": "object",
+        "required": [
+          "lang",
+          "total",
+          "not_started",
+          "in_progress",
+          "needs_review",
+          "done",
+          "source_changed"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "not_started": {
+            "type": "integer"
+          },
+          "in_progress": {
+            "type": "integer"
+          },
+          "needs_review": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer"
+          },
+          "source_changed": {
+            "type": "integer",
+            "description": "Entries whose source changed since they were last saved"
+          }
+        }
+      },
       "Language": {
         "type": "object",
         "properties": {
