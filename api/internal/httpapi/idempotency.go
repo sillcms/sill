@@ -16,6 +16,7 @@ type idempotentRoute struct {
 var noReplayCreateRoutes = map[idempotentRoute]struct{}{
 	{method: fiber.MethodPost, path: "/api/v1/admin/media/uploads"}:             {},
 	{method: fiber.MethodPost, path: "/api/v1/admin/tokens"}:                    {},
+	{method: fiber.MethodPost, path: "/api/v1/admin/tokens/:id/rotate"}:         {},
 	{method: fiber.MethodPost, path: "/api/v1/admin/entries/:id/preview-links"}: {},
 }
 

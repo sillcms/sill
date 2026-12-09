@@ -2,6 +2,7 @@
 import type { Language, SiteSettings } from "../../lib/cms";
 import { blogPath, homePath } from "../../lib/paths";
 import Layout from "./Layout.astro";
+import NotFoundBeacon from "../../components/NotFoundBeacon.astro";
 import "./not-found.css";
 
 interface Props {
@@ -15,6 +16,7 @@ const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, 
 <Layout lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
   <title slot="head">404 — Page not found</title>
   <meta slot="head" name="robots" content="noindex" />
+  <NotFoundBeacon slot="head" />
   <section class="business-not-found">
     <p class="business-not-found-code">404</p>
     <h1>We can’t find that page.</h1>

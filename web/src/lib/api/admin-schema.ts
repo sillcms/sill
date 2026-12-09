@@ -304,7 +304,7 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id, not just this page.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
@@ -513,7 +513,11 @@ export interface paths {
         get?: never;
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
-        post?: never;
+        /**
+         * Create a whole nested menu
+         * @description Refuses with 409 when the location already has a menu in this language, so a create never replaces one.
+         */
+        post: operations["createMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1262,6 +1266,27 @@ export interface paths {
         delete: operations["revokeToken"];
         options?: never;
         head?: never;
+        /** Rename one of the caller's tokens */
+        patch: operations["renameToken"];
+        trace?: never;
+    };
+    "/api/v1/admin/tokens/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace one of the caller's tokens with a new secret
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
+         */
+        post: operations["rotateToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1310,6 +1335,23 @@ export interface paths {
         get?: never;
         /** Change a user's role */
         put: operations["setUserRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every user's tokens with their owners */
+        get: operations["listAllTokens"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2561,12 +2603,31 @@ export interface components {
             /** Format: uuid */
             user_id: string;
             name: string;
+            /** @description The token's scheme prefix, such as cms_ */
+            token_prefix: string;
+            /** @description Last four characters of the token; empty for tokens created before they were recorded */
+            token_last4: string;
+            access: components["schemas"]["TokenAccess"];
+            /** @description Capabilities the token is limited to; null for every capability of the owner's role */
+            scopes: string[] | null;
             /** Format: date-time */
             last_used_at?: string;
             /** Format: date-time */
             expires_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description True while the token expires within seven days */
+            expires_soon: boolean;
+        };
+        /**
+         * @description read allows only GET and HEAD requests and read-only MCP tools. Defaults to read_write
+         * @enum {string}
+         */
+        TokenAccess: "read" | "read_write";
+        OwnedToken: components["schemas"]["Token"] & {
+            owner_name: string;
+            /** Format: email */
+            owner_email: string;
         };
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
@@ -3789,6 +3850,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
+                q?: string;
                 /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
                 folder_id?: string;
             };
@@ -4408,6 +4471,41 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -6032,6 +6130,9 @@ export interface operations {
                     name?: string;
                     /** Format: date-time */
                     expires_at?: string;
+                    access?: components["schemas"]["TokenAccess"];
+                    /** @description Capabilities the token may use, each one the caller's role has. Omit for every capability of the role. A scoped token is refused on routes no capability covers */
+                    scopes?: string[];
                 };
             };
         };
@@ -6077,6 +6178,76 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    renameToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Token"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    rotateToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; the plaintext token is returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedToken"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -6210,6 +6381,36 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAllTokens: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OwnedToken"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

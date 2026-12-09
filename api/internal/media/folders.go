@@ -70,11 +70,12 @@ type FolderPatch struct {
 
 // ListFilter selects media for the admin library. With InFolder false every
 // live file is listed; with InFolder true only the files directly in FolderID,
-// or at the root when FolderID is nil.
+// or at the root when FolderID is nil. A non-empty Q matches as in Search.
 type ListFilter struct {
 	InFolder bool
 	FolderID *uuid.UUID
 	Lang     string
+	Q        string
 	Limit    int
 	Offset   int
 }
@@ -411,6 +412,13 @@ func countUnique(ids []uuid.UUID) int {
 // resolved for f.Lang, and the count and byte total of every file that matches
 // f.
 func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
+	if err := checkQuery(f.Q); err != nil {
+		return Page{}, err
+	}
+	pattern := ""
+	if f.Q != "" {
+		pattern = "%" + likeEscaper.Replace(f.Q) + "%"
+	}
 	lang, isDefault := "", true
 	if f.Lang != "" {
 		var err error
@@ -418,17 +426,18 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 			return Page{}, err
 		}
 	}
-	const match = `m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)`
+	const from = `FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
+		WHERE m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)
+		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)`
 	page := Page{}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint FROM media m WHERE `+match,
-		f.InFolder, f.FolderID).Scan(&page.Total, &page.TotalBytes); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
+		f.InFolder, f.FolderID, lang, isDefault, pattern).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
-		WHERE `+match+` ORDER BY m.created_at DESC,m.id DESC LIMIT $5 OFFSET $6`,
-		f.InFolder, f.FolderID, lang, isDefault, f.Limit, f.Offset)
+		`+from+` ORDER BY m.created_at DESC,m.id DESC LIMIT $6 OFFSET $7`,
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Limit, f.Offset)
 	if err != nil {
 		return Page{}, err
 	}

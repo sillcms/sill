@@ -60,6 +60,7 @@ GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/users 2
+GET /api/v1/admin/users/tokens 2
 GET /api/v1/admin/users/:id/tokens 2
 GET /api/v1/admin/oauth/grants 2
 GET /api/v1/admin/tokens 2
@@ -119,6 +120,7 @@ POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
 POST /api/v1/admin/media/folders 2
 POST /api/v1/admin/media/move 2
+POST /api/v1/admin/menus/:location/:lang 2
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang 2
 POST /api/v1/admin/terms/move 2
 POST /api/v1/admin/terms/bulk-delete 2
@@ -132,6 +134,7 @@ POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/deploys 3
 POST /api/v1/admin/users 3
 POST /api/v1/admin/tokens 3
+POST /api/v1/admin/tokens/:id/rotate 3
 PUT / 2
 PUT /mcp 1
 PUT /api/public/v1 1
@@ -204,6 +207,7 @@ PATCH /api/v1/admin/session 1
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/languages/:code 2
+PATCH /api/v1/admin/tokens/:id 2
 QUERY / 2
 QUERY /mcp 1
 QUERY /api/public/v1 1
