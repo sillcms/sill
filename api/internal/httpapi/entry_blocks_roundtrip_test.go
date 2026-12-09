@@ -24,6 +24,8 @@ const existingBlocks = `[
 	 "children":[{"_type":"span","_key":"s1","text":"Bold\nline","marks":["strong","em","code","underline","l1","r1","c1","highlight"]}]},
 	{"_type":"block","style":"h2","children":[{"_type":"span","text":"H2"}]},
 	{"_type":"block","children":[{"text":"Span without _type"}]},
+	{"_type":"block","style":"constructor","children":[{"_type":"span","text":"Style the renderers do not know"}]},
+	{"_type":"block","listItem":"dash","level":0,"children":[{"_type":"span","text":"Legacy list item"}]},
 	{"_type":"block","style":"h3","children":[{"_type":"span","text":"H3"}]},
 	{"_type":"block","style":"h4","children":[{"_type":"span","text":"H4"}]},
 	{"_type":"block","style":"blockquote","children":[{"_type":"span","text":"Quote"}]},

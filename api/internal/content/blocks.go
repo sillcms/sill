@@ -74,26 +74,22 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 	return ValidationError{Msg: path + ": " + p.msg, Field: "body", Path: path + p.path, BlockType: blockType}
 }
 
-var (
-	textStyles = map[string]bool{"normal": true, "h2": true, "h3": true, "h4": true, "blockquote": true}
-	listItems  = map[string]bool{"bullet": true, "number": true}
-)
-
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
-// one block type in Portable Text.
+// one block type in Portable Text. Only the JSON types of style, listItem and
+// level are checked: both renderers show values they do not know (such as
+// style "constructor" or level 0) as plain text, and bodies holding them were
+// saved before these schemas existed.
 func textBlockV1(b map[string]any) *blockProblem {
-	if raw, present := b["style"]; present {
-		if style, ok := raw.(string); !ok || !textStyles[style] {
-			return &blockProblem{".style", "style must be normal, h2, h3, h4 or blockquote"}
-		}
+	if !optionalString(b, "style") {
+		return &blockProblem{".style", "style must be a string"}
 	}
-	if raw, present := b["listItem"]; present {
-		if item, ok := raw.(string); !ok || !listItems[item] {
-			return &blockProblem{".listItem", "listItem must be bullet or number"}
-		}
+	if !optionalString(b, "listItem") {
+		return &blockProblem{".listItem", "listItem must be a string"}
 	}
-	if raw, present := b["level"]; present && !positiveJSONInt(raw) {
-		return &blockProblem{".level", "level must be a positive integer"}
+	if raw, present := b["level"]; present {
+		if _, ok := raw.(float64); !ok {
+			return &blockProblem{".level", "level must be a number"}
+		}
 	}
 	return nil
 }

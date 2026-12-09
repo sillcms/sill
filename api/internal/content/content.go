@@ -670,7 +670,9 @@ func (in *Input) validate() error {
 	case in.TranslationStatus != "" && !ValidTranslationStatus(in.TranslationStatus):
 		return ValidationError{Msg: "translation_status must be in_progress, needs_review or done", Field: "translation_status"}
 	}
-	if len(in.Body) == 0 {
+	// A JSON null body is stored as an empty one: the renderers iterate the
+	// body as an array.
+	if len(in.Body) == 0 || string(in.Body) == "null" {
 		in.Body = json.RawMessage(`[]`)
 	}
 	var blocks []map[string]any

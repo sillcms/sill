@@ -188,11 +188,11 @@ Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools an
 body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
 except `image`, `children`, when present, must be an array of spans (`_type`, when present, is `span`) with string `text` and
 string-array `marks`, and `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named
-here, including `_key`, are kept as they are.
+here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 
 | `_type` | Shape |
 |---|---|
-| `block` | Paragraph, heading, quote or list item: `style`? `normal`, `h2`, `h3`, `h4` or `blockquote`; `listItem`? `bullet` or `number`; `level`? positive int |
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
 | `image` | See below |
 | `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
 | `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/google/uuid"
@@ -52,5 +53,27 @@ func TestEntryPutRejectsInvalidBlockWithPath(t *testing.T) {
 		"body": []any{map[string]any{"_type": "button", "text": "Start", "href": "/start/"}}})
 	if resp.status != http.StatusOK {
 		t.Fatalf("valid button block: %d %s", resp.status, resp.body)
+	}
+}
+
+func TestEntryPutStoresNullBodyAsEmpty(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	slug := "null-body-" + uuid.NewString()[:8]
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editor,
+		map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Null body"})
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	path := "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String()
+	for i, target := range []string{path + "?autosave=1", path} {
+		resp := putWithVersion(t, app, target, editor, `"`+strconv.Itoa(i+1)+`"`,
+			map[string]any{"type": "page", "slug": slug, "lang": "en", "title": "Null body", "body": nil})
+		if resp.status != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", target, resp.status, resp.body)
+		}
+		if body := string(decodeData[content.Entry](t, resp.body).Body); body != "[]" {
+			t.Fatalf("PUT %s stored body %s, want []", target, body)
+		}
 	}
 }
