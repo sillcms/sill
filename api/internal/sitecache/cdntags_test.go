@@ -81,6 +81,9 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 	if err := driver.Put(t.Context(), "2026/12/"+id+".png", bytes.NewReader(png), int64(len(png)), "image/png"); err != nil {
 		t.Fatal(err)
 	}
+	if err := driver.Put(t.Context(), "2026/12/"+id+"-640w.png", bytes.NewReader(png), int64(len(png)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
 	app, err := NewApp(Config{
 		Origin: origin.URL, APIOrigin: origin.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second,
 		Media:        driver,
@@ -95,6 +98,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 		{"/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100", "media:" + id},
 		{"/api/public/v1/entries?lang=en", "public-api"},
 		{"/media/2026/12/" + id + ".png", "media:" + id},
+		{"/media/2026/12/" + id + "-640w.png", "media:" + id},
 		{"/robots.txt", "site"},
 		{"/old/", "redirects"},
 		{"/about/?page=2", "entry:1,site"},

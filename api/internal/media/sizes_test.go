@@ -251,7 +251,9 @@ func TestSizesCopiesWithoutRowsAreRemoved(t *testing.T) {
 func TestJPEGOrientationAfterFillBytes(t *testing.T) {
 	raw := encodeJPEG(t, halves(16, 8))
 	padded := append([]byte{}, raw[:2]...)
-	padded = append(padded, 0xff, 0xff)
+	// Fill bytes before an APP0 segment, which sanitizeUpload keeps as it is.
+	padded = append(padded, 0xff)
+	padded = append(padded, jpegSegment(0xe0, []byte("JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"))...)
 	padded = append(padded, jpegSegment(0xe1, jpegEXIF())...)
 	padded = append(padded, raw[2:]...)
 	data, _, _, err := sanitizeUpload(padded, "image/jpeg")

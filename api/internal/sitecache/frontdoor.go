@@ -740,11 +740,29 @@ func mediaTag(href string) string {
 		return ""
 	}
 	name := pathpkg.Base(u.Path)
-	id, err := uuid.Parse(strings.TrimSuffix(name, pathpkg.Ext(name)))
+	stem := strings.TrimSuffix(name, pathpkg.Ext(name))
+	// Resized copies are named <uuid>-<width>w.<ext>.
+	if i := strings.LastIndexByte(stem, '-'); i >= 0 && resizedSuffix(stem[i+1:]) {
+		stem = stem[:i]
+	}
+	id, err := uuid.Parse(stem)
 	if err != nil {
 		return ""
 	}
 	return "media:" + id.String()
+}
+
+func resizedSuffix(s string) bool {
+	digits, ok := strings.CutSuffix(s, "w")
+	if !ok || digits == "" {
+		return false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // requestContext is cancellation-aware when the host supports it. Fiber v3's
