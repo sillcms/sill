@@ -24,8 +24,8 @@ GET /api/v1/admin/security/two-factor 1
 GET /api/v1/admin/security/passkeys 1
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
-GET /api/v1/admin/sessions 1
-GET /api/v1/admin/login-history 1
+GET /api/v1/admin/sessions 2
+GET /api/v1/admin/login-history 2
 GET /api/v1/admin/security/session-policy 2
 GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 2
@@ -126,8 +126,8 @@ DELETE /api/v1/admin/security/two-factor 1
 DELETE /api/v1/admin/security/passkeys/:id 1
 DELETE /api/v1/admin 1
 DELETE /api/v1/admin/session 1
-DELETE /api/v1/admin/sessions 1
-DELETE /api/v1/admin/sessions/:id 1
+DELETE /api/v1/admin/sessions 2
+DELETE /api/v1/admin/sessions/:id 2
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2
