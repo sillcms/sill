@@ -102,7 +102,12 @@ func main() {
 		}
 	}
 	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
-	publishers := newPublishers(cfg, pool, settings)
+	// The deploy worker starts with jobs.Start, after settingsStore is set.
+	var settingsStore *sitesettings.Store
+	publishers := newPublishers(cfg, pool, settings, func(ctx context.Context) (bool, error) {
+		mode, err := settingsStore.RenderMode(ctx)
+		return mode == sitesettings.RenderStatic, err
+	})
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
@@ -128,6 +133,9 @@ func main() {
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
+	settingsStore = sitesettings.NewStore(pool, notifier)
+	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
+	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -146,9 +154,6 @@ func main() {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
 
-	settingsStore := sitesettings.NewStore(pool, notifier)
-	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
-	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
 	var publicSettings sitesettings.PublicSource = settingsStore
 	// The front door reads maintenance mode and robots.txt from this cache on
 	// every request, so it exists even when the page cache is off.

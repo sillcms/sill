@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -69,7 +68,8 @@ type Settings struct {
 	MaintenanceMode        bool                        `json:"maintenance_mode"`
 	RobotsTxt              string                      `json:"robots_txt"`
 	ScheduledPublishing    bool                        `json:"scheduled_publishing"`
-	RenderMode             string                      `json:"render_mode"`
+	RenderMode             *string                     `json:"render_mode"`
+	EffectiveRenderMode    string                      `json:"effective_render_mode"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
@@ -107,8 +107,9 @@ type LanguageSettings struct {
 
 // Input replaces all settings. Languages missing from the map lose their
 // per-language values, an empty Timezone means DefaultTimezone, a nil
-// ScheduledPublishing means on, and an empty RenderMode follows the server's
-// default render mode.
+// ScheduledPublishing means on, and a nil RenderMode follows the server's
+// default render mode. UpdatedAt, when set, is the updated_at the caller
+// read; the save fails with ErrStale if the settings changed since.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
@@ -119,9 +120,13 @@ type Input struct {
 	MaintenanceMode        bool                        `json:"maintenance_mode"`
 	RobotsTxt              string                      `json:"robots_txt"`
 	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
-	RenderMode             string                      `json:"render_mode"`
+	RenderMode             *string                     `json:"render_mode"`
 	Languages              map[string]LanguageSettings `json:"languages"`
+	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
+
+// ErrStale refuses a save made against settings that changed after they were read.
+var ErrStale = db.Conflict("settings changed since they were read; reload them and save again")
 
 // Public is what the renderer and the front door need. Home is set only when
 // the chosen entry is published. DefaultShareImage is the site path of the
@@ -208,7 +213,7 @@ func (in *Input) normalize() error {
 		on := true
 		in.ScheduledPublishing = &on
 	}
-	if in.RenderMode != "" && in.RenderMode != RenderLive && in.RenderMode != RenderStatic {
+	if in.RenderMode != nil && *in.RenderMode != RenderLive && *in.RenderMode != RenderStatic {
 		return ValidationError{Msg: "render_mode must be live or static", Field: "render_mode"}
 	}
 	for lang, ls := range in.Languages {
@@ -340,17 +345,18 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 
 func (s *Store) Get(ctx context.Context) (Settings, error) {
 	out, err := get(ctx, s.pool)
-	out.RenderMode = s.renderMode(out.RenderMode)
+	out.EffectiveRenderMode = s.renderMode(out.RenderMode)
 	return out, err
 }
 
-// renderMode resolves a stored render_mode ("" when never saved) to the mode
+// renderMode resolves a stored render_mode (nil when never saved) to the mode
 // the site runs in.
-func (s *Store) renderMode(stored string) string {
-	if stored == "" {
-		stored = s.DefaultRenderMode
+func (s *Store) renderMode(stored *string) string {
+	mode := s.DefaultRenderMode
+	if stored != nil {
+		mode = *stored
 	}
-	if stored == RenderStatic && s.StaticBuilds {
+	if mode == RenderStatic && s.StaticBuilds {
 		return RenderStatic
 	}
 	return RenderLive
@@ -376,7 +382,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
 			s.seo_share_image_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
-			COALESCE(s.scheduled_publishing, true), COALESCE(s.render_mode, ''), s.updated_at
+			COALESCE(s.scheduled_publishing, true), s.render_mode, s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
@@ -425,23 +431,24 @@ func nullable(s string) *string {
 
 // Put replaces all settings and records the site-wide publish tag in the same
 // transaction: the site name and verification tags appear on every page, so
-// every page is republished. A save that changes only SiteURL republishes
-// nothing, because no page uses it. A change of render mode is logged with
-// the actor who made it.
+// every page is republished. A change of the effective render mode is logged
+// with the actor who made it.
 func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
 	}
-	if in.RenderMode == RenderStatic && !s.StaticBuilds {
+	if in.RenderMode != nil && *in.RenderMode == RenderStatic && !s.StaticBuilds {
 		return Settings{}, ValidationError{Msg: "render_mode static needs the static publisher: add static to PUBLISHERS", Field: "render_mode"}
 	}
 	var modeBefore string
 	after, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
-		before, err := get(ctx, tx)
-		if err != nil {
+		var err error
+		if modeBefore, err = s.lockedRenderMode(ctx, tx); err != nil {
 			return Settings{}, err
 		}
-		modeBefore = s.renderMode(before.RenderMode)
+		if err := checkUnchanged(ctx, tx, in.UpdatedAt); err != nil {
+			return Settings{}, err
+		}
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
@@ -474,7 +481,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
-			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, nullable(in.RenderMode)); err != nil {
+			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -490,9 +497,6 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err != nil {
 			return Settings{}, err
 		}
-		if onlySiteURLChanged(before, after) {
-			return after, nil
-		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
@@ -501,45 +505,80 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 	if err != nil {
 		return Settings{}, err
 	}
-	after.RenderMode = s.renderMode(after.RenderMode)
-	if after.RenderMode != modeBefore {
+	after.EffectiveRenderMode = s.renderMode(after.RenderMode)
+	if after.EffectiveRenderMode != modeBefore {
 		logging.FromContext(ctx).InfoContext(ctx, "render mode changed", "event", "settings.render_mode_changed",
-			"from", modeBefore, "to", after.RenderMode, "actor_id", actor)
+			"from", modeBefore, "to", after.EffectiveRenderMode, "actor_id", actor)
 	}
 	return after, nil
 }
 
-func onlySiteURLChanged(before, after Settings) bool {
-	if before.SiteURL == after.SiteURL {
-		return false
+// lockedRenderMode creates the settings row if it is missing and locks it, so
+// the mode it returns is the one this save replaces even when saves race.
+func (s *Store) lockedRenderMode(ctx context.Context, tx pgx.Tx) (string, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+		return "", err
 	}
-	before.SiteURL, after.SiteURL = "", ""
-	before.UpdatedAt, after.UpdatedAt = nil, nil
-	return reflect.DeepEqual(before, after)
+	var stored *string
+	if err := tx.QueryRow(ctx, `SELECT render_mode FROM site_settings FOR UPDATE`).Scan(&stored); err != nil {
+		return "", err
+	}
+	return s.renderMode(stored), nil
+}
+
+// RenderMode reads the effective render mode.
+func (s *Store) RenderMode(ctx context.Context) (string, error) {
+	var stored *string
+	err := s.pool.QueryRow(ctx, `SELECT render_mode FROM site_settings`).Scan(&stored)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	return s.renderMode(stored), nil
+}
+
+// checkUnchanged locks the settings row so two saves made against the same
+// read cannot both pass, then compares its updated_at with the one the caller
+// read. A nil read skips the check.
+func checkUnchanged(ctx context.Context, tx pgx.Tx, read *time.Time) error {
+	if read == nil {
+		return nil
+	}
+	var current time.Time
+	err := tx.QueryRow(ctx, `SELECT updated_at FROM site_settings FOR UPDATE`).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrStale
+	}
+	if err != nil {
+		return err
+	}
+	if !current.Equal(*read) {
+		return ErrStale
+	}
+	return nil
 }
 
 // Public reads the renderer's view in one round trip.
 func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
-	var shareKey *string
+	var shareKey, renderMode *string
 	t := &out.SEOTemplates
 	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
 			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
 			s.seo_tag_title_template, s.seo_tag_description_template,
 			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
-			s.site_url, s.maintenance_mode, s.robots_txt, COALESCE(s.render_mode, '')
+			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
-		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.RenderMode)
+		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	out.RenderMode = s.renderMode(out.RenderMode)
+	out.RenderMode = s.renderMode(renderMode)
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
 	if shareKey != nil {

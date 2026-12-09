@@ -3504,7 +3504,7 @@
       "put": {
         "operationId": "putSettings",
         "summary": "Replace site settings",
-        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.",
+        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.",
         "tags": [
           "settings"
         ],
@@ -3542,6 +3542,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -8923,7 +8926,8 @@
           "maintenance_mode",
           "robots_txt",
           "scheduled_publishing",
-          "render_mode"
+          "render_mode",
+          "effective_render_mode"
         ],
         "properties": {
           "default_share_image_id": {
@@ -8955,12 +8959,24 @@
             "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
           },
           "render_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "Saved rendering mode override; null follows the server environment"
+          },
+          "effective_render_mode": {
             "type": "string",
             "enum": [
               "live",
               "static"
             ],
-            "description": "How the public site is served: live renders through the front door, static serves the latest static build. Follows the server environment until saved; reads live while the server has no static publisher"
+            "description": "Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher"
           },
           "google_site_verification": {
             "type": "string"
@@ -8991,6 +9007,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check"
+          },
           "default_share_image_id": {
             "type": [
               "string",
@@ -9017,7 +9041,7 @@
           "site_url": {
             "type": "string",
             "maxLength": 2048,
-            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",
@@ -9033,13 +9057,16 @@
             "description": "Missing means true"
           },
           "render_mode": {
-            "type": "string",
-            "enum": [
-              "",
-              "live",
-              "static"
+            "type": [
+              "string",
+              "null"
             ],
-            "description": "live or static; empty or missing follows the server environment. static needs the static publisher. A change republishes the site and is logged with the administrator who made it"
+            "enum": [
+              "live",
+              "static",
+              null
+            ],
+            "description": "live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it"
           },
           "languages": {
             "type": "object",

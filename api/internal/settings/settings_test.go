@@ -1,8 +1,10 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
@@ -474,14 +477,14 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	if err != nil || got.SiteURL != "https://moved.example" {
 		t.Fatalf("put new address = %+v, %v", got, err)
 	}
-	if calls := notify.Calls(); len(calls) != 1 {
-		t.Fatalf("notified tags after an address-only change = %v, want no new republish", calls)
+	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
+		t.Fatalf("notified tags after an address-only change = %v, want a second site purge", calls)
 	}
 	if _, err := store.Put(ctx, uuid.Nil, Input{SiteURL: "https://moved.example", RobotsTxt: robots, ScheduledPublishing: &off}); err != nil {
 		t.Fatalf("put maintenance off: %v", err)
 	}
-	if calls := notify.Calls(); len(calls) != 2 || calls[1][0] != "site" {
-		t.Fatalf("notified tags after turning maintenance off = %v, want a second site purge", calls)
+	if calls := notify.Calls(); len(calls) != 3 || calls[2][0] != "site" {
+		t.Fatalf("notified tags after turning maintenance off = %v, want a third site purge", calls)
 	}
 
 	if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
@@ -492,50 +495,161 @@ func TestSiteBehaviorSettingsRoundTripAndPurge(t *testing.T) {
 	}
 }
 
+func TestPutRefusesStaleRead(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	store := NewStore(pool, notify)
+	ctx := t.Context()
+
+	if _, err := store.Put(ctx, uuid.Nil, Input{}); err != nil {
+		t.Fatalf("first put: %v", err)
+	}
+	read, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if _, err := store.Put(ctx, uuid.Nil, Input{MaintenanceMode: true, UpdatedAt: read.UpdatedAt}); err != nil {
+		t.Fatalf("put with a current read: %v", err)
+	}
+	calls := len(notify.Calls())
+	_, err = store.Put(ctx, uuid.Nil, Input{RobotsTxt: "User-agent: *\n", UpdatedAt: read.UpdatedAt})
+	if !errors.Is(err, ErrStale) || !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("put with a stale read = %v, want ErrStale", err)
+	}
+	got, err := store.Get(ctx)
+	if err != nil {
+		t.Fatalf("get after stale put: %v", err)
+	}
+	if !got.MaintenanceMode || got.RobotsTxt != "" {
+		t.Fatalf("after stale put = %+v, want the newer save kept", got)
+	}
+	if len(notify.Calls()) != calls {
+		t.Fatalf("stale put notified %v", notify.Calls()[calls:])
+	}
+	if _, err := store.Put(ctx, uuid.Nil, Input{MaintenanceMode: false}); err != nil {
+		t.Fatalf("put without updated_at: %v", err)
+	}
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logs
+}
+
+func mode(m string) *string { return &m }
+
 func TestRenderModeSetting(t *testing.T) {
 	pool := testdb.Open(t)
 	notify := &testdb.Notifier{}
 	store := NewStore(pool, notify)
 	store.DefaultRenderMode = RenderStatic
 	ctx := t.Context()
+	logs := captureLogs(t)
+	admin := uuid.New()
 
 	got, err := store.Get(ctx)
-	if err != nil || got.RenderMode != RenderLive {
-		t.Fatalf("default static without the static publisher = %q, %v; want live", got.RenderMode, err)
+	if err != nil || got.RenderMode != nil || got.EffectiveRenderMode != RenderLive {
+		t.Fatalf("default static without the static publisher = %v %q, %v; want inherited live", got.RenderMode, got.EffectiveRenderMode, err)
 	}
-	_, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderStatic})
+	_, err = store.Put(ctx, admin, Input{RenderMode: mode(RenderStatic)})
 	var v ValidationError
 	if !errors.As(err, &v) || v.Field != "render_mode" {
 		t.Fatalf("put static without the static publisher = %v, want a render_mode ValidationError", err)
 	}
-	if _, err := store.Put(ctx, uuid.Nil, Input{RenderMode: "hybrid"}); !errors.As(err, &v) || v.Field != "render_mode" {
+	if _, err := store.Put(ctx, admin, Input{RenderMode: mode("hybrid")}); !errors.As(err, &v) || v.Field != "render_mode" {
 		t.Fatalf("put hybrid = %v, want a render_mode ValidationError", err)
 	}
 
 	store.StaticBuilds = true
-	if got, err = store.Get(ctx); err != nil || got.RenderMode != RenderStatic {
-		t.Fatalf("unsaved mode = %q, %v; want the server default static", got.RenderMode, err)
+	if got, err = store.Get(ctx); err != nil || got.RenderMode != nil || got.EffectiveRenderMode != RenderStatic {
+		t.Fatalf("unsaved mode = %v %q, %v; want inherited static", got.RenderMode, got.EffectiveRenderMode, err)
 	}
-	if got, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderLive}); err != nil || got.RenderMode != RenderLive {
-		t.Fatalf("put live = %q, %v", got.RenderMode, err)
+	// A save that leaves render_mode out keeps inheriting the server default.
+	if got, err = store.Put(ctx, admin, Input{MaintenanceMode: true}); err != nil || got.RenderMode != nil || got.EffectiveRenderMode != RenderStatic {
+		t.Fatalf("put without render_mode = %v %q, %v; want inherited static", got.RenderMode, got.EffectiveRenderMode, err)
+	}
+	if strings.Contains(logs.String(), "settings.render_mode_changed") {
+		t.Fatalf("logged a render mode change without one:\n%s", logs)
+	}
+
+	if got, err = store.Put(ctx, admin, Input{RenderMode: mode(RenderLive)}); err != nil || got.RenderMode == nil || *got.RenderMode != RenderLive || got.EffectiveRenderMode != RenderLive {
+		t.Fatalf("put live = %v %q, %v; want saved live", got.RenderMode, got.EffectiveRenderMode, err)
+	}
+	if line := logs.String(); !strings.Contains(line, "from=static to=live actor_id="+admin.String()) {
+		t.Fatalf("render mode log = %q, want static to live by the administrator", line)
 	}
 	pub, err := store.Public(ctx)
 	if err != nil || pub.RenderMode != RenderLive {
 		t.Fatalf("public render mode = %q, %v; want the saved live over the static default", pub.RenderMode, err)
 	}
+
 	before := len(notify.Calls())
-	if got, err = store.Put(ctx, uuid.Nil, Input{RenderMode: RenderStatic}); err != nil || got.RenderMode != RenderStatic {
-		t.Fatalf("put static = %q, %v", got.RenderMode, err)
+	if got, err = store.Put(ctx, admin, Input{}); err != nil || got.RenderMode != nil || got.EffectiveRenderMode != RenderStatic {
+		t.Fatalf("put null after live = %v %q, %v; want inherited static again", got.RenderMode, got.EffectiveRenderMode, err)
 	}
 	if calls := notify.Calls(); len(calls) != before+1 || calls[before][0] != "site" {
 		t.Fatalf("notified tags = %v, want a site republish that runs the static build", calls)
 	}
-	if pub, err = store.Public(ctx); err != nil || pub.RenderMode != RenderStatic {
-		t.Fatalf("public render mode = %q, %v; want static", pub.RenderMode, err)
+	if m, err := store.RenderMode(ctx); err != nil || m != RenderStatic {
+		t.Fatalf("RenderMode = %q, %v; want static", m, err)
 	}
 
 	store.StaticBuilds = false
-	if got, err = store.Get(ctx); err != nil || got.RenderMode != RenderLive {
-		t.Fatalf("saved static after the static publisher is removed = %q, %v; want live", got.RenderMode, err)
+	if got, err = store.Get(ctx); err != nil || got.EffectiveRenderMode != RenderLive {
+		t.Fatalf("static after the static publisher is removed = %q, %v; want live", got.EffectiveRenderMode, err)
+	}
+}
+
+func TestRenderModeLogUsesModeReadUnderLock(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	store.StaticBuilds = true
+	ctx := t.Context()
+	if _, err := store.Put(ctx, uuid.Nil, Input{RenderMode: mode(RenderLive)}); err != nil {
+		t.Fatalf("put live: %v", err)
+	}
+	logs := captureLogs(t)
+
+	// Another save holds the row and switches to static while this one waits.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE site_settings SET render_mode = 'static'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.Put(ctx, uuid.Nil, Input{RenderMode: mode(RenderLive)})
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the concurrent save never waited for the row lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("put live: %v", err)
+	}
+	if line := logs.String(); !strings.Contains(line, "from=static to=live") {
+		t.Fatalf("render mode log = %q, want the static to live change after the other save", line)
 	}
 }

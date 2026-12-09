@@ -786,7 +786,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.
          */
         put: operations["putSettings"];
         post?: never;
@@ -2297,10 +2297,15 @@ export interface components {
             /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
             scheduled_publishing: boolean;
             /**
-             * @description How the public site is served: live renders through the front door, static serves the latest static build. Follows the server environment until saved; reads live while the server has no static publisher
+             * @description Saved rendering mode override; null follows the server environment
+             * @enum {string|null}
+             */
+            render_mode: "live" | "static" | null;
+            /**
+             * @description Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher
              * @enum {string}
              */
-            render_mode: "live" | "static";
+            effective_render_mode: "live" | "static";
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2314,6 +2319,11 @@ export interface components {
         };
         SiteSettingsInput: {
             /**
+             * Format: date-time
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             */
+            updated_at?: string | null;
+            /**
              * Format: uuid
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
@@ -2324,7 +2334,7 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
-            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address */
             site_url?: string;
             /** @description Missing means false */
             maintenance_mode?: boolean;
@@ -2333,10 +2343,10 @@ export interface components {
             /** @description Missing means true */
             scheduled_publishing?: boolean;
             /**
-             * @description live or static; empty or missing follows the server environment. static needs the static publisher. A change republishes the site and is logged with the administrator who made it
-             * @enum {string}
+             * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
+             * @enum {string|null}
              */
-            render_mode?: "" | "live" | "static";
+            render_mode?: "live" | "static" | null;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -4638,6 +4648,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

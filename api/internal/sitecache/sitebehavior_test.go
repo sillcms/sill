@@ -158,6 +158,45 @@ func TestRenderModeSwitchesBetweenRendererAndStaticBuild(t *testing.T) {
 	}
 }
 
+func TestSiteBehaviorReadErrorWithStaticDir(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "rendered "+r.URL.Path)
+	}))
+	t.Cleanup(origin.Close)
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	app, err := NewApp(Config{
+		Origin:    origin.URL,
+		Cache:     NewMemoryStore(1 << 20),
+		Timeout:   time.Second,
+		StaticDir: outputDir,
+		SiteBehavior: func(context.Context) (SiteBehavior, error) {
+			return SiteBehavior{}, errors.New("settings unavailable")
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	get := func() string {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/about/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return string(body)
+	}
+	if body := get(); body != "<h1>about</h1>" {
+		t.Fatalf("failed read with a static build = %q, want the built page", body)
+	}
+	if err := os.Remove(filepath.Join(outputDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(); body != "rendered /about/" {
+		t.Fatalf("failed read without a static build = %q, want the rendered page", body)
+	}
+}
+
 func TestSiteBehaviorReadErrorServesSite(t *testing.T) {
 	do, _ := newBehaviorDoor(t, &SiteBehavior{MaintenanceMode: true}, errors.New("settings unavailable"))
 	if resp, body := do(http.MethodGet, "/about/"); resp.StatusCode != http.StatusOK || body != "rendered /about/" {

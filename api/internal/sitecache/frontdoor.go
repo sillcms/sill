@@ -451,7 +451,7 @@ func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
 		return true
 	}
 	b, err := d.siteBehavior(requestContext(c))
-	return err != nil || b.Static && d.static.built()
+	return (err != nil || b.Static) && d.static.built()
 }
 
 func (d *frontDoor) handle(c fiber.Ctx) error {
