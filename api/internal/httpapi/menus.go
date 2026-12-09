@@ -37,6 +37,17 @@ func registerMenuRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, menu)
 	})
+	adm.Post("/menus/:location/:lang", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
+		in, err := bindBody[menus.Input](c)
+		if err != nil {
+			return err
+		}
+		menu, err := d.Menus.Create(c.Context(), c.Params("location"), c.Params("lang"), in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, menu)
+	})
 	adm.Post("/menus/:location/:lang/copy-from/:source_lang", auth.Require(auth.CapMenusManage), func(c fiber.Ctx) error {
 		menu, err := d.Menus.CopyFrom(c.Context(), c.Params("location"), c.Params("lang"), c.Params("source_lang"))
 		if err != nil {

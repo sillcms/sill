@@ -198,6 +198,7 @@ func main() {
 		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
+		CDNTagHeader:   cdnTagHeader(cfg),
 		Media:          mediaDriver,
 		PublicAPIRate:  cfg.PublicAPIRate,
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
@@ -260,6 +261,7 @@ func main() {
 		Languages:        languages.NewStore(pool, notifier),
 		Integrations:     integrations.NewStore(pool),
 		SiteSettings:     publicSettings,
+		SettingsCache:    settingsCache,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

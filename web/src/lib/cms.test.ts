@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
 import { mustAt } from "../test-utils";
 
 function recorder(status: number, payload?: unknown) {
@@ -111,6 +111,23 @@ describe("keyset-backed site reads", () => {
     expect(mustAt(calls, 1)).toContain("limit=5");
   });
 
+
+  test("entries lists a default-language entry another language borrows once", async () => {
+    const english = entry(1);
+    const german = { ...entry(2), lang: "de" };
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/languages")) {
+        return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }, { code: "de", url_prefix: "de", is_default: false, direction: "ltr" }] });
+      }
+      const data = url.searchParams.get("lang") === "de" ? [german, english] : [english];
+      return Response.json({ data, next_cursor: null, counts: { en: 1, de: 2 } });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      expect((await entries()).map((item) => item.id).sort()).toEqual([english.id, german.id].sort());
+    });
+  });
 
   test("terms walks the public keyset pages", async () => {
     const term = (id: number): Term => ({ id: `term-${id}`, taxonomy: "tag", lang: "en", slug: `term-${String(id).padStart(3, "0")}`, name: `Term ${id}`, description: "", translation_group: `tg-${id}` });

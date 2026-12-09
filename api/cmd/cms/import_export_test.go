@@ -45,7 +45,7 @@ func TestEntriesExportStableWhileEntriesAreEdited(t *testing.T) {
 			Body: json.RawMessage(`[]`), SEO: json.RawMessage(`{}`),
 		}}
 	}
-	if err := store.ImportEntries(ctx, items); err != nil {
+	if _, err := store.ImportEntries(ctx, items); err != nil {
 		t.Fatalf("create entries: %v", err)
 	}
 

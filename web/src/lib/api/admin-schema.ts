@@ -443,7 +443,11 @@ export interface paths {
         get?: never;
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
-        post?: never;
+        /**
+         * Create a whole nested menu
+         * @description Refuses with 409 when the location already has a menu in this language, so a create never replaces one.
+         */
+        post: operations["createMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1192,6 +1196,27 @@ export interface paths {
         delete: operations["revokeToken"];
         options?: never;
         head?: never;
+        /** Rename one of the caller's tokens */
+        patch: operations["renameToken"];
+        trace?: never;
+    };
+    "/api/v1/admin/tokens/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace one of the caller's tokens with a new secret
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
+         */
+        post: operations["rotateToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1240,6 +1265,23 @@ export interface paths {
         get?: never;
         /** Change a user's role */
         put: operations["setUserRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every user's tokens with their owners */
+        get: operations["listAllTokens"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1893,7 +1935,7 @@ export interface components {
              * @enum {string}
              */
             translation_status: "in_progress" | "needs_review" | "done";
-            /** @description True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done. */
+            /** @description True when the default-language source entry's title, body, SEO, excerpt or cover changed and this language version has not since been explicitly marked done. */
             source_changed: boolean;
             /**
              * Format: date-time
@@ -1904,6 +1946,33 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
+            /**
+             * Format: uuid
+             * @description The media item used as the cover image; absent when the entry has none.
+             */
+            cover_media_id?: string;
+            /** @description Short summary for lists and previews; empty when not set. */
+            excerpt: string;
+            /** @description Admin reads only, present when the entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
+            /** @description Admin reads only, present when the entry has an author. */
+            author?: {
+                /** Format: uuid */
+                id: string;
+                /** @description The author's display name, or their name when they have not set one. */
+                name: string;
+                /** @description Site path of the author's profile photo; absent when they have none. */
+                avatar_url?: string;
+            };
             /**
              * Format: uuid
              * @description Admin list reads only, present when the entry has an assigned editor.
@@ -1945,6 +2014,18 @@ export interface components {
              * @enum {string}
              */
             translation_status?: "in_progress" | "needs_review" | "done";
+            /**
+             * Format: uuid
+             * @description A live uploaded image to use as the cover. Omitted keeps the current cover; null removes it. Like the other content fields, a change to a published entry goes to its working draft.
+             */
+            cover_media_id?: string | null;
+            /** @description Omitted keeps the current excerpt; an empty string clears it. */
+            excerpt?: string;
+            /**
+             * Format: uuid
+             * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
+             */
+            author_id?: string;
         };
         Assignment: {
             /** Format: uuid */
@@ -2426,12 +2507,31 @@ export interface components {
             /** Format: uuid */
             user_id: string;
             name: string;
+            /** @description The token's scheme prefix, such as cms_ */
+            token_prefix: string;
+            /** @description Last four characters of the token; empty for tokens created before they were recorded */
+            token_last4: string;
+            access: components["schemas"]["TokenAccess"];
+            /** @description Capabilities the token is limited to; null for every capability of the owner's role */
+            scopes: string[] | null;
             /** Format: date-time */
             last_used_at?: string;
             /** Format: date-time */
             expires_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description True while the token expires within seven days */
+            expires_soon: boolean;
+        };
+        /**
+         * @description read allows only GET and HEAD requests and read-only MCP tools. Defaults to read_write
+         * @enum {string}
+         */
+        TokenAccess: "read" | "read_write";
+        OwnedToken: components["schemas"]["Token"] & {
+            owner_name: string;
+            /** Format: email */
+            owner_email: string;
         };
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
@@ -2573,6 +2673,7 @@ export interface components {
              * @enum {string}
              */
             effective_render_mode: "live" | "static";
+            language_fallback: components["schemas"]["LanguageFallback"];
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -2614,10 +2715,24 @@ export interface components {
              * @enum {string|null}
              */
             render_mode?: "live" | "static" | null;
+            /** @description Per content type: hide or default. A missing or empty rule means hide */
+            language_fallback?: {
+                /** @enum {string} */
+                post?: "" | "hide" | "default";
+                /** @enum {string} */
+                page?: "" | "hide" | "default";
+            };
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
+        };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
         };
         PublicSiteSettings: {
             /** @description Site path of the default share image; absent when none is set or the media item is gone */
@@ -2640,6 +2755,7 @@ export interface components {
             site_url?: string;
             maintenance_mode?: boolean;
             robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -3679,6 +3795,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -3700,6 +3818,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -4053,6 +4172,41 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -5677,6 +5831,9 @@ export interface operations {
                     name?: string;
                     /** Format: date-time */
                     expires_at?: string;
+                    access?: components["schemas"]["TokenAccess"];
+                    /** @description Capabilities the token may use, each one the caller's role has. Omit for every capability of the role. A scoped token is refused on routes no capability covers */
+                    scopes?: string[];
                 };
             };
         };
@@ -5722,6 +5879,76 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    renameToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Token"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    rotateToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; the plaintext token is returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedToken"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -5855,6 +6082,36 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAllTokens: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OwnedToken"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

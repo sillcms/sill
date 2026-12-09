@@ -128,7 +128,7 @@ func TestImportEntriesDryRunStopsOnFirstErrorWithLineNumber(t *testing.T) {
 		`{"type":"post","slug":"bad slug","lang":"en","title":"Bad"}`,
 		`not json`,
 	}, "\n") + "\n"
-	count, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
+	count, _, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
 	if err == nil {
 		t.Fatal("importEntries dry run error = nil, want invalid line")
 	}
@@ -145,7 +145,7 @@ func TestImportEntriesDryRunStopsOnFirstErrorWithLineNumber(t *testing.T) {
 
 func TestImportEntriesRejectsBlankLine(t *testing.T) {
 	input := `{"type":"post","slug":"one","lang":"en","title":"One"}` + "\n\n"
-	_, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
+	_, _, err := importEntries(t.Context(), nil, strings.NewReader(input), true)
 	if err == nil || !strings.Contains(err.Error(), "line 2: empty line") {
 		t.Fatalf("importEntries blank line error = %v, want line 2 empty line", err)
 	}
