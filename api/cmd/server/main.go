@@ -260,6 +260,7 @@ func main() {
 		Languages:        languages.NewStore(pool, notifier),
 		Integrations:     integrations.NewStore(pool),
 		SiteSettings:     publicSettings,
+		SettingsCache:    settingsCache,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
