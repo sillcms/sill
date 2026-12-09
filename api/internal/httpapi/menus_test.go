@@ -68,6 +68,22 @@ func TestMenuAPI(t *testing.T) {
 	}
 	oldItemID := created.Items[0].ID
 
+	emptyMenu := map[string]any{"name": "Replacement", "items": []any{}}
+	if status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/menus/"+location+"/en", editorToken, emptyMenu); status != fiber.StatusConflict {
+		t.Fatalf("create over an existing menu status = %d body %s, want 409", status, raw)
+	}
+	_, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/menus/"+created.ID.String(), editorToken, nil)
+	if kept := decodeData[menus.Menu](t, raw); kept.Name != "Header" || len(kept.Items) != 2 {
+		t.Fatalf("refused create changed the menu: %+v", kept)
+	}
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/menus/new"+location+"/en", editorToken, emptyMenu)
+	if status != fiber.StatusCreated {
+		t.Fatalf("create status = %d body %s, want 201", status, raw)
+	}
+	if fresh := decodeData[menus.Menu](t, raw); fresh.Location != "new"+location || fresh.Name != "Replacement" {
+		t.Fatalf("unexpected created menu: %+v", fresh)
+	}
+
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/menus", editorToken, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("list status = %d body %s, want 200", status, raw)
