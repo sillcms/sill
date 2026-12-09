@@ -153,3 +153,27 @@ func TestDefaultMoveRedirectsAddressesNoLongerServed(t *testing.T) {
 		"/en/about/":   "",
 	})
 }
+
+func TestDefaultMoveReplacesRedirectAtHandedOverAddress(t *testing.T) {
+	s, pool, _ := newStore(t)
+	ctx := t.Context()
+	if _, err := s.Create(ctx, Input{Code: "fr", Name: "Français"}); err != nil {
+		t.Fatal(err)
+	}
+	insertPublished(t, pool, "page", "en", "about")
+	insertPublished(t, pool, "page", "fr", "about")
+	if _, err := pool.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
+		VALUES (gen_random_uuid(), '/about/', '/fr/about/', 301)`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Update(ctx, "fr", Update{IsDefault: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	// French now serves /about/; keeping the redirect there would bounce
+	// visitors between /about/ and /fr/about/.
+	wantTargets(t, pool, map[string]string{
+		"/about/":    "",
+		"/fr/about/": "/about/",
+	})
+}

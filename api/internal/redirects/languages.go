@@ -81,8 +81,10 @@ func archiveMoves(from, to string, published int64, termID *uuid.UUID) []address
 // its old home, blog pages, published entries and term archive pages to their
 // new addresses, the markdown mirrors of the home and entries included. An old address the change hands to another language is left
 // to that language, and so are the old home and blog pages when another
-// language now serves that home. Redirects at addresses nothing served before
-// are removed, and redirects pointing at a moved address follow it.
+// language now serves that home. Redirects at every address content moves to
+// are removed, an address handed from one language to another included, and
+// redirects pointing at a moved address follow it. A move that would still
+// leave a redirect loop through a moved address fails with a ValidationError.
 func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Language) error {
 	b := &pgx.Batch{}
 	oldHomes := map[string]bool{}
@@ -109,9 +111,10 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 			}
 		}
 	}
+	var moves []addressMove
 	if len(changed) > 0 {
-		moves, err := languageMoves(ctx, tx, changed, before, after, newHomes)
-		if err != nil {
+		var err error
+		if moves, err = languageMoves(ctx, tx, changed, before, after, newHomes); err != nil {
 			return err
 		}
 		queueMoves(b, moves)
@@ -126,7 +129,31 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 			return err
 		}
 	}
-	return results.Close()
+	if err := results.Close(); err != nil {
+		return err
+	}
+	return checkMovesLoopFree(ctx, tx, moves)
+}
+
+// checkMovesLoopFree rejects a redirect loop reachable from a moved address,
+// which a redirect the move does not own could still close.
+func checkMovesLoopFree(ctx context.Context, tx pgx.Tx, moves []addressMove) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	list, err := listAll(ctx, tx)
+	if err != nil {
+		return err
+	}
+	t := NewTable(list)
+	for _, m := range moves {
+		for _, path := range []string{m.from, m.to} {
+			if _, loop := t.Follow(path); loop {
+				return ValidationError{Msg: fmt.Sprintf("the new addresses would make redirects loop at %s; change that redirect first", path)}
+			}
+		}
+	}
+	return nil
 }
 
 func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, after []Language, newHomes map[string]string) ([]addressMove, error) {
@@ -191,19 +218,15 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 }
 
 func queueMoves(b *pgx.Batch, moves []addressMove) {
-	froms := map[string]bool{}
 	tos := map[string]bool{}
+	served := []string{}
 	for _, m := range moves {
-		froms[m.from] = true
-		tos[m.to] = true
-	}
-	newlyServed := []string{}
-	for to := range tos {
-		if !froms[to] {
-			newlyServed = append(newlyServed, to)
+		if !tos[m.to] {
+			tos[m.to] = true
+			served = append(served, m.to)
 		}
 	}
-	b.Queue(`DELETE FROM redirects WHERE source_path = ANY($1)`, newlyServed)
+	b.Queue(`DELETE FROM redirects WHERE source_path = ANY($1)`, served)
 	for _, m := range moves {
 		if m.from == m.to || tos[m.from] {
 			continue
