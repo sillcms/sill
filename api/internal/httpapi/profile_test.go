@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -60,11 +61,15 @@ func TestProfileUpdate(t *testing.T) {
 	if status != http.StatusOK || p.Email != email || p.Theme != "system" || p.EmailManagedBy != nil || p.AvatarURL != nil {
 		t.Fatalf("GET session = %d %s", status, body)
 	}
+	// The admin interface language belongs to the per-user preferences, not the profile.
+	if strings.Contains(string(body), "admin_language") {
+		t.Fatalf("GET session carries admin_language: %s", body)
+	}
 
 	status, body = request(t, app, http.MethodPatch, "/api/v1/admin/session", token,
-		`{"name":" Dana Cohen ","display_name":"Dana","admin_language":"he","time_zone":"Asia/Jerusalem","theme":"dark"}`)
+		`{"name":" Dana Cohen ","display_name":"Dana","time_zone":"Asia/Jerusalem","theme":"dark"}`)
 	p = decodeProfile(t, body)
-	if status != http.StatusOK || p.Name != "Dana Cohen" || p.DisplayName != "Dana" || p.AdminLanguage != "he" ||
+	if status != http.StatusOK || p.Name != "Dana Cohen" || p.DisplayName != "Dana" ||
 		p.TimeZone != "Asia/Jerusalem" || p.Theme != "dark" {
 		t.Fatalf("PATCH session = %d %s", status, body)
 	}
@@ -78,7 +83,6 @@ func TestProfileUpdate(t *testing.T) {
 	for _, tc := range []struct{ body, field string }{
 		{`{"name":"  "}`, "name"},
 		{`{"display_name":"` + strings.Repeat("x", 201) + `"}`, "display_name"},
-		{`{"admin_language":"Hebrew"}`, "admin_language"},
 		{`{"time_zone":"Mars/Olympus"}`, "time_zone"},
 		{`{"time_zone":"Local"}`, "time_zone"},
 		{`{"theme":"neon"}`, "theme"},
@@ -193,8 +197,11 @@ func TestEmailChangeRequestAndConfirm(t *testing.T) {
 	_, otherEmail, _ := passwordUser(t, pool, auth.RoleAuthor)
 	const path = "/api/v1/admin/session/email-change"
 
-	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"wrong password"}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"current_password"`) {
-		t.Fatalf("wrong password = %d %s, want 422", status, body)
+	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"wrong password"}`); status != http.StatusUnauthorized {
+		t.Fatalf("wrong password = %d %s, want 401", status, body)
+	}
+	if n := reauthFailures(t, pool, userID); n != 1 {
+		t.Fatalf("wrong password recorded %d reauth_password failures, want 1", n)
 	}
 	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"`+otherEmail+`","current_password":"`+sessionPassword+`"}`); status != http.StatusConflict {
 		t.Fatalf("taken email = %d %s, want 409", status, body)
@@ -342,6 +349,13 @@ func TestEmailChangeWithoutMailerIsUnavailable(t *testing.T) {
 	if changes != 0 || jobs != 0 {
 		t.Fatalf("unavailable request stored %d changes and queued %d jobs", changes, jobs)
 	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET email_managed_by = 'Google' WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`); status != http.StatusForbidden {
+		t.Fatalf("managed email without a mailer = %d %s, want 403", status, body)
+	}
 }
 
 func TestEmailManagedByIdentityProviderIsReadOnly(t *testing.T) {
@@ -387,8 +401,8 @@ func TestLeaveSite(t *testing.T) {
 	}
 
 	editorID, _, editorTok := passwordUser(t, pool, auth.RoleEditor)
-	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"wrong password"}`); status != http.StatusUnprocessableEntity {
-		t.Fatalf("leave with wrong password = %d %s, want 422", status, body)
+	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"wrong password"}`); status != http.StatusUnauthorized {
+		t.Fatalf("leave with wrong password = %d %s, want 401", status, body)
 	}
 	if status, body := request(t, app, http.MethodDelete, path, editorTok, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusNoContent {
 		t.Fatalf("leave = %d %s, want 204", status, body)
@@ -396,6 +410,42 @@ func TestLeaveSite(t *testing.T) {
 	var exists bool
 	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, editorID).Scan(&exists); err != nil || exists {
 		t.Fatalf("user still exists after leaving: %v", err)
+	}
+}
+
+func reauthFailures(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM login_history
+		WHERE user_id = $1 AND method = 'reauth_password' AND NOT success`, userID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLeaveSitePasswordGuessesAreLimited(t *testing.T) {
+	app, pool := newApp(t)
+	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	const path = "/api/v1/admin/session/account"
+	for i := range 10 {
+		if status, body := request(t, app, http.MethodDelete, path, token, `{"current_password":"guess`+fmt.Sprint(i)+`"}`); status != http.StatusUnauthorized {
+			t.Fatalf("guess %d = %d %s, want 401", i+1, status, body)
+		}
+	}
+	if n := reauthFailures(t, pool, userID); n != 10 {
+		t.Fatalf("recorded %d reauth_password failures, want 10", n)
+	}
+	if status, body := request(t, app, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
+		t.Fatalf("correct password after 10 guesses = %d %s, want 429", status, body)
+	}
+	// A fresh app has a fresh in-memory limiter; the recorded failures still stop it.
+	fresh := httpapi.New(httpapi.Deps{Pool: pool, Auth: auth.NewStore(pool)})
+	if status, body := request(t, fresh, http.MethodDelete, path, token, `{"current_password":"`+sessionPassword+`"}`); status != http.StatusTooManyRequests {
+		t.Fatalf("correct password on another replica = %d %s, want 429", status, body)
+	}
+	var exists bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&exists); err != nil || !exists {
+		t.Fatalf("account deleted despite the limit: %v", err)
 	}
 }
 

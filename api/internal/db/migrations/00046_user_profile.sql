@@ -1,6 +1,5 @@
 -- +goose Up
 ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_language text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS time_zone text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS theme text NOT NULL DEFAULT 'system'
     CHECK (theme IN ('system', 'light', 'dark'));
@@ -26,5 +25,4 @@ ALTER TABLE users DROP COLUMN IF EXISTS email_managed_by;
 ALTER TABLE users DROP COLUMN IF EXISTS avatar_media_id;
 ALTER TABLE users DROP COLUMN IF EXISTS theme;
 ALTER TABLE users DROP COLUMN IF EXISTS time_zone;
-ALTER TABLE users DROP COLUMN IF EXISTS admin_language;
 ALTER TABLE users DROP COLUMN IF EXISTS display_name;

@@ -29,7 +29,6 @@ var (
 	// ErrEmailDeliveryUnavailable means no mailer is configured, so a
 	// confirmation link could not reach the new address.
 	ErrEmailDeliveryUnavailable = errors.New("email delivery is not configured")
-	errWrongCurrentPassword     = ValidationError{Msg: "current password is incorrect", Field: "current_password"}
 )
 
 // EmailChange is a pending change of the user's sign-in address.
@@ -51,32 +50,45 @@ func (s *Store) SetEmailJobs(jobs JobInserter) {
 	s.emailJobs = jobs
 }
 
-// RequestEmailChange checks the current password and replaces any pending
-// change with one to newEmail. It queues the confirmation link to the new
-// address and a notice to the old one.
-func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEmail, password string) (EmailChange, error) {
-	if s.emailJobs == nil {
-		return EmailChange{}, ErrEmailDeliveryUnavailable
+// EmailChangeAvailable reports why the user cannot change their email at all:
+// ErrEmailManaged when an identity provider owns it, then
+// ErrEmailDeliveryUnavailable when no mail can be sent. Callers check it
+// before asking for the password, so a refused request spends no attempt.
+func (s *Store) EmailChangeAvailable(ctx context.Context, userID uuid.UUID) error {
+	_, err := s.emailChangeSource(ctx, userID)
+	return err
+}
+
+func (s *Store) emailChangeSource(ctx context.Context, userID uuid.UUID) (string, error) {
+	var current string
+	var managedBy *string
+	err := s.pool.QueryRow(ctx, `SELECT email, email_managed_by FROM users WHERE id = $1`, userID).Scan(&current, &managedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
 	}
+	if err != nil {
+		return "", err
+	}
+	if managedBy != nil {
+		return "", ErrEmailManaged
+	}
+	if s.emailJobs == nil {
+		return "", ErrEmailDeliveryUnavailable
+	}
+	return current, nil
+}
+
+// RequestEmailChange replaces any pending change with one to newEmail. It
+// queues the confirmation link to the new address and a notice to the old
+// one. The caller must already have verified the current password.
+func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEmail string) (EmailChange, error) {
 	newEmail = normalizeEmail(newEmail)
 	if addr, err := mail.ParseAddress(newEmail); err != nil || addr.Address != newEmail || len(newEmail) > 320 {
 		return EmailChange{}, ValidationError{Msg: "new_email must be a valid email address", Field: "new_email"}
 	}
-	var current string
-	var hash, managedBy *string
-	err := s.pool.QueryRow(ctx, `SELECT email, password_hash, email_managed_by FROM users WHERE id = $1`, userID).
-		Scan(&current, &hash, &managedBy)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return EmailChange{}, ErrNotFound
-	}
+	current, err := s.emailChangeSource(ctx, userID)
 	if err != nil {
 		return EmailChange{}, err
-	}
-	if managedBy != nil {
-		return EmailChange{}, ErrEmailManaged
-	}
-	if !verifyLoginPassword(password, hash) {
-		return EmailChange{}, errWrongCurrentPassword
 	}
 	if newEmail == current {
 		return EmailChange{}, ValidationError{Msg: "new_email is already your email address", Field: "new_email"}

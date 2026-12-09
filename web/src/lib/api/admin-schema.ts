@@ -530,7 +530,7 @@ export interface paths {
         delete: operations["logout"];
         options?: never;
         head?: never;
-        /** Change the signed-in user's name, display name, admin language, time zone or theme; omitted fields stay as they are */
+        /** Change the signed-in user's name, display name, time zone or theme; omitted fields stay as they are */
         patch: operations["updateProfile"];
         trace?: never;
     };
@@ -562,7 +562,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete the signed-in user's own account after checking the password; refused for the last administrator */
+        /** Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator */
         delete: operations["leaveSite"];
         options?: never;
         head?: never;
@@ -1566,8 +1566,6 @@ export interface components {
         };
         Profile: components["schemas"]["User"] & {
             display_name: string;
-            /** @description Language tag such as he or en-US; empty means the site default */
-            admin_language: string;
             /** @description IANA time zone; empty means the browser's */
             time_zone: string;
             /** @enum {string} */
@@ -1581,7 +1579,6 @@ export interface components {
         ProfileInput: {
             name?: string;
             display_name?: string;
-            admin_language?: string;
             time_zone?: string;
             /** @enum {string} */
             theme?: "system" | "light" | "dark";
@@ -3466,6 +3463,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -47,6 +47,7 @@ func registerEmailChangeConfirmRoute(app *fiber.App, d Deps) {
 func registerProfileRoutes(adm fiber.Router, d Deps) {
 	// Shared by request and resend: each sends mail to an address the caller chose.
 	perUserMail := auth.NewRateLimiter(5, time.Hour)
+	perUserReauth := auth.NewRateLimiter(10, 15*time.Minute)
 
 	adm.Patch("/session", func(c fiber.Ctx) error {
 		u, err := profileUser(c)
@@ -104,7 +105,10 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if err := d.Auth.DeleteOwnAccount(c.Context(), u.ID, in.CurrentPassword); err != nil {
+		if err := verifyCurrentPassword(c, d, perUserReauth, u.ID, in.CurrentPassword); err != nil {
+			return err
+		}
+		if err := d.Auth.DeleteUser(c.Context(), u.ID); err != nil {
 			return err
 		}
 		setSessionCookie(c, d, "", time.Unix(0, 0))
@@ -136,10 +140,13 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		if err := allow(c, rateLimit(perUserMail, u.ID.String())); err != nil {
 			return err
 		}
-		change, err := d.Auth.RequestEmailChange(c.Context(), u.ID, in.NewEmail, in.CurrentPassword)
-		if errors.Is(err, auth.ErrEmailManaged) {
-			return fiber.NewError(fiber.StatusForbidden, "email is managed by your sign-in provider")
+		if err := d.Auth.EmailChangeAvailable(c.Context(), u.ID); err != nil {
+			return emailDeliveryError(err)
 		}
+		if err := verifyCurrentPassword(c, d, perUserReauth, u.ID, in.CurrentPassword); err != nil {
+			return err
+		}
+		change, err := d.Auth.RequestEmailChange(c.Context(), u.ID, in.NewEmail)
 		if err != nil {
 			return emailDeliveryError(err)
 		}
@@ -171,7 +178,31 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 	})
 }
 
+// verifyCurrentPassword is the reauthentication the two-step and passkey
+// routes use: a per-user limit, the cutoff on failed proofs across replicas,
+// and a reauth_password entry in the login history for each wrong password.
+func verifyCurrentPassword(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userID uuid.UUID, password string) error {
+	if password == "" {
+		return auth.ValidationError{Msg: "current_password is required", Field: "current_password"}
+	}
+	if err := allowReauthentication(c, d, perUser, userID); err != nil {
+		return err
+	}
+	ok, err := d.Auth.VerifyPassword(c.Context(), userID, password, reauthenticationMetadata(c, d))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
+	}
+	perUser.Reset(userID.String())
+	return nil
+}
+
 func emailDeliveryError(err error) error {
+	if errors.Is(err, auth.ErrEmailManaged) {
+		return fiber.NewError(fiber.StatusForbidden, "email is managed by your sign-in provider")
+	}
 	if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "email change is unavailable: email delivery is not configured")
 	}

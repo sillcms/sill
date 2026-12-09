@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +18,6 @@ import (
 type Profile struct {
 	User
 	DisplayName   string     `json:"display_name"`
-	AdminLanguage string     `json:"admin_language"`
 	TimeZone      string     `json:"time_zone"`
 	Theme         string     `json:"theme"`
 	AvatarMediaID *uuid.UUID `json:"avatar_media_id"`
@@ -31,26 +29,23 @@ type Profile struct {
 
 // ProfileInput holds the fields a PATCH changes; nil leaves a field as it is.
 type ProfileInput struct {
-	Name          *string `json:"name"`
-	DisplayName   *string `json:"display_name"`
-	AdminLanguage *string `json:"admin_language"`
-	TimeZone      *string `json:"time_zone"`
-	Theme         *string `json:"theme"`
+	Name        *string `json:"name"`
+	DisplayName *string `json:"display_name"`
+	TimeZone    *string `json:"time_zone"`
+	Theme       *string `json:"theme"`
 }
 
 var avatarTypes = []string{"image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"}
-
-var languageTag = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 
 func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) {
 	var p Profile
 	var role string
 	var storageKey *string
 	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at,
-			u.display_name, u.admin_language, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by
+			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by
 		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
 		WHERE u.id = $1`, userID).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
-		&p.DisplayName, &p.AdminLanguage, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy)
+		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Profile{}, ErrNotFound
 	}
@@ -73,7 +68,6 @@ func (in *ProfileInput) clean() error {
 	}
 	trim(in.Name)
 	trim(in.DisplayName)
-	trim(in.AdminLanguage)
 	trim(in.TimeZone)
 	trim(in.Theme)
 	switch {
@@ -81,9 +75,6 @@ func (in *ProfileInput) clean() error {
 		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
 	case in.DisplayName != nil && len(*in.DisplayName) > 200:
 		return ValidationError{Msg: "display_name must be at most 200 characters", Field: "display_name"}
-	case in.AdminLanguage != nil && *in.AdminLanguage != "" &&
-		(len(*in.AdminLanguage) > 35 || !languageTag.MatchString(*in.AdminLanguage)):
-		return ValidationError{Msg: "admin_language must be a language tag such as en or he", Field: "admin_language"}
 	case in.TimeZone != nil && *in.TimeZone != "" && !validTimeZone(*in.TimeZone):
 		return ValidationError{Msg: "time_zone must be an IANA time zone such as Europe/London", Field: "time_zone"}
 	case in.Theme != nil && *in.Theme != "system" && *in.Theme != "light" && *in.Theme != "dark":
@@ -108,9 +99,9 @@ func (s *Store) UpdateProfile(ctx context.Context, userID uuid.UUID, in ProfileI
 		return Profile{}, err
 	}
 	res, err := s.pool.Exec(ctx, `UPDATE users SET name = COALESCE($2, name),
-			display_name = COALESCE($3, display_name), admin_language = COALESCE($4, admin_language),
-			time_zone = COALESCE($5, time_zone), theme = COALESCE($6, theme), updated_at = now()
-		WHERE id = $1`, userID, in.Name, in.DisplayName, in.AdminLanguage, in.TimeZone, in.Theme)
+			display_name = COALESCE($3, display_name), time_zone = COALESCE($4, time_zone),
+			theme = COALESCE($5, theme), updated_at = now()
+		WHERE id = $1`, userID, in.Name, in.DisplayName, in.TimeZone, in.Theme)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -144,23 +135,6 @@ func (s *Store) SetAvatar(ctx context.Context, userID, mediaID uuid.UUID) (Profi
 		return Profile{}, ErrNotFound
 	}
 	return s.Profile(ctx, userID)
-}
-
-// DeleteOwnAccount deletes the user's account after checking their password.
-// Like DeleteUser it refuses to remove the last administrator.
-func (s *Store) DeleteOwnAccount(ctx context.Context, userID uuid.UUID, password string) error {
-	var hash *string
-	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if !verifyLoginPassword(password, hash) {
-		return errWrongCurrentPassword
-	}
-	return s.DeleteUser(ctx, userID)
 }
 
 // ClearAvatar removes the user's profile photo. The media item stays in the library.

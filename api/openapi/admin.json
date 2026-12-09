@@ -2346,7 +2346,7 @@
       },
       "patch": {
         "operationId": "updateProfile",
-        "summary": "Change the signed-in user's name, display name, admin language, time zone or theme; omitted fields stay as they are",
+        "summary": "Change the signed-in user's name, display name, time zone or theme; omitted fields stay as they are",
         "tags": [
           "session"
         ],
@@ -2523,7 +2523,7 @@
     "/api/v1/admin/session/account": {
       "delete": {
         "operationId": "leaveSite",
-        "summary": "Delete the signed-in user's own account after checking the password; refused for the last administrator",
+        "summary": "Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator",
         "tags": [
           "session"
         ],
@@ -2568,6 +2568,9 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -6406,10 +6409,6 @@
               "display_name": {
                 "type": "string"
               },
-              "admin_language": {
-                "type": "string",
-                "description": "Language tag such as he or en-US; empty means the site default"
-              },
               "time_zone": {
                 "type": "string",
                 "description": "IANA time zone; empty means the browser's"
@@ -6445,7 +6444,6 @@
             },
             "required": [
               "display_name",
-              "admin_language",
               "time_zone",
               "theme",
               "avatar_media_id",
@@ -6466,10 +6464,6 @@
           "display_name": {
             "type": "string",
             "maxLength": 200
-          },
-          "admin_language": {
-            "type": "string",
-            "maxLength": 35
           },
           "time_zone": {
             "type": "string"
