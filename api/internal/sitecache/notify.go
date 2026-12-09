@@ -35,8 +35,13 @@ func (p CachePublisher) Publish(ctx context.Context, event deploy.PublishEvent) 
 	if channel == "" {
 		channel = NotifyChannel
 	}
-	tags := append(append([]string(nil), event.Tags...), publicAPITag)
-	return NotifyPurge(ctx, p.Pool, channel, tags)
+	return NotifyPurge(ctx, p.Pool, channel, PublishTags(event.Tags))
+}
+
+// PublishTags is the full set of tags a publish purges: the changed tags plus
+// the public API, whose responses are not tagged by what they list.
+func PublishTags(tags []string) []string {
+	return append(append([]string(nil), tags...), publicAPITag)
 }
 
 // NotifyPurge broadcasts tag purges. Tags are batched, but every payload stays

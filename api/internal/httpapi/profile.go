@@ -215,7 +215,7 @@ func emailDeliveryError(err error) error {
 func profileUser(c fiber.Ctx) (*auth.User, error) {
 	u, _ := auth.UserFromContext(c)
 	if u.Scopes != nil {
-		return nil, fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot change the account")
+		return nil, fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot change the account")
 	}
 	return u, nil
 }

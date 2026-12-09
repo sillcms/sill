@@ -17,7 +17,7 @@ This change affects self-hosted deployments that call the former tokened build A
 | `GET /api/v1/public/menus/:location/:lang` | `GET /api/public/v1/menus/:location/:lang` |
 | `GET /api/v1/public/settings` | `GET /api/public/v1/settings` |
 | `GET /api/v1/public/redirects` | No public replacement |
-| `POST /api/v1/public/not-found` | No replacement; the front door records not-found paths itself |
+| `POST /api/v1/public/not-found` | The front door records not-found paths it serves itself. A static export on another host uses `POST /api/public/v1/not-found` on the front door, which records a path only when the front door would also answer it with 404; see [the beacon](../reference/public-api.md#not-found-beacon) |
 
 Entry and term lists are keyset-paged: pass the response's opaque `next_cursor` as `cursor` instead of using `offset`. `lang` is required on entry and term lists. Entry URLs are absolute, and entry objects carry their published translations and term summaries; read [../reference/public-api.md](../reference/public-api.md) for the exact response shape.
 

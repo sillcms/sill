@@ -52,6 +52,9 @@ func MiddlewareWithConfig(store *Store, cfg MiddlewareConfig) fiber.Handler {
 		if err != nil {
 			return err
 		}
+		if u.ReadOnly && !SafeMethod(c.Method()) {
+			return fiber.NewError(fiber.StatusForbidden, "this token has read access only")
+		}
 		c.Locals(userLocalsKey, u)
 		c.Locals(tokenLocalsKey, tok)
 		return c.Next()
