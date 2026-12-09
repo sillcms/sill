@@ -6244,7 +6244,11 @@
           "google_site_verification",
           "bing_site_verification",
           "languages",
-          "timezone"
+          "timezone",
+          "site_url",
+          "maintenance_mode",
+          "robots_txt",
+          "scheduled_publishing"
         ],
         "properties": {
           "default_share_image_id": {
@@ -6258,6 +6262,22 @@
           "default_language": {
             "type": "string",
             "description": "Language served without a URL prefix; read-only"
+          },
+          "site_url": {
+            "type": "string",
+            "description": "Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address"
+          },
+          "maintenance_mode": {
+            "type": "boolean",
+            "description": "When true the front door answers page requests with 503 and Retry-After"
+          },
+          "robots_txt": {
+            "type": "string",
+            "description": "Served verbatim at /robots.txt; empty keeps the generated file"
+          },
+          "scheduled_publishing": {
+            "type": "boolean",
+            "description": "When false, due scheduled entries and scheduled changes wait until it is turned back on"
           },
           "google_site_verification": {
             "type": "string"
@@ -6310,6 +6330,24 @@
             "type": "string",
             "maxLength": 64,
             "description": "IANA time zone name such as Europe/Berlin; empty or missing means UTC"
+          },
+          "site_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
+          },
+          "maintenance_mode": {
+            "type": "boolean",
+            "description": "Missing means false"
+          },
+          "robots_txt": {
+            "type": "string",
+            "maxLength": 10000,
+            "description": "Full robots.txt text; empty keeps the generated file"
+          },
+          "scheduled_publishing": {
+            "type": "boolean",
+            "description": "Missing means true"
           },
           "languages": {
             "type": "object",
@@ -6378,6 +6416,15 @@
                 }
               }
             }
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "type": "boolean"
+          },
+          "robots_txt": {
+            "type": "string"
           },
           "seo_templates": {
             "$ref": "#/components/schemas/SeoTemplates"

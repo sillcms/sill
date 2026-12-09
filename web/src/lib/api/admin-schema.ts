@@ -1598,6 +1598,14 @@ export interface components {
             default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url: string;
+            /** @description When true the front door answers page requests with 503 and Retry-After */
+            maintenance_mode: boolean;
+            /** @description Served verbatim at /robots.txt; empty keeps the generated file */
+            robots_txt: string;
+            /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
+            scheduled_publishing: boolean;
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -1621,6 +1629,14 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            site_url?: string;
+            /** @description Missing means false */
+            maintenance_mode?: boolean;
+            /** @description Full robots.txt text; empty keeps the generated file */
+            robots_txt?: string;
+            /** @description Missing means true */
+            scheduled_publishing?: boolean;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -1644,6 +1660,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {

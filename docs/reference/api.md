@@ -163,7 +163,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `PUT /api/v1/admin/menus/:location/:lang` | editor | Create or replace a whole nested menu (maximum 3 levels, 200 items) |
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
-| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library |
+| `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `site_url`, `maintenance_mode`, `robots_txt`, `scheduled_publishing`, `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library. A save republishes every page, unless `site_url` is the only value that changed |
 | `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
@@ -171,6 +171,15 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `PATCH/DELETE /api/v1/admin/media/:id` | author | Change default-language alt text/caption or delete owned media (editors may manage any) |
 | `GET/PUT /api/v1/admin/media/:id/translations/:lang` | author | Read or replace alt text and caption for one language; reads fall back to default-language values and mark them with `alt_fallback`/`caption_fallback` |
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
+
+Site behavior settings:
+
+- `site_url` is the public address as an http(s) origin such as `https://example.com`; a trailing slash is removed and a path, query, fragment or out-of-range port is rejected. It is informational for now: it is stored and returned in the admin and public settings, and nothing uses it yet. `SITE_URL` stays the public address for the renderer, OAuth issuer, bot sign-in and webhook links, so changing only `site_url` republishes no pages.
+- `maintenance_mode: true` makes the front door answer every page request with `503`, `Retry-After: 3600` and `Cache-Control: no-store`, without calling the renderer. `/robots.txt`, `/media/`, the public API and OAuth endpoints keep working. A missing value means `false`.
+- `robots_txt` (at most 10,000 characters; line breaks and tabs are the only control characters allowed) is served verbatim at `/robots.txt` by the front door, in server and static mode. Empty keeps the file the renderer generates.
+- `scheduled_publishing: false` pauses the scheduler: due scheduled entries and scheduled changes wait, and all of them go out on the first run (within a minute) after it is turned back on. A missing value means `true`.
+
+The front door reads maintenance mode and robots.txt from the in-memory settings cache, so there is no query per request. The purge listener reloads the cache after each purge and after it reconnects, and the cache also reloads every minute, so a missed notification is corrected within a minute.
 
 Alt text is limited to 1,000 runes and captions to 2,000 runes; NUL bytes and invalid UTF-8 are validation errors. Uploads accept JPEG, PNG, GIF, WebP, AVIF and PDF files. JPEG, PNG, GIF and WebP images whose header is unreadable, whose width or height exceeds 12,000 pixels, or whose area exceeds 40 megapixels are rejected with a 422 validation error. JPEG, PNG and WebP uploads are stored without EXIF, XMP, IPTC or text metadata and without re-encoding; a JPEG orientation tag is preserved so rotated photos stay upright, PNG color profiles are kept, and GIF bytes are unchanged.
 
