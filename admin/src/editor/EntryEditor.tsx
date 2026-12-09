@@ -11,6 +11,7 @@ import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { createPreviewLink } from '../preview';
 import { slugify } from '../slug';
+import { AnalysisPanel } from './AnalysisPanel';
 import { BodyEditor } from './BodyEditor';
 import { Dialog } from './Dialog';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
@@ -240,6 +241,7 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
         <aside className="side-panels" aria-label="Entry settings">
           <PublishingPanel key={`${entry.status}:${entry.publish_at ?? ''}`} entry={entry} onWritten={written} />
           <SeoPanel entry={entry} defaultTitle={title} />
+          <AnalysisPanel />
           <LanguagePanel entry={entry} />
           <RevisionsPanel entry={entry} current={{ title, body }} dirty={isDirty} onRestored={(fresh) => reload(fresh)} />
         </aside>

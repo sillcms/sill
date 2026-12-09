@@ -110,6 +110,23 @@ func TestUserDirectoryFiltersAndCounts(t *testing.T) {
 	}
 }
 
+func TestUserDirectoryWithUsersManageOnlyToken(t *testing.T) {
+	app, pool := newApp(t)
+	scoped, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"),
+		auth.NewToken{Name: "users only", Access: auth.AccessRead, Scopes: []string{string(auth.CapUsersManage)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedUser(t, pool, "editor", "Scoped Directory")
+	page := getUsers(t, app, scoped, "?q=scoped")
+	if page.Total != 1 || len(page.Data) != 1 {
+		t.Fatalf("users = %v (total %d), want one row", page.Data, page.Total)
+	}
+	if _, ok := page.Data[0]["email"]; !ok {
+		t.Fatalf("users:manage token got %v, want the directory row with email", page.Data[0])
+	}
+}
+
 func TestUserDirectoryLastActiveSurvivesSignOut(t *testing.T) {
 	app, pool := newApp(t)
 	personWithPassword(t, pool, "active@example.test")
@@ -208,8 +225,16 @@ func TestDeactivateRevokesAccessAndKeepsContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scopedToken, _, err := auth.NewStore(pool).IssueToken(t.Context(), userID,
+		auth.NewToken{Name: "scoped", Access: auth.AccessRead, Scopes: []string{string(auth.CapEntriesRead)}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	oauthToken := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
 	entry := createPage(t, app, apiToken, "kept")
+	if status, body := request(t, app, http.MethodGet, "/api/v1/admin/entries", scopedToken, ""); status != http.StatusOK {
+		t.Fatalf("scoped token before deactivation = %d %s, want 200", status, body)
+	}
 
 	path := "/api/v1/admin/users/" + userID.String()
 	status, body := request(t, app, http.MethodPost, path+"/deactivate", adminToken, "")
@@ -227,7 +252,7 @@ func TestDeactivateRevokesAccessAndKeepsContent(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("sessions and tokens after deactivation = %d, want 0", left)
 	}
-	for name, token := range map[string]string{"api token": apiToken, "oauth token": oauthToken} {
+	for name, token := range map[string]string{"api token": apiToken, "scoped api token": scopedToken, "oauth token": oauthToken} {
 		if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/entries", token, ""); status != http.StatusUnauthorized {
 			t.Errorf("%s after deactivation = %d, want 401", name, status)
 		}
