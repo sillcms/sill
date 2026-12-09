@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -30,10 +29,14 @@ var (
 )
 
 // ValidationError is safe to show to API callers. Field names the input field
-// the message belongs to, or is empty when no single field is known.
+// the message belongs to, or is empty when no single field is known. For an
+// invalid body block, Path locates the value (body[2].images[0].src) and
+// BlockType is the block's _type, empty when the block has none.
 type ValidationError struct {
-	Msg   string
-	Field string
+	Msg       string
+	Field     string
+	Path      string
+	BlockType string
 }
 
 func (e ValidationError) Error() string { return e.Msg }
@@ -41,6 +44,13 @@ func (e ValidationError) Error() string { return e.Msg }
 // ValidationField names the input field the message belongs to, or "" when no
 // single field is known. It marks the error as safe to show to API callers.
 func (e ValidationError) ValidationField() string { return e.Field }
+
+// ValidationPath is the JSON path of the invalid value, or "" when the error is
+// not about one body block.
+func (e ValidationError) ValidationPath() string { return e.Path }
+
+// ValidationBlockType is the _type of the invalid body block, or "".
+func (e ValidationError) ValidationBlockType() string { return e.BlockType }
 
 // StaleVersionError refuses a save made against an older version of the entry.
 type StaleVersionError struct {
@@ -642,24 +652,6 @@ func (s *Store) checkReservedPath(ctx context.Context, in Input) error {
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// The renderer only resizes images from the media origin, so other hosts would not render.
-func validImageSrc(src string) bool {
-	if !strings.HasPrefix(src, "/media/") || strings.ContainsAny(src, "?#%\\") {
-		return false
-	}
-	for _, seg := range strings.Split(src, "/") {
-		if seg == ".." || seg == "." {
-			return false
-		}
-	}
-	return true
-}
-
-func positiveJSONInt(value any) bool {
-	n, ok := value.(float64)
-	return ok && n > 0 && math.Trunc(n) == n
-}
-
 // Validate checks the input and fills empty Body and SEO with their defaults.
 func (in *Input) Validate() error {
 	return in.validate()
@@ -685,40 +677,8 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.Body, &blocks); err != nil {
 		return ValidationError{Msg: "body must be an array of Portable Text blocks", Field: "body"}
 	}
-	for i, b := range blocks {
-		t, _ := b["_type"].(string)
-		if t == "" {
-			return ValidationError{Msg: "every body block needs a _type", Field: "body"}
-		}
-		if t != "image" {
-			if msg := textBlockProblem(b); msg != "" {
-				return ValidationError{Msg: fmt.Sprintf("body[%d]: %s", i, msg), Field: "body"}
-			}
-			continue
-		}
-		src, ok := b["src"].(string)
-		if !ok || !validImageSrc(src) {
-			return ValidationError{Msg: fmt.Sprintf("body[%d]: image src must be a /media/ path", i), Field: "body"}
-		}
-		alt, ok := b["alt"].(string)
-		if !ok {
-			return ValidationError{Msg: fmt.Sprintf("body[%d]: image alt must be a string", i), Field: "body"}
-		}
-		if decorative, present := b["decorative"]; present {
-			isDecorative, ok := decorative.(bool)
-			if !ok {
-				return ValidationError{Msg: fmt.Sprintf("body[%d]: image decorative must be a boolean", i), Field: "body"}
-			}
-			if isDecorative && alt != "" {
-				return ValidationError{Msg: fmt.Sprintf("body[%d]: decorative image alt must be empty", i), Field: "body"}
-			}
-		}
-		if !positiveJSONInt(b["width"]) {
-			return ValidationError{Msg: fmt.Sprintf("body[%d]: image width must be a positive integer", i), Field: "body"}
-		}
-		if !positiveJSONInt(b["height"]) {
-			return ValidationError{Msg: fmt.Sprintf("body[%d]: image height must be a positive integer", i), Field: "body"}
-		}
+	if err := validateBody(blocks); err != nil {
+		return err
 	}
 	if len(in.SEO) == 0 || string(in.SEO) == "null" {
 		in.SEO = json.RawMessage(`{}`)
@@ -741,65 +701,6 @@ func (in *Input) validate() error {
 		}
 	}
 	return nil
-}
-
-// textBlockProblem describes the first Portable Text field the renderer could
-// not use as a string or array, or returns "" when the block is usable.
-func textBlockProblem(b map[string]any) string {
-	if raw, present := b["children"]; present {
-		children, ok := raw.([]any)
-		if !ok {
-			return "children must be an array"
-		}
-		for _, c := range children {
-			child, ok := c.(map[string]any)
-			if !ok {
-				return "children must be objects"
-			}
-			if _, ok := child["text"].(string); !ok {
-				return "child text must be a string"
-			}
-			if marks, present := child["marks"]; present && !stringArray(marks) {
-				return "child marks must be an array of strings"
-			}
-		}
-	}
-	if raw, present := b["markDefs"]; present {
-		defs, ok := raw.([]any)
-		if !ok {
-			return "markDefs must be an array"
-		}
-		for _, d := range defs {
-			def, ok := d.(map[string]any)
-			if !ok {
-				return "markDefs must be objects"
-			}
-			_, keyOK := def["_key"].(string)
-			_, typeOK := def["_type"].(string)
-			if !keyOK || !typeOK {
-				return "markDefs need string _key and _type"
-			}
-			if href, present := def["href"]; present {
-				if _, ok := href.(string); !ok {
-					return "markDef href must be a string"
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func stringArray(v any) bool {
-	items, ok := v.([]any)
-	if !ok {
-		return false
-	}
-	for _, item := range items {
-		if _, ok := item.(string); !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func mapErr(err error) error {

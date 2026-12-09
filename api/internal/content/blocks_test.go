@@ -1,0 +1,92 @@
+package content
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+func TestBlockSchemas(t *testing.T) {
+	img := `{"src":"/media/a.png","alt":"A","width":10,"height":20}`
+	tests := []struct {
+		name      string
+		block     string
+		wantPath  string
+		wantType  string
+		wantValid bool
+	}{
+		{"heading", `{"_type":"block","style":"h2","children":[{"_type":"span","text":"Title"}]}`, "", "", true},
+		{"quote", `{"_type":"block","style":"blockquote","children":[]}`, "", "", true},
+		{"unknown style", `{"_type":"block","style":"h7"}`, "body[0].style", "block", false},
+		{"list item", `{"_type":"block","listItem":"bullet","level":2}`, "", "", true},
+		{"unknown list kind", `{"_type":"block","listItem":"dash"}`, "body[0].listItem", "block", false},
+		{"zero list level", `{"_type":"block","listItem":"number","level":0}`, "body[0].level", "block", false},
+		{"child text path", `{"_type":"block","children":[{"_type":"span","text":"a"},{"_type":"span","text":1}]}`, "body[0].children[1].text", "block", false},
+		{"markDef href path", `{"_type":"block","markDefs":[{"_key":"l","_type":"link","href":1}]}`, "body[0].markDefs[0].href", "block", false},
+		{"image caption number", `{"_type":"image","src":"/media/a.png","alt":"","caption":1,"width":1,"height":1}`, "body[0].caption", "image", false},
+		{"video", `{"_type":"video","url":"https://www.youtube.com/watch?v=abc","title":"Demo"}`, "", "", true},
+		{"video http", `{"_type":"video","url":"http://example.test/v"}`, "body[0].url", "video", false},
+		{"video missing url", `{"_type":"video"}`, "body[0].url", "video", false},
+		{"video script url", `{"_type":"video","url":"javascript:alert(1)"}`, "body[0].url", "video", false},
+		{"gallery", `{"_type":"gallery","images":[` + img + `,` + img + `]}`, "", "", true},
+		{"gallery empty", `{"_type":"gallery","images":[]}`, "body[0].images", "gallery", false},
+		{"gallery bad image", `{"_type":"gallery","images":[` + img + `,{"src":"/x.png","alt":"","width":1,"height":1}]}`, "body[0].images[1].src", "gallery", false},
+		{"divider", `{"_type":"divider","_key":"d1"}`, "", "", true},
+		{"table", `{"_type":"table","headerRow":true,"rows":[{"_key":"r1","cells":["Plan","Price"]},{"cells":["Pro","10"]}]}`, "", "", true},
+		{"table no rows", `{"_type":"table"}`, "body[0].rows", "table", false},
+		{"table number cell", `{"_type":"table","rows":[{"cells":["a"]},{"cells":["b",2]}]}`, "body[0].rows[1].cells", "table", false},
+		{"table headerRow string", `{"_type":"table","headerRow":"yes","rows":[{"cells":[]}]}`, "body[0].headerRow", "table", false},
+		{"button", `{"_type":"button","text":"Sign up","href":"/signup/"}`, "", "", true},
+		{"button absolute", `{"_type":"button","text":"Docs","href":"https://example.test/docs"}`, "", "", true},
+		{"button empty text", `{"_type":"button","text":" ","href":"/signup/"}`, "body[0].text", "button", false},
+		{"button script href", `{"_type":"button","text":"Go","href":"javascript:alert(1)"}`, "body[0].href", "button", false},
+		{"button protocol-relative", `{"_type":"button","text":"Go","href":"//evil.example/"}`, "body[0].href", "button", false},
+		{"code", `{"_type":"code","code":"fmt.Println()","language":"go"}`, "", "", true},
+		{"code missing", `{"_type":"code"}`, "body[0].code", "code", false},
+		{"unknown type", `{"_type":"embedHTML","html":"<script>"}`, "body[0]._type", "embedHTML", false},
+		{"missing type", `{"text":"x"}`, "body[0]._type", "", false},
+		{"key number", `{"_type":"divider","_key":3}`, "body[0]._key", "divider", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := Input{Type: "post", Slug: "pt", Lang: "en", Title: "T", Body: json.RawMessage(`[` + tc.block + `]`)}
+			err := in.validate()
+			if tc.wantValid {
+				if err != nil {
+					t.Fatalf("error = %v, want valid", err)
+				}
+				return
+			}
+			var ve ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("error = %T %v, want ValidationError", err, err)
+			}
+			if ve.Field != "body" || ve.Path != tc.wantPath || ve.BlockType != tc.wantType {
+				t.Fatalf("error field %q path %q type %q, want body %q %q (%s)", ve.Field, ve.Path, ve.BlockType, tc.wantPath, tc.wantType, ve.Msg)
+			}
+		})
+	}
+}
+
+func TestBlockSchemaOlderVersionStillAccepted(t *testing.T) {
+	saved := blockSchemas["divider"]
+	t.Cleanup(func() { blockSchemas["divider"] = saved })
+	needsStyle := func(b map[string]any) *blockProblem {
+		if _, ok := b["style"].(string); !ok {
+			return &blockProblem{".style", "divider style is required"}
+		}
+		return nil
+	}
+	blockSchemas["divider"] = []blockSchema{dividerBlockV1, needsStyle}
+	if err := validateBody([]map[string]any{{"_type": "divider"}}); err != nil {
+		t.Fatalf("block valid under version 1 = %v, want accepted", err)
+	}
+
+	rejectAll := func(map[string]any) *blockProblem { return &blockProblem{".old", "old shape"} }
+	blockSchemas["divider"] = []blockSchema{rejectAll, needsStyle}
+	err := validateBody([]map[string]any{{"_type": "divider"}})
+	var ve ValidationError
+	if !errors.As(err, &ve) || ve.Path != "body[0].style" {
+		t.Fatalf("error = %v, want the newest version's problem at body[0].style", err)
+	}
+}

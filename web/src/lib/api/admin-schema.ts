@@ -1515,6 +1515,10 @@ export interface components {
             errors?: {
                 field: string;
                 message: string;
+                /** @description JSON path of the invalid value in an entry body, such as body[2].images[0].src */
+                path?: string;
+                /** @description _type of the invalid entry body block; omitted when the block has none */
+                block_type?: string;
             }[];
             /** @description The entry's current version; set when code is stale_version */
             current_version?: number;
