@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, Outlet, redirect, useNavigate } from '@tanstack/react-router';
 import { ApiError, logout, sessionQuery } from '../api';
+import { canManageUsers } from '../users';
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context }) => {
@@ -32,6 +33,8 @@ function AppShell() {
         <span className="brand">CMS</span>
         <nav aria-label="Main" className="shell-nav">
           <Link to="/entries">Entries</Link>
+          {canManageUsers(user.role) && <Link to="/users">Users</Link>}
+          <Link to="/tokens">API tokens</Link>
         </nav>
         <div className="shell-user">
           <span>
