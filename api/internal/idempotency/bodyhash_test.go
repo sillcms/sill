@@ -36,3 +36,11 @@ func TestRequestBodyHashIgnoresPartOrder(t *testing.T) {
 		t.Fatal("a changed part hashes the same")
 	}
 }
+
+func TestRequestBodyHashKeepsOrderWithinAName(t *testing.T) {
+	a, aType := multipartBody(t, "boundary-one", [][2]string{{"tag", "x"}, {"tag", "y"}})
+	b, bType := multipartBody(t, "boundary-two", [][2]string{{"tag", "y"}, {"tag", "x"}})
+	if requestBodyHash(a, aType) == requestBodyHash(b, bType) {
+		t.Fatal("repeated values in a different order hash the same")
+	}
+}
