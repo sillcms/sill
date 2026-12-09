@@ -90,6 +90,9 @@ POST /api/v1/admin/entries/:id/draft/schedule 2
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
+POST /api/v1/admin/terms/move 2
+POST /api/v1/admin/terms/bulk-delete 2
+POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3

@@ -561,11 +561,74 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List categories and tags */
+        /**
+         * List categories and tags
+         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters.
+         */
         get: operations["listTerms"];
         put?: never;
         /** Create a category or tag */
         post: operations["createTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the manual order of terms
+         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language; unlisted terms keep their position. The public site does not use the order.
+         */
+        post: operations["moveTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete several terms
+         * @description Deletes every listed term or, when an id is unknown, none.
+         */
+        post: operations["bulkDeleteTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create translations of several terms
+         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied; the parent becomes the parent's translation in lang when one exists. Returns only the created terms.
+         */
+        post: operations["bulkTranslateTerms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1326,6 +1389,19 @@ export interface components {
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
             count: number;
+        };
+        AdminTerm: components["schemas"]["Term"] & {
+            position: number;
+            /**
+             * Format: int64
+             * @description Entries in the term's language that are not in the trash
+             */
+            entry_count: number;
+            /** @description Languages of the term's translation group, its own included */
+            languages: string[];
+        };
+        TermIDsInput: {
+            term_ids: string[];
         };
         TermInput: {
             /** @enum {string} */
@@ -3291,6 +3367,10 @@ export interface operations {
             query?: {
                 taxonomy?: components["parameters"]["TaxonomyQuery"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the name or slug */
+                q?: string;
+                /** @description When true, only terms with no entries */
+                unused?: boolean;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -3308,7 +3388,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"][];
+                        data: components["schemas"]["AdminTerm"][];
+                        /** Format: int64 */
+                        total: number;
                     };
                 };
             };
@@ -3343,6 +3425,95 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkDeleteTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkTranslateTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    term_ids: string[];
+                    lang: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Term"][];
                     };
                 };
             };
