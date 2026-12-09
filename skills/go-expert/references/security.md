@@ -94,6 +94,6 @@ Each call that waits on something outside the process needs an upper bound. Othe
 ## Dependencies and tooling
 
 - `govulncheck ./...`, run in `api/`, lists known vulnerabilities in dependencies, filtered to the functions this module actually reaches. Run it after changing dependencies and before a release.
-- `go vet -p 1 ./...` runs in `scripts/check.sh`. There is no golangci-lint configuration in this repository.
+- `go vet -p 1 ./...` runs in `scripts/check.sh`. CI also runs golangci-lint v2.15.0 with `api/.golangci.yml` (the standard linters plus `errorlint`) on the lines a pull request changes, so an unchecked error fails the pull request even when `scripts/check.sh` passes. Run it locally in `api/` with `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
 - Add dependencies deliberately. Prefer the standard library. `AGENTS.md` requires a one-line reason in your report for any new dependency. Commit `go.sum`.
 - Pin developer tools to a version. Since Go 1.24 a `tool` line in `go.mod` (added with `go get -tool`) records the tool and its version with the module's other requirements, and `go tool <name>` runs it; `go install ...@latest` gives everyone a different version.
