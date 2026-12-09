@@ -2,13 +2,13 @@ package content
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 )
 
 const (
@@ -125,30 +125,35 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 
 // MarkTranslationUpToDate clears a translation's source_changed flag without
 // changing its translation_status. An entry whose flag is already clear is
-// returned unchanged. It returns ErrNotFound when the entry does not exist and
-// a ValidationError when the entry is in the default language, since that
-// makes it the group's source.
-func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID) (Entry, error) {
-	// source_changed is never rendered on the public site, so no deploy is queued.
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `UPDATE entries SET source_changed = false,
-			source_changed_at = NULL, source_changed_by = NULL, version = version + 1
-		WHERE id = $1 AND source_changed
-		  AND NOT EXISTS (SELECT 1 FROM languages WHERE code = entries.lang AND is_default)
-		RETURNING `+EntryCols, id))
-	if !errors.Is(err, ErrNotFound) {
-		return e, err
-	}
-	if e, err = s.Get(ctx, id); err != nil {
-		return e, err
-	}
-	var source bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1 AND is_default)`, e.Lang).Scan(&source); err != nil {
-		return Entry{}, err
-	}
-	if source {
-		return Entry{}, ValidationError{Msg: "the entry is in the default language, so it is a source, not a translation", Field: "lang"}
-	}
-	return e, nil
+// returned unchanged. It returns ErrNotFound when the entry does not exist,
+// ErrForbidden when u may not edit it, and a ValidationError when the entry is
+// in the default language, since that makes it the group's source.
+func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		// The handler authorises on an earlier read that a concurrent publish
+		// or reassignment can make stale, so the locked row decides.
+		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
+		if err != nil {
+			return Entry{}, err
+		}
+		if !auth.CanEditEntry(u, e.AuthorID, e.Status) {
+			return Entry{}, ErrForbidden
+		}
+		var source bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1 AND is_default)`, e.Lang).Scan(&source); err != nil {
+			return Entry{}, err
+		}
+		if source {
+			return Entry{}, ValidationError{Msg: "the entry is in the default language, so it is a source, not a translation", Field: "lang"}
+		}
+		if !e.SourceChanged {
+			return e, nil
+		}
+		// source_changed is never rendered on the public site, so no deploy is queued.
+		return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET source_changed = false,
+				source_changed_at = NULL, source_changed_by = NULL, version = version + 1
+			WHERE id = $1 RETURNING `+EntryCols, id))
+	})
 }
 
 func markTranslationsOutdatedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User) error {

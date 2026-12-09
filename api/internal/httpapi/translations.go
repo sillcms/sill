@@ -42,11 +42,12 @@ func registerTranslationRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, out)
 	})
 	adm.Post("/entries/:id/translation/up-to-date", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
-		id, err := assignableEntryID(c, d)
+		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		e, err := d.Store.MarkTranslationUpToDate(c.Context(), id)
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.MarkTranslationUpToDate(c.Context(), id, u)
 		if err != nil {
 			return err
 		}

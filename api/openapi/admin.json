@@ -8173,11 +8173,11 @@
           "source_changed_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Present when source_changed: when the latest source change that flagged this entry was made."
+            "description": "Present when source_changed: when the latest source change that flagged this entry was made. Absent for a translation flagged before the server recorded flagging changes, until the source changes again."
           },
           "source_changed_by": {
             "type": "object",
-            "description": "Present when source_changed: the user who made that source change; absent when it had no user.",
+            "description": "Present when source_changed: the user who made that source change; absent when it had no user, or when source_changed_at is absent.",
             "required": ["id", "name"],
             "properties": {
               "id": {"type": "string", "format": "uuid"},

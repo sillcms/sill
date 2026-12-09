@@ -2123,10 +2123,10 @@ export interface components {
             };
             /**
              * Format: date-time
-             * @description Present when source_changed: when the latest source change that flagged this entry was made.
+             * @description Present when source_changed: when the latest source change that flagged this entry was made. Absent for a translation flagged before the server recorded flagging changes, until the source changes again.
              */
             source_changed_at?: string;
-            /** @description Present when source_changed: the user who made that source change; absent when it had no user. */
+            /** @description Present when source_changed: the user who made that source change; absent when it had no user, or when source_changed_at is absent. */
             source_changed_by?: {
                 /** Format: uuid */
                 id: string;
