@@ -472,6 +472,53 @@ textarea {
   margin-top: 0.5rem;
 }
 
+/* Translations */
+.translations table + h2 {
+  margin-top: 2rem;
+}
+
+.side-by-side {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.source-pane {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+}
+
+.source-fields dt {
+  font-weight: 600;
+}
+
+.source-fields dd {
+  margin: 0 0 0.5rem;
+}
+
+.source-body p {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 80rem) {
+  .side-by-side {
+    grid-template-columns: 1fr;
+  }
+
+  .source-pane {
+    position: static;
+    max-height: none;
+  }
+}
+
 /* Media library */
 .media-library {
   min-height: 70vh;
