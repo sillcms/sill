@@ -58,6 +58,12 @@ type RedirectLookup interface {
 	GetBySourcePath(ctx context.Context, path string) (redirects.Redirect, error)
 }
 
+// RedirectHitRecorder is implemented by redirects.HitCounter. RecordHit must
+// not block, because it runs while the visitor waits.
+type RedirectHitRecorder interface {
+	RecordHit(id uuid.UUID)
+}
+
 // NotFoundRecorder is implemented by redirects.Store.
 type NotFoundRecorder interface {
 	RecordNotFound(ctx context.Context, path string) (redirects.NotFound, error)
@@ -70,6 +76,7 @@ type Config struct {
 	MCPPublicURL string
 	Cache        Store
 	Redirects    RedirectLookup
+	RedirectHits RedirectHitRecorder
 	NotFound     NotFoundRecorder
 	HTTPClient   *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
@@ -94,6 +101,7 @@ type frontDoor struct {
 	apiOrigin        *url.URL
 	cache            Store
 	redirects        RedirectLookup
+	redirectHits     RedirectHitRecorder
 	notFound         NotFoundRecorder
 	client           *http.Client
 	oauthClient      *http.Client
@@ -201,7 +209,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		return nil, err
 	}
 	door := &frontDoor{
-		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: notFound,
+		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		now: now, media: cfg.Media, static: static,
@@ -405,7 +413,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if d.redirects != nil {
 			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
 			if err == nil {
-				return writeRedirect(c, redirect)
+				return d.serveRedirect(c, redirect)
 			}
 		}
 		if method != http.MethodGet && method != http.MethodHead {
@@ -431,7 +439,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if d.redirects != nil {
 		redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
 		if err == nil {
-			return writeRedirect(c, redirect)
+			return d.serveRedirect(c, redirect)
 		}
 	}
 	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
@@ -646,6 +654,13 @@ func requestContext(c fiber.Ctx) context.Context {
 
 func fresh(entry Entry, now time.Time) bool {
 	return !entry.Purged && now.Before(entry.ExpiresAt)
+}
+
+func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
+	if d.redirectHits != nil {
+		d.redirectHits.RecordHit(redirect.ID)
+	}
+	return writeRedirect(c, redirect)
 }
 
 func writeRedirect(c fiber.Ctx, redirect redirects.Redirect) error {

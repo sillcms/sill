@@ -284,10 +284,15 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 
 	addTool(server, &tools, "create_redirect", "Create a redirect rule. The public front door uses it after the publish purge.", redirectSchema, additive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in redirects.Input) (any, error) {
-			if _, err := requireCapability(req, auth.CapRedirectsManage); err != nil {
+			u, err := requireCapability(req, auth.CapRedirectsManage)
+			if err != nil {
 				return nil, err
 			}
-			return d.Redirects.Create(ctx, in)
+			saved, err := d.Redirects.Create(ctx, in, &u.ID)
+			if err != nil {
+				return nil, err
+			}
+			return saved.Redirect, nil
 		})
 
 	addTool(server, &tools, "restore_revision", "Restore one revision into its entry. If the entry is published, it goes to the working draft and the public site is unchanged until publish_entry_draft.", restoreRevisionSchema, destructive,

@@ -31,6 +31,7 @@ GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
+GET /api/v1/admin/redirects/export 2
 GET /api/v1/admin/not-found 2
 GET /api/v1/admin/entries/:id/revisions 2
 GET /api/v1/admin/entries/:id/revisions/:rev 2
@@ -84,6 +85,9 @@ POST /api/v1/admin/security/passkeys/register/begin 1
 POST /api/v1/admin/security/passkeys/register/finish 1
 POST /api/v1/admin 1
 POST /api/v1/admin/redirects 3
+POST /api/v1/admin/redirects/test 2
+POST /api/v1/admin/redirects/import 2
+POST /api/v1/admin/redirects/bulk 2
 POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
 POST /api/v1/admin/entries/:id/draft/publish 2
 POST /api/v1/admin/entries/:id/draft/schedule 2

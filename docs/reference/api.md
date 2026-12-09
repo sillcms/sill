@@ -152,8 +152,12 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/PUT /api/v1/admin/security/two-factor-policy` | administrator | Read or replace `required_roles`; users in those roles must enroll and use two-step verification and cannot disable it |
 | `GET/PUT /api/v1/admin/security/session-policy` | administrator | Read or replace session lifetimes in seconds (`idle_timeout_seconds` 60-31536000, `absolute_lifetime_seconds` 300-31536000, idle not above absolute) |
 | `GET/PUT /api/v1/admin/security/password-policy` | administrator | Read or replace new-password rules: `min_length` 8-128 (default 12) and `breach_check`. With `breach_check` on, reset passwords are checked against Pwned Passwords by k-anonymity; listed passwords are refused and a failed check refuses the reset |
-| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
+| `GET/POST /api/v1/admin/redirects` | editor | List, create redirects (see [Redirect rules](#redirect-rules)). The list takes `q` (substring of source or target), `match` (`exact` or `pattern`) and `type` (a status), and returns `totals` beside `data` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
+| `POST /api/v1/admin/redirects/test` | editor | Report what a visitor to `path` gets: the winning `rule`, the expanded `target`, the redirect `chain`, `loop`, the `destination` path and the `target_entry` there with its status. An optional `rule` (and `rule_id` to replace) is tested as if saved |
+| `POST /api/v1/admin/redirects/import` | editor | Create redirects from a CSV body of `source_path,target,status` rows (header optional, status defaults to 301, at most 1000 rows). Returns one result per row: `ready`, `created`, `exists` or `invalid` with `error` and `field`. `?dry_run=true` checks without saving |
+| `POST /api/v1/admin/redirects/bulk` | editor | The same as import for JSON `{"redirects": [...], "dry_run": false}` |
+| `GET /api/v1/admin/redirects/export` | editor | Every redirect as CSV in the format import reads |
 | `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
 | `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags |
 | `GET/PUT/DELETE /api/v1/admin/terms/:id` | editor | Read, update or delete a term; language and taxonomy cannot change while entries or child terms use it |
@@ -189,3 +193,22 @@ instead of falling back to the media library. `width` and `height` are positive 
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.
+
+### Redirect rules
+
+A redirect `source_path` is an exact site path or a pattern. A pattern has `:name` segments, each
+matching one non-empty path segment, and may end in `/*`, which matches the rest of the path (also
+nothing). The target uses `:name` and `:splat` to carry the matched values, only in its path:
+`/news/:year/:slug/` to `/blog/:slug/`, or `/docs/*` to `https://docs.example.com/:splat`. An exact
+source wins; among patterns the one with the longest text before its first parameter or `*` wins,
+then one without `*`. Each redirect reports `match_kind` (`exact` or `pattern`) and `params`.
+
+A redirect also reports `entry_id` when an entry's URL change created it, `created_by` and
+`created_by_name` for the user who added it (null when no user did, as for an entry move), and
+`hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and
+written every 30 seconds, so the newest hits show up after the next write.
+
+Create and update refuse a `301`, `302` or `307` whose target leads back to its source through other
+redirects (`422`, field `target`), and return a `check` beside `data`: the
+[test](#api) result for the source, or for a pattern a sample path with each parameter set to its
+name.

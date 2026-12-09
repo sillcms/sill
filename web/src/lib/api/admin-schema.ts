@@ -496,6 +496,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/redirects/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export redirects as CSV */
+        get: operations["exportRedirects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test which redirect a path gets */
+        post: operations["testRedirect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import redirects from CSV */
+        post: operations["importRedirects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create many redirects */
+        post: operations["bulkCreateRedirects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/redirects/{id}": {
         parameters: {
             query?: never;
@@ -1381,10 +1449,95 @@ export interface components {
             target: string;
             /** @enum {integer} */
             status: 301 | 302 | 307 | 410 | 451;
+            /** @enum {string} */
+            match_kind: "exact" | "pattern";
+            /** @description A pattern's :name parameters in source order, then splat for a final /* */
+            params: string[];
+            /**
+             * Format: uuid
+             * @description Set when an entry's URL change created the redirect and no editor has changed it since
+             */
+            entry_id: string | null;
+            /** Format: uuid */
+            created_by: string | null;
+            created_by_name: string | null;
+            /**
+             * Format: int64
+             * @description Times the front door served it in the last 30 days
+             */
+            hits_30d: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        RedirectSaved: {
+            data: components["schemas"]["Redirect"];
+            check: components["schemas"]["RedirectTestResult"];
+        };
+        RedirectTotals: {
+            /**
+             * Format: int64
+             * @description Redirects matching the filter
+             */
+            total: number;
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            exact: number;
+            /** Format: int64 */
+            pattern: number;
+        };
+        RedirectTestInput: {
+            path: string;
+            rule?: components["schemas"]["RedirectInput"];
+            /**
+             * Format: uuid
+             * @description The redirect rule replaces; omit to test rule as a new redirect
+             */
+            rule_id?: string | null;
+        };
+        RedirectHop: {
+            path: string;
+            rule: components["schemas"]["Redirect"];
+            target: string;
+        };
+        RedirectTargetEntry: {
+            /** Format: uuid */
+            id: string;
+            type: string;
+            lang: string;
+            slug: string;
+            status: string;
+            published: boolean;
+        };
+        RedirectTestResult: {
+            path: string;
+            /** @description The rule that wins for path */
+            rule: components["schemas"]["Redirect"] | null;
+            /** @description The winning rule's target with path's parameters filled in */
+            target?: string;
+            chain: components["schemas"]["RedirectHop"][];
+            loop: boolean;
+            /** @description Site path the chain ends on; empty when it ends off the site, on 410 or 451, or in a loop */
+            destination: string;
+            target_entry: components["schemas"]["RedirectTargetEntry"] | null;
+        };
+        RedirectRowResult: {
+            row: number;
+            source_path: string;
+            target: string;
+            status: number;
+            /** @enum {string} */
+            result: "ready" | "created" | "exists" | "invalid";
+            error?: string;
+            field?: string;
+            /** Format: uuid */
+            id?: string;
+        };
+        RedirectBulkInput: {
+            redirects: components["schemas"]["RedirectInput"][];
+            dry_run?: boolean;
         };
         RedirectInput: {
             source_path: string;
@@ -2989,6 +3142,11 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Case-insensitive substring of source_path or target */
+                q?: string;
+                match?: "exact" | "pattern";
+                /** @description Redirect status */
+                type?: 301 | 302 | 307 | 410 | 451;
             };
             header?: never;
             path?: never;
@@ -3004,12 +3162,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Redirect"][];
+                        totals: components["schemas"]["RedirectTotals"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3035,9 +3195,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        data: components["schemas"]["Redirect"];
-                    };
+                    "application/json": components["schemas"]["RedirectSaved"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -3077,6 +3235,124 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    exportRedirects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description source_path,target,status rows under a header row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testRedirect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedirectTestInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectTestResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    importRedirects: {
+        parameters: {
+            query?: {
+                /** @description true checks the rows without saving them */
+                dry_run?: "true";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectRowResult"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkCreateRedirects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedirectBulkInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectRowResult"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     updateRedirect: {
         parameters: {
             query?: never;
@@ -3098,9 +3374,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        data: components["schemas"]["Redirect"];
-                    };
+                    "application/json": components["schemas"]["RedirectSaved"];
                 };
             };
             400: components["responses"]["BadRequest"];

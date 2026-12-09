@@ -120,9 +120,12 @@ implement the same small publisher interface.
 ## Redirects and not-found paths
 
 Redirect sources are site paths such as `/old/`; a source ending in `/*` matches every path under that
-prefix, with exact matches first and the longest pattern prefix winning. Targets are site paths or
+prefix, and a `:name` segment matches any one segment. Exact matches come first, then the pattern
+with the longest text before its first parameter or `*`. Targets are site paths or
 absolute `http(s)` URLs, with status 301, 302, 307, 410 or 451. A pattern target may use `:splat` for
-the rest of the matched path. The Go front door enforces all five statuses on every host,
+the rest of the matched path and `:name` for a segment (see the
+[API reference](../reference/api.md#redirect-rules)). The front door counts each redirect it serves
+in memory and writes the counts to the database every 30 seconds. The Go front door enforces all five statuses on every host,
 so hard 410/451 responses no longer depend on a CDN. When a published entry's URL changes (for
 example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
 

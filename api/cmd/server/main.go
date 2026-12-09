@@ -134,6 +134,10 @@ func main() {
 	go redirectCache.Run(ctx, func(err error) {
 		slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
+	redirectHits := redirects.NewHitCounter(pool)
+	go redirectHits.Run(ctx, 30*time.Second, func(err error) {
+		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
+	})
 
 	settingsStore := sitesettings.NewStore(pool, notifier)
 	var publicSettings sitesettings.PublicSource = settingsStore
@@ -172,6 +176,7 @@ func main() {
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
 		Redirects:      redirectLookup,
+		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
 		Media:          mediaDriver,
