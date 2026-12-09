@@ -137,6 +137,7 @@ func New(d Deps) *fiber.App {
 	registerDeployRoutes(adm, d)
 	registerUserRoutes(adm, d)
 	registerTokenRoutes(adm, d)
+	registerShellRoutes(adm, d)
 
 	return app
 }

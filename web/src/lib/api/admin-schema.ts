@@ -495,6 +495,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sidebar counts: pages, posts, assigned to me and open comments
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. Callers without entries:edit_any count only their own entries, as the entry list shows them.
+         */
+        get: operations["adminShellCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Command palette search across entries, media and settings
+         * @description Matches q as a case-insensitive substring: entry title or slug, media filename, alt text or caption, and settings field labels and names. One language is searched, the default when lang is omitted. limit and offset page each group separately. A group the caller's role cannot open is an empty array: media needs media:upload, settings needs settings:manage, and entries follow the entry list's own-entries rule.
+         */
+        get: operations["adminShellSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the public site is in maintenance mode
+         * @description Readable by every role, unlike GET /settings.
+         */
+        get: operations["adminMaintenanceState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/redirects/counts": {
         parameters: {
             query?: never;
@@ -786,7 +846,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.
          */
         put: operations["putSettings"];
         post?: never;
@@ -2246,6 +2306,36 @@ export interface components {
             /** @description Plaintext cms_ token, shown only once */
             token: string;
         };
+        AdminShellCounts: {
+            lang: string;
+            pages: number;
+            posts: number;
+            /** @description Always null until the CMS stores editorial assignments */
+            assigned_to_me: number | null;
+            /** @description Always null until the CMS stores comments */
+            open_comments: number | null;
+        };
+        AdminShellSearch: {
+            lang: string;
+            entries: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                type: "post" | "page";
+                lang: string;
+                slug: string;
+                title: string;
+                status: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            media: components["schemas"]["Media"][];
+            settings: {
+                /** @description Field name in GET /settings */
+                key: string;
+                label: string;
+            }[];
+        };
         /** @description RFC 9457 problem details */
         Problem: {
             /** @description Always about:blank */
@@ -2276,6 +2366,8 @@ export interface components {
             }[];
             /** @description The entry's current version; set when code is stale_version */
             current_version?: number;
+            /** @description The role capability the caller lacks, such as media:upload; set on a 403 from a route's capability check */
+            required_capability?: string;
         };
         Webhook: {
             /** Format: uuid */
@@ -2353,6 +2445,11 @@ export interface components {
         };
         SiteSettingsInput: {
             /**
+             * Format: date-time
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             */
+            updated_at?: string | null;
+            /**
              * Format: uuid
              * @description Live image in the media library used as og:image for entries without their own; null for none
              */
@@ -2363,7 +2460,7 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
-            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address */
             site_url?: string;
             /** @description Missing means false */
             maintenance_mode?: boolean;
@@ -3876,6 +3973,94 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    adminShellCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminShellCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminShellSearch: {
+        parameters: {
+            query: {
+                q: string;
+                lang?: components["parameters"]["LangQuery"];
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminShellSearch"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMaintenanceState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            maintenance_mode: boolean;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     redirectTabCounts: {
         parameters: {
             query?: never;
@@ -4672,6 +4857,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

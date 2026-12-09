@@ -2141,6 +2141,166 @@
         }
       }
     },
+    "/api/v1/admin/counts": {
+      "get": {
+        "operationId": "adminShellCounts",
+        "summary": "Sidebar counts: pages, posts, assigned to me and open comments",
+        "tags": [
+          "entries"
+        ],
+        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. Callers without entries:edit_any count only their own entries, as the entry list shows them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LangQuery"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminShellCounts"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/search": {
+      "get": {
+        "operationId": "adminShellSearch",
+        "summary": "Command palette search across entries, media and settings",
+        "tags": [
+          "entries"
+        ],
+        "description": "Matches q as a case-insensitive substring: entry title or slug, media filename, alt text or caption, and settings field labels and names. One language is searched, the default when lang is omitted. limit and offset page each group separately. A group the caller's role cannot open is an empty array: media needs media:upload, settings needs settings:manage, and entries follow the entry list's own-entries rule.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminShellSearch"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/maintenance": {
+      "get": {
+        "operationId": "adminMaintenanceState",
+        "summary": "Whether the public site is in maintenance mode",
+        "tags": [
+          "settings"
+        ],
+        "description": "Readable by every role, unlike GET /settings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "maintenance_mode"
+                      ],
+                      "properties": {
+                        "maintenance_mode": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/redirects/counts": {
       "get": {
         "operationId": "redirectTabCounts",
@@ -3507,7 +3667,7 @@
       "put": {
         "operationId": "putSettings",
         "summary": "Replace site settings",
-        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.",
+        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.",
         "tags": [
           "settings"
         ],
@@ -3545,6 +3705,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -8824,6 +8987,124 @@
           }
         ]
       },
+      "AdminShellCounts": {
+        "type": "object",
+        "required": [
+          "lang",
+          "pages",
+          "posts",
+          "assigned_to_me",
+          "open_comments"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "integer"
+          },
+          "posts": {
+            "type": "integer"
+          },
+          "assigned_to_me": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Always null until the CMS stores editorial assignments"
+          },
+          "open_comments": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Always null until the CMS stores comments"
+          }
+        }
+      },
+      "AdminShellSearch": {
+        "type": "object",
+        "required": [
+          "lang",
+          "entries",
+          "media",
+          "settings"
+        ],
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "type",
+                "lang",
+                "slug",
+                "title",
+                "status",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "post",
+                    "page"
+                  ]
+                },
+                "lang": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "Field name in GET /settings"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "properties": {
@@ -8900,6 +9181,10 @@
           "current_version": {
             "type": "integer",
             "description": "The entry's current version; set when code is stale_version"
+          },
+          "required_capability": {
+            "type": "string",
+            "description": "The role capability the caller lacks, such as media:upload; set on a 403 from a route's capability check"
           }
         },
         "required": [
@@ -9146,6 +9431,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check"
+          },
           "default_share_image_id": {
             "type": [
               "string",
@@ -9172,7 +9465,7 @@
           "site_url": {
             "type": "string",
             "maxLength": 2048,
-            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",

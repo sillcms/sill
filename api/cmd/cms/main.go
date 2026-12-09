@@ -16,9 +16,11 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/webhooks"
 )
 
 var (
@@ -152,6 +154,10 @@ func openPool(ctx context.Context) (*pgxpool.Pool, error) {
 }
 
 func openContentStore(ctx context.Context) (*pgxpool.Pool, *content.Store, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, nil, fmt.Errorf("config: %w", err)
+	}
 	pool, err := openPool(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -162,5 +168,6 @@ func openContentStore(ctx context.Context) (*pgxpool.Pool, *content.Store, error
 		return nil, nil, fmt.Errorf("river: %w", err)
 	}
 	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 30 * time.Second})
-	return pool, content.NewStore(pool, notifier), nil
+	store := content.NewStore(pool, notifier).WithEntryEvents(webhooks.NewNotifier(jobs, cfg.SiteURL))
+	return pool, store, nil
 }
