@@ -91,6 +91,8 @@ var nonPublicHosts = []string{
 	"[::1]", "[::]", "[fc00::1]", "[fd12:3456::1]", "[fe80::1]", "[fe80::1%25eth0]",
 	"[::ffff:127.0.0.1]", "[::ffff:10.0.0.1]", "[::ffff:169.254.169.254]",
 	"localhost", "LOCALHOST.", "api.localhost",
+	"2130706433", "167772161", "0x7f000001", "0x7f.1", "0X7F.0.0.1", "127.1", "10.1", "0177.0.0.1", "0177.1",
+	"08.8.8.8", "127.0.0.1.",
 }
 
 func TestCreateRefusesNonPublicHosts(t *testing.T) {
@@ -102,7 +104,7 @@ func TestCreateRefusesNonPublicHosts(t *testing.T) {
 			t.Errorf("Create with host %s error = %v, want a url ValidationError", host, err)
 		}
 	}
-	for _, host := range []string{"8.8.8.8", "[2606:4700::1111]", "hooks.example.test"} {
+	for _, host := range []string{"8.8.8.8", "8.8.8.8.", "[2606:4700::1111]", "hooks.example.test", "1password.com", "123.example.test", "0x1.example.test", "1-2-3-4.example.test"} {
 		if _, err := store.Create(t.Context(), Input{URL: "https://" + host + "/in", Events: []string{content.EventPublished}, Secret: testSecret}); err != nil {
 			t.Errorf("Create with public host %s = %v, want nil", host, err)
 		}
