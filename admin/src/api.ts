@@ -29,8 +29,10 @@ export class ApiError extends Error {
 
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api/v1/admin${path}`, {
+export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
+  const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-CMS-CSRF': '1', ...init.headers },
