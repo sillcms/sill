@@ -1,6 +1,12 @@
 ---
 name: reviewing-changes
-description: Review one change to this Go CMS (a delegate's branch, a worktree or a pull request) for real bugs, regressions, spec gaps and AGENTS.md violations. Enumerate candidate issues across the whole diff, verify each against the code, then return line-anchored findings and a verdict. Read-only. Use for the second-model review every Devin task gets before it lands, and for pull request review. Do not use for style feedback.
+description: >-
+  Review one change to this Go CMS (a delegate's branch, a worktree or a pull request) for real bugs,
+  regressions, spec gaps and AGENTS.md violations. Enumerate candidate issues across the whole diff,
+  verify each against the code, then return line-anchored findings and a verdict. Read-only. Use for
+  the second-model review every Devin task gets before it lands, and for pull request review. Do NOT
+  use for an explicitly requested adversarial deep bug hunt (adversarial-reviewer), comparing
+  alternative implementations (judging-alternatives), or style feedback.
 ---
 
 # Review a change
