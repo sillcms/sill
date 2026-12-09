@@ -3504,7 +3504,7 @@
       "put": {
         "operationId": "putSettings",
         "summary": "Replace site settings",
-        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.",
+        "description": "Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.",
         "tags": [
           "settings"
         ],
@@ -3542,6 +3542,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -9029,6 +9032,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check"
+          },
           "default_share_image_id": {
             "type": [
               "string",
@@ -9055,7 +9066,7 @@
           "site_url": {
             "type": "string",
             "maxLength": 2048,
-            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing"
+            "description": "http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address"
           },
           "maintenance_mode": {
             "type": "boolean",
