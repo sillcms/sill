@@ -3961,6 +3961,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -3982,6 +3984,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

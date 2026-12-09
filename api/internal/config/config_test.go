@@ -482,3 +482,59 @@ func TestLoadSessionRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadCDNPurgeSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.fastly.com/service/abc/purge")
+	t.Setenv("CDN_PURGE_METHOD", "put")
+	t.Setenv("CDN_PURGE_AUTH_HEADER", "Fastly-Key")
+	t.Setenv("CDN_PURGE_AUTH", "purge-token")
+	t.Setenv("CDN_PURGE_FIELD", "surrogate_keys")
+	t.Setenv("CDN_TAG_HEADER", "Surrogate-Key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeURL != "https://api.fastly.com/service/abc/purge" || cfg.CDNPurgeMethod != "PUT" ||
+		cfg.CDNPurgeAuthHeader != "Fastly-Key" || cfg.CDNPurgeAuth != "purge-token" ||
+		cfg.CDNPurgeField != "surrogate_keys" || cfg.CDNTagHeader != "Surrogate-Key" {
+		t.Fatalf("CDN settings: method %q, auth header %q, field %q, tag header %q", cfg.CDNPurgeMethod, cfg.CDNPurgeAuthHeader, cfg.CDNPurgeField, cfg.CDNTagHeader)
+	}
+}
+
+func TestLoadCDNPurgeDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeMethod != "POST" || cfg.CDNPurgeAuthHeader != "Authorization" || cfg.CDNPurgeField != "tags" || cfg.CDNTagHeader != "Cache-Tag" {
+		t.Fatalf("CDN defaults = %q %q %q %q", cfg.CDNPurgeMethod, cfg.CDNPurgeAuthHeader, cfg.CDNPurgeField, cfg.CDNTagHeader)
+	}
+}
+
+func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
+	cases := map[string]map[string]string{
+		"missing URL":     {},
+		"relative URL":    {"CDN_PURGE_URL": "/purge"},
+		"GET method":      {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
+		"bad auth header": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
+		"bad tag header":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
+		"auth with CRLF":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLISHERS", "cdn")
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with %v", env)
+			}
+		})
+	}
+}
