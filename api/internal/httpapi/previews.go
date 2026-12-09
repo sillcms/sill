@@ -59,7 +59,7 @@ func registerPreviewRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/entries/:id/preview-links", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny, auth.CapEntriesEditOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/entries/:id/preview-links", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny, auth.CapEntriesEditOwn, auth.CapEntriesEditAny), idempotentCreate(d), func(c fiber.Ctx) error {
 		id, err := previewEntryID(c, d, true)
 		if err != nil {
 			return err

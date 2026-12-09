@@ -210,4 +210,16 @@ func TestCreatingPreviewLinkFollowsTokenScopes(t *testing.T) {
 	if status, raw := apiRequest(t, app, http.MethodPost, newDraft(editor), editOnly, nil); status != http.StatusForbidden {
 		t.Fatalf("edit-only token on someone else's entry: %d %s, want 403", status, raw)
 	}
+
+	editAny, editorID := scopedToken(t, pool, auth.RoleEditor, auth.CapEntriesEditAny)
+	editorFull, _, err := auth.NewStore(pool).CreateToken(t.Context(), editorID, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, newDraft(editorFull), editAny, nil); status != http.StatusCreated {
+		t.Fatalf("edit-any token on own entry: %d %s, want 201", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, newDraft(editor), editAny, nil); status != http.StatusForbidden {
+		t.Fatalf("edit-any token on someone else's entry: %d %s, want 403", status, raw)
+	}
 }
