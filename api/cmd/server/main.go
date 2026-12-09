@@ -54,6 +54,9 @@ func main() {
 	if err != nil {
 		fatal("config", err)
 	}
+	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
+	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
 	if err != nil {
 		fatal("session encryption key", err)

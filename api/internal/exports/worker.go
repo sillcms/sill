@@ -92,7 +92,7 @@ func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return "", 0, 0, stageError{"could not prepare the export file", err}
 	}
-	key := "exports/" + id + ".jsonl"
+	key := KeyPrefix + "/" + id + ".jsonl"
 	if err := w.driver.Put(ctx, key, tmp, size, "application/x-ndjson"); err != nil {
 		return "", 0, 0, stageError{"could not store the export file", err}
 	}

@@ -293,16 +293,6 @@ func Load() (Config, error) {
 	default:
 		return c, fmt.Errorf("unknown MEDIA_DRIVER %q (supported: local, s3)", c.MediaDriver)
 	}
-	// Exports can hold drafts and private entries, and the front door serves
-	// both of these directories to anyone.
-	for _, public := range []struct{ name, dir string }{{"MEDIA_DIR", c.MediaDir}, {"STATIC_OUTPUT_DIR", c.StaticOutputDir}} {
-		if public.name == "MEDIA_DIR" && c.MediaDriver != "local" {
-			continue
-		}
-		if within(c.ExportDir, public.dir) {
-			return c, fmt.Errorf("EXPORT_DIR must not be %s or inside it", public.name)
-		}
-	}
 	for _, name := range c.Publishers {
 		switch name {
 		case "cache":
@@ -370,28 +360,47 @@ func getenv(k, def string) string {
 	return def
 }
 
-// within reports whether dir is root or below it, comparing absolute paths
-// with symlinks resolved.
-func within(dir, root string) bool {
-	rel, err := filepath.Rel(resolvePath(root), resolvePath(dir))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// CheckExportDir creates the directory export files are written to
+// (EXPORT_DIR/objectPrefix), the local media directory and the static output
+// directory, then refuses an export directory that overlaps either of the
+// other two: the front door serves both to anyone, and exports can hold
+// drafts and private entries. Paths are compared after every symlink is
+// resolved, so creating the directories first is what makes a link to a
+// missing target resolvable or an error.
+func (c Config) CheckExportDir(objectPrefix string) error {
+	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
+	if err != nil {
+		return fmt.Errorf("EXPORT_DIR: %w", err)
+	}
+	public := []struct{ name, dir string }{{"STATIC_OUTPUT_DIR", c.StaticOutputDir}}
+	if c.MediaDriver == "local" {
+		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
+	}
+	for _, p := range public {
+		dir, err := realDir(p.dir)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if within(objects, dir) || within(dir, objects) {
+			return fmt.Errorf("EXPORT_DIR must not overlap %s, which is served publicly", p.name)
+		}
+	}
+	return nil
 }
 
-// resolvePath resolves symlinks in the deepest part of p that exists, since
-// the directories may not have been created yet.
-func resolvePath(p string) string {
+func realDir(p string) (string, error) {
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		return "", err
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		return filepath.Clean(p)
+		return "", err
 	}
-	rest := ""
-	for dir := abs; ; dir = filepath.Dir(dir) {
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(real, rest)
-		}
-		if filepath.Dir(dir) == dir {
-			return abs
-		}
-		rest = filepath.Join(filepath.Base(dir), rest)
-	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// within reports whether dir is root or below it.
+func within(dir, root string) bool {
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

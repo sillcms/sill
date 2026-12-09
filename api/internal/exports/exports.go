@@ -93,6 +93,8 @@ func (RunArgs) InsertOpts() river.InsertOpts {
 const (
 	Queue       = "exports"
 	MaxAttempts = 3
+	// KeyPrefix is the storage directory export files are written under.
+	KeyPrefix = "exports"
 )
 
 type jobInserter interface {

@@ -7,46 +7,50 @@ import (
 	"testing"
 )
 
-func TestLoadRejectsExportDirInsidePublicDirs(t *testing.T) {
-	root := t.TempDir()
-	media := filepath.Join(root, "media")
-	if err := os.MkdirAll(media, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(root, "media-link")
-	if err := os.Symlink(media, link); err != nil {
-		t.Fatal(err)
-	}
+func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
 	for _, tc := range []struct {
-		name, mediaDriver, mediaDir, staticDir, exportDir, wantErr string
+		name string
+		// Paths are relative to a fresh temporary root; link names a symlink
+		// to target, which exists unless dangling is set.
+		mediaDriver, media, static, export, link, target string
+		dangling                                         bool
+		wantErr                                          string
 	}{
-		{"same as media", "local", media, root + "/site", media, "MEDIA_DIR"},
-		{"inside media", "local", media, root + "/site", media + "/exports", "MEDIA_DIR"},
-		{"inside media through a symlink", "local", media, root + "/site", link + "/exports", "MEDIA_DIR"},
-		{"media is a parent", "local", root, root + "/site", root + "/exports", "MEDIA_DIR"},
-		{"inside static output", "local", media, root + "/site", root + "/site/exports", "STATIC_OUTPUT_DIR"},
-		{"sibling of media", "local", media, root + "/site", root + "/exports", ""},
-		{"similar prefix", "local", media, root + "/site", media + "-exports", ""},
-		{"media on s3", "s3", root, root + "/site", root + "/exports", ""},
+		{name: "separate", mediaDriver: "local", media: "media", static: "site", export: "private"},
+		{name: "similar prefix", mediaDriver: "local", media: "media", static: "site", export: "media-exports"},
+		{name: "export is media", mediaDriver: "local", media: "media", static: "site", export: "media", wantErr: "MEDIA_DIR"},
+		{name: "export inside media", mediaDriver: "local", media: "media", static: "site", export: "media/private", wantErr: "MEDIA_DIR"},
+		{name: "media is the object directory", mediaDriver: "local", media: "root/exports", static: "site", export: "root", wantErr: "MEDIA_DIR"},
+		{name: "media inside the object directory", mediaDriver: "local", media: "root/exports/media", static: "site", export: "root", wantErr: "MEDIA_DIR"},
+		{name: "export inside static output", mediaDriver: "local", media: "media", static: "site", export: "site/private", wantErr: "STATIC_OUTPUT_DIR"},
+		{name: "static output is the object directory", mediaDriver: "local", media: "media", static: "root/exports", export: "root", wantErr: "STATIC_OUTPUT_DIR"},
+		{name: "media on s3", mediaDriver: "s3", media: "root/exports", static: "site", export: "root"},
+		{name: "through an existing symlink", mediaDriver: "local", media: "media", static: "site", export: "link/private", link: "link", target: "media", wantErr: "MEDIA_DIR"},
+		{name: "through a dangling symlink", mediaDriver: "local", media: "missing/media", static: "site", export: "link/private", link: "link", target: "missing/media", dangling: true, wantErr: "EXPORT_DIR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DATABASE_URL", "postgres://example")
-			t.Setenv("MEDIA_DRIVER", tc.mediaDriver)
-			t.Setenv("MEDIA_S3_BUCKET", "b")
-			t.Setenv("MEDIA_S3_ACCESS_KEY_ID", "k")
-			t.Setenv("MEDIA_S3_SECRET_ACCESS_KEY", "s")
-			t.Setenv("MEDIA_DIR", tc.mediaDir)
-			t.Setenv("STATIC_OUTPUT_DIR", tc.staticDir)
-			t.Setenv("EXPORT_DIR", tc.exportDir)
-			_, err := Load()
+			root := t.TempDir()
+			at := func(p string) string { return filepath.Join(root, p) }
+			if tc.link != "" && !tc.dangling {
+				if err := os.MkdirAll(at(tc.target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.link != "" {
+				if err := os.Symlink(at(tc.target), at(tc.link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := Config{MediaDriver: tc.mediaDriver, MediaDir: at(tc.media), StaticOutputDir: at(tc.static), ExportDir: at(tc.export)}
+			err := c.CheckExportDir("exports")
 			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("Load: %v", err)
+					t.Fatalf("CheckExportDir: %v", err)
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "EXPORT_DIR must not be "+tc.wantErr) {
-				t.Fatalf("Load err = %v, want EXPORT_DIR inside %s refused", err, tc.wantErr)
+			if err == nil || !strings.HasPrefix(err.Error(), tc.wantErr) && !strings.Contains(err.Error(), "overlap "+tc.wantErr) {
+				t.Fatalf("CheckExportDir err = %v, want a %s refusal", err, tc.wantErr)
 			}
 		})
 	}
