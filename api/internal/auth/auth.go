@@ -64,6 +64,7 @@ const (
 	CapTermsManage       Capability = "terms:manage"
 	CapSettingsManage    Capability = "settings:manage"
 	CapWebhooksManage    Capability = "webhooks:manage"
+	CapIntegrationsRead  Capability = "integrations:read"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -104,6 +105,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapTermsManage,
 		CapTokensManageOwn,
 		CapPreferencesManageOwn,
+		CapIntegrationsRead,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -126,6 +128,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapTermsManage,
 		CapSettingsManage,
 		CapWebhooksManage,
+		CapIntegrationsRead,
 	),
 }
 

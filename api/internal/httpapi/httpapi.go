@@ -16,6 +16,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/health"
+	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
@@ -43,6 +44,7 @@ type Deps struct {
 	Terms         *terms.Store
 	Settings      *settings.Store
 	Languages     *languages.Store
+	Integrations  *integrations.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
 	Webhooks     *webhooks.Store
@@ -129,11 +131,13 @@ func New(d Deps) *fiber.App {
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
 	registerLanguageRoutes(adm, d)
+	registerIntegrationRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerDeployRoutes(adm, d)
 	registerUserRoutes(adm, d)
 	registerTokenRoutes(adm, d)
+	registerShellRoutes(adm, d)
 
 	return app
 }
