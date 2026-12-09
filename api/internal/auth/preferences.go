@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,41 +34,83 @@ type HomeSection struct {
 	Visible bool   `json:"visible"`
 }
 
-// DecodePreferences reads a preferences body, rejecting unknown keys and
-// invalid values with a ValidationError.
+// Raw fields tell an omitted key, which resets the preference, from an
+// explicit null, which is rejected; pointers cannot tell the two apart.
+type preferencesWire struct {
+	AdminLocale  json.RawMessage `json:"admin_locale"`
+	HomeSections json.RawMessage `json:"home_sections"`
+}
+
+type homeSectionWire struct {
+	ID      *string `json:"id"`
+	Visible *bool   `json:"visible"`
+}
+
+// DecodePreferences reads a preferences body, rejecting unknown keys, nulls
+// and invalid values with a ValidationError. An omitted key gets its default.
 func DecodePreferences(r io.Reader) (Preferences, error) {
-	var p Preferences
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		if m := unknownFieldRe.FindStringSubmatch(err.Error()); m != nil {
-			return p, ValidationError{Msg: fmt.Sprintf("unknown preference %q", m[1]), Field: m[1]}
-		}
-		return p, ValidationError{Msg: "invalid JSON body"}
+	p := Preferences{HomeSections: []HomeSection{}}
+	var w *preferencesWire
+	if err := decodeStrict(r, &w); err != nil {
+		return p, err
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return p, ValidationError{Msg: "invalid JSON body"}
+	if w == nil {
+		return p, ValidationError{Msg: "body must be a JSON object"}
+	}
+	if w.AdminLocale != nil {
+		if err := decodeNonNull(w.AdminLocale, &p.AdminLocale, "admin_locale"); err != nil {
+			return p, err
+		}
 	}
 	if p.AdminLocale != "" && (len(p.AdminLocale) > 35 || !adminLocaleRe.MatchString(p.AdminLocale)) {
 		return p, ValidationError{Msg: "admin_locale must be a language tag such as en or he", Field: "admin_locale"}
 	}
-	if len(p.HomeSections) > maxHomeSections {
+	var sections []homeSectionWire
+	if w.HomeSections != nil {
+		if err := decodeNonNull(w.HomeSections, &sections, "home_sections"); err != nil {
+			return p, err
+		}
+	}
+	if len(sections) > maxHomeSections {
 		return p, ValidationError{Msg: fmt.Sprintf("home_sections allows at most %d sections", maxHomeSections), Field: "home_sections"}
 	}
-	seen := make(map[string]bool, len(p.HomeSections))
-	for _, s := range p.HomeSections {
-		if !homeSectionIDRe.MatchString(s.ID) {
-			return p, ValidationError{Msg: fmt.Sprintf("home section id %q must be lower-case letters, digits, - or _", s.ID), Field: "home_sections"}
+	seen := make(map[string]bool, len(sections))
+	for _, s := range sections {
+		if s.ID == nil || !homeSectionIDRe.MatchString(*s.ID) {
+			return p, ValidationError{Msg: "each home section needs an id of lower-case letters, digits, - or _", Field: "home_sections"}
 		}
-		if seen[s.ID] {
-			return p, ValidationError{Msg: fmt.Sprintf("home section %q is listed twice", s.ID), Field: "home_sections"}
+		if s.Visible == nil {
+			return p, ValidationError{Msg: fmt.Sprintf("home section %q needs visible true or false", *s.ID), Field: "home_sections"}
 		}
-		seen[s.ID] = true
-	}
-	if p.HomeSections == nil {
-		p.HomeSections = []HomeSection{}
+		if seen[*s.ID] {
+			return p, ValidationError{Msg: fmt.Sprintf("home section %q is listed twice", *s.ID), Field: "home_sections"}
+		}
+		seen[*s.ID] = true
+		p.HomeSections = append(p.HomeSections, HomeSection{ID: *s.ID, Visible: *s.Visible})
 	}
 	return p, nil
+}
+
+func decodeNonNull(raw json.RawMessage, v any, field string) error {
+	if string(raw) == "null" {
+		return ValidationError{Msg: field + " must not be null", Field: field}
+	}
+	return decodeStrict(bytes.NewReader(raw), v)
+}
+
+func decodeStrict(r io.Reader, v any) error {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		if m := unknownFieldRe.FindStringSubmatch(err.Error()); m != nil {
+			return ValidationError{Msg: fmt.Sprintf("unknown preference %q", m[1]), Field: m[1]}
+		}
+		return ValidationError{Msg: "invalid JSON body"}
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return ValidationError{Msg: "invalid JSON body"}
+	}
+	return nil
 }
 
 // Preferences returns the user's saved preferences, or the empty defaults

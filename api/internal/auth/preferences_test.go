@@ -32,6 +32,13 @@ func TestDecodePreferences(t *testing.T) {
 		{"empty section id", `{"home_sections":[{"id":"","visible":true}]}`, "home_sections"},
 		{"unknown section key", `{"home_sections":[{"id":"drafts","hidden":true}]}`, "hidden"},
 		{"trailing value", `{} {}`, "-"},
+		{"null body", `null`, "-"},
+		{"null locale", `{"admin_locale":null}`, "admin_locale"},
+		{"null sections", `{"home_sections":null}`, "home_sections"},
+		{"missing visible", `{"home_sections":[{"id":"drafts"}]}`, "home_sections"},
+		{"null visible", `{"home_sections":[{"id":"drafts","visible":null}]}`, "home_sections"},
+		{"null id", `{"home_sections":[{"id":null,"visible":true}]}`, "home_sections"},
+		{"null section", `{"home_sections":[null]}`, "home_sections"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

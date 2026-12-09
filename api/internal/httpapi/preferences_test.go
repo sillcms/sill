@@ -77,6 +77,10 @@ func TestPreferencesAPI(t *testing.T) {
 		"duplicate section": map[string]any{"home_sections": []map[string]any{{"id": "drafts", "visible": true}, {"id": "drafts", "visible": false}}},
 		"bad section id":    map[string]any{"home_sections": []map[string]any{{"id": "Drafts!", "visible": true}}},
 		"wrong type":        map[string]any{"home_sections": "drafts"},
+		"missing visible":   map[string]any{"home_sections": []map[string]any{{"id": "drafts"}}},
+		"null visible":      map[string]any{"home_sections": []map[string]any{{"id": "drafts", "visible": nil}}},
+		"null sections":     map[string]any{"admin_locale": "he", "home_sections": nil},
+		"null locale":       map[string]any{"admin_locale": nil},
 	} {
 		if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/me/preferences", contributor, body); status != fiber.StatusUnprocessableEntity {
 			t.Errorf("%s: put = %d %s, want 422", name, status, raw)
