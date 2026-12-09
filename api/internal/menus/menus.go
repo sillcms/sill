@@ -177,6 +177,16 @@ func (s *Store) byLocationLang(ctx context.Context, location, lang string) (Menu
 // Put creates or replaces one whole menu and records the site-wide publish tag
 // in the same transaction.
 func (s *Store) Put(ctx context.Context, location, lang string, in Input) (Menu, error) {
+	return s.save(ctx, location, lang, in, true)
+}
+
+// Create stores a new menu and returns ErrConflict when the location already
+// has a menu in lang, so a create can never empty an existing menu.
+func (s *Store) Create(ctx context.Context, location, lang string, in Input) (Menu, error) {
+	return s.save(ctx, location, lang, in, false)
+}
+
+func (s *Store) save(ctx context.Context, location, lang string, in Input, replace bool) (Menu, error) {
 	if err := validateLocation(location); err != nil {
 		return Menu{}, err
 	}
@@ -187,9 +197,12 @@ func (s *Store) Put(ctx context.Context, location, lang string, in Input) (Menu,
 		return Menu{}, err
 	}
 	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+		upsert := `ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()`
+		if !replace {
+			upsert = ""
+		}
 		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()
+			VALUES ($1, $2, $3, $4, $5) `+upsert+`
 			RETURNING `+menuCols, uuid.New(), location, lang, in.Name, in.Description))
 		if err != nil {
 			return m, err

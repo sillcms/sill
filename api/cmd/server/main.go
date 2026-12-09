@@ -211,6 +211,7 @@ func main() {
 		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
+		CDNTagHeader:   cdnTagHeader(cfg),
 		Media:          mediaDriver,
 		PublicAPIRate:  cfg.PublicAPIRate,
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
