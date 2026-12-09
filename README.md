@@ -2,7 +2,7 @@
 
 # Sill
 
-**A WordPress-style CMS rebuilt as one Go binary and an Astro front end.**
+**A self-hosted, open-source CMS in the spirit of WordPress, rebuilt as one Go binary and an Astro front end.**
 
 Publishing refreshes only the pages that changed, so there is no rebuild. No plugin code runs between visitors and the database.
 
@@ -50,7 +50,7 @@ docker compose --profile app up -d --build
 
 **Built for agents.** An [MCP server](docs/guides/mcp.md) exposes the content tools to Claude Code, Codex and other clients, authenticated with a per-user API token. Agents can also sign in to the admin API with OAuth 2.1 and PKCE, scoped to CMS capabilities. The site publishes an API catalog, OpenAPI documents and an agent card, and the repository carries [agent skills](skills/README.md) for building and reviewing the CMS itself.
 
-**Runs anywhere.** Sill needs PostgreSQL and a container host: Railway, a Hetzner server or any Docker host. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
+**Self-hosted, on any host.** Sill is free, open-source software that you run on your own server, the way you run WordPress from wordpress.org. There is no hosted Sill service and no paid plan. Sill needs PostgreSQL and a container host; the [hosting guide](docs/guides/hosting.md) recommends Railway, a Hetzner server or any Docker host, but you choose and run the host yourself. Storage, cache and publishing sit behind drivers, so moving hosts means changing settings, not code.
 
 ## How it works
 
@@ -142,7 +142,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
 | [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
 | [Backups](docs/guides/backups.md) | Database dumps, media backups and the restore drill |
-| [Hosting](docs/guides/hosting.md), [Docker](docs/guides/deploy-docker.md), [Railway](docs/guides/deploy-railway.md) | Where and how to deploy |
+| [Hosting](docs/guides/hosting.md), [Docker](docs/guides/deploy-docker.md), [Railway](docs/guides/deploy-railway.md) | Recommended hosts, and how to deploy Sill on your own server |
 | [API upgrade notes](docs/api/upgrading.md) | Breaking API changes and migration steps |
 
 ## Development
