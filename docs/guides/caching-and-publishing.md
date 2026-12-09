@@ -137,6 +137,8 @@ from the private API listener; the front door does not expose it publicly. The f
 not-found hit counts itself, with the latest referrer (origin and path only) and whether only crawlers
 have asked for the path, judged by User-Agent. Each hit is also counted per UTC day for 30 days. The admin
 endpoints list, filter, export and ignore these paths for editorial review; see the API reference.
+A static export served by another host reports its 404s through a beacon instead; see
+[Static mode on other hosts](hosting.md#static-mode-on-other-hosts).
 
 ## Cache lifetime and redirects in memory
 

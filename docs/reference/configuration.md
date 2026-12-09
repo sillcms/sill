@@ -68,6 +68,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |
+| `NOT_FOUND_BEACON_URL` | empty | For a static export (`OUTPUT=static`) served by another host: the absolute URL of the front door's not-found beacon, `https://<front door>/api/public/v1/not-found`. The exported 404 page then reports each missing path there, so the not-found log keeps filling. Read when the site is built. The CMS's own static builds never pass it, because the front door logs the 404s it serves itself; see [Hosting](../guides/hosting.md#static-mode-on-other-hosts) |
 | `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
