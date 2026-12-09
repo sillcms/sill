@@ -133,6 +133,8 @@ func publicAPIProblem(c fiber.Ctx, status int, code, detail string) error {
 
 func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
+	// Every publish purges the public API, whatever tags it carries.
+	d.setCDNTags(c, []string{publicAPITag})
 	if c.Path() == publicAPISearchPath {
 		// Runs after every exit, errors included: a search response may name an
 		// entry that is unpublished a moment later, and only the front door's own

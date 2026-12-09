@@ -1,0 +1,11 @@
+---
+interface Props {
+  url: string;
+}
+const { url } = Astro.props;
+---
+<meta name="not-found-beacon" content={url} data-not-found-beacon />
+<script>
+  import { sendNotFoundBeacon } from "../scripts/not-found-beacon";
+  sendNotFoundBeacon();
+</script>

@@ -1183,6 +1183,15 @@
           },
           {
             "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422."
           }
         ],
         "responses": {
@@ -1209,6 +1218,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -1794,6 +1806,70 @@
       }
     },
     "/api/v1/admin/menus/{location}/{lang}": {
+      "post": {
+        "operationId": "createMenu",
+        "summary": "Create a whole nested menu",
+        "description": "Refuses with 409 when the location already has a menu in this language, so a create never replaces one.",
+        "tags": [
+          "menus"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LocationPath"
+          },
+          {
+            "$ref": "#/components/parameters/LangPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Menu"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "put": {
         "operationId": "putMenu",
         "summary": "Create or replace a whole nested menu",

@@ -115,6 +115,7 @@ POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
+POST /api/v1/admin/menus/:location/:lang 2
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang 2
 POST /api/v1/admin/terms/move 2
 POST /api/v1/admin/terms/bulk-delete 2

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -30,5 +31,44 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 			})
 		}
 	}
+	if slices.Contains(cfg.Publishers, "cdn") {
+		// Last, so the CDN refetches only after a static build has switched over.
+		publishers = append(publishers, cdnPublisher(cfg, staticActive))
+	}
 	return publishers
+}
+
+// cdnPublisher purges the same tags the front door's own cache drops. Static
+// files carry only the site tag, and a static publish rebuilds every page.
+func cdnPublisher(cfg config.Config, staticActive func(context.Context) (bool, error)) deploy.Publisher {
+	cdn := deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+		URL: cfg.CDNPurgeURL, Method: cfg.CDNPurgeMethod,
+		AuthHeader: cfg.CDNPurgeAuthHeader, Auth: cfg.CDNPurgeAuth, Field: cfg.CDNPurgeField,
+	})
+	static := slices.Contains(cfg.Publishers, "static")
+	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
+		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)
+		if static {
+			// Like StaticPublisher, no mode check means always static. An
+			// unreadable mode purges site too: a wider purge is only slower.
+			active := true
+			if staticActive != nil {
+				a, err := staticActive(ctx)
+				active = a || err != nil
+			}
+			if active {
+				event.Tags = append(event.Tags, "site")
+			}
+		}
+		return cdn.Publish(ctx, event)
+	})
+}
+
+// cdnTagHeader names the response header that carries page tags to the CDN, so
+// the cdn publisher can purge by tag; without that publisher no header is sent.
+func cdnTagHeader(cfg config.Config) string {
+	if !slices.Contains(cfg.Publishers, "cdn") {
+		return ""
+	}
+	return cfg.CDNTagHeader
 }
