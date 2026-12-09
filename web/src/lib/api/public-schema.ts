@@ -234,6 +234,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -338,6 +340,8 @@ export interface components {
             slug: string;
             /** Format: int64 */
             count: number;
+            /** @description The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate */
+            robots: string;
         };
         TermArchivePage: {
             data: components["schemas"]["PublicEntry"][];

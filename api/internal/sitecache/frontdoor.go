@@ -60,7 +60,7 @@ type RedirectLookup interface {
 
 // NotFoundRecorder is implemented by redirects.Store.
 type NotFoundRecorder interface {
-	RecordNotFound(ctx context.Context, path string) (redirects.NotFound, error)
+	RecordNotFound(ctx context.Context, hit redirects.NotFoundHit) (redirects.NotFound, error)
 }
 
 type Config struct {
@@ -556,7 +556,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, _ = d.notFound.RecordNotFound(ctx, path)
+		_, _ = d.notFound.RecordNotFound(ctx, notFoundHit(c, path))
 		cancel()
 	}
 

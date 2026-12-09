@@ -1787,9 +1787,79 @@
     "/api/v1/admin/not-found": {
       "get": {
         "operationId": "listNotFound",
-        "summary": "Top 100 not-found paths by hits",
+        "summary": "Not-found paths by hits, filtered",
         "tags": [
           "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring of the path"
+          },
+          {
+            "name": "min_hits",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only paths with at least this many hits"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Only paths last seen on or after this UTC date"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Only paths last seen on or before this UTC date"
+          },
+          {
+            "name": "new",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Only paths no editor has marked seen"
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "List ignored paths instead of the others"
+          },
+          {
+            "name": "bots",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include paths only crawlers requested"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
         ],
         "responses": {
           "200": {
@@ -1807,6 +1877,284 @@
                       "items": {
                         "$ref": "#/components/schemas/NotFound"
                       }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/not-found/export": {
+      "get": {
+        "operationId": "exportNotFound",
+        "summary": "Not-found paths matching the list filters as CSV",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring of the path"
+          },
+          {
+            "name": "min_hits",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only paths with at least this many hits"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Only paths last seen on or after this UTC date"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Only paths last seen on or before this UTC date"
+          },
+          {
+            "name": "new",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Only paths no editor has marked seen"
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "List ignored paths instead of the others"
+          },
+          {
+            "name": "bots",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include paths only crawlers requested"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV with columns path, hits, hits_30d, first_seen, last_seen, referrer, bot, ignored_at, seen_at",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/not-found/seen": {
+      "post": {
+        "operationId": "markNotFoundSeen",
+        "summary": "Mark every logged not-found path seen",
+        "tags": [
+          "redirects"
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/not-found/ignore": {
+      "post": {
+        "operationId": "ignoreNotFoundPaths",
+        "summary": "Ignore up to 100 not-found paths",
+        "tags": [
+          "redirects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "paths"
+                ],
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "ignored"
+                      ],
+                      "properties": {
+                        "ignored": {
+                          "type": "integer",
+                          "format": "int64",
+                          "description": "How many of the paths were in the log"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/not-found/{path}/ignore": {
+      "post": {
+        "operationId": "ignoreNotFound",
+        "summary": "Ignore one not-found path",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The logged path, escaped as one segment (/old/ is %2Fold%2F)"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/redirects/counts": {
+      "get": {
+        "operationId": "redirectTabCounts",
+        "summary": "Redirect total and new not-found count for the admin tabs",
+        "tags": [
+          "redirects"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RedirectTabCounts"
                     }
                   }
                 }
@@ -3078,7 +3426,7 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Term"
+                      "$ref": "#/components/schemas/TermDetail"
                     }
                   }
                 }
@@ -3271,6 +3619,53 @@
       }
     },
     "/api/v1/admin/terms/{id}": {
+      "get": {
+        "operationId": "getTerm",
+        "summary": "Get a term",
+        "tags": [
+          "terms"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TermDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "put": {
         "operationId": "updateTerm",
         "summary": "Update a term",
@@ -3306,7 +3701,7 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Term"
+                      "$ref": "#/components/schemas/TermDetail"
                     },
                     "redirect": {
                       "oneOf": [
@@ -6183,6 +6578,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "robots": {
+            "type": "string",
+            "description": "Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap"
           }
         },
         "description": "Term SEO metadata; title and description override the matching archive template"
@@ -6246,6 +6645,45 @@
           "updated_at"
         ]
       },
+      "TermDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Term"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "search_appearance": {
+                "$ref": "#/components/schemas/TermSearchAppearance"
+              }
+            },
+            "required": [
+              "search_appearance"
+            ]
+          }
+        ]
+      },
+      "TermSearchAppearance": {
+        "type": "object",
+        "description": "Which search fields the term sets itself; a title or description it leaves blank uses the archive templates",
+        "properties": {
+          "own_title": {
+            "type": "boolean"
+          },
+          "own_description": {
+            "type": "boolean"
+          },
+          "noindex": {
+            "type": "boolean",
+            "description": "The term's own seo.robots contains noindex; the taxonomy default is not included"
+          }
+        },
+        "required": [
+          "own_title",
+          "own_description",
+          "noindex"
+        ]
+      },
       "CountedTerm": {
         "allOf": [
           {
@@ -6287,12 +6725,16 @@
                   "type": "string"
                 },
                 "description": "Languages of the term's translation group, its own included"
+              },
+              "search_appearance": {
+                "$ref": "#/components/schemas/TermSearchAppearance"
               }
             },
             "required": [
               "position",
               "entry_count",
-              "languages"
+              "languages",
+              "search_appearance"
             ]
           }
         ]
@@ -6592,6 +7034,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "suggestions": {
+            "type": "array",
+            "description": "The suggested targets in the same order, each with the reason it was picked",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedTarget"
+            }
           }
         },
         "required": [
@@ -6599,7 +7048,8 @@
           "hits",
           "first_seen",
           "last_seen",
-          "suggested_targets"
+          "suggested_targets",
+          "suggestions"
         ]
       },
       "NotFound": {
@@ -6612,6 +7062,11 @@
             "type": "integer",
             "format": "int64"
           },
+          "hits_30d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Hits in the last 30 UTC days"
+          },
           "first_seen": {
             "type": "string",
             "format": "date-time"
@@ -6619,13 +7074,78 @@
           "last_seen": {
             "type": "string",
             "format": "date-time"
+          },
+          "referrer": {
+            "type": "string",
+            "description": "Latest http(s) referrer without query or fragment; empty when none was sent"
+          },
+          "bot": {
+            "type": "boolean",
+            "description": "True while only crawlers have requested the path"
+          },
+          "ignored_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while the path is new"
           }
         },
         "required": [
           "path",
           "hits",
+          "hits_30d",
           "first_seen",
-          "last_seen"
+          "last_seen",
+          "referrer",
+          "bot",
+          "ignored_at",
+          "seen_at"
+        ]
+      },
+      "RedirectTabCounts": {
+        "type": "object",
+        "properties": {
+          "redirects": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_found_new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unseen not-found paths that are neither ignored nor crawler-only"
+          }
+        },
+        "required": [
+          "redirects",
+          "not_found_new"
+        ]
+      },
+      "SuggestedTarget": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "close_match",
+              "similar_words"
+            ]
+          }
+        },
+        "required": [
+          "target",
+          "reason"
         ]
       },
       "Media": {
