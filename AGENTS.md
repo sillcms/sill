@@ -2,14 +2,17 @@
 
 Rules for people and coding agents. Branches, commits and pull requests follow
 [CONTRIBUTING.md](CONTRIBUTING.md). Further Go rules (handler errors, language filters on content
-queries) are in `skills/go-expert/`.
+queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your task.
 
 ## How to work
-- When a task can be read two ways or a simpler approach exists, say so before you build. Name
-  anything unclear in your report instead of guessing.
+- State your assumptions. When a task can be read two ways or a simpler approach exists, say so
+  before you build. Name anything unclear in your report instead of guessing.
 - Write the least code that does the task: no features, options or abstractions nobody asked for, and
   no handling for cases that cannot happen.
-- Scope discipline: keep changes to the files your task names, and add new files rather than
+- Turn the task into a check you can run (for a bug, a test that reproduces it) and work until it
+  passes.
+- Every changed line traces to the task, and matches the surrounding style. Keep changes to the
+  files your task names, and add new files rather than
   reshaping shared ones. No drive-by refactors or edits in unrelated files; remove only the imports
   and helpers your own change left unused. Report a systemic issue separately instead of widening
   the change.
@@ -26,7 +29,7 @@ queries) are in `skills/go-expert/`.
 - A write that can change the public site calls the deploy notifier inside its transaction (see
   `content.Store.write`), so the change and its queued deploy commit or roll back together.
 - A new migration is a new file in `api/internal/db/migrations/` with the number you were given.
-  Never edit `00001_init.sql`. Migrations are forward-only and can rerun after a partial failure;
+  Never edit `00001_init.sql`. Migrations are forward-only and rerunnable after a partial failure;
   every foreign key column gets an index.
 - SQL takes values only as `$n` parameters. Never build SQL from input with `fmt.Sprintf` or string
   concatenation; a dynamic identifier must come from a fixed allow-list.
@@ -38,7 +41,7 @@ queries) are in `skills/go-expert/`.
   `web/test/inline.test.ts` enforces it.
 - TypeScript: fix the type instead of suppressing the error. No `@ts-ignore`, and no `!` or `as` cast
   to silence an error; `@ts-expect-error` only in tests that prove a call must not type-check.
-  `scripts/ts-suppressions.sh` enforces it.
+  `scripts/ts-suppressions.sh` enforces the `@ts-` directives; review catches `!` and `as`.
 - Comments state only a non-obvious why (see `skills/writing-comments/`).
 - A bug fix comes with a test that fails without the fix, when the failure is deterministic. Write
   tests that can fail on a real regression: no constants asserted back at themselves, no mocks
