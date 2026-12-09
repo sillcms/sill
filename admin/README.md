@@ -7,6 +7,7 @@ with the session cookie; API tokens stay for scripts and agents.
 ```sh
 bun install
 bun run dev        # http://localhost:5173, proxies /api to CMS_API_URL (default http://localhost:8795)
+                   # and media files (/media/…) to the site front door at CMS_SITE_URL (default http://localhost:8080)
 bun run typecheck
 bun run build      # static files in dist/
 ```
