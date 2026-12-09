@@ -29,6 +29,8 @@ type exportedEntrySnapshot struct {
 	SEO              any
 	PublishedAt      string
 	PublishAt        string
+	Excerpt          string
+	CoverMediaID     *uuid.UUID
 }
 
 func TestEntriesExportImportRoundTrip(t *testing.T) {
@@ -45,10 +47,21 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("create author: %v", err)
 	}
 	store := content.NewStore(pool, deploy.NotifierFunc(deploy.RecordTagsTx))
+	cover := uuid.New()
+	addCover := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
+			VALUES ($1, 'cover.png', 'cover.png', 'image/png', 1, '')`, cover); err != nil {
+			t.Fatalf("add cover media: %v", err)
+		}
+	}
+	addCover()
+	excerpt := "Stored custom excerpt"
 	body := json.RawMessage(`[{"_type":"block","children":[{"_type":"span","text":"Hello"}]}]`)
 	english, err := store.Create(ctx, content.Input{
 		Type: "post", Slug: "hello", Lang: "en", Title: "Hello",
 		Body: body, SEO: json.RawMessage(`{"description":"Hello description"}`),
+		CoverMediaID: content.OptionalID{Set: true, ID: &cover}, Excerpt: &excerpt,
 	}, &author)
 	if err != nil {
 		t.Fatalf("create English entry: %v", err)
@@ -86,6 +99,7 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 
 	var importedOut bytes.Buffer
 	stderr.Reset()
+	addCover()
 	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
 	}
@@ -152,6 +166,8 @@ func snapshotsByPath(t *testing.T, entries []content.Entry) map[string]exportedE
 			SEO:              jsonValue(t, entry.SEO),
 			PublishedAt:      exportTime(entry.PublishedAt),
 			PublishAt:        exportTime(entry.PublishAt),
+			Excerpt:          entry.Excerpt,
+			CoverMediaID:     entry.CoverMediaID,
 		}
 	}
 	return out
@@ -171,6 +187,38 @@ func jsonValue(t *testing.T, raw json.RawMessage) any {
 		t.Fatalf("decode embedded JSON: %v", err)
 	}
 	return value
+}
+
+func TestEntriesImportWithoutCoverMediaDropsCoverAndReportsIt(t *testing.T) {
+	pool := testdb.Open(t)
+	t.Setenv("DATABASE_URL", os.Getenv("TEST_DATABASE_URL"))
+	ctx := t.Context()
+
+	input := `{"type":"post","slug":"no-cover","lang":"en","title":"No cover","excerpt":"Kept","cover_media_id":"` + uuid.NewString() + `"}` + "\n" +
+		`{"type":"post","slug":"plain","lang":"en","title":"Plain"}` + "\n"
+	importFile := filepath.Join(t.TempDir(), "entries.jsonl")
+	if err := os.WriteFile(importFile, []byte(input), 0o600); err != nil {
+		t.Fatalf("write import: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
+		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "imported 2 entries" {
+		t.Errorf("entries import stdout = %q, want imported count", stdout.String())
+	}
+	if want := "1 entries imported without their cover image, which is not in this media library: post/en/no-cover\n"; stderr.String() != want {
+		t.Errorf("entries import stderr = %q, want %q", stderr.String(), want)
+	}
+	var excerpt string
+	var cover *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT excerpt, cover_media_id FROM entries WHERE slug = 'no-cover'`).Scan(&excerpt, &cover); err != nil {
+		t.Fatalf("load imported entry: %v", err)
+	}
+	if excerpt != "Kept" || cover != nil {
+		t.Errorf("imported entry excerpt %q cover %v, want the excerpt and no cover", excerpt, cover)
+	}
 }
 
 func TestEntriesImportFailureLeavesNothingBehind(t *testing.T) {
