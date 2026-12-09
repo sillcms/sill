@@ -19,4 +19,4 @@ Move repeated header, footer, navigation, article, card, and pagination markup i
 
 Do not add a content-selected component import path. If a fixed layout variant is needed, map a trusted, finite value in code; the current entry model has no page-template field.
 
-Category and tag archives read `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries`. Search, author archives, comments, custom types, and editor-selected templates have no shipped data API. Omit them or record them in the **Content features** epic.
+Category and tag archives read `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries`. Search uses `GET /api/public/v1/search` through `searchEntries`; the active theme must export `Search` and can override its presentation with `search.astro`. Author archives, comments, custom types, and editor-selected templates have no shipped data API. Omit them or record them in the **Content features** epic.

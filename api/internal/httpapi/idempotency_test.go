@@ -108,6 +108,36 @@ func TestIdempotencyKeyReplaysAdminCreate(t *testing.T) {
 	}
 }
 
+func TestIdempotencyReplaysLocationButNotRateLimitHeaders(t *testing.T) {
+	_, pool := newApp(t)
+	app := fiber.New()
+	const location = "/api/v1/admin/entries/created-id"
+	app.Post("/created", auth.Middleware(auth.NewStore(pool)), idempotency.Middleware(idempotency.NewStore(pool), nil), func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderLocation, location)
+		c.Set("RateLimit-Limit", "10")
+		return c.Status(fiber.StatusCreated).SendString("created")
+	})
+
+	status, _, firstHeaders := keyedPost(t, app, "/created", "header-replay", `{"x":1}`)
+	if status != http.StatusCreated {
+		t.Fatalf("first create status = %d, want 201", status)
+	}
+	if firstHeaders.Get(fiber.HeaderLocation) != location || firstHeaders.Get("RateLimit-Limit") != "10" {
+		t.Fatalf("first response headers Location=%q RateLimit-Limit=%q, want test headers", firstHeaders.Get(fiber.HeaderLocation), firstHeaders.Get("RateLimit-Limit"))
+	}
+
+	status, _, replayHeaders := keyedPost(t, app, "/created", "header-replay", `{"x":1}`)
+	if status != http.StatusCreated {
+		t.Fatalf("replayed create status = %d, want 201", status)
+	}
+	if got := replayHeaders.Get(fiber.HeaderLocation); got != location {
+		t.Fatalf("replayed Location = %q, want %q", got, location)
+	}
+	if got := replayHeaders.Get("RateLimit-Limit"); got != "" {
+		t.Fatalf("replayed RateLimit-Limit = %q, want the time-specific header omitted", got)
+	}
+}
+
 func TestIdempotencyKeyWithDifferentBodyIs422(t *testing.T) {
 	app, _ := newApp(t)
 	firstBody := `{"type":"post","slug":"idempotent-first","lang":"en","title":"First"}`

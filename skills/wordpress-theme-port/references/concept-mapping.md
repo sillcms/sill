@@ -4,19 +4,27 @@ Use these mappings to assign responsibility, not to translate WordPress line by 
 
 ## Template hierarchy
 
-Astro routes are explicit. The catch-all route currently resolves all CMS entries and language blog indexes.
+Astro routes are explicit. The catch-all route resolves CMS entries, language blog indexes, term archives, and searches; `web/src/pages/404.astro` owns not-found output. Inside the active theme, the first matching Astro file wins.
 
-| WordPress template | Current destination | Constraint |
+| WordPress template | Astro template | Constraint |
 | --- | --- | --- |
-| `front-page.php` | `web/src/pages/[...path].astro`, home resolution | Home is a `page` with slug `home` |
-| `home.php`, `archive.php` | catch-all blog resolution | Lists published `post` entries for one language |
-| `single.php` | catch-all entry resolution | `post` path comes from `entryPath` |
-| `page.php` | catch-all entry resolution | `page` path comes from `entryPath` |
-| `page-{slug}.php` | `page-<slug>.astro` in the active theme | No editor-selected page-template field exists |
-| `404.php` | `web/src/pages/404.astro` and the theme's `404.astro` | Return status 404 and `site` cache tag |
+| `front-page.php` | catch-all home resolution, using the active theme's resolved entry template | Home is a `page` with slug `home` unless settings choose another entry |
+| `home.php` | `archive-post.astro` | Lists published `post` entries for one language |
+| `archive.php` | `archive.astro` | Generic archive fallback |
+| `single-post-{slug}.php` | `single-post-<slug>.astro` | Most specific post template |
+| `single-post.php` | `single-post.astro` | Post type template |
+| `single.php` | `single.astro` | Generic single-entry template |
+| `page-{slug}.php` | `page-<slug>.astro` | Most specific page template; no editor-selected page-template field exists |
+| `page.php` | `page.astro` | Page type template |
+| `singular.php` | `singular.astro` | Shared post and page fallback |
+| `category-{slug}.php` | `category-<slug>.astro` | Category archive; data comes from `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries` |
+| `category.php` | `category.astro` | Category fallback; tag the page `term:<id>` and `list:post:<lang>` |
+| `tag-{slug}.php` | `tag-<slug>.astro` | Tag archive; data comes from the same term archive endpoint |
+| `tag.php` | `tag.astro` | Tag fallback |
+| `search.php` | `search.astro` | Uses the public search read; invalid or busy searches are not cached |
+| `404.php` | `404.astro` | Return status 404 and `site` cache tag |
+| `index.php` | `index.astro` | Final template fallback |
 | `header.php`, `footer.php` | The theme's `Layout.astro` or components it calls | Keep shared SEO and theme contracts |
-| category/tag archive | `GET /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Tag the page `term:<id>` and `list:post:<lang>` |
-| search template | `search.astro` in the active theme | Uses the public search read; invalid or busy searches are not cached |
 | author/date archive | explicit Astro route if fixed data suffices | No public author archive helper exists |
 | `single-{post_type}.php`, custom-type archive | not built | Entry type is restricted to `post` and `page` |
 | `comments.php` | not built | Track comments in **Content features** |
@@ -51,7 +59,7 @@ Media upload and metadata administration exist, but `web/src/lib/cms.ts` has no 
 | `get_the_date()` | `entry.published_at` or `entry.updated_at` |
 | language switcher | detail translations plus `entryPath`; language indexes use `blogPath`/`homePath` |
 | `get_terms()`, `get_the_terms()` | `GET /api/public/v1/terms`, and the `terms` array on each public entry |
-| `get_search_form()` | fixed visual form only; search backend not built |
+| `get_search_form()` | form markup in the theme's `Search` component | Server search uses the public search API; static output does not enumerate search pages |
 
 WordPress conditional tags become route knowledge. Use the resolved route kind for front page, entry, blog index, and 404 state instead of global flags or repeated pathname parsing.
 

@@ -137,6 +137,10 @@ func TestEntryTranslationsRedactsForeignSiblings(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("foreign entry status = %d body %s, want 403", status, raw)
 	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+translated.ID.String()+"/translations", author, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("foreign entry translations status = %d body %s, want 403", status, raw)
+	}
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+source.ID.String()+"/translations", author, nil)
 	if status != http.StatusOK {
 		t.Fatalf("translations status = %d body %s, want 200", status, raw)

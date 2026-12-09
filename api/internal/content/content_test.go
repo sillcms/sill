@@ -142,6 +142,8 @@ func TestImageBlockValidation(t *testing.T) {
 
 	srcErr := "body[2]: image src must be a /media/ path"
 	altErr := "body[2]: image alt must be a string"
+	decorativeErr := "body[2]: image decorative must be a boolean"
+	decorativeAltErr := "body[2]: decorative image alt must be empty"
 	widthErr := "body[2]: image width must be a positive integer"
 	heightErr := "body[2]: image height must be a positive integer"
 	tests := []struct {
@@ -163,6 +165,9 @@ func TestImageBlockValidation(t *testing.T) {
 		{"negative height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":-1`, heightErr},
 		{"non-number height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":"480"`, heightErr},
 		{"valid media path", `"src":"/media/diagram.png","alt":"","width":640,"height":480`, ""},
+		{"valid decorative image", `"src":"/media/diagram.png","alt":"","decorative":true,"width":640,"height":480`, ""},
+		{"non-boolean decorative", `"src":"/media/diagram.png","alt":"","decorative":"yes","width":640,"height":480`, decorativeErr},
+		{"decorative with alt", `"src":"/media/diagram.png","alt":"Diagram","decorative":true,"width":640,"height":480`, decorativeAltErr},
 		{"absolute URL", `"src":"https://cdn.example.test/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
 		{"parent segment", `"src":"/media/../admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
 		{"encoded parent segment", `"src":"/media/%2e%2e/admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},

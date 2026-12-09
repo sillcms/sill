@@ -21,6 +21,7 @@ GET /api/public/v1/openapi.json 1
 GET /api/public/v1 1
 GET /api/v1/admin/password-reset/requirements 1
 GET /api/v1/admin/security/two-factor 1
+GET /api/v1/admin/security/passkeys 1
 GET /api/v1/admin 1
 GET /api/v1/admin/session 1
 GET /api/v1/admin/sessions 1
@@ -77,6 +78,10 @@ POST /api/v1/admin/password-reset 1
 POST /api/v1/admin/security/two-factor 1
 POST /api/v1/admin/security/two-factor/verify 1
 POST /api/v1/admin/security/two-factor/recovery-codes 1
+POST /api/v1/admin/session/passkey/begin 1
+POST /api/v1/admin/session/passkey/finish 1
+POST /api/v1/admin/security/passkeys/register/begin 1
+POST /api/v1/admin/security/passkeys/register/finish 1
 POST /api/v1/admin 1
 POST /api/v1/admin/redirects 3
 POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
@@ -113,6 +118,7 @@ DELETE /mcp 1
 DELETE /api/public/v1 1
 DELETE /api/public/v1 1
 DELETE /api/v1/admin/security/two-factor 1
+DELETE /api/v1/admin/security/passkeys/:id 1
 DELETE /api/v1/admin 1
 DELETE /api/v1/admin/session 1
 DELETE /api/v1/admin/sessions 1
@@ -148,6 +154,7 @@ PATCH / 2
 PATCH /mcp 1
 PATCH /api/public/v1 1
 PATCH /api/public/v1 1
+PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 1
 PATCH /api/v1/admin/media/:id 2
 QUERY / 2

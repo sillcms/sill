@@ -137,8 +137,14 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
-| `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password` or `reauth_totp` |
+| `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password`, `reauth_totp` or `passkey` |
+| `POST /api/v1/admin/session/passkey/begin` | none | Start a usernameless passkey sign-in and return WebAuthn assertion options; passkey routes are 404 when `PASSKEYS_ENABLED` is false |
+| `POST /api/v1/admin/session/passkey/finish` | none | Sign in with the browser's PublicKeyCredential JSON; sets a verified `cms_session` cookie and satisfies two-step verification |
 | `POST /api/v1/admin/session/two-factor` | pending session | Complete a password sign-in with either `code` (six-digit authenticator code) or `recovery_code`; rotates the pending `cms_session` cookie into a verified session |
+| `GET /api/v1/admin/security/passkeys` | session cookie | List the signed-in user's passkeys; API tokens are refused |
+| `POST /api/v1/admin/security/passkeys/register/begin` | session cookie | Start adding a passkey with the current password and return WebAuthn creation options; API tokens are refused |
+| `POST /api/v1/admin/security/passkeys/register/finish` | session cookie | Store a passkey attestation with an optional display `name`; API tokens are refused |
+| `PATCH/DELETE /api/v1/admin/security/passkeys/:id` | session cookie | Rename or remove one of the signed-in user's passkeys; delete requires the current password and API tokens are refused |
 | `GET/POST/DELETE /api/v1/admin/security/two-factor` | session cookie | Read two-step verification status, start authenticator enrollment with the current password (the response shows the otpauth URI and ten recovery codes once), or disable it with the current password or current `code` when policy does not require the user's role; API tokens are refused |
 | `POST /api/v1/admin/security/two-factor/verify` | session cookie | Enable a pending authenticator enrollment with `code`; rate limited; API tokens are refused |
 | `POST /api/v1/admin/security/two-factor/recovery-codes` | session cookie | Replace recovery codes with the current password or current `code` and return the new plaintext set once; API tokens are refused |
@@ -172,12 +178,13 @@ Terms carry a smaller `seo` object with `title` and `description`. Those per-ter
 An image block has this shape:
 
 ```text
-{"_type":"image","_key"?:string,"src":string,"alt":string,"caption"?:string,"width":int,"height":int}
+{"_type":"image","_key"?:string,"src":string,"alt":string,"decorative"?:boolean,"caption"?:string,"width":int,"height":int}
 ```
 
-`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses replace
-`alt` and `caption` with the media library text for the entry language, falling back to the default language.
-`alt` may be empty only for a decorative image. `width` and `height` are positive pixel sizes.
+`src` is a site path starting with `/media/`, as returned by a media upload. Public entry responses fill empty
+`alt` and `caption` values from the media library text for the entry language, falling back to the default language;
+text saved on the block wins. Set `decorative` to true for a decorative image: its `alt` must be empty and stays empty
+instead of falling back to the media library. `width` and `height` are positive pixel sizes.
 
 Translations share a `translation_group`. A caller can attach a new entry to an existing group only
 when their role would also let them edit the entry already in that group.

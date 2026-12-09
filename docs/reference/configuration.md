@@ -34,6 +34,9 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `TWO_FACTOR_ENABLED` | `false` | Enables the two-step verification API. It is off by default until the admin screens ship. While off, sign-in skips the authenticator code even for enrolled users; turning it back on restores the code step for them |
 | `TOTP_ENCRYPTION_KEY` | required in production when enabled | Secret (at least 16 characters) encrypting authenticator TOTP secrets in the database; use an independent long random value. In development, empty generates a random key for each process. Changing the key makes existing authenticator secrets unreadable, so the code step returns 409 `two-step verification key changed`; set a fixed key in development before enrolling. A changed key cannot recover existing rows: remove them from `user_totp` on the development database and enroll again |
 | `TOTP_ISSUER` | `Go CMS` | Issuer authenticator apps show for CMS accounts |
+| `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
+| `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
+| `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
 | `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions (Go duration) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
@@ -68,6 +71,8 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |
+
+`SITE_URL` is read once when each process starts. `/.well-known/ard.json` and `/.well-known/agent.json` use it for absolute URLs and are publicly cacheable for one hour, so changing `SITE_URL` requires a restart, and shared caches can keep the old origin for up to one hour.
 
 The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
 
