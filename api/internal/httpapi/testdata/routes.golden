@@ -50,6 +50,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
+GET /api/v1/admin/integrations 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2

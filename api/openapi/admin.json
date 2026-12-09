@@ -59,6 +59,9 @@
       "name": "languages"
     },
     {
+      "name": "integrations"
+    },
+    {
       "name": "oauth"
     },
     {
@@ -3776,6 +3779,74 @@
         }
       }
     },
+    "/api/v1/admin/integrations": {
+      "get": {
+        "operationId": "integrationDirectory",
+        "summary": "Integration directory with connection status",
+        "description": "Every provider the CMS can connect to, in display order, with its last known status: connected, attention or not_connected (no status stored). stale is true when a connected or attention status was never checked or was last checked more than 24 hours ago. status and category filter items; counts always cover every provider, so a filter that matches nothing returns an empty items array with the full counts. Status only: no credentials or tokens. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "connected",
+                "attention",
+                "not_connected"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "analytics",
+                "messaging",
+                "translation"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/IntegrationDirectory"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -6962,6 +7033,99 @@
           "is_default": {
             "type": "boolean",
             "description": "Only true is accepted on a language that is not the default"
+          }
+        }
+      },
+      "Integration": {
+        "type": "object",
+        "required": [
+          "provider",
+          "name",
+          "category",
+          "description",
+          "status",
+          "summary",
+          "last_checked_at",
+          "stale"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "analytics",
+              "messaging",
+              "translation"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "connected",
+              "attention",
+              "not_connected"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line on the connection's state; empty when not connected"
+          },
+          "last_checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IntegrationDirectory": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Integration"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "description": "Providers per status, before filtering",
+            "required": [
+              "connected",
+              "attention",
+              "not_connected",
+              "total"
+            ],
+            "properties": {
+              "connected": {
+                "type": "integer"
+              },
+              "attention": {
+                "type": "integer"
+              },
+              "not_connected": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              }
+            }
           }
         }
       },
