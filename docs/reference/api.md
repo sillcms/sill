@@ -215,7 +215,10 @@ A redirect also reports `entry_id` when an entry's URL change created it, `creat
 `hits_30d`, the times the front door served it in the last 30 days. Hits are counted in memory and
 written every 30 seconds, so the newest hits show up after the next write.
 
-Create and update refuse a `301`, `302` or `307` whose target leads back to its source through other
-redirects (`422`, field `target`), and return a `check` beside `data`: the
+Create, update, import and bulk create refuse a `301`, `302` or `307` that would send some visitor
+in a loop through it (`422`, field `target`): the check follows chains from every rule's source and
+target, so a pattern reaching an exact rule counts, and it includes the site's own redirect that adds
+a trailing slash, so `/old/` to `/old` is a loop. Redirect writes run one at a time. Create and update
+also return a `check` beside `data`: the
 [test](#api) result for the source, or for a pattern a sample path with each parameter set to its
 name.

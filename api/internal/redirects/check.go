@@ -82,7 +82,7 @@ func (s *Store) Test(ctx context.Context, in TestInput) (TestResult, error) {
 func test(ctx context.Context, q pgx.Tx, t *Table, path string) (TestResult, error) {
 	res := TestResult{Path: path}
 	res.Chain, res.Loop = t.Follow(path)
-	if len(res.Chain) > 0 {
+	if len(res.Chain) > 0 && !res.Chain[0].Slash {
 		first := res.Chain[0]
 		res.Rule, res.Target = &first.Rule, first.Target
 	}
@@ -93,7 +93,7 @@ func test(ctx context.Context, q pgx.Tx, t *Table, path string) (TestResult, err
 		res.Destination = path
 	default:
 		last := res.Chain[len(res.Chain)-1]
-		if !sendsLocation(last.Rule.Status) {
+		if !last.Slash && !sendsLocation(last.Rule.Status) {
 			return res, nil
 		}
 		dest, local := localTargetPath(last.Target)
@@ -114,19 +114,32 @@ func checkRule(ctx context.Context, q pgx.Tx, t *Table, r Redirect) (TestResult,
 }
 
 // checkLoop returns a ValidationError when saving in, under id, would make a
-// visitor to its source (or to a sample path it matches) loop through it.
+// visitor loop through it. A pattern matches paths no sample can cover, so the
+// chain is followed from the rule's own sample path and from every other
+// rule's source and local target: any concrete path the new rule can be
+// reached from through an existing rule is among them.
 func checkLoop(list []Redirect, id uuid.UUID, in Input) error {
 	if !sendsLocation(in.Status) {
 		return nil
 	}
-	t := NewTable(withRule(list, Redirect{ID: id, SourcePath: in.SourcePath, Target: in.Target, Status: in.Status}))
-	hops, loop := t.Follow(samplePath(in.SourcePath))
-	if !loop {
-		return nil
+	rules := withRule(list, Redirect{ID: id, SourcePath: in.SourcePath, Target: in.Target, Status: in.Status})
+	t := NewTable(rules)
+	starts := map[string]bool{}
+	for _, r := range rules {
+		starts[samplePath(r.SourcePath)] = true
+		if target, local := localTargetPath(r.Target); local {
+			starts[target] = true
+		}
 	}
-	for _, hop := range hops {
-		if hop.Rule.SourcePath == in.SourcePath {
-			return ValidationError{Msg: "target leads back to source_path through other redirects", Field: "target"}
+	for start := range starts {
+		hops, loop := t.Follow(start)
+		if !loop {
+			continue
+		}
+		for _, hop := range hops {
+			if !hop.Slash && hop.Rule.SourcePath == in.SourcePath {
+				return ValidationError{Msg: "target leads back to source_path through other redirects", Field: "target"}
+			}
 		}
 	}
 	return nil

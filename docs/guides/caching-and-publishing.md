@@ -130,7 +130,8 @@ so hard 410/451 responses no longer depend on a CDN. When a published entry's UR
 example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
 
 At static build time `web/src/pages/_redirects.ts` still emits `_redirects` in the
-Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
+Cloudflare Pages / Netlify format, with `:name` and `/*` patterns as they are and the rules in the
+front door's order. Only 301, 302 and 307 are real rules in that file format; 410 and
 451 rows are emitted as comments for hosts that cannot represent them. The build reads the table
 from the private API listener; the front door does not expose it publicly. The front door upserts
 not-found hit counts itself, and the admin endpoint returns the 100 most-hit paths for editorial review.

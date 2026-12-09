@@ -48,7 +48,7 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 		return nil, ValidationError{Msg: fmt.Sprintf("send between 1 and %d redirects", MaxImportRows), Field: "redirects"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]RowResult, error) {
-		list, err := listAll(ctx, tx)
+		list, err := lockedRules(ctx, tx)
 		if err != nil {
 			return nil, err
 		}

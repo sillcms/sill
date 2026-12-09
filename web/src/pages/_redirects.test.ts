@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Language, Redirect, Term } from "../lib/cms";
-import { commentLine, firstPageLines, redirectLine } from "./_redirects";
+import { byPrecedence, commentLine, firstPageLines, redirectLine } from "./_redirects";
 
 const redirect = (source_path: string, target: string, status: Redirect["status"] = 301): Redirect => ({
   id: "id",
@@ -19,10 +19,35 @@ test("redirectLine writes safe redirects", () => {
   expect(redirectLine(redirect("/*", "/"))).toBe("/* / 301");
 });
 
-test("redirectLine drops sources the host would read as nested wildcards, placeholders or force flags", () => {
-  for (const source of ["/old/*/x", "/blog/:slug", "/old!"]) {
+test("redirectLine writes named-parameter patterns the API accepts", () => {
+  expect(redirectLine(redirect("/news/:slug/", "/blog/:slug/"))).toBe("/news/:slug/ /blog/:slug/ 301");
+  expect(redirectLine(redirect("/:lang/docs/*", "https://docs.example.test/:lang/:splat", 302))).toBe(
+    "/:lang/docs/* https://docs.example.test/:lang/:splat 302",
+  );
+});
+
+test("redirectLine drops sources the API refuses: nested wildcards, bad or repeated names, force flags", () => {
+  for (const source of ["/old/*/x", "/blog/:1st", "/blog/:", "/:a/:a", "/blog/:splat", "/old!"]) {
     expect(redirectLine(redirect(source, "/"))).toBeNull();
   }
+});
+
+test("redirectLine drops named-parameter targets that could not expand the same way", () => {
+  const cases: [string, string][] = [
+    ["/news/:slug/", "/blog/?q=:slug"],
+    ["/news/:slug/", "https://:slug.example.test/"],
+    ["/news/:slug/", "/blog/:other/"],
+    ["/news/:slug/", "/blog/:splat"],
+  ];
+  for (const [source, target] of cases) {
+    expect(redirectLine(redirect(source, target))).toBeNull();
+  }
+});
+
+test("byPrecedence orders rules the way the front door picks them", () => {
+  const sources = ["/blog/*", "/:lang/x/", "/blog/:slug/", "/blog/exact/", "/a/"];
+  const ordered = sources.map((s) => redirect(s, "/elsewhere/")).sort(byPrecedence).map((r) => r.source_path);
+  expect(ordered).toEqual(["/a/", "/blog/exact/", "/blog/:slug/", "/blog/*", "/:lang/x/"]);
 });
 
 test("redirectLine drops sources and targets that are not site paths", () => {

@@ -152,6 +152,16 @@ func listAll(ctx context.Context, q Querier) ([]Redirect, error) {
 	return collect(q.Query(ctx, selectRedirects+` ORDER BY r.source_path`))
 }
 
+// lockedRules reads every redirect after blocking other writers until tx ends,
+// so two saves cannot each pass the loop check and then form a loop together.
+// Readers, the front door's reload included, are not blocked.
+func lockedRules(ctx context.Context, tx pgx.Tx) ([]Redirect, error) {
+	if _, err := tx.Exec(ctx, `LOCK TABLE redirects IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return nil, err
+	}
+	return listAll(ctx, tx)
+}
+
 // Filter narrows the admin redirect list. Query matches source_path or target
 // as a case-insensitive substring, Match is MatchExact or MatchPattern, and
 // Status is one redirect status; zero values do not filter.
@@ -262,7 +272,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Saved, erro
 // save runs a redirect write and its deploy notification in one transaction.
 func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx.Tx) (uuid.UUID, error)) (Saved, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Saved, error) {
-		list, err := listAll(ctx, tx)
+		list, err := lockedRules(ctx, tx)
 		if err != nil {
 			return Saved{}, err
 		}

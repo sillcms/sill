@@ -260,24 +260,48 @@ func (t *Table) Lookup(path string) (Redirect, string, bool) {
 	return r, target, true
 }
 
-// Hop is one redirect followed from Path.
+// Hop is one redirect followed from Path. Slash marks the site's own
+// redirect that adds a trailing slash; its Rule is empty.
 type Hop struct {
 	Path   string   `json:"path"`
 	Rule   Redirect `json:"rule"`
 	Target string   `json:"target"`
+	Slash  bool     `json:"slash,omitempty"`
 }
 
-// Follow walks the redirects a visitor to path would follow. It stops at a
-// path no rule matches, a target outside the site, a status without a
-// Location, or a path seen before, which it reports as a loop. A chain longer
-// than maxHops also counts as a loop.
+// slashRedirect returns the address the site redirects path to when no rule
+// matches it: the renderer (trailingSlash "always") and static mode add a
+// trailing slash to a path whose last segment is not a file name.
+func slashRedirect(path string) (string, bool) {
+	last := path[strings.LastIndexByte(path, '/')+1:]
+	if last == "" || strings.Contains(last, ".") {
+		return "", false
+	}
+	return path + "/", true
+}
+
+// Follow walks the redirects a visitor to path would follow, including the
+// site's trailing-slash redirect. It stops at a path nothing redirects, a
+// target outside the site, a status without a Location, or a path seen
+// before, which it reports as a loop. A chain longer than maxHops also counts
+// as a loop.
 func (t *Table) Follow(path string) ([]Hop, bool) {
 	hops := []Hop{}
 	seen := map[string]bool{path: true}
 	for len(hops) < maxHops {
 		r, target, ok := t.Lookup(path)
 		if !ok {
-			return hops, false
+			next, slash := slashRedirect(path)
+			if !slash {
+				return hops, false
+			}
+			hops = append(hops, Hop{Path: path, Target: next, Slash: true})
+			if seen[next] {
+				return hops, true
+			}
+			seen[next] = true
+			path = next
+			continue
 		}
 		hops = append(hops, Hop{Path: path, Rule: r, Target: target})
 		next, local := localTargetPath(target)

@@ -366,3 +366,37 @@ func TestHitCounterFlushesThirtyDays(t *testing.T) {
 		t.Fatalf("hit day rows = %d, %v; want the 30-day-old row pruned", days, err)
 	}
 }
+
+func TestCheckLoopFollowsConcreteRulesAPatternReaches(t *testing.T) {
+	list := []Redirect{{SourcePath: "/new/x/", Target: "/old/x/", Status: 301}}
+	err := checkLoop(list, uuid.Nil, Input{SourcePath: "/old/*", Target: "/new/:splat", Status: 301})
+	var v ValidationError
+	if !errors.As(err, &v) || v.Field != "target" {
+		t.Fatalf("checkLoop = %v, want a loop through /new/x/", err)
+	}
+	list = []Redirect{{SourcePath: "/old/*", Target: "/new/:splat", Status: 301}}
+	if err := checkLoop(list, uuid.Nil, Input{SourcePath: "/new/x/", Target: "/old/x/", Status: 301}); !errors.As(err, &v) {
+		t.Fatalf("checkLoop for the exact rule = %v, want a loop through /old/*", err)
+	}
+	if err := checkLoop(list, uuid.Nil, Input{SourcePath: "/new/x/", Target: "/elsewhere/x/", Status: 301}); err != nil {
+		t.Fatalf("checkLoop without a loop = %v", err)
+	}
+}
+
+func TestFollowIncludesTrailingSlashRedirect(t *testing.T) {
+	table := NewTable([]Redirect{{SourcePath: "/old/", Target: "/old", Status: 301}})
+	hops, loop := table.Follow("/old/")
+	if !loop || len(hops) != 2 || !hops[1].Slash {
+		t.Fatalf("Follow(/old/) = %+v, loop %v; want /old/ -> /old -> /old/ reported as a loop", hops, loop)
+	}
+	if hops, loop := table.Follow("/robots.txt"); loop || len(hops) != 0 {
+		t.Fatalf("Follow(/robots.txt) = %+v, %v; want no hops for a file name", hops, loop)
+	}
+	var v ValidationError
+	if err := checkLoop(nil, uuid.Nil, Input{SourcePath: "/old/", Target: "/old", Status: 301}); !errors.As(err, &v) {
+		t.Fatalf("checkLoop(/old/ -> /old) = %v, want a loop", err)
+	}
+	if err := checkLoop(nil, uuid.Nil, Input{SourcePath: "/old/", Target: "/new", Status: 301}); err != nil {
+		t.Fatalf("checkLoop(/old/ -> /new) = %v, want no loop", err)
+	}
+}
