@@ -29,9 +29,11 @@ GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed aut
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/not-found none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/not-found/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/oauth/grants none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/password-reset/requirements none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/redirects/counts none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
@@ -58,6 +60,9 @@ POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passe
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/not-found/seen none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/password-reset none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/security/passkeys/register/begin none=401 administrator=403 author=403 contributor=403 editor=403

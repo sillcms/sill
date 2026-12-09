@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/redirects"
 )
 
 var (
@@ -123,7 +125,7 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers)
 		}
 	}
-	recordStaticNotFound(notFound, requestPath)
+	recordStaticNotFound(notFound, notFoundHit(c, requestPath))
 	if file := s.resolveOne("404.html"); file != "" {
 		if data, readErr := os.ReadFile(file); readErr == nil {
 			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers)
@@ -136,12 +138,12 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 	return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 }
 
-func recordStaticNotFound(notFound NotFoundRecorder, requestPath string) {
+func recordStaticNotFound(notFound NotFoundRecorder, hit redirects.NotFoundHit) {
 	if notFound == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	_, _ = notFound.RecordNotFound(ctx, requestPath)
+	_, _ = notFound.RecordNotFound(ctx, hit)
 	cancel()
 }
 

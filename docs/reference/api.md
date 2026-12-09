@@ -158,7 +158,8 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET/PUT /api/v1/admin/security/password-policy` | administrator | Read or replace new-password rules: `min_length` 8-128 (default 12) and `breach_check`. With `breach_check` on, reset passwords are checked against Pwned Passwords by k-anonymity; listed passwords are refused and a failed check refuses the reset |
 | `GET/POST /api/v1/admin/redirects` | editor | List, create redirects; a source ending in `/*` is a pattern and its target may use `:splat` |
 | `PUT/DELETE /api/v1/admin/redirects/:id` | editor | Update, delete a redirect |
-| `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths with up to 3 published-entry target suggestions (`limit` default 50, max 100) |
+| `GET /api/v1/admin/redirects/suggestions` | editor | Most-hit not-found paths that are not ignored, with up to 3 published-entry target suggestions (`limit` default 50, max 100). `suggestions` lists each target with a `reason`: `close_match` (the slugs differ by at most a third of their length) or `similar_words` (they share a word of 3 or more characters); `suggested_targets` holds the same targets as plain strings |
+| `GET /api/v1/admin/redirects/counts` | editor | Tab counts: `redirects` (all redirects) and `not_found_new` (not-found paths not yet marked seen, not ignored and not crawler-only) |
 | `GET/POST /api/v1/admin/terms` | editor | List or create categories and tags. The list filters by `taxonomy`, `lang`, `q` (name or slug) and `unused=true`, orders by taxonomy, language, `position` and name, and answers `{"data", "total"}`; each term adds `position`, `entry_count` (entries in its language, trash excluded) and `languages` (its translation group's languages) |
 | `POST /api/v1/admin/terms/move` | editor | Set the manual order from `{"term_ids"}`: each term's `position` becomes its index. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered (at most 100). The public site ignores the order |
 | `POST /api/v1/admin/terms/bulk-delete` | editor | Delete every term in `{"term_ids"}` (1 to 100), or none when an id is unknown |
@@ -171,7 +172,11 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `DELETE /api/v1/admin/menus/:id` | editor | Delete a navigation menu |
 | `GET /api/v1/admin/settings` | administrator | Read site settings, including the read-only `default_language` |
 | `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `site_url`, `maintenance_mode`, `robots_txt`, `scheduled_publishing`, `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library. A save republishes every page, unless `site_url` is the only value that changed |
-| `GET /api/v1/admin/not-found` | editor | Top 100 not-found paths by hits |
+| `GET /api/v1/admin/not-found` | editor | Not-found paths by hits, with `hits_30d`, latest `referrer`, `bot`, `ignored_at` and `seen_at`. Filters: `q` (path substring), `min_hits`, `from`/`to` (UTC dates, inclusive, on last seen), `new=true` (not yet marked seen), `ignored=true` (ignored paths instead of the rest), `bots=true` (include paths only crawlers requested); `limit` default 50, max 100, and `offset` |
+| `GET /api/v1/admin/not-found/export` | editor | The same filtered rows as CSV (`path,hits,hits_30d,first_seen,last_seen,referrer,bot,ignored_at,seen_at`), without paging |
+| `POST /api/v1/admin/not-found/:path/ignore` | editor | Ignore one logged path, escaped as a single segment (`/old/` is `%2Fold%2F`); `404` when it is not in the log |
+| `POST /api/v1/admin/not-found/ignore` | editor | Ignore `{"paths": [...]}` (1 to 100); returns `{"ignored": n}`, the number found in the log |
+| `POST /api/v1/admin/not-found/seen` | editor | Mark every logged path seen, so `not_found_new` drops to 0 |
 | `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
 | `POST /api/v1/admin/media/uploads/:id/complete` | author | Verify the uploaded object and make the media row live |
