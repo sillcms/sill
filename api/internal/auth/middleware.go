@@ -127,6 +127,23 @@ func Require(capability Capability) fiber.Handler {
 	}
 }
 
+// RequireAny allows the request through when the user has at least one of
+// the capabilities; the handler then makes the precise per-object check.
+func RequireAny(capabilities ...Capability) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		u, ok := UserFromContext(c)
+		if !ok {
+			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
+		}
+		for _, capability := range capabilities {
+			if u.Has(capability) {
+				return c.Next()
+			}
+		}
+		return fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+}
+
 func SessionFromContext(c fiber.Ctx) (*Session, bool) {
 	sess, ok := c.Locals(sessionLocalsKey).(*Session)
 	return sess, ok && sess != nil

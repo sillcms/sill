@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -8,9 +10,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/previews"
+	"gocms/api/internal/testdb"
 )
 
 type previewLinkResponse struct {
@@ -152,5 +157,57 @@ func TestCreatingPreviewLinkNeedsPublishRightsOrAuthorship(t *testing.T) {
 	}
 	if status, raw := apiRequest(t, app, http.MethodPost, links, editor, nil); status != http.StatusCreated {
 		t.Fatalf("editor sharing the draft: %d %s, want 201", status, raw)
+	}
+}
+
+// scopedToken issues an OAuth access token for a new user of the role that
+// carries only the given scope.
+func scopedToken(t *testing.T, pool *pgxpool.Pool, role auth.Role, scope auth.Capability) (string, uuid.UUID) {
+	t.Helper()
+	id := testdb.User(t, pool, string(role))
+	clientID := "preview-client-" + uuid.NewString()
+	redirectURI := "https://agent.example/callback"
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Preview', $2)`, clientID, []string{redirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	digest := sha256.Sum256([]byte(verifier))
+	store := auth.NewStore(pool)
+	code, err := store.CreateAuthorizationCode(t.Context(), &auth.User{ID: id, Role: role}, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, redirectURI, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return grant.AccessToken, id
+}
+
+func TestCreatingPreviewLinkFollowsTokenScopes(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	newDraft := func(token string) string {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", token,
+			map[string]any{"type": "post", "slug": "scoped-" + uuid.NewString()[:8], "lang": "en", "title": "Draft"})
+		if status != http.StatusCreated {
+			t.Fatalf("create: %d %s", status, raw)
+		}
+		return "/api/v1/admin/entries/" + decodeData[content.Entry](t, raw).ID.String() + "/preview-links"
+	}
+
+	publishOnly, authorID := scopedToken(t, pool, auth.RoleAuthor, auth.CapEntriesPublishOwn)
+	fullAccess, _, err := auth.NewStore(pool).CreateToken(t.Context(), authorID, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, newDraft(fullAccess), publishOnly, nil); status != http.StatusCreated {
+		t.Fatalf("publish-only token on own entry: %d %s, want 201", status, raw)
+	}
+
+	editOnly, _ := scopedToken(t, pool, auth.RoleAuthor, auth.CapEntriesEditOwn)
+	if status, raw := apiRequest(t, app, http.MethodPost, newDraft(editor), editOnly, nil); status != http.StatusForbidden {
+		t.Fatalf("edit-only token on someone else's entry: %d %s, want 403", status, raw)
 	}
 }
