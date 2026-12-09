@@ -6317,13 +6317,17 @@
           "description": {
             "type": "string",
             "maxLength": 500
+          },
+          "noindex": {
+            "type": "boolean",
+            "description": "Mark pages of this type noindex and leave them out of the sitemap. An entry's own robots value overrides it."
           }
         }
       },
       "SeoTemplates": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults.",
+        "description": "SEO defaults per type. The only template variables are %title% (the term name or entry title), %description% (the term description or the entry's own SEO description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term or per-entry SEO text overrides the type template. The site-wide title and description apply to category and tag archives only.",
         "properties": {
           "title": {
             "type": "string",
@@ -6337,6 +6341,12 @@
             "$ref": "#/components/schemas/SeoTypeTemplates"
           },
           "tag": {
+            "$ref": "#/components/schemas/SeoTypeTemplates"
+          },
+          "post": {
+            "$ref": "#/components/schemas/SeoTypeTemplates"
+          },
+          "page": {
             "$ref": "#/components/schemas/SeoTypeTemplates"
           }
         }
@@ -6352,6 +6362,11 @@
           "tagline": {
             "type": "string",
             "maxLength": 300
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Meta description for pages in this language that have none of their own or from a template"
           },
           "home_entry_id": {
             "type": [
@@ -6374,6 +6389,14 @@
           "timezone"
         ],
         "properties": {
+          "default_share_image_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live image in the media library used as og:image for entries without their own; null for none"
+          },
           "default_language": {
             "type": "string",
             "description": "Language served without a URL prefix; read-only"
@@ -6407,6 +6430,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "default_share_image_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Live image in the media library used as og:image for entries without their own; null for none"
+          },
           "google_site_verification": {
             "type": "string",
             "description": "Content of the google-site-verification meta tag; empty clears it",
@@ -6443,6 +6474,10 @@
           "languages"
         ],
         "properties": {
+          "default_share_image": {
+            "type": "string",
+            "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
           "google_site_verification": {
             "type": "string"
           },
@@ -6458,6 +6493,9 @@
                   "type": "string"
                 },
                 "tagline": {
+                  "type": "string"
+                },
+                "description": {
                   "type": "string"
                 },
                 "home": {
