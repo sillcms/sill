@@ -122,7 +122,8 @@ func TestConcurrentLoginsDuringLegacyUpgradeBothSucceed(t *testing.T) {
 	defer func() {
 		unblock()
 		select {
-		case <-firstDone:
+		case err := <-firstDone:
+			_ = err
 		case <-time.After(2 * time.Second):
 		}
 		argon2IDKey = original
