@@ -496,7 +496,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		return e, err
 	}
 	manageRedirects := editor == nil || editor.Has(auth.CapRedirectsManage)
-	return s.write(ctx, id, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, editor, false, allowed, manageRedirects, func(tx pgx.Tx) (Entry, error) {
 		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
@@ -562,7 +562,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 	if status == "scheduled" && !publishAt.After(time.Now()) {
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
-	return s.write(ctx, id, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, nil, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
@@ -582,7 +582,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 	allowed := func(before Entry) bool {
 		return u == nil || auth.CanDeleteEntry(u, before.AuthorID, before.Status)
 	}
-	_, err := s.write(ctx, id, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
+	_, err := s.write(ctx, id, u, true, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
 	})
 	return err
@@ -592,8 +592,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
 // public, records the change and queues a deploy in that same transaction.
 // allowed, when set, is checked against the locked row: callers authorise on an
 // earlier read that a concurrent publish can make stale. manageRedirects lets a
-// move replace redirects the entry did not create.
-func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed func(before Entry) bool,
+// move replace redirects the entry did not create. editor, nil for a change
+// without a user, is recorded on translations a source change flags.
+func (s *Store) write(ctx context.Context, id uuid.UUID, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -603,13 +604,13 @@ func (s *Store) write(ctx context.Context, id uuid.UUID, deleted bool, allowed f
 		if err != nil {
 			return Entry{}, err
 		}
-		return s.writeLockedTx(ctx, tx, before, deleted, allowed, manageRedirects, fn)
+		return s.writeLockedTx(ctx, tx, before, editor, deleted, allowed, manageRedirects, fn)
 	})
 }
 
 // writeLockedTx is write with redirects.LockAddressesTx held and the entries
 // row already locked in tx.
-func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, deleted bool, allowed func(before Entry) bool,
+func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, editor *auth.User, deleted bool, allowed func(before Entry) bool,
 	manageRedirects bool, fn func(pgx.Tx) (Entry, error)) (Entry, error) {
 	id := before.ID
 	if allowed != nil && !allowed(before) {
@@ -630,7 +631,7 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, dele
 		return Entry{}, mapErr(err)
 	}
 	if listContentChanged(before, e) {
-		if err := markTranslationsOutdatedTx(ctx, tx, before); err != nil {
+		if err := markTranslationsOutdatedTx(ctx, tx, before, editor); err != nil {
 			return Entry{}, fmt.Errorf("mark translations outdated: %w", err)
 		}
 	}

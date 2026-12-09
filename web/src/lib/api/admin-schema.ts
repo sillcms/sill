@@ -174,7 +174,7 @@ export interface paths {
         put?: never;
         /**
          * Mark a translation as up to date with its source
-         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. Does not take If-Match.
+         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.
          */
         post: operations["markTranslationUpToDate"];
         delete?: never;
@@ -989,7 +989,7 @@ export interface paths {
         };
         /**
          * Translation groups with every language's state
-         * @description Lists translation groups that have an entry outside the trash, most recently edited first, each with every active language's state, so one request fills an overview page. Filters combine with AND. A type other than post or page, a missing that is not an active language or a source_changed that is not boolean is a 422.
+         * @description Lists translation groups that have an entry outside the trash, most recently edited first (working drafts included), each with every active language's state, so one request fills an overview page. Filters combine with AND. A type other than post or page, a missing that is not an active language or a source_changed that is not boolean is a 422.
          */
         get: operations["translationOverview"];
         put?: never;
@@ -2061,7 +2061,7 @@ export interface components {
              * @description Present when an entry exists in this language and the caller may access it.
              */
             entry_id?: string;
-            /** @description Present with entry_id. */
+            /** @description Present with entry_id; a published entry's working draft title when it has one. */
             title?: string;
             /**
              * @description The entry's publication status; present with entry_id.
@@ -2070,10 +2070,10 @@ export interface components {
             status?: "draft" | "scheduled" | "published" | "private" | "trash";
             /**
              * Format: date-time
-             * @description Present with entry_id.
+             * @description Present with entry_id; the later of the entry's and its working draft's update time.
              */
             updated_at?: string;
-            /** @description Present with entry_id: the user who made the entry's latest recorded content change, or its author when none was recorded. */
+            /** @description Present with entry_id: the user who last edited the working draft, else who made the latest recorded content change, else the author. */
             translator?: {
                 /** Format: uuid */
                 id: string;
@@ -2081,10 +2081,10 @@ export interface components {
             };
             /**
              * Format: date-time
-             * @description Present when source_changed: the time of the latest recorded change to the group's default-language entry.
+             * @description Present when source_changed: when the latest source change that flagged this entry was made.
              */
             source_changed_at?: string;
-            /** @description Present when source_changed and a user made that change; absent for a change the scheduler made. */
+            /** @description Present when source_changed: the user who made that source change; absent when it had no user. */
             source_changed_by?: {
                 /** Format: uuid */
                 id: string;
@@ -3531,6 +3531,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

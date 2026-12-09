@@ -27,7 +27,7 @@ type TranslationGroupOverview struct {
 }
 
 // TranslationOverview returns translation groups with an entry outside the
-// trash, most recently edited first, each with its languages' states. Limit
+// trash, most recently edited first (working drafts included), each with its languages' states. Limit
 // defaults to 50 and is clamped to 100. It deliberately spans languages, and
 // returns a ValidationError for an unknown type or a missing language that is
 // not active.
@@ -53,12 +53,13 @@ func (s *Store) TranslationOverview(ctx context.Context, f OverviewFilter) ([]Tr
 			(array_agg(e.type ORDER BY l.is_default IS TRUE DESC, e.created_at, e.id))[1]
 		FROM entries e
 		LEFT JOIN languages l ON l.code = e.lang
+		LEFT JOIN entry_drafts d ON d.entry_id = e.id
 		WHERE e.status <> 'trash'
 		GROUP BY e.translation_group
 		HAVING ($1 = '' OR bool_or(e.type = $1))
 		   AND ($2 = '' OR NOT bool_or(e.lang = $2))
 		   AND ($3::boolean IS NULL OR bool_or(e.source_changed) = $3)
-		ORDER BY max(e.updated_at) DESC, e.translation_group
+		ORDER BY max(GREATEST(e.updated_at, d.updated_at)) DESC, e.translation_group
 		LIMIT $4 OFFSET $5`, f.Type, f.Missing, f.SourceChanged, f.Limit, f.Offset)
 	if err != nil {
 		return nil, err
