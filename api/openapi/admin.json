@@ -321,7 +321,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -387,6 +387,46 @@
               "format": "uuid"
             },
             "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only this author's entries; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only entries with this tag or category; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "updated_from",
+            "in": "query",
+            "schema": {"type": "string", "format": "date"},
+            "description": "Lists entries last edited on or after this UTC day (YYYY-MM-DD)"
+          },
+          {
+            "name": "updated_to",
+            "in": "query",
+            "schema": {"type": "string", "format": "date"},
+            "description": "Lists entries last edited on or before this UTC day (YYYY-MM-DD)"
+          },
+          {
+            "name": "publish_month",
+            "in": "query",
+            "schema": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"},
+            "description": "Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM)"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"],
+              "default": "-updated_at"
+            },
+            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last"
           }
         ],
         "responses": {
@@ -396,14 +436,42 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "data"
-                  ],
+                  "required": ["data", "total", "status_counts", "author_counts"],
                   "properties": {
                     "data": {
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/Entry"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Entries matching every filter, across all pages"
+                    },
+                    "status_counts": {
+                      "type": "object",
+                      "description": "Entries per status, with every filter applied except status; every status is present",
+                      "properties": {
+                        "draft": {"type": "integer", "format": "int64"},
+                        "scheduled": {"type": "integer", "format": "int64"},
+                        "published": {"type": "integer", "format": "int64"},
+                        "private": {"type": "integer", "format": "int64"},
+                        "trash": {"type": "integer", "format": "int64"}
+                      },
+                      "required": ["draft", "scheduled", "published", "private", "trash"]
+                    },
+                    "author_counts": {
+                      "type": "array",
+                      "description": "Entries per author, with every filter applied except author, most entries first",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": ["string", "null"], "format": "uuid", "description": "null for entries whose author was deleted"},
+                          "name": {"type": "string"},
+                          "count": {"type": "integer", "format": "int64"}
+                        },
+                        "required": ["id", "name", "count"]
                       }
                     }
                   }
@@ -7645,6 +7713,15 @@
             "type": "string",
             "format": "date-time",
             "description": "Admin list reads only, present when the entry's assignment has a due date."
+          },
+          "author_name": {
+            "type": "string",
+            "description": "Admin entry list only, the author's display name, or their name when it is empty; absent when the author was deleted."
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TermSummary"},
+            "description": "Admin entry list only, the entry's tags by name; absent when it has none."
           }
         },
         "required": [
