@@ -240,3 +240,53 @@ func TestBulkTranslate(t *testing.T) {
 	_, err = store.BulkTranslate(ctx, []uuid.UUID{uuid.New()}, "de")
 	requireValidationError(t, err)
 }
+
+func TestBulkTranslateReparentsExistingTranslations(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	addLanguage(t, pool, "de")
+	notifier := &testdb.Notifier{}
+	store := terms.NewStore(pool, notifier)
+	parent := createTerm(t, store, validInput(uniqueSlug("parent"), "en"))
+	childInput := validInput(uniqueSlug("child"), "en")
+	childInput.ParentID = &parent.ID
+	child := createTerm(t, store, childInput)
+	orphanDE := validInput(uniqueSlug("child-de"), "de")
+	orphanDE.TranslationGroup = &child.TranslationGroup
+	childDE := createTerm(t, store, orphanDE)
+
+	otherParentDE := createTerm(t, store, validInput(uniqueSlug("other-parent-de"), "de"))
+	adoptedInput := validInput(uniqueSlug("adopted"), "en")
+	adoptedInput.ParentID = &parent.ID
+	adopted := createTerm(t, store, adoptedInput)
+	adoptedDEInput := validInput(uniqueSlug("adopted-de"), "de")
+	adoptedDEInput.TranslationGroup = &adopted.TranslationGroup
+	adoptedDEInput.ParentID = &otherParentDE.ID
+	adoptedDE := createTerm(t, store, adoptedDEInput)
+	notifier.Reset()
+
+	created, err := store.BulkTranslate(ctx, []uuid.UUID{child.ID, parent.ID, adopted.ID}, "de")
+	if err != nil {
+		t.Fatalf("bulk translate: %v", err)
+	}
+	if len(created) != 1 || created[0].TranslationGroup != parent.TranslationGroup {
+		t.Fatalf("created %+v, want only the parent's translation", created)
+	}
+	got, err := store.Get(ctx, childDE.ID)
+	if err != nil {
+		t.Fatalf("get child translation: %v", err)
+	}
+	if got.ParentID == nil || *got.ParentID != created[0].ID {
+		t.Fatalf("existing child translation parent = %v, want %s", got.ParentID, created[0].ID)
+	}
+	if !hasTag(notifier.Tags(), "term:"+childDE.ID.String()) {
+		t.Fatalf("tags %#v missing the re-parented child", notifier.Tags())
+	}
+	got, err = store.Get(ctx, adoptedDE.ID)
+	if err != nil {
+		t.Fatalf("get adopted translation: %v", err)
+	}
+	if got.ParentID == nil || *got.ParentID != otherParentDE.ID {
+		t.Fatalf("translation with its own parent = %v, want it kept at %s", got.ParentID, otherParentDE.ID)
+	}
+}

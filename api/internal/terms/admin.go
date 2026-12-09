@@ -2,6 +2,7 @@ package terms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -97,7 +98,8 @@ func validateBulkIDs(ids []uuid.UUID) ([]uuid.UUID, error) {
 
 // Move stores the admin order of terms: each term's position becomes its index
 // in ids. All terms must share one taxonomy and language. Terms not listed
-// keep their position. The public site does not use the position.
+// keep their position and can tie with listed ones, so callers send every term
+// of the list being ordered. The public site does not use the position.
 func (s *Store) Move(ctx context.Context, ids []uuid.UUID) error {
 	unique, err := validateBulkIDs(ids)
 	if err != nil {
@@ -169,8 +171,10 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID) error {
 
 // BulkTranslate creates a term in lang for each listed term whose translation
 // group has none yet, copying its taxonomy, slug, name, description and SEO
-// into the same translation group. A parent maps to the parent's translation
-// in lang when one exists. It returns only the terms it created. Errors are a
+// into the same translation group. The translation in lang of each listed
+// term, created or existing, gets the parent's translation in lang as its
+// parent when one exists and it has no parent yet. It returns only the terms
+// it created. Errors are a
 // ValidationError for an unknown id or language and ErrConflict when the slug
 // is taken in lang.
 func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string) ([]Term, error) {
@@ -191,7 +195,6 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			return nil, ValidationError{Msg: "unknown term id", Field: "term_ids"}
 		}
 		created := []Term{}
-		parents := map[uuid.UUID]uuid.UUID{}
 		var tags []string
 		for _, src := range sources {
 			if err := lockGroupTx(ctx, tx, src.TranslationGroup); err != nil {
@@ -212,9 +215,6 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			if err != nil {
 				return nil, mapErr(err)
 			}
-			if src.ParentID != nil {
-				parents[term.ID] = *src.ParentID
-			}
 			siblings, err := termTagsTx(ctx, tx, `SELECT id FROM terms
 				WHERE translation_group = $1 AND id <> $2 ORDER BY id`, term.TranslationGroup, term.ID)
 			if err != nil {
@@ -223,26 +223,59 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			tags = append(tags, siblings...)
 			created = append(created, term)
 		}
-		if len(created) == 0 {
-			return created, nil
-		}
 		// Parents are mapped after every insert, so a parent translated in the
-		// same call is found whatever the order of term_ids.
-		for i, term := range created {
-			srcParent, ok := parents[term.ID]
-			if !ok {
+		// same call is found whatever the order of term_ids. A translation that
+		// existed before the call gets a parent only when it has none, and never
+		// one that descends from it.
+		reparented := map[uuid.UUID]bool{}
+		for _, src := range sources {
+			if src.ParentID == nil {
 				continue
 			}
-			updated, err := scan(tx.QueryRow(ctx, `UPDATE terms SET parent_id = (SELECT p2.id
-					FROM terms p JOIN terms p2 ON p2.translation_group = p.translation_group AND p2.lang = $3
-					WHERE p.id = $2)
-				WHERE id = $1 RETURNING `+cols, term.ID, srcParent, lang))
+			var id uuid.UUID
+			err := tx.QueryRow(ctx, `WITH RECURSIVE target AS (
+					SELECT p2.id FROM terms p
+					JOIN terms p2 ON p2.translation_group = p.translation_group AND p2.lang = $3
+					WHERE p.id = $2
+				), ancestors AS (
+					SELECT t.id, t.parent_id, ARRAY[t.id] AS path FROM terms t JOIN target ON t.id = target.id
+					UNION ALL
+					SELECT t.id, t.parent_id, array_append(a.path, t.id)
+					FROM terms t JOIN ancestors a ON t.id = a.parent_id
+					WHERE t.id <> ALL (a.path)
+				)
+				UPDATE terms c SET parent_id = target.id, updated_at = now()
+				FROM target
+				WHERE c.translation_group = $1 AND c.lang = $3 AND c.parent_id IS NULL
+				AND NOT EXISTS (SELECT 1 FROM ancestors WHERE ancestors.id = c.id)
+				RETURNING c.id`, src.TranslationGroup, *src.ParentID, lang).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
-			created[i] = updated
+			reparented[id] = true
 		}
-		tags = append(tags, "list:post:"+lang)
+		for i, term := range created {
+			if reparented[term.ID] {
+				if created[i], err = scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, term.ID)); err != nil {
+					return nil, err
+				}
+				delete(reparented, term.ID)
+			}
+		}
+		for id := range reparented {
+			tags = append(tags, "term:"+id.String())
+		}
+		if len(tags) == 0 {
+			return created, nil
+		}
+		slices.Sort(tags)
+		tags = slices.Compact(tags)
+		if len(created) > 0 {
+			tags = append(tags, "list:post:"+lang)
+		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return nil, fmt.Errorf("queue publish: %w", err)
 		}

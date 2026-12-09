@@ -586,7 +586,7 @@ export interface paths {
         put?: never;
         /**
          * Set the manual order of terms
-         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language; unlisted terms keep their position. The public site does not use the order.
+         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered. The public site does not use the order.
          */
         post: operations["moveTerms"];
         delete?: never;
@@ -626,7 +626,7 @@ export interface paths {
         put?: never;
         /**
          * Create translations of several terms
-         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied; the parent becomes the parent's translation in lang when one exists. Returns only the created terms.
+         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied. Each listed term's translation in lang, created or existing, gets its parent's translation in lang as parent when one exists and it has none yet. Returns only the created terms.
          */
         post: operations["bulkTranslateTerms"];
         delete?: never;
