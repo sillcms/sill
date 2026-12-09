@@ -87,4 +87,5 @@ When `CMS_SIGNING_KEY` is set, deliveries also carry a Web Bot Auth signature (`
   special-purpose ranges are also refused when the connection is made, so a DNS name that points
   inside your network is still blocked. This is the same filter the Web Bot Auth directory fetch uses.
   For local development against a receiver on your own machine, set
-  `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true`; leave it off in production.
+  `WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true` with `APP_ENV=development`. The server refuses to start
+  with it set while `APP_ENV` is `production`.

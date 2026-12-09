@@ -335,6 +335,9 @@ func Load() (Config, error) {
 	default:
 		return c, errors.New("APP_ENV must be production or development")
 	}
+	if c.WebhookAllowPrivate && c.Environment == "production" {
+		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")
+	}
 	if c.SessionEncryptionKey != "" && len(c.SessionEncryptionKey) < 16 {
 		return c, errors.New("SESSION_ENCRYPTION_KEY must be at least 16 characters")
 	}

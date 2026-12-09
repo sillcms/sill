@@ -70,9 +70,15 @@ func TestLoadReadsWebhookAllowPrivate(t *testing.T) {
 		t.Fatal("WebhookAllowPrivate default = true, want false")
 	}
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES", "true")
+	t.Setenv("APP_ENV", "development")
 	if cfg, err = Load(); err != nil || !cfg.WebhookAllowPrivate {
 		t.Fatalf("WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true loaded %v, %v", cfg.WebhookAllowPrivate, err)
 	}
+	t.Setenv("APP_ENV", "production")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true with APP_ENV=production")
+	}
+	t.Setenv("APP_ENV", "development")
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES", "perhaps")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with an invalid WEBHOOK_ALLOW_PRIVATE_ADDRESSES")
