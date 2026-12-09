@@ -1,6 +1,9 @@
 ---
 name: building-cms-site
-description: Add or change public-site features in this Go CMS and its Astro frontend, including content queries, routes, cache tags, themes and static export.
+description: >-
+  Add or change public-site features in this Go CMS and its Astro frontend, including content queries,
+  routes, cache tags, themes and static export. Do NOT use for porting a WordPress theme
+  (wordpress-theme-port) or placing WordPress plugin behavior (wordpress-plugin-port).
 ---
 
 # Build the CMS public site
@@ -25,7 +28,7 @@ Check these references against the code when the repository has changed. `web/sr
 6. Keep server and `OUTPUT=static` paths equivalent. Static builds must enumerate every generated route and obtain the same content shape.
 7. Put reusable presentation in components. Keep API reads and response headers in the route that owns them.
 8. Render on the server and ship no JavaScript by default. Write `.astro` components; add a framework component with a `client:*` directive only for a part of the page that must respond to the reader, and prefer `client:visible` or `client:idle` to `client:load`. Content, navigation, language switching and SEO markup must work with JavaScript off. The site is content first, and the front door's page cache assumes the HTML is the whole page.
-9. Put client code in a TypeScript module under `web/src/scripts/` that finds its elements by a data attribute (`[data-language-menu]`, `[data-theme-toggle]`), never a fixed id, so a component used twice works twice. Load it from the component with a processed `<script>` (no attributes) that imports the module; Astro type-checks, bundles and deduplicates it. Keep browser-free logic in exported functions with a `bun test` beside the module. `is:inline` is only for code that must run before first paint, like the color-scheme read in a theme layout; `astro.config.mjs` keeps processed scripts as files so that read stays the only inline script.
+9. Put client code in a TypeScript module under `web/src/scripts/` that finds its elements by a data attribute (`[data-language-menu]`, `[data-theme-toggle]`), never a fixed id, so a component used twice works twice. Load it from the component with a processed `<script>` (no attributes) that imports the module; Astro type-checks, bundles and deduplicates it. Keep browser-free logic in exported functions with a `bun test` beside the module. Never write `is:inline`, a `<style>` element or a `style` attribute: `web/test/inline.test.ts` fails the check on any of them, in source and in built pages. Code that must run before first paint is a file in `web/public/` loaded with a classic `<script type="text/javascript" src>` in the head (Astro leaves a script with a `type` unbundled), like `/scheme.js`. Theme CSS lives in `.css` files beside the `.astro` file that imports them, and the token custom properties are served from `/theme/<name>.css`. The only inline script left is JSON-LD.
 
 ## Respect missing product surfaces
 

@@ -1,6 +1,11 @@
 ---
 name: ux-acceptance-coordinator
-description: Coordinate black-box, agent-driven UX acceptance journeys against a disposable CMS instance. Use when preparing, dispatching, verifying or reporting a browser journey performed by a separate tester agent that has no repository context. Do not use for deterministic tests or ordinary code review.
+description: >-
+  Coordinate black-box, agent-driven UX acceptance journeys against a disposable CMS instance. Use
+  when preparing, dispatching, verifying or reporting a browser journey performed by a separate tester
+  agent that has no repository context. Do NOT use for deterministic regression tests (triaging-bugs),
+  ordinary code review (reviewing-changes), or browser verification you perform yourself
+  (browser-verification).
 ---
 
 # Coordinate UX acceptance testing
@@ -19,10 +24,10 @@ The journeys in `acceptance/journeys/` describe editor tasks in the admin app. U
 
 ## Isolate the tester
 
-Start the tester outside the repository checkout, for example as a separate agent session whose working directory is an empty temporary folder. Give it only:
+Start the tester outside the repository checkout, for example as a separate agent session whose working directory is an empty temporary folder. Extract the brief with `skills/ux-acceptance-coordinator/scripts/extract-tester-brief.sh <journey-file>`; never copy sections by hand. Give the tester only:
 
 - the contents of `acceptance/tester/SKILL.md`;
-- the journey's `Tester brief` section;
+- the extracted `Tester brief`;
 - the start URL and the persona's login;
 - a writable folder for its report and screenshots.
 

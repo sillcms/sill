@@ -2,6 +2,7 @@
 import type { Entry } from "../../lib/cms";
 import { entryPath } from "../../lib/paths";
 import type { Language, SiteSettings } from "../../lib/cms";
+import "./archive.css";
 
 interface Props {
   posts: Entry[];
@@ -59,13 +60,3 @@ function excerpt(entry: Entry): string {
     </nav>
   )}
 </section>
-<style>
-  .pagination {
-    display: flex;
-    gap: var(--space-4);
-    margin-block-start: var(--space-6);
-  }
-  .pagination a[rel="next"] {
-    margin-inline-start: auto;
-  }
-</style>
