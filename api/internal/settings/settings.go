@@ -1,6 +1,6 @@
 // Package settings stores typed site settings: site-wide verification tags,
-// address, maintenance mode, robots.txt and scheduling switch, and a site
-// name, tagline and home page per language. Every key is a column, so
+// SEO defaults, address, maintenance mode, robots.txt and scheduling switch,
+// and a site name, tagline, description and home page per language. Every key is a column, so
 // an unknown key is a decode error rather than a silently stored blob.
 package settings
 
@@ -44,6 +44,7 @@ func (e ValidationError) ValidationField() string { return e.Field }
 const (
 	MaxSiteName     = 200
 	MaxTagline      = 300
+	MaxDescription  = 300
 	MaxTimezone     = 64
 	MaxSEOTemplate  = 500
 	MaxSiteURL      = 2048
@@ -55,6 +56,7 @@ const (
 // language served without a URL prefix, so changing it moves every URL.
 type Settings struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
+	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	DefaultLanguage        string                      `json:"default_language"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
@@ -67,23 +69,34 @@ type Settings struct {
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
 }
 
-// SEOTemplates holds the site-wide fallback and the per-taxonomy overrides for
-// archive title and description templates.
+// SEOTemplates holds the SEO defaults per content type and archive. Title and
+// Description are the site-wide archive fallbacks: they apply to category and
+// tag archives, never to posts or pages.
 type SEOTemplates struct {
 	Title       string           `json:"title"`
 	Description string           `json:"description"`
 	Category    SEOTypeTemplates `json:"category"`
 	Tag         SEOTypeTemplates `json:"tag"`
+	Post        SEOTypeTemplates `json:"post"`
+	Page        SEOTypeTemplates `json:"page"`
 }
 
+// SEOTypeTemplates are one type's defaults. Noindex marks every page of the
+// type noindex and leaves it out of the sitemap unless an entry sets its own
+// robots value.
 type SEOTypeTemplates struct {
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
+	Noindex     bool   `json:"noindex,omitempty"`
 }
 
+// LanguageSettings.Description is the meta description of last resort for
+// pages in that language that have no description of their own or from a
+// template.
 type LanguageSettings struct {
 	SiteName    string     `json:"site_name"`
 	Tagline     string     `json:"tagline"`
+	Description string     `json:"description"`
 	HomeEntryID *uuid.UUID `json:"home_entry_id"`
 }
 
@@ -92,6 +105,7 @@ type LanguageSettings struct {
 // ScheduledPublishing means on.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
+	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
 	BingSiteVerification   string                      `json:"bing_site_verification"`
 	Timezone               string                      `json:"timezone"`
@@ -103,9 +117,11 @@ type Input struct {
 }
 
 // Public is what the renderer and the front door need. Home is set only when
-// the chosen entry is published.
+// the chosen entry is published. DefaultShareImage is the site path of the
+// share image, set only while that media item is live.
 type Public struct {
 	SEOTemplates           SEOTemplates              `json:"seo_templates"`
+	DefaultShareImage      string                    `json:"default_share_image,omitempty"`
 	GoogleSiteVerification string                    `json:"google_site_verification,omitempty"`
 	BingSiteVerification   string                    `json:"bing_site_verification,omitempty"`
 	SiteURL                string                    `json:"site_url,omitempty"`
@@ -115,9 +131,10 @@ type Public struct {
 }
 
 type PublicLanguage struct {
-	SiteName string   `json:"site_name,omitempty"`
-	Tagline  string   `json:"tagline,omitempty"`
-	Home     *HomeRef `json:"home,omitempty"`
+	SiteName    string   `json:"site_name,omitempty"`
+	Tagline     string   `json:"tagline,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Home        *HomeRef `json:"home,omitempty"`
 }
 
 type HomeRef struct {
@@ -189,10 +206,14 @@ func (in *Input) normalize() error {
 		}
 		ls.SiteName = strings.TrimSpace(ls.SiteName)
 		ls.Tagline = strings.TrimSpace(ls.Tagline)
+		ls.Description = strings.TrimSpace(ls.Description)
 		if err := checkText(ls.SiteName, MaxSiteName, "site_name"); err != nil {
 			return err
 		}
 		if err := checkText(ls.Tagline, MaxTagline, "tagline"); err != nil {
+			return err
+		}
+		if err := checkText(ls.Description, MaxDescription, "description"); err != nil {
 			return err
 		}
 		in.Languages[lang] = ls
@@ -211,6 +232,10 @@ func checkSEOTemplates(t SEOTemplates) error {
 		{"seo_templates.category.description", t.Category.Description},
 		{"seo_templates.tag.title", t.Tag.Title},
 		{"seo_templates.tag.description", t.Tag.Description},
+		{"seo_templates.post.title", t.Post.Title},
+		{"seo_templates.post.description", t.Post.Description},
+		{"seo_templates.page.title", t.Page.Title},
+		{"seo_templates.page.description", t.Page.Description},
 	}
 	for _, template := range templates {
 		if err := checkText(template.value, MaxSEOTemplate, template.field); err != nil {
@@ -314,6 +339,11 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_title_template, ''), COALESCE(s.seo_description_template, ''),
 			COALESCE(s.seo_category_title_template, ''), COALESCE(s.seo_category_description_template, ''),
 			COALESCE(s.seo_tag_title_template, ''), COALESCE(s.seo_tag_description_template, ''),
+			COALESCE(s.seo_post_title_template, ''), COALESCE(s.seo_post_description_template, ''),
+			COALESCE(s.seo_page_title_template, ''), COALESCE(s.seo_page_description_template, ''),
+			COALESCE(s.seo_category_noindex, false), COALESCE(s.seo_tag_noindex, false),
+			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
+			s.seo_share_image_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
 			COALESCE(s.scheduled_publishing, true), s.updated_at
 		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
@@ -321,13 +351,18 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
 			&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
 			&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description,
+			&out.SEOTemplates.Post.Title, &out.SEOTemplates.Post.Description,
+			&out.SEOTemplates.Page.Title, &out.SEOTemplates.Page.Description,
+			&out.SEOTemplates.Category.Noindex, &out.SEOTemplates.Tag.Noindex,
+			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
+			&out.DefaultShareImageID,
 			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
-	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, home_entry_id FROM site_language_settings ORDER BY lang`)
+	rows, err := q.Query(ctx, `SELECT lang, site_name, tagline, description, home_entry_id FROM site_language_settings ORDER BY lang`)
 	if err != nil {
 		return out, err
 	}
@@ -335,7 +370,7 @@ func get(ctx context.Context, q querier) (Settings, error) {
 	for rows.Next() {
 		var lang string
 		var ls LanguageSettings
-		if err := rows.Scan(&lang, &ls.SiteName, &ls.Tagline, &ls.HomeEntryID); err != nil {
+		if err := rows.Scan(&lang, &ls.SiteName, &ls.Tagline, &ls.Description, &ls.HomeEntryID); err != nil {
 			return out, err
 		}
 		out.Languages[lang] = ls
@@ -370,11 +405,17 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 		if err != nil {
 			return Settings{}, err
 		}
+		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
+			return Settings{}, err
+		}
+		t := in.SEOTemplates
 		if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id, google_site_verification, bing_site_verification, timezone,
 				seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
 				seo_tag_title_template, seo_tag_description_template,
+				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
+				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
 				site_url, maintenance_mode, robots_txt, scheduled_publishing)
-			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -382,11 +423,19 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 				seo_category_description_template = EXCLUDED.seo_category_description_template,
 				seo_tag_title_template = EXCLUDED.seo_tag_title_template,
 				seo_tag_description_template = EXCLUDED.seo_tag_description_template,
+				seo_post_title_template = EXCLUDED.seo_post_title_template,
+				seo_post_description_template = EXCLUDED.seo_post_description_template,
+				seo_page_title_template = EXCLUDED.seo_page_title_template,
+				seo_page_description_template = EXCLUDED.seo_page_description_template,
+				seo_category_noindex = EXCLUDED.seo_category_noindex, seo_tag_noindex = EXCLUDED.seo_tag_noindex,
+				seo_post_noindex = EXCLUDED.seo_post_noindex, seo_page_noindex = EXCLUDED.seo_page_noindex,
+				seo_share_image_id = EXCLUDED.seo_share_image_id,
 				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
 				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing, updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
-			in.SEOTemplates.Title, in.SEOTemplates.Description, in.SEOTemplates.Category.Title, in.SEOTemplates.Category.Description,
-			in.SEOTemplates.Tag.Title, in.SEOTemplates.Tag.Description,
+			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
+			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
+			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
 			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing); err != nil {
 			return Settings{}, mapErr(err)
 		}
@@ -394,8 +443,8 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 			return Settings{}, err
 		}
 		for lang, ls := range in.Languages {
-			if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, home_entry_id)
-				VALUES ($1, $2, $3, $4)`, lang, ls.SiteName, ls.Tagline, ls.HomeEntryID); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO site_language_settings (lang, site_name, tagline, description, home_entry_id)
+				VALUES ($1, $2, $3, $4, $5)`, lang, ls.SiteName, ls.Tagline, ls.Description, ls.HomeEntryID); err != nil {
 				return Settings{}, mapErr(err)
 			}
 		}
@@ -426,20 +475,29 @@ func onlySiteURLChanged(before, after Settings) bool {
 func (s *Store) Public(ctx context.Context) (Public, error) {
 	out := Public{Languages: map[string]PublicLanguage{}}
 	var google, bing *string
-	err := s.pool.QueryRow(ctx, `SELECT google_site_verification, bing_site_verification,
-			seo_title_template, seo_description_template, seo_category_title_template, seo_category_description_template,
-			seo_tag_title_template, seo_tag_description_template, site_url, maintenance_mode, robots_txt
-		FROM site_settings`).Scan(&google, &bing,
-		&out.SEOTemplates.Title, &out.SEOTemplates.Description,
-		&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
-		&out.SEOTemplates.Tag.Title, &out.SEOTemplates.Tag.Description,
+	var shareKey *string
+	t := &out.SEOTemplates
+	err := s.pool.QueryRow(ctx, `SELECT s.google_site_verification, s.bing_site_verification,
+			s.seo_title_template, s.seo_description_template, s.seo_category_title_template, s.seo_category_description_template,
+			s.seo_tag_title_template, s.seo_tag_description_template,
+			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
+			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
+			s.site_url, s.maintenance_mode, s.robots_txt
+		FROM site_settings s
+		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
+		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
+		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
+		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
 		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
 	out.GoogleSiteVerification = deref(google)
 	out.BingSiteVerification = deref(bing)
-	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, e.type, e.slug
+	if shareKey != nil {
+		out.DefaultShareImage = "/media/" + *shareKey
+	}
+	rows, err := s.pool.Query(ctx, `SELECT s.lang, s.site_name, s.tagline, s.description, e.type, e.slug
 		FROM site_language_settings s
 		JOIN languages l ON l.code = s.lang AND l.active
 		LEFT JOIN entries e ON e.id = s.home_entry_id AND e.lang = s.lang AND e.status = 'published'`)
@@ -451,7 +509,7 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		var lang string
 		var pl PublicLanguage
 		var typ, slug *string
-		if err := rows.Scan(&lang, &pl.SiteName, &pl.Tagline, &typ, &slug); err != nil {
+		if err := rows.Scan(&lang, &pl.SiteName, &pl.Tagline, &pl.Description, &typ, &slug); err != nil {
 			return out, err
 		}
 		if typ != nil && slug != nil {
@@ -460,6 +518,19 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 		out.Languages[lang] = pl
 	}
 	return out, rows.Err()
+}
+
+// checkShareImage accepts no image or a live image in the media library.
+func checkShareImage(ctx context.Context, tx pgx.Tx, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+	var mime string
+	err := tx.QueryRow(ctx, `SELECT mime FROM media WHERE id = $1 AND status = 'live' FOR SHARE`, *id).Scan(&mime)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !strings.HasPrefix(mime, "image/") {
+		return ValidationError{Msg: "default_share_image_id must be an image in the media library", Field: "default_share_image_id"}
+	}
+	return err
 }
 
 func mapErr(err error) error {

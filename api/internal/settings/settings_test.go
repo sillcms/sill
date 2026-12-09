@@ -323,6 +323,75 @@ func TestTimezoneDefaultsToUTCAndIsStored(t *testing.T) {
 	}
 }
 
+func insertMedia(t *testing.T, pool *pgxpool.Pool, mime, status string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status)
+		VALUES ($1, $2, 'share', $3, 1, 'x', $4)`, id, id.String()+".png", mime, status); err != nil {
+		t.Fatalf("insert media: %v", err)
+	}
+	return id
+}
+
+func TestSEODefaultsRoundTrip(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	image := insertMedia(t, pool, "image/png", "live")
+	templates := SEOTemplates{
+		Category: SEOTypeTemplates{Noindex: true},
+		Tag:      SEOTypeTemplates{Title: "%title%", Noindex: true},
+		Post:     SEOTypeTemplates{Title: "%title% | %site%", Description: "%description%", Noindex: true},
+		Page:     SEOTypeTemplates{Title: "%title% · %site%", Noindex: true},
+	}
+	got, err := store.Put(ctx, Input{
+		SEOTemplates:        templates,
+		DefaultShareImageID: &image,
+		Languages:           map[string]LanguageSettings{"en": {SiteName: "Site", Description: "  Notes on things  "}},
+	})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if got.SEOTemplates != templates || got.DefaultShareImageID == nil || *got.DefaultShareImageID != image || got.Languages["en"].Description != "Notes on things" {
+		t.Fatalf("put returned %+v", got)
+	}
+
+	pub, err := store.Public(ctx)
+	if err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if pub.SEOTemplates != templates || pub.DefaultShareImage != "/media/"+image.String()+".png" || pub.Languages["en"].Description != "Notes on things" {
+		t.Fatalf("public = %+v", pub)
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM media WHERE id = $1`, image); err != nil {
+		t.Fatalf("delete media: %v", err)
+	}
+	if pub, err = store.Public(ctx); err != nil || pub.DefaultShareImage != "" {
+		t.Fatalf("public after deleting the share image = %+v, %v; want no image", pub, err)
+	}
+	if got, err = store.Get(ctx); err != nil || got.DefaultShareImageID != nil {
+		t.Fatalf("settings after deleting the share image = %+v, %v; want the reference cleared", got, err)
+	}
+}
+
+func TestShareImageMustBeLiveImage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	for name, id := range map[string]uuid.UUID{
+		"pdf":     insertMedia(t, pool, "application/pdf", "live"),
+		"pending": insertMedia(t, pool, "image/png", "pending"),
+		"unknown": uuid.New(),
+	} {
+		_, err := store.Put(ctx, Input{DefaultShareImageID: &id})
+		var v ValidationError
+		if !errors.As(err, &v) || v.Field != "default_share_image_id" {
+			t.Errorf("%s share image: put = %v, want default_share_image_id validation error", name, err)
+		}
+	}
+}
+
 func TestNormalizeSiteURLAndRobotsTxt(t *testing.T) {
 	tests := []struct {
 		name    string

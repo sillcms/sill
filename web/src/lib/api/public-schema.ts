@@ -310,12 +310,15 @@ export interface components {
             }[];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */

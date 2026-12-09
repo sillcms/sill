@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, mediaCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+import { cacheTagsHeader, entryCacheTags, listCacheTags, mediaCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+
+test("shareImageCacheTags tags the default share image only on pages that show it", () => {
+  const share = "/media/0f8fad5b-d9cb-469f-a165-70867728950e.png";
+  expect(shareImageCacheTags({ seo: {} }, share)).toEqual(["media:0f8fad5b-d9cb-469f-a165-70867728950e"]);
+  expect(shareImageCacheTags({ seo: { og_image: "/media/own.png" } }, share)).toEqual([]);
+  expect(shareImageCacheTags({ seo: {} }, undefined)).toEqual([]);
+});
 
 test("entryCacheTags follows the front-door contract", () => {
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en" })).toEqual([

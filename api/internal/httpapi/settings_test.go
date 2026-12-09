@@ -82,6 +82,7 @@ func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
 			"description": "%description%",
 			"category":    map[string]any{"title": "Category: %title% · %site%"},
 			"tag":         map[string]any{"description": "Tagged %title%"},
+			"post":        map[string]any{"title": "Post: %title%", "noindex": true},
 		},
 	}
 	status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/settings", token, body)
@@ -101,8 +102,9 @@ func TestSettingsAPIIncludesSEOTemplates(t *testing.T) {
 			token = "public-token-123456"
 		}
 		status, raw = apiRequest(t, app, http.MethodGet, path, token, nil)
-		if status != fiber.StatusOK || !strings.Contains(string(raw), "Category: %title% · %site%") {
-			t.Fatalf("%s = %d %s, want saved category template", path, status, raw)
+		if status != fiber.StatusOK || !strings.Contains(string(raw), "Category: %title% · %site%") ||
+			!strings.Contains(string(raw), `"post":{"title":"Post: %title%","noindex":true}`) {
+			t.Fatalf("%s = %d %s, want saved category template and post defaults", path, status, raw)
 		}
 	}
 
