@@ -38,6 +38,7 @@ GET /api/v1/admin/not-found 2
 GET /api/v1/admin/not-found/export 2
 GET /api/v1/admin/entries/:id/revisions 2
 GET /api/v1/admin/entries/:id/revisions/:rev 2
+GET /api/v1/admin/entries/:id/preview-links 2
 GET /api/v1/admin/media 2
 GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
@@ -46,6 +47,8 @@ GET /api/v1/admin/terms 2
 GET /api/v1/admin/terms/:id 2
 GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
+GET /api/v1/admin/languages 2
+GET /api/v1/admin/translations/summary 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -76,6 +79,7 @@ POST /oauth/authorize 3
 POST /oauth/token 2
 POST /mcp 1
 POST /api/public/v1 1
+POST /api/public/v1/preview 1
 POST /api/public/v1 1
 POST /api/v1/admin/session 1
 POST /api/v1/admin/session/two-factor 1
@@ -98,6 +102,7 @@ POST /api/v1/admin/not-found/:path/ignore 2
 POST /api/v1/admin/entries/:id/revisions/:rev/restore 2
 POST /api/v1/admin/entries/:id/draft/publish 2
 POST /api/v1/admin/entries/:id/draft/schedule 2
+POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
@@ -106,6 +111,7 @@ POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
+POST /api/v1/admin/languages 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
@@ -146,6 +152,7 @@ DELETE /api/v1/admin/session/email-change 1
 DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2
+DELETE /api/v1/admin/entries/:id/preview-links/:linkId 2
 DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
@@ -178,6 +185,7 @@ PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 1
 PATCH /api/v1/admin/session 1
 PATCH /api/v1/admin/media/:id 2
+PATCH /api/v1/admin/languages/:code 2
 QUERY / 2
 QUERY /mcp 1
 QUERY /api/public/v1 1

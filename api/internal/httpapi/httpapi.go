@@ -16,10 +16,12 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/health"
+	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
@@ -40,9 +42,11 @@ type Deps struct {
 	Menus         *menus.Store
 	Terms         *terms.Store
 	Settings      *settings.Store
+	Languages     *languages.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
 	Webhooks     *webhooks.Store
+	Previews     *previews.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
@@ -119,10 +123,12 @@ func New(d Deps) *fiber.App {
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
+	registerPreviewRoutes(adm, d)
 	registerMediaRoutes(adm, d)
 	registerMenuRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerLanguageRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerDeployRoutes(adm, d)

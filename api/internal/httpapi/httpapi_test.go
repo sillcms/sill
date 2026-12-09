@@ -19,6 +19,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -55,6 +56,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		Menus:     menus.NewStore(pool, &testdb.Notifier{}),
 		Terms:     terms.NewStore(pool, &testdb.Notifier{}),
 		Webhooks:  webhooks.NewStore(pool),
+		Previews:  previews.NewStore(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)

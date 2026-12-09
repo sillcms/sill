@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,6 +15,15 @@ const requestIDHeader = "X-Request-Id"
 const requestIDKey = "gocms.logging.request_id"
 
 type cacheStateKey struct{}
+
+// Path returns a request path fit for a log record. A preview share link's
+// token is replaced: anyone who reads the logs could otherwise open the preview.
+func Path(path string) string {
+	if rest, ok := strings.CutPrefix(path, "/preview/"); ok && rest != "" {
+		return "/preview/[redacted]/"
+	}
+	return path
+}
 
 // RequestLogger writes one structured record for each request it wraps.
 func RequestLogger() fiber.Handler {
@@ -34,7 +44,7 @@ func RequestLogger() fiber.Handler {
 		status := c.Response().StatusCode()
 		attrs := []any{
 			"method", c.Method(),
-			"path", c.Path(),
+			"path", Path(c.Path()),
 		}
 		if route := routePattern(c); route != "" {
 			attrs = append(attrs, "route", route)

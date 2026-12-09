@@ -1,0 +1,160 @@
+// Package previews manages share links: unguessable URLs that show an entry's
+// working copy, unpublished draft included, to someone without an admin
+// account. A link belongs to one entry, expires, can be turned off, and counts
+// how often it was opened.
+package previews
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
+)
+
+// TokenPrefix starts every share-link token.
+const TokenPrefix = "pv_"
+
+const (
+	// DefaultLifetime is how long a link lasts when no expiry is given.
+	DefaultLifetime = 7 * 24 * time.Hour
+	// MaxLifetime bounds how far ahead an expiry may be set.
+	MaxLifetime = 30 * 24 * time.Hour
+)
+
+var (
+	// ErrNotFound is returned for an unknown link or token.
+	ErrNotFound = db.NotFound("preview link not found")
+	// ErrExpired is returned by Open for a link that expired or was turned off.
+	ErrExpired = errors.New("preview link has expired")
+)
+
+// ValidationError is safe to show to API callers.
+type ValidationError struct {
+	Msg   string
+	Field string
+}
+
+func (e ValidationError) Error() string { return e.Msg }
+
+// ValidationField names the input field the message belongs to.
+func (e ValidationError) ValidationField() string { return e.Field }
+
+// Link is a share link as the admin sees it. The token is never stored, so it
+// is not part of a Link.
+type Link struct {
+	ID           uuid.UUID  `json:"id"`
+	EntryID      uuid.UUID  `json:"entry_id"`
+	CreatedBy    *uuid.UUID `json:"created_by"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	OpenCount    int        `json:"open_count"`
+	LastOpenedAt *time.Time `json:"last_opened_at"`
+	RevokedAt    *time.Time `json:"revoked_at"`
+	// Status is active, expired or revoked.
+	Status string `json:"status"`
+}
+
+const linkCols = `id, entry_id, created_by, created_at, expires_at, open_count, last_opened_at, revoked_at,
+	CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= now() THEN 'expired' ELSE 'active' END`
+
+func scanLink(row pgx.Row) (Link, error) {
+	var l Link
+	err := row.Scan(&l.ID, &l.EntryID, &l.CreatedBy, &l.CreatedAt, &l.ExpiresAt, &l.OpenCount, &l.LastOpenedAt, &l.RevokedAt, &l.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return l, ErrNotFound
+	}
+	return l, err
+}
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool}
+}
+
+func hashToken(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+// Create makes a link to the entry and returns it with its plaintext token,
+// which cannot be read again. A nil expiresAt means DefaultLifetime from now;
+// one in the past or beyond MaxLifetime is a ValidationError. The caller
+// checks that createdBy may see the entry.
+func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expiresAt *time.Time) (Link, string, error) {
+	now := time.Now()
+	expiry := now.Add(DefaultLifetime)
+	if expiresAt != nil {
+		if !expiresAt.After(now) {
+			return Link{}, "", ValidationError{Msg: "expires_at must be in the future", Field: "expires_at"}
+		}
+		if expiresAt.After(now.Add(MaxLifetime)) {
+			return Link{}, "", ValidationError{Msg: "expires_at must be at most 30 days ahead", Field: "expires_at"}
+		}
+		expiry = *expiresAt
+	}
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return Link{}, "", err
+	}
+	token := TokenPrefix + hex.EncodeToString(random[:])
+	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, entry_id, token_hash, created_by, expires_at)
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, uuid.New(), entryID, hashToken(token), createdBy, expiry))
+	if db.SQLState(err) == "23503" {
+		return Link{}, "", db.NotFound("entry not found")
+	}
+	return link, token, err
+}
+
+// List returns the entry's links, newest first, at most limit of them.
+func (s *Store) List(ctx context.Context, entryID uuid.UUID, limit int) ([]Link, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM preview_links
+		WHERE entry_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`, entryID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) { return scanLink(row) })
+}
+
+// Revoke turns the entry's link off and returns it. Turning off a link that is
+// already off keeps its first revoked_at. ErrNotFound means the entry has no
+// such link.
+func (s *Store) Revoke(ctx context.Context, entryID, linkID uuid.UUID) (Link, error) {
+	return scanLink(s.pool.QueryRow(ctx, `UPDATE preview_links SET revoked_at = COALESCE(revoked_at, now())
+		WHERE id = $1 AND entry_id = $2 RETURNING `+linkCols, linkID, entryID))
+}
+
+// Open counts one visit through the token's link and returns the entry it
+// shows. It returns ErrExpired for a link that expired or was turned off, and
+// ErrNotFound for a token no link has.
+func (s *Store) Open(ctx context.Context, token string) (uuid.UUID, error) {
+	if !strings.HasPrefix(token, TokenPrefix) {
+		return uuid.Nil, ErrNotFound
+	}
+	hash := hashToken(token)
+	var entryID uuid.UUID
+	err := s.pool.QueryRow(ctx, `UPDATE preview_links SET open_count = open_count + 1, last_opened_at = now()
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING entry_id`, hash).Scan(&entryID)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return entryID, err
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM preview_links WHERE token_hash = $1)`, hash).Scan(&exists); err != nil {
+		return uuid.Nil, err
+	}
+	if exists {
+		return uuid.Nil, ErrExpired
+	}
+	return uuid.Nil, ErrNotFound
+}
