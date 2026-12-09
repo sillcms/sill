@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -102,7 +101,8 @@ type LanguageSettings struct {
 
 // Input replaces all settings. Languages missing from the map lose their
 // per-language values, an empty Timezone means DefaultTimezone, and a nil
-// ScheduledPublishing means on.
+// ScheduledPublishing means on. UpdatedAt, when set, is the updated_at the
+// caller read; the save fails with ErrStale if the settings changed since.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
@@ -114,7 +114,11 @@ type Input struct {
 	RobotsTxt              string                      `json:"robots_txt"`
 	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
 	Languages              map[string]LanguageSettings `json:"languages"`
+	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
+
+// ErrStale refuses a save made against settings that changed after they were read.
+var ErrStale = db.Conflict("settings changed since they were read; reload them and save again")
 
 // Public is what the renderer and the front door need. Home is set only when
 // the chosen entry is published. DefaultShareImage is the site path of the
@@ -394,15 +398,13 @@ func nullable(s string) *string {
 
 // Put replaces all settings and records the site-wide publish tag in the same
 // transaction: the site name and verification tags appear on every page, so
-// every page is republished. A save that changes only SiteURL republishes
-// nothing, because no page uses it.
+// every page is republished.
 func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	if err := in.normalize(); err != nil {
 		return Settings{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Settings, error) {
-		before, err := get(ctx, tx)
-		if err != nil {
+		if err := checkUnchanged(ctx, tx, in.UpdatedAt); err != nil {
 			return Settings{}, err
 		}
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
@@ -452,9 +454,6 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 		if err != nil {
 			return Settings{}, err
 		}
-		if onlySiteURLChanged(before, after) {
-			return after, nil
-		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
@@ -462,13 +461,25 @@ func (s *Store) Put(ctx context.Context, in Input) (Settings, error) {
 	})
 }
 
-func onlySiteURLChanged(before, after Settings) bool {
-	if before.SiteURL == after.SiteURL {
-		return false
+// checkUnchanged locks the settings row so two saves made against the same
+// read cannot both pass, then compares its updated_at with the one the caller
+// read. A nil read skips the check.
+func checkUnchanged(ctx context.Context, tx pgx.Tx, read *time.Time) error {
+	if read == nil {
+		return nil
 	}
-	before.SiteURL, after.SiteURL = "", ""
-	before.UpdatedAt, after.UpdatedAt = nil, nil
-	return reflect.DeepEqual(before, after)
+	var current time.Time
+	err := tx.QueryRow(ctx, `SELECT updated_at FROM site_settings FOR UPDATE`).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrStale
+	}
+	if err != nil {
+		return err
+	}
+	if !current.Equal(*read) {
+		return ErrStale
+	}
+	return nil
 }
 
 // Public reads the renderer's view in one round trip.
