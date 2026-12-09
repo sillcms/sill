@@ -91,7 +91,8 @@ An OAuth token grants only the intersection of the requested scopes and the sign
 Requesting a known scope that the user lacks fails the authorization request; a token can never add
 a capability to the user's role. OAuth tokens get `403` on the own-account session routes
 (`/api/v1/admin/sessions`, `/api/v1/admin/sessions/:id`, `/api/v1/admin/login-history` and sign-out
-with `DELETE /api/v1/admin/session`), which no scope covers. Reusing an authorization code or a
+with `DELETE /api/v1/admin/session`), which no scope covers, and on the profile routes under
+`/api/v1/admin/session/` and `PATCH /api/v1/admin/session`. Reusing an authorization code or a
 rotated refresh token fails with `invalid_grant` and revokes every access and refresh token issued
 from that code. A failure on the server's side returns `500` with `server_error`; retry the request
 later.
@@ -143,6 +144,12 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/sessions` | user | List the signed-in user's live sessions with device, client IP, creation, last activity and expiry; `current` marks the cookie session making the request |
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
+| `GET/PATCH /api/v1/admin/session` | user | Read the signed-in user's profile (`display_name`, `time_zone`, `theme`, `avatar_url`, and `email_managed_by`, which names the identity provider that owns the address or is null), or change `name`, `display_name`, `time_zone` (IANA name) or `theme` (`system`, `light`, `dark`); omitted fields stay. The admin interface language is `admin_locale` in `/api/v1/admin/me/preferences`. Writes refuse OAuth tokens |
+| `PUT/DELETE /api/v1/admin/session/avatar` | user | Set the profile photo to an uploaded JPEG, PNG, GIF, WebP or AVIF `media_id` (other types are 422), or remove it; the media item stays |
+| `DELETE /api/v1/admin/session/account` | session cookie | Delete your own account with `current_password`; 422 when you are the last administrator. A wrong password is 401 and is recorded as a `reauth_password` failure; like the other reauthentication routes, 10 failures in 15 minutes return 429. API and OAuth tokens are refused |
+| `GET/POST/DELETE /api/v1/admin/session/email-change` | user (POST and DELETE: session cookie) | Show, request or cancel a pending email change. Requesting and cancelling refuse API and OAuth tokens with 403, as passkey and two-step management do. The request takes `new_email` and `current_password`, replaces any pending change, and queues a confirmation link (valid 24 hours) to the new address and a notice to the old one; 403 when `email_managed_by` is set, 409 when the address is in use. The password check is the same reauthentication as account deletion (401 when wrong, logged, 429 after 10 failures). Request and resend return 503 and store nothing while no mail transport is configured, which is the case until email delivery lands |
+| `POST /api/v1/admin/session/email-change/resend` | session cookie | Send a new confirmation link, which replaces the earlier one and restarts the 24 hours. Requests and resends share a limit of five per user per hour |
+| `POST /api/v1/admin/email-change/confirm` | none | Spend the link's `token` (needs `X-CMS-CSRF`); 400 for an unknown or used link, 410 when expired, 409 when the address was taken meanwhile |
 | `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password`, `reauth_totp` or `passkey` |
 | `GET/PUT /api/v1/admin/me/preferences` | user | Read or replace the signed-in user's admin preferences (an OAuth token needs the `preferences:manage_own` scope): `admin_locale` (a language tag such as `he` or `en-US`; empty means the admin default) and `home_sections`, the Home sections in display order as `{"id","visible"}` (ids lower-case letters, digits, `-` or `_`, unique, at most 50). PUT replaces both; an omitted field is reset and an unknown key is rejected. A user who saved nothing gets `""` and `[]` |
 | `POST /api/v1/admin/session/passkey/begin` | none | Start a usernameless passkey sign-in and return WebAuthn assertion options; passkey routes are 404 when `PASSKEYS_ENABLED` is false |
