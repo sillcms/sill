@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { ApiError } from '../api';
@@ -17,6 +17,7 @@ import {
 } from '../entries';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
+import { entryTranslationsQuery, STATUS_LABELS } from '../translations';
 import type { EntryFormValues } from './form';
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : err ? 'Could not reach the server.' : '');
@@ -167,6 +168,9 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
     ? Object.keys(settings.data.languages)
     : [...new Set(members.map((m) => m.lang).concat(entry.lang))];
   const missing = languages.filter((l) => !members.some((m) => m.lang === l) && l !== entry.lang).sort();
+  const statuses = useQuery(entryTranslationsQuery(entry.id));
+  const sourceLang = statuses.data?.[0]?.lang;
+  const isTranslation = sourceLang !== undefined && sourceLang !== entry.lang;
 
   const translate = useMutation({
     mutationFn: (lang: string) =>
@@ -192,6 +196,7 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
       <p>
         This entry: <strong>{entry.lang}</strong>
       </p>
+      {isTranslation && <TranslationStatusField entry={entry} />}
       <h3>Translations</h3>
       {group.isPending ? (
         <p>Loading…</p>
@@ -316,5 +321,34 @@ export function RevisionsPanel({
         </div>
       )}
     </section>
+  );
+}
+
+function TranslationStatusField({ entry }: { entry: Entry }) {
+  const { register } = useFormContext<EntryFormValues>();
+  const current = entry.translation_status ?? 'in_progress';
+  const sideBySide = useMatch({ from: '/_app/translations/$id', shouldThrow: false });
+  return (
+    <>
+      <label htmlFor="translation-status">Translation status</label>
+      <select id="translation-status" {...register('translation_status')} aria-describedby="translation-status-help">
+        <option value="">{STATUS_LABELS[current]} (unchanged)</option>
+        <option value="in_progress">{STATUS_LABELS.in_progress}</option>
+        <option value="needs_review">{STATUS_LABELS.needs_review}</option>
+        <option value="done">{STATUS_LABELS.done}</option>
+      </select>
+      <p id="translation-status-help" className="hint">
+        {entry.source_changed
+          ? 'The source changed since this translation was marked done. Pick Done again once it is up to date.'
+          : 'Saved with the entry.'}
+      </p>
+      {!sideBySide && (
+        <p>
+          <Link to="/translations/$id" params={{ id: entry.id }}>
+            Edit side by side with the source
+          </Link>
+        </p>
+      )}
+    </>
   );
 }

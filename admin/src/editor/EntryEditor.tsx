@@ -34,6 +34,7 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
     setValue,
     getValues,
     reset,
+    resetField,
     watch,
     formState: { errors, isDirty },
   } = form;
@@ -72,6 +73,11 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
+        // A sent status is now stored; left in the form it would go out with
+        // every later save.
+        if (values.translation_status && getValues('translation_status') === values.translation_status) {
+          resetField('translation_status', { defaultValue: '' });
+        }
         setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${new Date().toLocaleTimeString()}.`);
       },
       onError: (err, autosave) => {

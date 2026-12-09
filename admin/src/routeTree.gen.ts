@@ -15,6 +15,8 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
+import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
+import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -45,20 +47,34 @@ const AppEntriesIdRoute = AppEntriesIdRouteImport.update({
   path: '/entries/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppTranslationsIndexRoute = AppTranslationsIndexRouteImport.update({
+  id: '/translations/',
+  path: '/translations/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
+  id: '/translations/$id',
+  path: '/translations/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
+  '/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
+  '/translations': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -67,13 +83,29 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
+  '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
+  '/_app/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/reset-password' | '/entries/$id' | '/entries/'
+  fullPaths:
+    | '/'
+    | '/login'
+    | '/reset-password'
+    | '/entries/$id'
+    | '/translations/$id'
+    | '/entries/'
+    | '/translations/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/reset-password' | '/' | '/entries/$id' | '/entries'
+  to:
+    | '/login'
+    | '/reset-password'
+    | '/'
+    | '/entries/$id'
+    | '/translations/$id'
+    | '/entries'
+    | '/translations'
   id:
     | '__root__'
     | '/_app'
@@ -81,7 +113,9 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_app/'
     | '/_app/entries/$id'
+    | '/_app/translations/$id'
     | '/_app/entries/'
+    | '/_app/translations/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -134,19 +168,37 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEntriesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/translations/': {
+      id: '/_app/translations/'
+      path: '/translations'
+      fullPath: '/translations/'
+      preLoaderRoute: typeof AppTranslationsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/translations/$id': {
+      id: '/_app/translations/$id'
+      path: '/translations/$id'
+      fullPath: '/translations/$id'
+      preLoaderRoute: typeof AppTranslationsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
+  AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
+  AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
+  AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
+  AppTranslationsIndexRoute: AppTranslationsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
