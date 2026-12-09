@@ -1992,8 +1992,6 @@ export interface components {
              * @description Admin list reads only, present when the entry's assignment has a due date.
              */
             due_at?: string;
-            /** @description Admin entry list only, the author's display name, or their name when it is empty; absent when the author was deleted. */
-            author_name?: string;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
         };

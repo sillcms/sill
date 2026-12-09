@@ -77,7 +77,7 @@ type EntryPage struct {
 }
 
 // ListPage is ListAll with the total, the status and author counts, and each
-// entry's author name and tags.
+// entry's tags.
 func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	list, err := s.ListAll(ctx, f)
 	if err != nil {
@@ -99,7 +99,6 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	if err != nil {
 		return EntryPage{}, err
 	}
-	names := map[uuid.UUID]string{}
 	for rows.Next() {
 		var stage *string
 		var a AuthorCount
@@ -115,18 +114,9 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 			continue
 		}
 		page.AuthorCounts = append(page.AuthorCounts, a)
-		if a.ID != nil {
-			names[*a.ID] = a.Name
-		}
 	}
 	if err := rows.Err(); err != nil {
 		return EntryPage{}, err
-	}
-	// Every listed entry passes both filters, so its author is among the counts.
-	for i, e := range page.Data {
-		if e.AuthorID != nil {
-			page.Data[i].AuthorName = names[*e.AuthorID]
-		}
 	}
 	return page, s.entryTags(ctx, page.Data)
 }

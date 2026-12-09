@@ -131,8 +131,8 @@ func TestListPage(t *testing.T) {
 		t.Errorf("authorless count = %+v, want nil id and 1", a)
 	}
 	row := page.Data[0]
-	if row.AuthorName != "Ann A." {
-		t.Errorf("author_name = %q, want Ann A.", row.AuthorName)
+	if row.Author == nil || row.Author.Name != "Ann A." {
+		t.Errorf("author = %+v, want Ann A.", row.Author)
 	}
 	if len(row.Tags) != 1 || row.Tags[0].ID != tag || row.Tags[0].Name != "Go" {
 		t.Errorf("tags = %+v, want only the Go tag", row.Tags)

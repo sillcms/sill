@@ -98,9 +98,8 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
-	// AuthorName and Tags are set only by ListPage.
-	AuthorName string        `json:"author_name,omitempty"`
-	Tags       []TermSummary `json:"tags,omitempty"`
+	// Tags is set only by ListPage.
+	Tags []TermSummary `json:"tags,omitempty"`
 	// Cover and Author are set only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`

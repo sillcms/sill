@@ -43,8 +43,10 @@ func TestListEntriesCountsAndFilters(t *testing.T) {
 
 	type page struct {
 		Data []struct {
-			Slug       string `json:"slug"`
-			AuthorName string `json:"author_name"`
+			Slug   string `json:"slug"`
+			Author struct {
+				Name string `json:"name"`
+			} `json:"author"`
 		} `json:"data"`
 		Total        int64            `json:"total"`
 		StatusCounts map[string]int64 `json:"status_counts"`
@@ -71,7 +73,7 @@ func TestListEntriesCountsAndFilters(t *testing.T) {
 		t.Errorf("editor list = %+v, want 1 row of 3, 3 drafts, 2 authors", all)
 	}
 	mine := get(editorToken, "author="+author.ID.String())
-	if mine.Total != 2 || len(mine.AuthorCounts) != 2 || mine.Data[0].AuthorName != "Writer" {
+	if mine.Total != 2 || len(mine.AuthorCounts) != 2 || mine.Data[0].Author.Name != "Writer" {
 		t.Errorf("author filter = %+v, want 2 of Writer's entries and counts for both authors", mine)
 	}
 	// An author sees only their own entries, in the counts too.
