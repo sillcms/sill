@@ -86,6 +86,23 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("archive term count = %d, want 1", archive.Term.Count)
 	}
 
+	// Rows saved before robots was validated can still hold a non-string value.
+	if _, err := pool.Exec(ctx, `UPDATE terms SET seo = '{"robots":true}' WHERE id = $1`, german.ID); err != nil {
+		t.Fatalf("store legacy seo: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/en/"+english.Slug+"/entries", public, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("archive with legacy translation status = %d body %s, want 200", status, raw)
+	}
+	archive.Translations = nil
+	if err := json.Unmarshal(raw, &archive); err != nil {
+		t.Fatalf("decode archive with legacy translation: %v", err)
+	}
+	want.Robots = ""
+	if len(archive.Translations) != 1 || archive.Translations[0] != want {
+		t.Fatalf("legacy archive translations = %+v, want [%+v]", archive.Translations, want)
+	}
+
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/de/"+german.Slug+"/entries", public, nil)
 	if status != fiber.StatusOK {
 		t.Fatalf("german archive status = %d body %s, want 200", status, raw)

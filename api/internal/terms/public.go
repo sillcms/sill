@@ -133,7 +133,7 @@ type Translation struct {
 // translation group. It deliberately spans languages.
 func (s *Store) Translations(ctx context.Context, term Term) ([]Translation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT t.id, t.lang, t.slug, count(e.id)::bigint,
-			coalesce(t.seo->>'robots', '')
+			CASE WHEN jsonb_typeof(t.seo->'robots') = 'string' THEN t.seo->>'robots' ELSE '' END
 		FROM terms t
 		LEFT JOIN entry_terms et ON et.term_id = t.id
 		LEFT JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = t.lang

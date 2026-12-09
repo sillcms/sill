@@ -264,6 +264,19 @@ func TestTermSearchAppearance(t *testing.T) {
 	if status != fiber.StatusUnprocessableEntity {
 		t.Fatalf("boolean seo robots status = %d body %s, want 422", status, raw)
 	}
+
+	// Rows saved before robots was validated can still hold a non-string value.
+	if _, err := pool.Exec(ctx, `UPDATE terms SET seo = '{"title":"Legacy","robots":true}' WHERE id = $1`, created.ID); err != nil {
+		t.Fatalf("store legacy seo: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/terms/"+created.ID.String(), token, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("get legacy term status = %d body %s, want 200", status, raw)
+	}
+	want = terms.SearchAppearance{OwnTitle: true}
+	if got := decodeData[terms.AdminTerm](t, raw).SearchAppearance; got != want {
+		t.Fatalf("legacy search_appearance = %+v, want %+v", got, want)
+	}
 }
 
 func TestTermSEORoundTrip(t *testing.T) {

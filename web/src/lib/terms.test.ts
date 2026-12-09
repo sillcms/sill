@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Entry, Language } from "./cms";
+import type { Entry, Language, Term } from "./cms";
 import { termPath } from "./paths";
 import { PAGE_SIZE } from "./pagination";
 import { archiveAlternates, archiveRobots, renderTermTemplate, resolveTermSeo, termNoindex, termVersions } from "./terms";
@@ -92,6 +92,14 @@ test("archiveRobots uses the term's robots value and adds noindex to an empty ar
   expect(archiveRobots({ taxonomy: "tag", seo: { robots: "nofollow" } }, undefined, false)).toBe("nofollow");
   expect(archiveRobots({ taxonomy: "tag", seo: { robots: "nofollow, noarchive" } }, undefined, true)).toBe("noindex, nofollow, noarchive");
   expect(archiveRobots({ taxonomy: "tag", seo: { robots: "noindex, nofollow" } }, undefined, true)).toBe("noindex, nofollow");
+});
+
+test("a non-string robots value saved before validation counts as absent", () => {
+  const legacy: Term = JSON.parse('{"id":"t9","taxonomy":"tag","lang":"en","slug":"go","name":"Go","description":"","translation_group":"g","seo":{"robots":true}}');
+  expect(archiveRobots(legacy, undefined, false)).toBe("");
+  expect(archiveRobots(legacy, undefined, true)).toBe("noindex");
+  expect(archiveRobots(legacy, { tag: { noindex: true } }, false)).toBe("noindex");
+  expect(termNoindex(legacy, undefined)).toBe(false);
 });
 
 test("archiveRobots falls back to the taxonomy's noindex default only without a robots value of its own", () => {

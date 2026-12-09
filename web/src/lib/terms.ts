@@ -46,8 +46,11 @@ export function resolveTermSeo(
 
 // A term's own robots value wins, even one without noindex; only an empty
 // value falls back to its taxonomy's default, as entryRobots does for entries.
+// Terms saved before robots was validated may hold a non-string value, which
+// counts as absent.
 export function termRobots(term: Pick<Term, "taxonomy" | "seo">, templates: TermSeoTemplates | undefined): string {
-  const own = term.seo?.robots?.trim() ?? "";
+  const raw: unknown = term.seo?.robots;
+  const own = typeof raw === "string" ? raw.trim() : "";
   if (own) return own;
   return templates?.[term.taxonomy]?.noindex === true ? "noindex" : "";
 }

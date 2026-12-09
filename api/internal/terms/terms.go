@@ -77,19 +77,19 @@ type AdminTerm struct {
 	SearchAppearance SearchAppearance `json:"search_appearance"`
 }
 
-// ForAdmin adds the term's search appearance. Stored SEO that does not decode
-// counts as unset.
+// ForAdmin adds the term's search appearance. A field that is not a string,
+// such as a robots value saved before robots was validated, counts as unset.
 func ForAdmin(t Term) AdminTerm {
-	var seo struct {
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		Robots      string `json:"robots"`
-	}
+	var seo map[string]any
 	_ = json.Unmarshal(t.SEO, &seo)
+	text := func(key string) string {
+		s, _ := seo[key].(string)
+		return s
+	}
 	return AdminTerm{Term: t, SearchAppearance: SearchAppearance{
-		OwnTitle:       strings.TrimSpace(seo.Title) != "",
-		OwnDescription: strings.TrimSpace(seo.Description) != "",
-		Noindex:        strings.Contains(strings.ToLower(seo.Robots), "noindex"),
+		OwnTitle:       strings.TrimSpace(text("title")) != "",
+		OwnDescription: strings.TrimSpace(text("description")) != "",
+		Noindex:        strings.Contains(strings.ToLower(text("robots")), "noindex"),
 	}}
 }
 
