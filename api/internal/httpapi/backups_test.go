@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -138,6 +139,33 @@ func TestWritesAreRefusedWhileARestoreIsFenced(t *testing.T) {
 	}
 	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/entries", adminToken, body); code != http.StatusCreated {
 		t.Fatalf("write after restore = %d %s", code, out)
+	}
+}
+
+func TestRestoreRefusesABackupFromADifferentMigrationSet(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	b := takeBackup(t, env)
+	// A lower-numbered migration from a parallel branch, applied after the
+	// backup: the newest version does not change.
+	var missing int64
+	if err := env.pool.QueryRow(t.Context(), `SELECT min(g) FROM generate_series(1, (SELECT max(version_id) FROM goose_db_version)) g
+		WHERE g NOT IN (SELECT version_id FROM goose_db_version)`).Scan(&missing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.pool.Exec(t.Context(), `INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)`, missing); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = env.pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id = $1`, missing)
+	})
+	_, out := request(t, env.app, http.MethodGet, "/api/v1/admin/backups/"+b.ID.String()+"/restore-preview", adminToken, "")
+	if p := dataOf[backups.Preview](t, out); p.CanRestore || len(p.Problems) != 1 {
+		t.Fatalf("preview after a late migration = %s", out)
+	}
+	confirm, _ := json.Marshal(map[string]string{"confirm": backups.ConfirmPhrase(b)})
+	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm)); code != http.StatusConflict {
+		t.Fatalf("restore after a late migration = %d %s, want 409", code, out)
 	}
 }
 

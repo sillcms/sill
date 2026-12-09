@@ -11,21 +11,23 @@ import (
 )
 
 // restoreFence refuses every write while a restore runs, whatever the
-// caller signed in with; the restore would discard it.
+// caller signed in with; the restore would discard it. A write it admits
+// holds the restore back until the request ends.
 func restoreFence(b *backups.Store) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		switch c.Method() {
 		case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
 			return c.Next()
 		}
-		fenced, err := b.Fenced(c.Context())
-		if err != nil {
-			return err
-		}
-		if fenced {
+		release, err := b.AdmitWrite(c.Context())
+		if errors.Is(err, backups.ErrFenced) {
 			c.Set(fiber.HeaderRetryAfter, "300")
 			return fiber.NewError(fiber.StatusServiceUnavailable, "a backup is being restored; try again when it finishes")
 		}
+		if err != nil {
+			return err
+		}
+		defer release()
 		return c.Next()
 	}
 }

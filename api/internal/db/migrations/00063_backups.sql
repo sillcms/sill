@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS backups (
     file_key       text NOT NULL DEFAULT '',
     size_bytes     bigint NOT NULL DEFAULT 0,
     schema_version bigint NOT NULL DEFAULT 0,
+    -- Every applied migration: lower-numbered ones can be applied late.
+    schema_versions bigint[] NOT NULL DEFAULT '{}',
     table_counts   jsonb NOT NULL DEFAULT '{}',
     error          text NOT NULL DEFAULT '',
     created_by     uuid,

@@ -46,6 +46,8 @@ func (RunArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: Queue, MaxAttempts: 1}
 }
 
+const lockWaitFailed = "gave up waiting for another backup, drill or restore to finish"
+
 // stageError carries the failure reason shown to admins; the cause is logged.
 type stageError struct {
 	reason string
@@ -80,6 +82,9 @@ func (w *BackupWorker) Timeout(*river.Job[BackupArgs]) time.Duration { return 2 
 func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) error {
 	release, err := w.store.lockOps(ctx)
 	if err != nil {
+		// The job is not retried, so the row must not stay queued.
+		_, _ = w.store.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
+			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.BackupID, lockWaitFailed)
 		return err
 	}
 	defer release()
@@ -96,7 +101,7 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	key, size, version, counts, err := s.dump(ctx, id)
+	key, size, versions, counts, err := s.dump(ctx, id)
 	if err != nil {
 		reason := reasonFor(err, "backup failed")
 		if _, uerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
@@ -106,31 +111,32 @@ func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
 		return stageError{reason, err}
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE backups
-		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_version = $4, table_counts = $5,
+		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
+			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
 			finished_at = now(), expires_at = now() + make_interval(secs => $6)
-		WHERE id = $1`, id, key, size, version, counts, s.cfg.Retention.Seconds())
+		WHERE id = $1`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
 	return err
 }
 
 // dump runs pg_dump on a snapshot it also counts rows in, so a drill can
 // compare the restored tables with exactly what the dump holds.
-func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, int64, map[string]int64, error) {
+func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64, map[string]int64, error) {
 	tmp, err := os.CreateTemp("", "backup-*.dump")
 	if err != nil {
-		return "", 0, 0, nil, stageError{"could not prepare the backup file", err}
+		return "", 0, nil, nil, stageError{"could not prepare the backup file", err}
 	}
 	defer func() {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 	}()
-	var version int64
+	var versions []int64
 	var counts map[string]int64
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var snapshot string
 		if err := tx.QueryRow(ctx, `SELECT pg_export_snapshot()`).Scan(&snapshot); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil {
+		if err := tx.QueryRow(ctx, appliedMigrationsSQL).Scan(&versions); err != nil {
 			return err
 		}
 		var err error
@@ -148,20 +154,20 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, int64, m
 		return nil
 	})
 	if err != nil {
-		return "", 0, 0, nil, err
+		return "", 0, nil, nil, err
 	}
 	info, err := tmp.Stat()
 	if err != nil {
-		return "", 0, 0, nil, stageError{"could not prepare the backup file", err}
+		return "", 0, nil, nil, stageError{"could not prepare the backup file", err}
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE backups SET progress = 80 WHERE id = $1`, id); err != nil {
-		return "", 0, 0, nil, err
+		return "", 0, nil, nil, err
 	}
 	key := "backups/" + id.String() + ".dump"
 	if err := s.driver.Put(ctx, key, tmp, info.Size(), "application/octet-stream"); err != nil {
-		return "", 0, 0, nil, stageError{"could not store the backup file", err}
+		return "", 0, nil, nil, stageError{"could not store the backup file", err}
 	}
-	return key, info.Size(), version, counts, nil
+	return key, info.Size(), versions, counts, nil
 }
 
 // countRows counts the rows of every table outside the system schemas. The
@@ -200,6 +206,9 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	s := w.store
 	release, err := s.lockOps(ctx)
 	if err != nil {
+		// The job is not retried, so the row must not stay queued.
+		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
+			SET status = 'failed', result = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.RunID, lockWaitFailed)
 		return err
 	}
 	defer release()
@@ -348,13 +357,12 @@ func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
 				" rows, the restore has " + strconv.FormatInt(restored, 10)})
 		}
 	}
-	var version int64
-	if err := conn.QueryRow(ctx, `SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&version); err != nil {
+	var versions []int64
+	if err := conn.QueryRow(ctx, appliedMigrationsSQL).Scan(&versions); err != nil {
 		return stageError{"could not read the restored schema version", err}
 	}
-	if version != b.SchemaVersion {
-		add(Problem{Kind: "schema", Subject: "goose_db_version", Detail: "restored schema " + strconv.FormatInt(version, 10) +
-			", backup schema " + strconv.FormatInt(b.SchemaVersion, 10)})
+	if !slices.Equal(versions, b.schemaVersions) {
+		add(Problem{Kind: "schema", Subject: "goose_db_version", Detail: "the restored migrations differ from the backup's"})
 	}
 
 	if err := s.stage(ctx, id, "reading media files", 85); err != nil {

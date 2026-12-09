@@ -67,6 +67,12 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 	if _, err := site.SetMaintenance(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
+	// A session restored from the backup, left behind when the server died
+	// before signing everyone out.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, 'h', now() + interval '1 day')`, uuid.New(), testdb.User(t, pool, "administrator")); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.fence(t.Context(), id); err != nil {
 		t.Fatalf("fence: %v", err)
 	}
@@ -101,6 +107,10 @@ func TestRecoverUndoesTheFenceOfACrashedRestore(t *testing.T) {
 	if err != nil || fenced || maintenanceOn(t, pool) {
 		t.Fatalf("after recovery: fenced %v, maintenance %v, err %v", fenced, maintenanceOn(t, pool), err)
 	}
+	var sessions int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions`).Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("sessions after recovery = %d, err %v; want 0", sessions, err)
+	}
 	var status string
 	if err := pool.QueryRow(t.Context(), `SELECT status || '/' || (paused_at IS NULL)::text FROM restore_drills, river_queue
 		WHERE restore_drills.id = $1 AND river_queue.name = 'fence_test'`, id).Scan(&status); err != nil || status != "failed/true" {
@@ -122,8 +132,8 @@ func TestBackupWaitsForTheOperationsLock(t *testing.T) {
 		t.Fatal("backup ran while another operation held the lock")
 	}
 	b, gerr := s.Get(t.Context(), id)
-	if gerr != nil || b.Status != "queued" {
-		t.Fatalf("backup = %+v, err %v; want still queued", b, gerr)
+	if gerr != nil || b.Status != "failed" || b.Error != lockWaitFailed {
+		t.Fatalf("backup = %+v, err %v; want failed while waiting for the lock", b, gerr)
 	}
 }
 
@@ -151,5 +161,50 @@ func TestOnlyOneBackupCanBeQueued(t *testing.T) {
 	}
 	if created != 1 {
 		t.Fatalf("%d backups queued at once, want 1", created)
+	}
+}
+
+func TestFenceWaitsForWritesAdmittedBeforeIt(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status) VALUES ($1, 'restore', 'running')`, id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.unfence(context.Background(), id) })
+	release, err := s.AdmitWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.fence(t.Context(), id) }()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		fenced, err := s.Fenced(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fenced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fence never went up")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := s.AdmitWrite(t.Context()); !errors.Is(err, ErrFenced) {
+		t.Fatalf("write arriving during the fence: err = %v, want ErrFenced", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("fence returned (%v) while an admitted write was still running", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("fence: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("fence still waiting after the admitted write finished")
 	}
 }

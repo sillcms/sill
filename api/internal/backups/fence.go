@@ -39,6 +39,25 @@ func closeSession(conn *pgxpool.Conn) {
 	_ = conn.Hijack().Close(ctx) // closing the session is the unlock; nothing else to do on error
 }
 
+// ErrFenced refuses a write while a restore runs.
+var ErrFenced = errors.New("a backup is being restored")
+
+// AdmitWrite admits one API write, or returns ErrFenced while a restore runs.
+// The caller calls release when the request has finished, so a restore waits
+// for every write this server admitted before the fence went up.
+func (s *Store) AdmitWrite(ctx context.Context) (release func(), err error) {
+	s.gate.RLock()
+	fenced, err := s.Fenced(ctx)
+	if err != nil || fenced {
+		s.gate.RUnlock()
+		if err == nil {
+			err = ErrFenced
+		}
+		return nil, err
+	}
+	return s.gate.RUnlock, nil
+}
+
 // Fenced reports whether a restore is holding writes off.
 func (s *Store) Fenced(ctx context.Context) (bool, error) {
 	var fenced bool
@@ -70,11 +89,24 @@ func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return stageError{"could not stop writes", err}
 	}
+	deadline := time.Now().Add(fenceWait)
+	// Writes admitted before the fence finish first; any write that reaches
+	// AdmitWrite from now on sees the fence and is refused.
+	for !s.gate.TryLock() {
+		if time.Now().After(deadline) {
+			return stageError{"other work did not finish in time; nothing was restored", errors.New("admitted writes did not finish")}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	s.gate.Unlock()
 	var since time.Time
 	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&since); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(fenceWait)
 	for {
 		var busy int
 		if err := s.pool.QueryRow(ctx, `SELECT
@@ -138,6 +170,12 @@ func (s *Store) Recover(ctx context.Context) error {
 	defer closeSession(conn)
 	var locked bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, opsLockKey).Scan(&locked); err != nil || !locked {
+		return err
+	}
+	// A restore that stopped may have committed and left the backup's
+	// sessions in place; signing everyone out again is safe either way.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE EXISTS (SELECT 1 FROM restore_drills
+		WHERE kind = 'restore' AND (status = 'running' OR fenced OR maintenance_before IS NOT NULL))`); err != nil {
 		return err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id FROM restore_drills

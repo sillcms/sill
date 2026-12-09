@@ -8,7 +8,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strconv"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,6 +67,8 @@ type Backup struct {
 	ExpiresAt     *time.Time `json:"expires_at"`
 	Downloadable  bool       `json:"downloadable"`
 	fileKey       string
+	// schemaVersions is every migration applied when the backup was taken.
+	schemaVersions []int64
 }
 
 // Run is a restore drill or a restore.
@@ -170,6 +173,9 @@ type Store struct {
 	jobs   jobClient
 	driver storage.Driver
 	cfg    Config
+	// gate is held for reading by every API write on this server and taken
+	// for writing by a restore once its fence is up; see AdmitWrite.
+	gate sync.RWMutex
 }
 
 func NewStore(pool *pgxpool.Pool, jobs jobClient, driver storage.Driver, cfg Config) *Store {
@@ -181,14 +187,20 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// appliedMigrationsSQL lists every applied migration in order. Comparing the
+// whole set, not the newest, matters because lower-numbered migrations from
+// parallel branches can be applied after higher ones.
+const appliedMigrationsSQL = `SELECT coalesce(array_agg(DISTINCT version_id ORDER BY version_id), '{}')
+	FROM goose_db_version WHERE is_applied`
+
 const backupCols = `id, kind, status, progress, size_bytes, schema_version, error, created_by,
 	created_at, started_at, finished_at, expires_at,
-	(status = 'succeeded' AND file_key <> '' AND expires_at > now()), file_key`
+	(status = 'succeeded' AND file_key <> '' AND expires_at > now()), file_key, schema_versions`
 
 func scanBackup(row pgx.Row) (Backup, error) {
 	var b Backup
 	err := row.Scan(&b.ID, &b.Kind, &b.Status, &b.Progress, &b.SizeBytes, &b.SchemaVersion, &b.Error, &b.CreatedBy,
-		&b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.ExpiresAt, &b.Downloadable, &b.fileKey)
+		&b.CreatedAt, &b.StartedAt, &b.FinishedAt, &b.ExpiresAt, &b.Downloadable, &b.fileKey, &b.schemaVersions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -447,13 +459,12 @@ func (s *Store) restoreProblems(ctx context.Context, q querier, b Backup, self u
 	} else if !b.Downloadable {
 		problems = append(problems, "the backup file has expired")
 	}
-	var current int64
-	if err := q.QueryRow(ctx, `SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&current); err != nil {
+	var current []int64
+	if err := q.QueryRow(ctx, appliedMigrationsSQL).Scan(&current); err != nil {
 		return nil, err
 	}
-	if b.Status == "succeeded" && b.SchemaVersion != current {
-		problems = append(problems, "the backup was taken on database schema "+strconv.FormatInt(b.SchemaVersion, 10)+
-			" and the site now runs schema "+strconv.FormatInt(current, 10))
+	if b.Status == "succeeded" && !slices.Equal(b.schemaVersions, current) {
+		problems = append(problems, "the backup was taken on a different database schema: its applied migrations differ from the site's")
 	}
 	var running bool
 	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE kind = 'restore'
