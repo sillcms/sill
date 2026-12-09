@@ -247,7 +247,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry.
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
          */
         put: operations["assignEntry"];
         post?: never;

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
 )
 
@@ -42,24 +43,44 @@ func scanAssignment(row pgx.Row) (Assignment, error) {
 }
 
 // Assign sets the entry's editor, reviewer and due date, replacing any
-// earlier assignment.
+// earlier assignment. Each assignee must be a user who may edit the entry.
 func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInput, by uuid.UUID) (Assignment, error) {
-	a, err := scanAssignment(s.pool.QueryRow(ctx, `INSERT INTO entry_assignments (entry_id, editor_id, reviewer_id, due_at, assigned_by)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (entry_id) DO UPDATE SET editor_id = EXCLUDED.editor_id, reviewer_id = EXCLUDED.reviewer_id,
-			due_at = EXCLUDED.due_at, assigned_by = EXCLUDED.assigned_by, updated_at = now()
-		RETURNING `+assignmentCols, entryID, in.EditorID, in.ReviewerID, in.DueAt, by))
-	if db.IsForeignKeyViolation(err) {
-		switch db.Constraint(err) {
-		case "entry_assignments_editor_id_fkey":
-			return a, ValidationError{Msg: "unknown editor", Field: "editor_id"}
-		case "entry_assignments_reviewer_id_fkey":
-			return a, ValidationError{Msg: "unknown reviewer", Field: "reviewer_id"}
-		case "entry_assignments_entry_id_fkey":
-			return a, ErrNotFound
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Assignment, error) {
+		var authorID *uuid.UUID
+		var status string
+		err := tx.QueryRow(ctx, `SELECT author_id, status FROM entries WHERE id = $1 FOR SHARE`, entryID).Scan(&authorID, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Assignment{}, ErrNotFound
 		}
-	}
-	return a, err
+		if err != nil {
+			return Assignment{}, err
+		}
+		for _, who := range []struct {
+			id    *uuid.UUID
+			field string
+			role  string
+		}{{in.EditorID, "editor_id", "editor"}, {in.ReviewerID, "reviewer_id", "reviewer"}} {
+			if who.id == nil {
+				continue
+			}
+			u := auth.User{ID: *who.id}
+			err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR SHARE`, *who.id).Scan(&u.Role)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Assignment{}, ValidationError{Msg: "unknown " + who.role, Field: who.field}
+			}
+			if err != nil {
+				return Assignment{}, err
+			}
+			if !auth.CanEditEntry(&u, authorID, status) {
+				return Assignment{}, ValidationError{Msg: "the " + who.role + " cannot edit this entry", Field: who.field}
+			}
+		}
+		return scanAssignment(tx.QueryRow(ctx, `INSERT INTO entry_assignments (entry_id, editor_id, reviewer_id, due_at, assigned_by)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (entry_id) DO UPDATE SET editor_id = EXCLUDED.editor_id, reviewer_id = EXCLUDED.reviewer_id,
+				due_at = EXCLUDED.due_at, assigned_by = EXCLUDED.assigned_by, updated_at = now()
+			RETURNING `+assignmentCols, entryID, in.EditorID, in.ReviewerID, in.DueAt, by))
+	})
 }
 
 // Unassign removes userID from the entry's editor and reviewer roles.

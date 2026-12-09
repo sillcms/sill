@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 func TestEntryAssignmentsShowInListAndFilter(t *testing.T) {
 	app, pool := testApp(t)
 	editor := tokenFor(t, pool, "editor")
-	writer := testdb.User(t, pool, "author")
+	writer := testdb.User(t, pool, "editor")
 	reviewer := testdb.User(t, pool, "editor")
 	assigned := publishedPage(t, app, editor, "assigned-"+uuid.NewString()[:8], "Assigned")
 	other := publishedPage(t, app, editor, "other-"+uuid.NewString()[:8], "Other")
@@ -88,6 +89,15 @@ func TestEntryAssignmentRejectsUnknownUserAndOtherAuthors(t *testing.T) {
 
 	if status, raw := apiRequest(t, app, http.MethodPut, assignees, editor, map[string]any{"reviewer_id": uuid.New()}); status != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown reviewer: %d %s, want 422", status, raw)
+	}
+	otherAuthor := testdb.User(t, pool, "author")
+	status, raw := apiRequest(t, app, http.MethodPut, assignees, editor, map[string]any{"reviewer_id": otherAuthor})
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "reviewer_id") {
+		t.Fatalf("author as reviewer of another's post: %d %s, want 422 on reviewer_id", status, raw)
+	}
+	var stored int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM entry_assignments WHERE entry_id = $1`, e.ID).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("rejected assignment stored %d rows (err %v)", stored, err)
 	}
 	if status, raw := apiRequest(t, app, http.MethodPut, assignees, author, map[string]any{}); status != http.StatusForbidden {
 		t.Fatalf("author on another's entry: %d %s, want 403", status, raw)
