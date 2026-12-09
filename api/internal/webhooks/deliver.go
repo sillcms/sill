@@ -101,10 +101,18 @@ type Worker struct {
 	signer *botauth.Signer
 }
 
-// NewWorker delivers through a client that refuses non-public addresses. A nil
-// signer skips the Web Bot Auth signature.
-func NewWorker(pool *pgxpool.Pool, signer *botauth.Signer) *Worker {
-	return &Worker{pool: pool, http: botauth.PublicHTTPClient(DeliveryTimeout), signer: signer}
+// NewWorker delivers through a client that refuses non-public addresses unless
+// allowPrivate is set for local development. Redirects are never followed. A
+// nil signer skips the Web Bot Auth signature.
+func NewWorker(pool *pgxpool.Pool, signer *botauth.Signer, allowPrivate bool) *Worker {
+	client := botauth.PublicHTTPClient(DeliveryTimeout)
+	if allowPrivate {
+		client = &http.Client{
+			Timeout:       DeliveryTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return &Worker{pool: pool, http: client, signer: signer}
 }
 
 func (w *Worker) Timeout(*river.Job[DeliverArgs]) time.Duration {

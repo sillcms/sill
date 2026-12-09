@@ -509,3 +509,31 @@ func TestConcurrentScheduledChangeAppliesOnce(t *testing.T) {
 		t.Fatalf("after concurrent runs title/version = %q/%d, want Scheduled title/%d", got.Title, got.Version, scheduled.Version+1)
 	}
 }
+
+func TestDuePublishWaitsForLanguageMove(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, publish_at)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute')`,
+		uuid.New(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	tx := testdb.BeginLanguageWrite(t, pool)
+	done := make(chan error, 1)
+	go func() {
+		done <- scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{})
+	}()
+	testdb.WaitForLanguageLock(t, pool, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM entries WHERE slug = 'due'`).Scan(&status); err != nil || status != "published" {
+		t.Fatalf("status = %q, %v; want published", status, err)
+	}
+}
