@@ -1,6 +1,7 @@
 package sitecache
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -198,6 +199,36 @@ func TestAPIDiscoveryStaticModeOff(t *testing.T) {
 	outputDir, _ := staticSite(t, staticFixtureFiles())
 	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
 
+	assertAPIDiscoveryOff(t, app, "<h1>custom missing</h1>", "<h1>home</h1>")
+}
+
+func TestPublicAPIAndDiscoveryFollowRenderMode(t *testing.T) {
+	var hits atomic.Int64
+	var sawCredentials atomic.Bool
+	behavior := &SiteBehavior{}
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) {
+		cfg.SiteURL = "https://example.com"
+		cfg.StaticDir, _ = staticSite(t, staticFixtureFiles())
+		cfg.SiteBehavior = func(context.Context) (SiteBehavior, error) { return *behavior, nil }
+	})
+
+	if status, _, body := request(t, app, http.MethodGet, "/api/public/v1/languages", nil); status != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("live public API = %d %s, upstream hits %d; want it proxied", status, body, hits.Load())
+	}
+	for _, path := range []string{apiCatalogPath, openAPIDiscoveryPath, "/.well-known/ard.json"} {
+		if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusOK {
+			t.Fatalf("live GET %s = %d %s, want 200", path, status, body)
+		}
+	}
+	if _, header, _ := request(t, app, http.MethodGet, "/", nil); !strings.Contains(strings.Join(header.Values("Link"), ","), `rel="api-catalog"`) {
+		t.Fatalf("live homepage Link headers = %v, want the api-catalog link", header.Values("Link"))
+	}
+
+	behavior.Static = true
+	before := hits.Load()
+	if status, _, _ := request(t, app, http.MethodGet, "/api/public/v1/languages", nil); status != http.StatusNotFound || hits.Load() != before {
+		t.Fatalf("static public API = %d, upstream hits %d; want 404 without proxying", status, hits.Load()-before)
+	}
 	assertAPIDiscoveryOff(t, app, "<h1>custom missing</h1>", "<h1>home</h1>")
 }
 

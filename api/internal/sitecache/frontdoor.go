@@ -252,10 +252,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		door.verifyBot(c)
 		return c.Next()
 	})
-	if door.apiDiscoveryEnabled() {
+	if !door.publicAPIOff {
 		app.Use(func(c fiber.Ctx) error {
 			err := c.Next()
-			if c.Path() == "/" && (c.Method() == http.MethodGet || c.Method() == http.MethodHead) {
+			if c.Path() == "/" && (c.Method() == http.MethodGet || c.Method() == http.MethodHead) && door.apiDiscoveryEnabled(c) {
 				addAPICatalogLink(c)
 			}
 			return err
@@ -263,7 +263,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.All(apiCatalogPath, door.serveAPICatalog)
 		app.All(openAPIDiscoveryPath, door.serveOpenAPI)
 	}
-	ard := adaptor.HTTPHandler(mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	ard := door.byAPIDiscovery(func(on bool) http.Handler {
+		return mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, on)
+	})
 	app.Get("/.well-known/ard.json", ard)
 	app.Head("/.well-known/ard.json", ard)
 	if cfg.MCPPublicURL != "" {
@@ -273,7 +275,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 			app.Head(path, mcpDiscovery)
 		}
 	}
-	agentCatalog := adaptor.HTTPHandler(mcpserver.NewAgentCatalogHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	agentCatalog := door.byAPIDiscovery(func(on bool) http.Handler {
+		return mcpserver.NewAgentCatalogHandler(cfg.MCPPublicURL, cfg.SiteURL, on)
+	})
 	for _, path := range []string{"/.well-known/agent.json", "/.well-known/agent-skills/index.json", "/.well-known/agent-skills/gocms-content/SKILL.md"} {
 		app.Get(path, agentCatalog)
 		app.Head(path, agentCatalog)

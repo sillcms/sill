@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 
 	"gocms/api/internal/apidiscovery"
 	"gocms/api/openapi"
@@ -18,11 +19,27 @@ const (
 	apiCatalogContentType    = `application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"`
 )
 
-func (d *frontDoor) apiDiscoveryEnabled() bool {
-	return d.static == nil && !d.publicAPIOff
+// apiDiscoveryEnabled is decided per request, because a static build has no
+// public API and the render mode can change while the server runs.
+func (d *frontDoor) apiDiscoveryEnabled(c fiber.Ctx) bool {
+	return !d.publicAPIOff && !d.servesStatic(c)
+}
+
+// byAPIDiscovery serves the handler built for this request's discovery state.
+func (d *frontDoor) byAPIDiscovery(build func(apiDiscovery bool) http.Handler) fiber.Handler {
+	on, off := adaptor.HTTPHandler(build(true)), adaptor.HTTPHandler(build(false))
+	return func(c fiber.Ctx) error {
+		if d.apiDiscoveryEnabled(c) {
+			return on(c)
+		}
+		return off(c)
+	}
 }
 
 func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
+	if !d.apiDiscoveryEnabled(c) {
+		return d.handle(c)
+	}
 	if c.Method() != http.MethodGet && c.Method() != http.MethodHead {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
@@ -37,6 +54,9 @@ func (d *frontDoor) serveAPICatalog(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) serveOpenAPI(c fiber.Ctx) error {
+	if !d.apiDiscoveryEnabled(c) {
+		return d.handle(c)
+	}
 	if c.Method() != http.MethodGet && c.Method() != http.MethodHead {
 		c.Set(fiber.HeaderAllow, "GET, HEAD")
 		return c.SendStatus(fiber.StatusMethodNotAllowed)
