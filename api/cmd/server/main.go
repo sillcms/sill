@@ -271,6 +271,7 @@ func main() {
 		Integrations:     integrations.NewStore(pool),
 		Exports:          exports.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
+		SettingsCache:    settingsCache,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

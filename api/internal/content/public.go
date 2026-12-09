@@ -24,10 +24,28 @@ type PublishedCursor struct {
 	ID          uuid.UUID
 }
 
+// Fallback lets a language show the default language's published version of
+// an entry that has no published translation in that language. It covers the
+// content types in Types; the zero value covers none.
+type Fallback struct {
+	Lang  string
+	Types []string
+}
+
+func (f Fallback) appliesTo(lang string) bool {
+	return f.Lang != "" && f.Lang != lang && len(f.Types) > 0
+}
+
+// untranslatedIn matches an entries row whose translation group has no
+// published version in the language given as $1.
+const untranslatedIn = `NOT EXISTS (SELECT 1 FROM entries t
+	WHERE t.translation_group = entries.translation_group AND t.lang = $1 AND t.status = 'published')`
+
 // ListPublishedKeyset returns one page of published entries in one language,
 // newest first, and whether another page follows it. Empty typ includes posts
-// and pages; a nil cursor starts at the newest entry.
-func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor) ([]Entry, bool, error) {
+// and pages; a nil cursor starts at the newest entry. With fb, the page also
+// holds the default language's entries that lang lacks.
+func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -40,11 +58,16 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
+	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1}
+	if fb.appliesTo(lang) {
+		langFilter = `(lang = $1 OR (lang = $6 AND type = ANY($7::text[]) AND ` + untranslatedIn + `))`
+		args = append(args, fb.Lang, fb.Types)
+	}
 	entries, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE status = 'published' AND lang = $1 AND ($2 = '' OR type = $2)
+		WHERE status = 'published' AND `+langFilter+` AND ($2 = '' OR type = $2)
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC
-		LIMIT $5`, lang, typ, publishedAt, id, limit+1))
+		LIMIT $5`, args...))
 	if err != nil {
 		return nil, false, err
 	}

@@ -133,7 +133,8 @@ export const entries = async (lang = "", type = "") => {
   if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY)).data;
   const langs = await languages();
   const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY)));
-  return lists.flatMap((list) => list.data).sort(newestFirst);
+  // A language's list can borrow default-language entries; each entry counts once, under its own language.
+  return lists.flatMap((list, index) => list.data.filter((entry) => entry.lang === langs[index]?.code)).sort(newestFirst);
 };
 
 // One numbered page of published entries plus the published count per language.
@@ -246,11 +247,13 @@ export type TermSeoTemplates = {
   post?: SeoTypeDefaults;
   page?: SeoTypeDefaults;
 };
+export type LanguageFallback = { post: "hide" | "default"; page: "hide" | "default" };
 export type SiteSettings = {
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;
   default_share_image?: string;
+  language_fallback?: LanguageFallback;
   languages: Record<string, LanguageSettings>;
 };
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -142,7 +143,7 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 	defer func() { _ = file.Close() }()
 
 	if opts.dryRun {
-		count, err := importEntries(context.Background(), nil, file, true)
+		count, _, err := importEntries(context.Background(), nil, file, true)
 		if err != nil {
 			return err
 		}
@@ -159,9 +160,15 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	count, err := importEntries(ctx, store, file, false)
+	count, coverless, err := importEntries(ctx, store, file, false)
 	if err != nil {
 		return err
+	}
+	if len(coverless) > 0 {
+		if err := writef(stderr, "%d entries imported without their cover image, which is not in this media library: %s\n",
+			len(coverless), strings.Join(coverless, ", ")); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
 	}
 	if err := writef(stdout, "imported %d entries\n", count); err != nil {
 		return fmt.Errorf("write output: %w", err)
@@ -169,7 +176,7 @@ func importEntriesCommand(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) (int, error) {
+func importEntries(ctx context.Context, store *content.Store, input io.Reader, dryRun bool) (int, []string, error) {
 	reader := bufio.NewReader(input)
 	items := []content.ImportEntry{}
 	for lineNumber := 1; ; lineNumber++ {
@@ -180,21 +187,22 @@ func importEntries(ctx context.Context, store *content.Store, input io.Reader, d
 				err = errors.New("empty line")
 			}
 			if err != nil {
-				return len(items), fmt.Errorf("line %d: %w", lineNumber, err)
+				return len(items), nil, fmt.Errorf("line %d: %w", lineNumber, err)
 			}
 			items = append(items, item)
 		}
 		if errors.Is(readErr, io.EOF) {
 			if dryRun {
-				return len(items), nil
+				return len(items), nil, nil
 			}
-			if err := store.ImportEntries(ctx, items); err != nil {
-				return 0, err
+			coverless, err := store.ImportEntries(ctx, items)
+			if err != nil {
+				return 0, nil, err
 			}
-			return len(items), nil
+			return len(items), coverless, nil
 		}
 		if readErr != nil {
-			return len(items), fmt.Errorf("read import: %w", readErr)
+			return len(items), nil, fmt.Errorf("read import: %w", readErr)
 		}
 	}
 }
@@ -212,13 +220,15 @@ func readImportEntry(line []byte) (content.ImportEntry, error) {
 	}
 
 	in := content.Input{
-		Type:      entry.Type,
-		Slug:      entry.Slug,
-		Lang:      entry.Lang,
-		Title:     entry.Title,
-		Body:      entry.Body,
-		SEO:       entry.SEO,
-		PublishAt: entry.PublishAt,
+		Type:         entry.Type,
+		Slug:         entry.Slug,
+		Lang:         entry.Lang,
+		Title:        entry.Title,
+		Body:         entry.Body,
+		SEO:          entry.SEO,
+		PublishAt:    entry.PublishAt,
+		CoverMediaID: content.OptionalID{Set: true, ID: entry.CoverMediaID},
+		Excerpt:      &entry.Excerpt,
 	}
 	if entry.TranslationGroup != uuid.Nil {
 		in.TranslationGroup = &entry.TranslationGroup
