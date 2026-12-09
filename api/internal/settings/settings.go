@@ -53,6 +53,9 @@ const (
 
 	RenderLive   = "live"
 	RenderStatic = "static"
+
+	FallbackHide    = "hide"
+	FallbackDefault = "default"
 )
 
 // Settings is the admin view. DefaultLanguage is read-only here: it is the
@@ -70,8 +73,29 @@ type Settings struct {
 	ScheduledPublishing    bool                        `json:"scheduled_publishing"`
 	RenderMode             *string                     `json:"render_mode"`
 	EffectiveRenderMode    string                      `json:"effective_render_mode"`
+	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at,omitempty"`
+}
+
+// LanguageFallback says, per content type, what a language shows for an entry
+// that has no published translation in it: FallbackHide (not found, left out
+// of lists) or FallbackDefault (the default language's version).
+type LanguageFallback struct {
+	Post string `json:"post"`
+	Page string `json:"page"`
+}
+
+// DefaultTypes lists the content types that fall back to the default language.
+func (f LanguageFallback) DefaultTypes() []string {
+	types := []string{}
+	if f.Post == FallbackDefault {
+		types = append(types, "post")
+	}
+	if f.Page == FallbackDefault {
+		types = append(types, "page")
+	}
+	return types
 }
 
 // SEOTemplates holds the SEO defaults per content type and archive. Title and
@@ -107,8 +131,8 @@ type LanguageSettings struct {
 
 // Input replaces all settings. Languages missing from the map lose their
 // per-language values, an empty Timezone means DefaultTimezone, a nil
-// ScheduledPublishing means on, and a nil RenderMode follows the server's
-// default render mode. UpdatedAt, when set, is the updated_at the caller
+// ScheduledPublishing means on, a nil RenderMode follows the server's
+// default render mode, and an empty language fallback means FallbackHide. UpdatedAt, when set, is the updated_at the caller
 // read; the save fails with ErrStale if the settings changed since.
 type Input struct {
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
@@ -121,6 +145,7 @@ type Input struct {
 	RobotsTxt              string                      `json:"robots_txt"`
 	ScheduledPublishing    *bool                       `json:"scheduled_publishing"`
 	RenderMode             *string                     `json:"render_mode"`
+	LanguageFallback       LanguageFallback            `json:"language_fallback"`
 	Languages              map[string]LanguageSettings `json:"languages"`
 	UpdatedAt              *time.Time                  `json:"updated_at"`
 }
@@ -140,6 +165,7 @@ type Public struct {
 	MaintenanceMode        bool                      `json:"maintenance_mode,omitempty"`
 	RobotsTxt              string                    `json:"robots_txt,omitempty"`
 	RenderMode             string                    `json:"-"`
+	LanguageFallback       LanguageFallback          `json:"language_fallback"`
 	Languages              map[string]PublicLanguage `json:"languages"`
 }
 
@@ -215,6 +241,17 @@ func (in *Input) normalize() error {
 	}
 	if in.RenderMode != nil && *in.RenderMode != RenderLive && *in.RenderMode != RenderStatic {
 		return ValidationError{Msg: "render_mode must be live or static", Field: "render_mode"}
+	}
+	for _, rule := range []struct {
+		field string
+		value *string
+	}{{"language_fallback.post", &in.LanguageFallback.Post}, {"language_fallback.page", &in.LanguageFallback.Page}} {
+		if *rule.value == "" {
+			*rule.value = FallbackHide
+		}
+		if *rule.value != FallbackHide && *rule.value != FallbackDefault {
+			return ValidationError{Msg: rule.field + " must be hide or default", Field: rule.field}
+		}
 	}
 	for lang, ls := range in.Languages {
 		if !langRe.MatchString(lang) {
@@ -382,8 +419,9 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			COALESCE(s.seo_post_noindex, false), COALESCE(s.seo_page_noindex, false),
 			s.seo_share_image_id,
 			COALESCE(s.site_url, ''), COALESCE(s.maintenance_mode, false), COALESCE(s.robots_txt, ''),
-			COALESCE(s.scheduled_publishing, true), s.render_mode, s.updated_at
-		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone).
+			COALESCE(s.scheduled_publishing, true), s.render_mode,
+			COALESCE(s.post_language_fallback, $2), COALESCE(s.page_language_fallback, $2), s.updated_at
+		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`, DefaultTimezone, FallbackHide).
 		Scan(&out.DefaultLanguage, &google, &bing, &out.Timezone,
 			&out.SEOTemplates.Title, &out.SEOTemplates.Description,
 			&out.SEOTemplates.Category.Title, &out.SEOTemplates.Category.Description,
@@ -393,7 +431,8 @@ func get(ctx context.Context, q querier) (Settings, error) {
 			&out.SEOTemplates.Category.Noindex, &out.SEOTemplates.Tag.Noindex,
 			&out.SEOTemplates.Post.Noindex, &out.SEOTemplates.Page.Noindex,
 			&out.DefaultShareImageID,
-			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RenderMode, &out.UpdatedAt)
+			&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &out.ScheduledPublishing, &out.RenderMode,
+			&out.LanguageFallback.Post, &out.LanguageFallback.Page, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -458,8 +497,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_tag_title_template, seo_tag_description_template,
 				seo_post_title_template, seo_post_description_template, seo_page_title_template, seo_page_description_template,
 				seo_category_noindex, seo_tag_noindex, seo_post_noindex, seo_page_noindex, seo_share_image_id,
-				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode)
-			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+				site_url, maintenance_mode, robots_txt, scheduled_publishing, render_mode,
+				post_language_fallback, page_language_fallback)
+			VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 			ON CONFLICT (id) DO UPDATE SET google_site_verification = EXCLUDED.google_site_verification,
 				bing_site_verification = EXCLUDED.bing_site_verification, timezone = EXCLUDED.timezone,
 				seo_title_template = EXCLUDED.seo_title_template, seo_description_template = EXCLUDED.seo_description_template,
@@ -476,12 +516,14 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 				seo_share_image_id = EXCLUDED.seo_share_image_id,
 				site_url = EXCLUDED.site_url, maintenance_mode = EXCLUDED.maintenance_mode,
 				robots_txt = EXCLUDED.robots_txt, scheduled_publishing = EXCLUDED.scheduled_publishing,
-				render_mode = EXCLUDED.render_mode, updated_at = now()`,
+				render_mode = EXCLUDED.render_mode, post_language_fallback = EXCLUDED.post_language_fallback,
+				page_language_fallback = EXCLUDED.page_language_fallback, updated_at = now()`,
 			nullable(in.GoogleSiteVerification), nullable(in.BingSiteVerification), in.Timezone,
 			t.Title, t.Description, t.Category.Title, t.Category.Description, t.Tag.Title, t.Tag.Description,
 			t.Post.Title, t.Post.Description, t.Page.Title, t.Page.Description,
 			t.Category.Noindex, t.Tag.Noindex, t.Post.Noindex, t.Page.Noindex, in.DefaultShareImageID,
-			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode); err != nil {
+			in.SiteURL, in.MaintenanceMode, in.RobotsTxt, *in.ScheduledPublishing, in.RenderMode,
+			in.LanguageFallback.Post, in.LanguageFallback.Page); err != nil {
 			return Settings{}, mapErr(err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM site_language_settings`); err != nil {
@@ -590,14 +632,18 @@ func (s *Store) Public(ctx context.Context) (Public, error) {
 			s.seo_tag_title_template, s.seo_tag_description_template,
 			s.seo_post_title_template, s.seo_post_description_template, s.seo_page_title_template, s.seo_page_description_template,
 			s.seo_category_noindex, s.seo_tag_noindex, s.seo_post_noindex, s.seo_page_noindex, m.storage_key,
-			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode
+			s.site_url, s.maintenance_mode, s.robots_txt, s.render_mode,
+			s.post_language_fallback, s.page_language_fallback
 		FROM site_settings s
 		LEFT JOIN media m ON m.id = s.seo_share_image_id AND m.status = 'live'`).Scan(&google, &bing,
 		&t.Title, &t.Description, &t.Category.Title, &t.Category.Description, &t.Tag.Title, &t.Tag.Description,
 		&t.Post.Title, &t.Post.Description, &t.Page.Title, &t.Page.Description,
 		&t.Category.Noindex, &t.Tag.Noindex, &t.Post.Noindex, &t.Page.Noindex, &shareKey,
-		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		&out.SiteURL, &out.MaintenanceMode, &out.RobotsTxt, &renderMode,
+		&out.LanguageFallback.Post, &out.LanguageFallback.Page)
+	if errors.Is(err, pgx.ErrNoRows) {
+		out.LanguageFallback = LanguageFallback{Post: FallbackHide, Page: FallbackHide}
+	} else if err != nil {
 		return out, err
 	}
 	out.RenderMode = s.renderMode(renderMode)

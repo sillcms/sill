@@ -49,8 +49,11 @@ type Deps struct {
 	Backups       *backups.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
-	Webhooks     *webhooks.Store
-	Previews     *previews.Store
+	// SettingsCache is the in-memory settings snapshot the purge listener
+	// reloads. Public entry reads take the language fallback rules from it.
+	SettingsCache settings.PublicSource
+	Webhooks      *webhooks.Store
+	Previews      *previews.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
