@@ -28,6 +28,7 @@ GET /api/v1/admin/entries/:id/revisions none=401 administrator=passed author=pas
 GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed

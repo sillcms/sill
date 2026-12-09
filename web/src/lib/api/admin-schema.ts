@@ -920,6 +920,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Integration directory with connection status
+         * @description Every provider the CMS can connect to, in display order, with its last known status: connected, attention or not_connected (no status stored). stale is true when a connected or attention status was never checked or was last checked more than 24 hours ago. status and category filter items; counts always cover every provider, so a filter that matches nothing returns an empty items array with the full counts. Status only: no credentials or tokens. Needs integrations:read (editors and administrators).
+         */
+        get: operations["integrationDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -1719,6 +1739,30 @@ export interface components {
             active?: boolean;
             /** @description Only true is accepted on a language that is not the default */
             is_default?: boolean;
+        };
+        Integration: {
+            provider: string;
+            name: string;
+            /** @enum {string} */
+            category: "analytics" | "messaging" | "translation";
+            description: string;
+            /** @enum {string} */
+            status: "connected" | "attention" | "not_connected";
+            /** @description One line on the connection's state; empty when not connected */
+            summary: string;
+            /** Format: date-time */
+            last_checked_at: string | null;
+            stale: boolean;
+        };
+        IntegrationDirectory: {
+            items: components["schemas"]["Integration"][];
+            /** @description Providers per status, before filtering */
+            counts: {
+                connected: number;
+                attention: number;
+                not_connected: number;
+                total: number;
+            };
         };
         LanguageProgress: {
             lang: string;
@@ -4939,6 +4983,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    integrationDirectory: {
+        parameters: {
+            query?: {
+                status?: "connected" | "attention" | "not_connected";
+                category?: "analytics" | "messaging" | "translation";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IntegrationDirectory"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
