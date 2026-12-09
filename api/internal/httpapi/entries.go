@@ -3,6 +3,7 @@ package httpapi
 import (
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -32,6 +33,15 @@ func redactTranslationProgress(u *auth.User, list []content.TranslationProgress)
 		out = append(out, progress)
 	}
 	return out
+}
+
+// bindEntryInput refuses a body that is not valid UTF-8, which encoding/json
+// would otherwise store with each bad byte silently replaced by U+FFFD.
+func bindEntryInput(c fiber.Ctx) (content.Input, error) {
+	if !utf8.Valid(c.Body()) {
+		return content.Input{}, fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+	}
+	return bindBody[content.Input](c)
 }
 
 func registerEntryRoutes(adm fiber.Router, d Deps) {
@@ -79,6 +89,10 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanAccessEntry(u, e.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
+		e, err = d.Store.WithDetails(c.Context(), e)
+		if err != nil {
+			return err
+		}
 		return entryWithETag(c, e)
 	})
 	adm.Get("/entries/:id/translations", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
@@ -101,7 +115,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, redactTranslationProgress(u, list))
 	})
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
-		in, err := bindBody[content.Input](c)
+		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
 		}
@@ -121,7 +135,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		in, err := bindBody[content.Input](c)
+		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
 		}

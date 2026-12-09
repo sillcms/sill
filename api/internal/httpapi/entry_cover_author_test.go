@@ -3,7 +3,9 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -102,5 +104,37 @@ func TestEntryCoverExcerptAndAuthorThroughAPI(t *testing.T) {
 	}, ifMatch)
 	if status != fiber.StatusUnprocessableEntity || !strings.Contains(string(raw), "cover_media_id") {
 		t.Fatalf("unknown cover status = %d body %s, want 422 on cover_media_id", status, raw)
+	}
+
+	badSlug := "api-bad-utf8-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/admin/entries"},
+		{http.MethodPut, path},
+	} {
+		body := `{"type":"post","slug":"` + badSlug + `","lang":"en","title":"Bad","excerpt":"bad` + "\xff" + `text"}`
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+editorToken)
+		req.Header.Set("If-Match", ifMatch.Get("If-Match"))
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != fiber.StatusBadRequest || !strings.Contains(string(raw), "invalid JSON body") {
+			t.Errorf("%s with invalid UTF-8 status = %d body %s, want 400 invalid JSON body", tc.method, resp.StatusCode, raw)
+		}
+	}
+	var stored int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entries WHERE slug = $1 OR (id = $2 AND excerpt <> 'Summary')`,
+		badSlug, created.Data.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 0 {
+		t.Errorf("invalid UTF-8 bodies stored %d entries", stored)
 	}
 }

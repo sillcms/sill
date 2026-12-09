@@ -76,6 +76,12 @@ func TestEntryCoverExcerptAndAuthor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.Cover != nil || got.Author != nil {
+		t.Fatalf("GetForEdit loaded admin details: %+v %+v", got.Cover, got.Author)
+	}
+	if got, err = store.WithDetails(ctx, got); err != nil {
+		t.Fatal(err)
+	}
 	if got.Excerpt != excerpt || got.Cover == nil || got.Cover.ID != cover || got.Cover.URL != "/media/k/"+cover.String() ||
 		got.Cover.Alt != "A cover" || got.Cover.Width == nil || *got.Cover.Width != 640 {
 		t.Fatalf("cover/excerpt = %q %+v", got.Excerpt, got.Cover)
@@ -188,8 +194,28 @@ func TestEntryCoverExcerptAndAuthor(t *testing.T) {
 		if published.Excerpt != newExcerpt || !sameID(published.CoverMediaID, &cover) {
 			t.Fatalf("published = %q %v", published.Excerpt, published.CoverMediaID)
 		}
-		if !slices.Contains(notify.Tags(), "list:post:en") {
-			t.Fatalf("publishing a new excerpt purged %v, want the post list too", notify.Tags())
+		version := published.Version
+		otherExcerpt := "Only the excerpt"
+		for _, tc := range []struct {
+			name string
+			in   Input
+		}{
+			{"cover only", Input{Type: "post", Slug: e.Slug, Lang: "en", Title: "T2", CoverMediaID: OptionalID{Set: true}}},
+			{"excerpt only", Input{Type: "post", Slug: e.Slug, Lang: "en", Title: "T2", Excerpt: &otherExcerpt}},
+		} {
+			saved, err := store.Save(ctx, e.ID, tc.in, editor, SaveOptions{IfVersion: version})
+			if err != nil {
+				t.Fatalf("%s: save: %v", tc.name, err)
+			}
+			notify.Reset()
+			published, err := store.PublishDraft(ctx, e.ID, saved.Version, nil)
+			if err != nil {
+				t.Fatalf("%s: publish draft: %v", tc.name, err)
+			}
+			if !slices.Contains(notify.Tags(), "list:post:en") {
+				t.Errorf("%s: publishing purged %v, want the post list too", tc.name, notify.Tags())
+			}
+			version = published.Version
 		}
 	})
 }

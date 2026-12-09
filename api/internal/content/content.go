@@ -430,7 +430,7 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	if err != nil {
 		return Entry{}, mapErr(err)
 	}
-	return s.withDetails(ctx, e)
+	return s.WithDetails(ctx, e)
 }
 
 // SaveOptions controls a save. IfVersion, when not zero, refuses the save with a
@@ -453,7 +453,7 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 	if err != nil {
 		return Entry{}, err
 	}
-	return s.withDetails(ctx, e)
+	return s.WithDetails(ctx, e)
 }
 
 func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
@@ -869,8 +869,8 @@ func checkCover(ctx context.Context, q rowQuerier, id *uuid.UUID) error {
 	return nil
 }
 
-// withDetails adds the cover and author an admin read shows.
-func (s *Store) withDetails(ctx context.Context, e Entry) (Entry, error) {
+// WithDetails adds the cover and author an admin read shows.
+func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 	list, err := s.listDetails(ctx, []Entry{e})
 	if err != nil {
 		return Entry{}, err

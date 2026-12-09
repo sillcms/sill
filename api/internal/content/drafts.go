@@ -36,7 +36,7 @@ type draft struct {
 // GetForEdit returns an entry as the admin edits it: a published entry's
 // working draft, when there is one, overlaid on the entry.
 func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
-	e, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
 		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
 		if err != nil {
 			return Entry{}, err
@@ -47,10 +47,6 @@ func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 		}
 		return overlay(e, d), nil
 	})
-	if err != nil {
-		return Entry{}, err
-	}
-	return s.withDetails(ctx, e)
 }
 
 const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`
