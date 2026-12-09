@@ -22,7 +22,8 @@ type ImportEntry struct {
 // ImportEntries creates every item in one transaction, so a failure writes no
 // entries. Translation groups are taken from the input because one member of a
 // group can precede the others in an export. When published entries are
-// created, the deploy notifier runs once with their combined tags.
+// created, the deploy notifier runs once with their combined tags, and each
+// one is announced to outgoing webhooks as published.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -33,6 +34,7 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 			return err
 		}
 		tags := []string{}
+		published := []Entry{}
 		for i, item := range items {
 			e, err := importEntryTx(ctx, tx, langs, item)
 			if err != nil {
@@ -43,6 +45,7 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 				before := e
 				before.Status = "draft"
 				tags = append(tags, TagsForChange(before, e, false)...)
+				published = append(published, e)
 			}
 		}
 		if len(tags) == 0 {
@@ -50,6 +53,14 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) error {
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return fmt.Errorf("queue publish: %w", err)
+		}
+		if s.events == nil {
+			return nil
+		}
+		for _, e := range published {
+			if err := s.events.EntryEventTx(ctx, tx, EventPublished, e); err != nil {
+				return fmt.Errorf("queue webhooks: %w", err)
+			}
 		}
 		return nil
 	})

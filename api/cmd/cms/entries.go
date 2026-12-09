@@ -107,8 +107,8 @@ func exportEntries(args []string, stdout, stderr io.Writer) error {
 
 func writeEntriesExport(ctx context.Context, store *content.Store, lang string, stdout io.Writer) error {
 	encoder := json.NewEncoder(stdout)
-	for offset := 0; ; {
-		batch, err := store.ListAll(ctx, content.ListFilter{Lang: lang, Limit: 100, Offset: offset})
+	for after := uuid.Nil; ; {
+		batch, err := store.ExportPage(ctx, lang, after, 100)
 		if err != nil {
 			return fmt.Errorf("export entries: %w", err)
 		}
@@ -117,10 +117,10 @@ func writeEntriesExport(ctx context.Context, store *content.Store, lang string, 
 				return fmt.Errorf("write export: %w", err)
 			}
 		}
-		offset += len(batch)
 		if len(batch) < 100 {
 			return nil
 		}
+		after = batch[len(batch)-1].ID
 	}
 }
 
