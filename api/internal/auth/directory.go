@@ -1,0 +1,339 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"gocms/api/internal/db"
+)
+
+const maxUserQuery = 200
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// DirectoryUser is a user as administrators see them in the user directory.
+type DirectoryUser struct {
+	User
+	CanPublish    bool       `json:"can_publish"`
+	DeactivatedAt *time.Time `json:"deactivated_at"`
+	// LastActiveAt is the later of the newest session activity and the newest
+	// successful sign-in, so signing out does not erase it.
+	LastActiveAt *time.Time `json:"last_active_at"`
+}
+
+// Person is the part of a user that anyone signed in to the admin may see,
+// for example to pick a reviewer.
+type Person struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Role Role      `json:"role"`
+}
+
+// UserFilter narrows a user listing. Status is "active", "deactivated" or ""
+// for both.
+type UserFilter struct {
+	Q      string
+	Role   string
+	Status string
+	Limit  int
+	Offset int
+}
+
+// UserChange holds the fields of a user to change; nil fields stay as they are.
+type UserChange struct {
+	Role       *Role
+	CanPublish *bool
+}
+
+func (f UserFilter) validate() (pattern string, err error) {
+	switch {
+	case utf8.RuneCountInString(f.Q) > maxUserQuery:
+		return "", ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", maxUserQuery), Field: "q"}
+	case !utf8.ValidString(f.Q) || strings.ContainsRune(f.Q, 0):
+		return "", ValidationError{Msg: "q must be valid text", Field: "q"}
+	case f.Role != "" && !Role(f.Role).Valid():
+		return "", ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
+	case f.Status != "" && f.Status != "active" && f.Status != "deactivated":
+		return "", ValidationError{Msg: "status must be active or deactivated", Field: "status"}
+	}
+	if q := strings.TrimSpace(f.Q); q != "" {
+		pattern = "%" + likeEscaper.Replace(q) + "%"
+	}
+	return pattern, nil
+}
+
+const directoryCols = `u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, u.deactivated_at,
+	GREATEST(
+		(SELECT max(s.last_seen_at) FROM admin_sessions s WHERE s.user_id = u.id),
+		(SELECT max(l.created_at) FROM login_history l WHERE l.user_id = u.id AND l.success))`
+
+const directoryWhere = `($1 = '' OR u.name ILIKE $1 OR u.email ILIKE $1)
+	AND ($2 = '' OR u.role = $2)
+	AND ($3 = '' OR ($3 = 'active') = (u.deactivated_at IS NULL))`
+
+func scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
+	var d DirectoryUser
+	var role string
+	err := row.Scan(&d.ID, &d.Email, &d.Name, &role, &d.CreatedAt, &d.UpdatedAt, &d.PublishingWithdrawn,
+		&d.DeactivatedAt, &d.LastActiveAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DirectoryUser{}, ErrNotFound
+	}
+	d.Role = Role(role)
+	d.CanPublish = d.Has(CapEntriesPublishOwn)
+	return d, err
+}
+
+// ListDirectory returns the users matching f, ordered by email, and how many
+// match in all. q matches name or email.
+func (s *Store) ListDirectory(ctx context.Context, f UserFilter) ([]DirectoryUser, int64, error) {
+	pattern, err := f.validate()
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+directoryWhere,
+		pattern, f.Role, f.Status).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+directoryCols+` FROM users u WHERE `+directoryWhere+`
+		ORDER BY u.email LIMIT $4 OFFSET $5`, pattern, f.Role, f.Status, f.Limit, f.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DirectoryUser, error) { return scanDirectoryUser(row) })
+	if err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
+}
+
+// SearchPeople returns active users matching f, ordered by name, and how many
+// match in all. q matches the name only, so the search cannot be used to
+// probe for email addresses; f.Status is ignored.
+func (s *Store) SearchPeople(ctx context.Context, f UserFilter) ([]Person, int64, error) {
+	f.Status = ""
+	pattern, err := f.validate()
+	if err != nil {
+		return nil, 0, err
+	}
+	const where = `u.deactivated_at IS NULL AND ($1 = '' OR u.name ILIKE $1) AND ($2 = '' OR u.role = $2)`
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE `+where, pattern, f.Role).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.name, u.role FROM users u WHERE `+where+`
+		ORDER BY u.name, u.id LIMIT $3 OFFSET $4`, pattern, f.Role, f.Limit, f.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Person, error) {
+		var p Person
+		var role string
+		err := row.Scan(&p.ID, &p.Name, &role)
+		p.Role = Role(role)
+		return p, err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
+}
+
+// UpdateUser changes a user's role, publishing permission or both in one
+// transaction.
+func (s *Store) UpdateUser(ctx context.Context, id uuid.UUID, in UserChange) (DirectoryUser, error) {
+	if in.Role == nil && in.CanPublish == nil {
+		return DirectoryUser{}, ValidationError{Msg: "give role, can_publish or both"}
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+		if _, err := updateUserTx(ctx, tx, id, in); err != nil {
+			return DirectoryUser{}, err
+		}
+		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+	})
+}
+
+// updateUserTx applies in. A role change signs the user out of the admin, and
+// a lower role also ends their OAuth grants.
+func updateUserTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in UserChange) (User, error) {
+	if in.Role != nil && !in.Role.Valid() {
+		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
+	}
+	var previous Role
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	} else if err != nil {
+		return User{}, err
+	}
+	role := previous
+	if in.Role != nil {
+		role = *in.Role
+	}
+	if in.CanPublish != nil {
+		switch {
+		case *in.CanPublish && role == RoleContributor:
+			return User{}, ValidationError{Msg: "contributors cannot publish; make them an author to let them publish", Field: "can_publish"}
+		case !*in.CanPublish && role == RoleAdministrator:
+			return User{}, ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
+		}
+	}
+	if in.Role != nil && role != RoleAdministrator {
+		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
+	u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_publish = COALESCE($3, can_publish), updated_at = now()
+		WHERE id = $1 RETURNING `+userCols, id, string(role), in.CanPublish))
+	if err != nil {
+		return User{}, err
+	}
+	if in.Role != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
+			return User{}, err
+		}
+	}
+	if !u.Has(CapEntriesPublishOwn) {
+		if err := unscheduleEntries(ctx, tx, id); err != nil {
+			return User{}, err
+		}
+	}
+	if roleRank(role) < roleRank(previous) {
+		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
+			return User{}, err
+		}
+	}
+	return u, nil
+}
+
+// DeactivateUser stops a user from signing in and ends every session, API
+// token and OAuth grant they hold, in one transaction. Their entries, media
+// and other work stay; scheduled entries go back to draft, as they do when a
+// user loses publishing. The last active administrator cannot be deactivated.
+func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+		// Administrators are locked before the target row, so two
+		// deactivations take their locks in the same order.
+		if err := keepAnAdministrator(ctx, tx, id); err != nil {
+			return DirectoryUser{}, err
+		}
+		// FOR UPDATE conflicts with the key share lock a login takes before it
+		// inserts a session, so no session can appear after the deletes below.
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&exists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DirectoryUser{}, ErrNotFound
+		}
+		if err != nil {
+			return DirectoryUser{}, err
+		}
+		if _, err := tx.Exec(ctx, `WITH sessions AS (DELETE FROM admin_sessions WHERE user_id = $1),
+			api AS (DELETE FROM api_tokens WHERE user_id = $1),
+			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
+			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1),
+			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
+			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1)
+			UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
+			WHERE id = $1`, id); err != nil {
+			return DirectoryUser{}, err
+		}
+		if err := unscheduleEntries(ctx, tx, id); err != nil {
+			return DirectoryUser{}, err
+		}
+		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+	})
+}
+
+// ReactivateUser lets a deactivated user sign in again. Their old sessions
+// and tokens stay revoked.
+func (s *Store) ReactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (DirectoryUser, error) {
+		if _, err := tx.Exec(ctx, `UPDATE users SET deactivated_at = NULL, updated_at = now()
+			WHERE id = $1 AND deactivated_at IS NOT NULL`, id); err != nil {
+			return DirectoryUser{}, err
+		}
+		return scanDirectoryUser(tx.QueryRow(ctx, `SELECT `+directoryCols+` FROM users u WHERE u.id = $1`, id))
+	})
+}
+
+// SendPasswordReset queues an email with a password reset link to an active
+// user. It returns ErrEmailDeliveryUnavailable when no mailer is configured.
+func (s *Store) SendPasswordReset(ctx context.Context, id uuid.UUID) error {
+	if s.emailJobs == nil {
+		return ErrEmailDeliveryUnavailable
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1`, id).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !active {
+			return ValidationError{Msg: "reactivate the user before sending a password reset"}
+		}
+		_, err = s.emailJobs.InsertTx(ctx, tx, PasswordResetMailArgs{UserID: id}, nil)
+		return err
+	})
+}
+
+// PasswordResetMailArgs is a password reset link for one user.
+type PasswordResetMailArgs struct {
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (PasswordResetMailArgs) Kind() string { return "password_reset_mail" }
+
+func (PasswordResetMailArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 10}
+}
+
+type PasswordResetWorker struct {
+	river.WorkerDefaults[PasswordResetMailArgs]
+	pool     *pgxpool.Pool
+	mailer   Mailer
+	adminURL string
+}
+
+// NewPasswordResetWorker sends password reset links through mailer. Links
+// point at adminURL's reset-password page.
+func NewPasswordResetWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *PasswordResetWorker {
+	return &PasswordResetWorker{pool: pool, mailer: mailer, adminURL: strings.TrimRight(adminURL, "/")}
+}
+
+func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordResetMailArgs]) error {
+	var email string
+	err := w.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1 AND deactivated_at IS NULL`, job.Args.UserID).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The token is issued here rather than when the job is queued so its
+	// plaintext is never stored; a retry replaces the link an earlier attempt sent.
+	token, err := issueResetToken(ctx, w.pool, job.Args.UserID)
+	if err != nil {
+		return err
+	}
+	return w.mailer.Send(ctx, Mail{
+		To:      email,
+		Subject: "Reset your password",
+		Text: fmt.Sprintf("An administrator sent you a link to set a new password:\n\n%s/reset-password#token=%s\n\n"+
+			"The link works once and expires in %d minutes.\n", w.adminURL, token, int(ResetTokenLifetime.Minutes())),
+	})
+}

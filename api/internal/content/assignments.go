@@ -82,7 +82,7 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 				continue
 			}
 			u := auth.User{ID: *who.id}
-			err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR SHARE`, *who.id).Scan(&u.Role)
+			err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, *who.id).Scan(&u.Role)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return Assignment{}, ValidationError{Msg: "unknown " + who.role, Field: who.field}
 			}

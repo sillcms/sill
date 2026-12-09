@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -12,16 +13,26 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 	type roleInput struct {
 		Role string `json:"role"`
 	}
-	adm.Get("/users", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	// Anyone signed in may search people, for example to pick a reviewer;
+	// only user managers see emails, deactivated users and activity.
+	adm.Get("/users", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
-		users, err := d.Auth.ListUsers(c.Context(), limit, offset)
+		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), Limit: limit, Offset: offset}
+		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapUsersManage) {
+			people, total, err := d.Auth.SearchPeople(c.Context(), f)
+			if err != nil {
+				return err
+			}
+			return c.JSON(fiber.Map{"data": people, "total": total})
+		}
+		users, total, err := d.Auth.ListDirectory(c.Context(), f)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, users)
+		return c.JSON(fiber.Map{"data": users, "total": total})
 	})
 	adm.Post("/users", auth.Require(auth.CapUsersManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		type userInput struct {
@@ -61,6 +72,69 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		type userChange struct {
+			Role       *string `json:"role"`
+			CanPublish *bool   `json:"can_publish"`
+		}
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		in, err := bindBody[userChange](c)
+		if err != nil {
+			return err
+		}
+		change := auth.UserChange{CanPublish: in.CanPublish}
+		if in.Role != nil {
+			role, err := auth.ParseRole(*in.Role)
+			if err != nil {
+				return err
+			}
+			change.Role = &role
+		}
+		u, err := d.Auth.UpdateUser(c.Context(), id, change)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/deactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, err := d.Auth.DeactivateUser(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, err := d.Auth.ReactivateUser(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		err = d.Auth.SendPasswordReset(c.Context(), id)
+		if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "password reset email is unavailable: email delivery is not configured")
+		}
+		if err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
 	})
 	adm.Delete("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

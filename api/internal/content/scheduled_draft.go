@@ -138,7 +138,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			return err
 		}
 		if scheduler == nil {
-			return markNeedsReview("the user who scheduled the change no longer exists")
+			return markNeedsReview("the user who scheduled the change no longer exists or was deactivated")
 		}
 		if !auth.CanPublishEntry(scheduler, before.AuthorID) {
 			return markNeedsReview("the user who scheduled the change can no longer publish this entry")
@@ -191,7 +191,8 @@ func scheduledUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User,
 	}
 	var u auth.User
 	var role string
-	err := tx.QueryRow(ctx, `SELECT id, role FROM users WHERE id = $1`, *id).Scan(&u.ID, &role)
+	err := tx.QueryRow(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, *id).
+		Scan(&u.ID, &role, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -76,10 +76,10 @@ func (s *Store) ResolveOAuthToken(ctx context.Context, plaintext string) (*User,
 	var u User
 	var role string
 	var scopes []string
-	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at, t.scopes
+	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish, t.scopes
 		FROM oauth_access_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1 AND t.expires_at > now()`, hash[:]).
-		Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &scopes)
+		WHERE t.token_hash = $1 AND t.expires_at > now() AND u.deactivated_at IS NULL`, hash[:]).
+		Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &scopes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrInvalidToken
 	}
