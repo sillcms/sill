@@ -1,11 +1,17 @@
 package sitecache
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gocms/api/internal/redirects"
+	"gocms/api/internal/storage"
 )
 
 func TestFrontDoorSendsPageTagsToCDN(t *testing.T) {
@@ -46,5 +52,71 @@ func TestFrontDoorSendsNoCDNTagsByDefault(t *testing.T) {
 	_, header, _ := request(t, app, http.MethodGet, "/about/", nil)
 	if got := header.Get("Cache-Tag"); got != "" {
 		t.Fatalf("Cache-Tag = %q without a CDN tag header configured", got)
+	}
+}
+
+func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
+	const id = "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10"
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/_image/":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("png"))
+		case strings.HasPrefix(r.URL.Path, "/api/public/"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-Cache-Tags", "entry:1, site")
+			_, _ = w.Write([]byte("<html>page</html>"))
+		}
+	}))
+	t.Cleanup(origin.Close)
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	png := []byte("\x89PNG\r\n\x1a\nimage")
+	if err := driver.Put(t.Context(), "2026/12/"+id+".png", bytes.NewReader(png), int64(len(png)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewApp(Config{
+		Origin: origin.URL, APIOrigin: origin.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second,
+		Media:        driver,
+		Redirects:    fakeRedirects{byPath: map[string]redirects.Redirect{"/old/": {SourcePath: "/old/", Target: "/new/", Status: 301}}},
+		SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{RobotsTxt: "User-agent: *\n"}, nil },
+		CDNTagHeader: "Cache-Tag",
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	cases := []struct{ path, want string }{
+		{"/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100", "media:" + id},
+		{"/api/public/v1/entries?lang=en", "public-api"},
+		{"/media/2026/12/" + id + ".png", "media:" + id},
+		{"/robots.txt", "site"},
+		{"/old/", "redirects"},
+		{"/about/?page=2", "entry:1,site"},
+	}
+	for _, tc := range cases {
+		// The second request is a front-door cache hit where the path is cached.
+		for range 2 {
+			_, header, _ := request(t, app, http.MethodGet, tc.path, nil)
+			if got := header.Get("Cache-Tag"); got != tc.want {
+				t.Fatalf("GET %s Cache-Tag = %q, want %q", tc.path, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestStaticFilesCarrySiteTagForCDN(t *testing.T) {
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	app, err := NewApp(Config{Origin: "http://renderer.invalid", StaticDir: outputDir, Timeout: 100 * time.Millisecond, CDNTagHeader: "Cache-Tag"})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	status, header, _ := request(t, app, http.MethodGet, "/", nil)
+	if status != http.StatusOK || header.Get("Cache-Tag") != "site" {
+		t.Fatalf("GET / = %d, Cache-Tag %q, want 200 with site", status, header.Get("Cache-Tag"))
 	}
 }

@@ -344,6 +344,8 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 func (d *frontDoor) serveRobots(c fiber.Ctx, body string, head bool) error {
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	// Saving the site settings publishes the site tag.
+	d.setCDNTags(c, []string{"site"})
 	if head {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
@@ -369,6 +371,9 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	// Browser uploads land under pending/ before they are checked.
 	if strings.HasPrefix(key, "pending/") {
 		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if tag := mediaTag("/media/" + key); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	if public, ok := d.media.(mediaPublicURLer); ok {
 		if target := public.PublicURL(key); target != "" {
@@ -510,6 +515,8 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
+		// Static files carry no page tags; in static mode every publish purges site.
+		d.setCDNTags(c, []string{"site"})
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
 	if method != http.MethodGet && method != http.MethodHead {
@@ -564,6 +571,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if err != nil || resp == nil {
 			return badGateway(c)
 		}
+		d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
 
@@ -626,6 +634,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		_ = d.cache.Set(requestContext(c), cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
+	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
@@ -664,6 +673,9 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		}
 		_ = d.cache.Set(requestContext(c), key, entry)
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
+	}
+	if tag := mediaTag(c.Query("href")); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
@@ -750,6 +762,7 @@ func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) erro
 	if d.redirectHits != nil {
 		d.redirectHits.RecordHit(redirect.ID)
 	}
+	d.setCDNTags(c, []string{"redirects"})
 	return writeRedirect(c, redirect)
 }
 
@@ -785,9 +798,7 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
-	if d.cdnTagHeader != "" && len(entry.Tags) > 0 {
-		c.Set(d.cdnTagHeader, strings.Join(entry.Tags, d.cdnTagSep))
-	}
+	d.setCDNTags(c, entry.Tags)
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -805,6 +816,7 @@ func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, imageCacheControl)
+	d.setCDNTags(c, entry.Tags)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
@@ -814,6 +826,14 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
 	return c.Status(fiber.StatusOK).Send(entry.Body)
+}
+
+// setCDNTags lets a CDN in front file the response under the tags a publish
+// purges, so it never keeps a copy the CMS cannot purge.
+func (d *frontDoor) setCDNTags(c fiber.Ctx, tags []string) {
+	if d.cdnTagHeader != "" && len(tags) > 0 {
+		c.Set(d.cdnTagHeader, strings.Join(tags, d.cdnTagSep))
+	}
 }
 
 // cdnTagSeparator joins tags the way the named header expects: Fastly's

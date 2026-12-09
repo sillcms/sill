@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"gocms/api/internal/config"
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
+)
+
+// purgedTags publishes entry:1 through the last publisher and returns the tags
+// the CDN endpoint received.
+func purgedTags(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error)) []string {
+	t.Helper()
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string][]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		got = append(got, body["tags"]...)
+	}))
+	defer server.Close()
+	list := newPublishers(config.Config{
+		PageCache: "memory", Publishers: publishers,
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags", CDNTagHeader: "Cache-Tag",
+	}, nil, deploy.Settings{}, staticActive)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	slices.Sort(got)
+	return got
+}
+
+func TestCDNPublisherPurgesPublicAPIWithChangedTags(t *testing.T) {
+	got := purgedTags(t, []string{"cache", "cdn"}, nil)
+	if !slices.Equal(got, []string{"entry:1", "public-api"}) {
+		t.Fatalf("purged tags = %v, want [entry:1 public-api]", got)
+	}
+}
+
+func TestCDNPublisherRunsAfterStaticAndPurgesSiteInStaticMode(t *testing.T) {
+	list := newPublishers(config.Config{Publishers: []string{"cdn", "static"}, CDNPurgeURL: "https://cdn.example/purge"}, nil, deploy.Settings{}, nil)
+	if _, ok := list[1].(*deploy.StaticPublisher); !ok || len(list) != 3 {
+		t.Fatalf("publishers = %T, want cache, static, then cdn last", list)
+	}
+	cases := []struct {
+		name   string
+		active func(context.Context) (bool, error)
+		want   []string
+	}{
+		{"static", func(context.Context) (bool, error) { return true, nil }, []string{"entry:1", "public-api", "site"}},
+		{"live", func(context.Context) (bool, error) { return false, nil }, []string{"entry:1", "public-api"}},
+		{"unreadable mode", func(context.Context) (bool, error) { return false, errors.New("db down") }, []string{"entry:1", "public-api", "site"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := purgedTags(t, []string{"cdn", "static"}, tc.active); !slices.Equal(got, tc.want) {
+				t.Fatalf("purged tags = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCDNTagHeaderOnlyWithCDNPublisher(t *testing.T) {
+	cfg := config.Config{Publishers: []string{"cache", "cdn"}, CDNTagHeader: "Cache-Tag"}
+	if got := cdnTagHeader(cfg); got != "Cache-Tag" {
+		t.Fatalf("cdnTagHeader = %q, want Cache-Tag", got)
+	}
+	cfg.Publishers = []string{"cache"}
+	if got := cdnTagHeader(cfg); got != "" {
+		t.Fatalf("cdnTagHeader without the cdn publisher = %q, want empty", got)
+	}
+}

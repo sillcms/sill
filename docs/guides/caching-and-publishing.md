@@ -123,18 +123,30 @@ Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in fr
 door caches them for `PAGE_CACHE_TTL`. Add the `cdn` driver (`PUBLISHERS=cache,cdn`) to purge the
 CDN on publish instead of waiting for that lifetime to run out. It works in two halves:
 
-- The front door repeats every cached page's tags in the `CDN_TAG_HEADER` response header (default
-  `Cache-Tag`), so the CDN stores each page under its tags. `Surrogate-Key` is space-separated; any
-  other header name gets a comma-separated list. The header is sent only while the `cdn` driver is
-  configured, and CDNs that read it remove it before the visitor sees it.
-- After a publish, the driver sends the drained tags as JSON, `{"<CDN_PURGE_FIELD>": ["entry:...", ...]}`,
-  with `CDN_PURGE_METHOD` (default `POST`) to `CDN_PURGE_URL`, at most 100 tags per request. When
+- The front door puts the purge tags of every response a CDN may cache in the `CDN_TAG_HEADER`
+  response header (default `Cache-Tag`), so the CDN stores each response under its tags.
+  `Surrogate-Key` is space-separated; any other header name gets a comma-separated list. The header
+  is sent only while the `cdn` driver is configured, and CDNs that read it remove it before the
+  visitor sees it.
+- After a publish, the driver runs after every other driver and sends the same tags the front
+  door's own cache drops as JSON, `{"<CDN_PURGE_FIELD>": ["entry:...", ...]}`, with
+  `CDN_PURGE_METHOD` (default `POST`) to `CDN_PURGE_URL`, at most 100 tags per request. When
   `CDN_PURGE_AUTH` is set, its value goes in the `CDN_PURGE_AUTH_HEADER` header (default
   `Authorization`). The request does not follow redirects, and a non-2xx answer fails the publish so
-  it retries. A publish without tags, such as a manual deploy with nothing pending, sends nothing.
+  it retries.
 
-Every page carries the `site` tag, and menu changes publish it, so a menu edit purges the whole CDN
-cache for the site.
+| Response | Tags |
+|---|---|
+| Pages, feeds and other rendered files, with or without a query string | the page's own tags, such as `entry:<id>`, `list:<type>:<lang>` and `site` |
+| Resized images (`/_image/`) and media files (`/media/...`) | `media:<id>` |
+| Public API (`/api/public/...`) | `public-api`, which every publish purges |
+| Redirects served by the front door | `redirects` |
+| `robots.txt` from the site settings | `site` |
+| Static mode files | `site`, which every publish purges while the site is in static mode |
+
+Every page carries the `site` tag, and menu and settings changes publish it, so they purge the whole
+CDN cache for the site. The API discovery documents and the bot key directory change only with a
+new release of the server, so they carry no tag.
 
 Cloudflare (an API token with the Zone, Cache Purge permission):
 
@@ -161,8 +173,7 @@ CDN_TAG_HEADER=Surrogate-Key
 
 Any other CDN or caching proxy that accepts a tag purge as a JSON array over HTTP works the same way.
 The driver purges by tag only: it does not turn tags into URLs, so a CDN that can purge only by URL
-is not covered yet (sillcms/sill#206). Static mode serves files without tags, so in static mode the CDN keeps pages until
-their lifetime runs out.
+is not covered yet (sillcms/sill#206).
 
 ## Redirects and not-found paths
 
