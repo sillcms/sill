@@ -135,6 +135,7 @@ type frontDoor struct {
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
 	searchLimiter    *publicAPIRateLimiter
+	beaconLimiter    *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
@@ -236,6 +237,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
+		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
 		metrics: metrics, siteBehavior: cfg.SiteBehavior,
 	}
@@ -291,6 +293,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token"} {
 		app.All(path, door.handleOAuthAPI)
 	}
+	app.Post(notFoundBeaconPath, door.handleNotFoundBeacon)
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
