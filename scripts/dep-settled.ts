@@ -47,6 +47,11 @@ function variant(version: string): string {
   return version.replace(/^v?\d+(\.\d+)*/, "");
 }
 
+// Calendar tags (Alpine edge snapshots such as `20260127`) are a separate stream from `3.24`-style releases.
+function calendar(version: string): boolean {
+  return (numbers(version)[0] ?? 0) >= 1000;
+}
+
 // Floating tags (`26-alpine`, `26.0-alpine`, `26.0.0-alpine`) name the same release; keep one of each.
 function distinct(versions: string[]): string[] {
   const out: string[] = [];
@@ -80,14 +85,18 @@ export function ecosystemFromBranch(branch: string): Ecosystem | null {
 export function judge(bump: Bump, releases: string[], ecosystem: Ecosystem, alerts: Alert[]): Verdict {
   const target = bump.to.replace(/^v/, "");
   const same = distinct(
-    releases.filter((v) => isStable(v, ecosystem) && variant(v) === variant(bump.to)).sort(compareVersions),
+    releases
+      .filter((v) => isStable(v, ecosystem) && variant(v) === variant(bump.to) && calendar(v) === calendar(bump.to))
+      .sort(compareVersions),
   );
   const newer = same.filter((v) => compareVersions(v, target) > 0);
   const settled = same.length > REQUIRED_NEWER ? (same[same.length - 1 - REQUIRED_NEWER] ?? null) : null;
   const fix = alerts.find(
     (a) => a.name === bump.name && a.patched !== null && compareVersions(target, a.patched) >= 0,
   );
-  if (fix) return { bump, newer, settled, ok: true, reason: "fixes an open security advisory" };
+  // A prerelease sorts below its release, so it cannot be trusted to carry the fix.
+  const stable = isStable(bump.to, ecosystem);
+  if (fix && stable) return { bump, newer, settled, ok: true, reason: "fixes an open security advisory" };
   if (newer.length >= REQUIRED_NEWER) return { bump, newer, settled, ok: true, reason: "settled" };
   return {
     bump,

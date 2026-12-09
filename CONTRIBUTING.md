@@ -65,8 +65,9 @@ deleted.
   alert (a CVE or GitHub advisory) on a package we use lands once the check passes; the script lets it
   through. An alert with no patched release yet exempts nothing.
 - **Cooldowns stay on.** Dependabot waits 7 days after a release (14 for a major version), and bun
-  refuses package versions younger than 3 days (`minimumReleaseAge` in `web/bunfig.toml` and
-  `admin/bunfig.toml`).
+  refuses package versions younger than 3 days when it resolves a version range (`minimumReleaseAge`
+  in `web/bunfig.toml` and `admin/bunfig.toml`); an exact version pin skips that gate, so pin only
+  versions that pass `scripts/dep-settled.sh`.
 - **No TypeScript suppressions.** Fix the type instead of silencing it. `scripts/ts-suppressions.sh`
   (part of `scripts/check.sh`) fails on `@ts-ignore` anywhere in `web/`, `admin/` and `scripts/`, on
   `@ts-expect-error` outside a test that proves a call must not type-check, and on `@ts-nocheck`

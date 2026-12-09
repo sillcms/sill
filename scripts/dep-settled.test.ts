@@ -56,6 +56,11 @@ describe("judge", () => {
     expect(judge(bump, ["1.0.0", "1.2.0"], "bun", [{ name: "pkg", patched: "1.3.0" }]).ok).toBe(false);
   });
 
+  test("a prerelease of the patched version does not pass as the fix", () => {
+    const rc = { name: "pkg", from: "1.0.0", to: "1.2.0-rc.1" };
+    expect(judge(rc, ["1.0.0", "1.2.0-rc.1"], "bun", [{ name: "pkg", patched: "1.2.0" }]).ok).toBe(false);
+  });
+
   test("an advisory with no patched version does not pass the bump", () => {
     expect(judge(bump, ["1.0.0", "1.2.0"], "bun", [{ name: "pkg", patched: null }]).ok).toBe(false);
   });
@@ -72,6 +77,13 @@ describe("judge", () => {
     const v = judge({ name: "node", from: "24-alpine", to: "25-alpine" }, tags, "docker", []);
     expect(v.newer).toEqual(["25.1.0-alpine", "25.2-alpine", "25.2.1-alpine"]);
     expect(v.ok).toBe(true);
+  });
+
+  test("docker keeps calendar snapshot tags apart from version tags", () => {
+    const v = judge({ name: "alpine", from: "3.21", to: "3.24" }, ["3.23", "3.24", "20260127", "20261128"], "docker", []);
+    expect(v.newer).toEqual([]);
+    expect(v.ok).toBe(false);
+    expect(v.settled).toBe(null);
   });
 
   test("docker does not mix Alpine versions", () => {

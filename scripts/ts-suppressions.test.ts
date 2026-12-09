@@ -42,10 +42,12 @@ test("fails on ts-ignore anywhere and suppressions in source files", () => {
     "web/src/lib.ts": "// @ts-nocheck\n",
     "web/test/hidden.ts": "// @ts-ignore\n",
     "admin/vite.config.ts": "// @ts-expect-error\n",
+    "web/src/allowed.test.ts:evil.ts": "// @ts-expect-error\n",
   });
   expect(r.status).toBe(1);
   expect(r.output).toContain("web/test/hidden.ts");
   expect(r.output).toContain("admin/vite.config.ts");
+  expect(r.output).toContain("web/src/allowed.test.ts:evil.ts");
   expect(r.output).toContain("web/src/a.test.ts");
   expect(r.output).toContain("admin/src/page.tsx");
   expect(r.output).toContain("web/src/lib.ts");
