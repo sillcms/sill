@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
-import { createEntry, type Entry } from './entries';
+import { createEntry, type Entry, type EntryInput } from './entries';
 
 export type LanguageProgress = components['schemas']['LanguageProgress'];
 export type TranslationProgress = components['schemas']['TranslationProgress'];
@@ -63,8 +63,10 @@ export function sourceOf(entry: Pick<Entry, 'lang'>, translations: readonly Tran
 }
 
 // A new translation starts as a draft copy of the source in the same group.
-export function createTranslation(source: Entry, lang: string) {
-  return createEntry({
+// Pass the entry from GET /entries/:id: list rows show a published entry's
+// live content, not its working draft.
+export function translationInput(source: Entry, lang: string): EntryInput {
+  return {
     type: source.type,
     lang,
     slug: source.slug,
@@ -72,5 +74,11 @@ export function createTranslation(source: Entry, lang: string) {
     body: source.body,
     seo: source.seo,
     translation_group: source.translation_group,
-  });
+    ...(source.excerpt !== undefined && { excerpt: source.excerpt }),
+    ...(source.cover_media_id !== undefined && { cover_media_id: source.cover_media_id }),
+  };
+}
+
+export function createTranslation(source: Entry, lang: string) {
+  return createEntry(translationInput(source, lang));
 }

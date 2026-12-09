@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { ApiError } from '../api';
 import {
-  createEntry,
   type Entry,
   entryKeys,
   type EntryStatus,
@@ -18,7 +17,7 @@ import {
 import { languageList, languagesQuery } from '../languages';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
-import { entryTranslationsQuery, STATUS_LABELS } from '../translations';
+import { createTranslation, entryTranslationsQuery, STATUS_LABELS } from '../translations';
 import type { EntryFormValues } from './form';
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : err ? 'Could not reach the server.' : '');
@@ -172,16 +171,7 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
   const isTranslation = sourceLang !== undefined && sourceLang !== entry.lang;
 
   const translate = useMutation({
-    mutationFn: (lang: string) =>
-      createEntry({
-        type: entry.type,
-        lang,
-        slug: entry.slug,
-        title: entry.title,
-        body: entry.body,
-        seo: entry.seo,
-        translation_group: entry.translation_group,
-      }),
+    mutationFn: (lang: string) => createTranslation(entry, lang),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });

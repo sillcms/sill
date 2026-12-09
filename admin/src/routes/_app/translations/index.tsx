@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } f
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError } from '../../../api';
-import { type Entry, entryKeys } from '../../../entries';
+import { type Entry, entryKeys, entryQuery } from '../../../entries';
 import {
   createTranslation,
   entryTranslationsQuery,
@@ -94,7 +94,8 @@ function SourceTable({ source }: { source: string }) {
   const languages = [...new Set(loaded.map((t) => t.lang))].filter((l) => l !== source);
 
   const create = useMutation({
-    mutationFn: ({ entry, lang }: { entry: Entry; lang: string }) => createTranslation(entry, lang),
+    mutationFn: async ({ entry, lang }: { entry: Entry; lang: string }) =>
+      createTranslation(await queryClient.fetchQuery(entryQuery(entry.id)), lang),
     onSuccess: (created, { entry }) => {
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
