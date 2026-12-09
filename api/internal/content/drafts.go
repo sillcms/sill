@@ -50,12 +50,19 @@ func (s *Store) GetForEdit(ctx context.Context, id uuid.UUID) (Entry, error) {
 	})
 }
 
+const draftCols = `type, slug, lang, title, body, seo, cover_media_id, excerpt, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`
+
 func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, bool, error) {
+	return scanDraft(tx.QueryRow(ctx, `SELECT `+draftCols+` FROM entry_drafts WHERE entry_id = $1 `+lock, id))
+}
+
+func scanDraft(row pgx.Row) (draft, bool, error) {
 	var d draft
-	err := tx.QueryRow(ctx, `SELECT type, slug, lang, title, body, seo, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason
-		FROM entry_drafts WHERE entry_id = $1 `+lock, id).Scan(
-		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt,
-		&d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
+	var excerpt string
+	d.in.CoverMediaID.Set = true
+	d.in.Excerpt = &excerpt
+	err := row.Scan(&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.in.CoverMediaID.ID, d.in.Excerpt,
+		&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, false, nil
 	}
@@ -64,6 +71,7 @@ func draftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock string) (draft, 
 
 func overlay(e Entry, d draft) Entry {
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
+	e.CoverMediaID, e.Excerpt = d.in.CoverMediaID.ID, *d.in.Excerpt
 	e.HasDraft = true
 	e.DraftUpdatedAt = &d.updatedAt
 	e.DraftPublishAt = d.publishAt
@@ -114,6 +122,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err := checkReservedPathTx(ctx, tx, in); err != nil {
 			return Entry{}, err
 		}
+		if err := checkReassign(before, in, editor); err != nil {
+			return Entry{}, err
+		}
 		// The unique keys are only checked when the draft is published, so a
 		// clash is reported now, while the editor is still on the page.
 		var taken bool
@@ -130,6 +141,16 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			return Entry{}, err
 		} else if ok {
 			working = overlay(before, d)
+		}
+		in.fill(working)
+		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
+			return Entry{}, err
+		}
+		// The author is not part of the draft: the public site does not show it.
+		if in.AuthorID != nil && !sameID(before.AuthorID, in.AuthorID) {
+			if _, err := tx.Exec(ctx, `UPDATE entries SET author_id = $2 WHERE id = $1`, id, *in.AuthorID); err != nil {
+				return Entry{}, mapErr(err)
+			}
 		}
 		if !opts.Autosave {
 			if err := s.saveRevisionTx(ctx, tx, working, in, editor); err != nil {
@@ -149,16 +170,17 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
 				title = EXCLUDED.title, body = EXCLUDED.body, seo = EXCLUDED.seo,
+				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt,
 				updated_at = now(), updated_by = EXCLUDED.updated_by,
 				needs_review = entry_drafts.publish_at IS NOT NULL,
 				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NOT NULL
 					THEN 'the draft changed after it was scheduled' ELSE NULL END
 			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID).Scan(
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt).Scan(
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
@@ -252,22 +274,14 @@ func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry) (Entry, err
 }
 
 func takeDraftTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (draft, bool, error) {
-	var d draft
-	err := tx.QueryRow(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1
-		RETURNING type, slug, lang, title, body, seo, updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`, id).Scan(
-		&d.in.Type, &d.in.Slug, &d.in.Lang, &d.in.Title, &d.in.Body, &d.in.SEO, &d.updatedAt,
-		&d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return d, false, nil
-	}
-	return d, err == nil, err
+	return scanDraft(tx.QueryRow(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1 RETURNING `+draftCols, id))
 }
 
 func applyTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in Input) (Entry, error) {
 	return ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET type = $2, slug = $3, lang = $4, title = $5,
-		body = $6, seo = $7, version = version + 1, updated_at = now()
+		body = $6, seo = $7, cover_media_id = $8, excerpt = $9, version = version + 1, updated_at = now()
 		WHERE id = $1 RETURNING `+EntryCols,
-		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO))
+		id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.CoverMediaID.ID, *in.Excerpt))
 }
 
 // draftFlags marks the entries in list that have a working draft.
