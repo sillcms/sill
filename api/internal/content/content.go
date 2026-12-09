@@ -700,8 +700,18 @@ func (in *Input) validate() error {
 		if !ok || !validImageSrc(src) {
 			return ValidationError{Msg: fmt.Sprintf("body[%d]: image src must be a /media/ path", i), Field: "body"}
 		}
-		if _, ok := b["alt"].(string); !ok {
+		alt, ok := b["alt"].(string)
+		if !ok {
 			return ValidationError{Msg: fmt.Sprintf("body[%d]: image alt must be a string", i), Field: "body"}
+		}
+		if decorative, present := b["decorative"]; present {
+			isDecorative, ok := decorative.(bool)
+			if !ok {
+				return ValidationError{Msg: fmt.Sprintf("body[%d]: image decorative must be a boolean", i), Field: "body"}
+			}
+			if isDecorative && alt != "" {
+				return ValidationError{Msg: fmt.Sprintf("body[%d]: decorative image alt must be empty", i), Field: "body"}
+			}
 		}
 		if !positiveJSONInt(b["width"]) {
 			return ValidationError{Msg: fmt.Sprintf("body[%d]: image width must be a positive integer", i), Field: "body"}

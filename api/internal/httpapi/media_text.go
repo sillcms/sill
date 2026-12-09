@@ -14,9 +14,13 @@ const mediaURLPrefix = "/media/"
 // resolveEntryMedia fills empty embedded image text from the media library
 // for each entry's language. All images in one language are loaded in a single
 // ANY query, so the cost does not grow with the number of images.
-func resolveEntryMedia(ctx context.Context, store *media.Store, entries []content.Entry, lang string) error {
+func resolveEntryMedia(ctx context.Context, store *media.Store, entries []content.Entry, lang string, langs []content.Language) error {
 	if store == nil {
 		return nil
+	}
+	defaultLangs := make(map[string]bool, len(langs))
+	for _, language := range langs {
+		defaultLangs[language.Code] = language.IsDefault
 	}
 	keysByLang := map[string]map[string]bool{}
 	for _, entry := range entries {
@@ -41,7 +45,7 @@ func resolveEntryMedia(ctx context.Context, store *media.Store, entries []conten
 		for key := range keySet {
 			keys = append(keys, key)
 		}
-		texts, err := store.TextsForStorageKeys(ctx, keys, entryLang)
+		texts, err := store.TextsForStorageKeys(ctx, keys, entryLang, defaultLangs[entryLang])
 		if err != nil {
 			return err
 		}
@@ -102,7 +106,7 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 			continue
 		}
 		alt, _ := block["alt"].(string)
-		if alt == "" && text.Alt != "" {
+		if alt == "" && block["decorative"] != true && text.Alt != "" {
 			block["alt"] = text.Alt
 			changed = true
 		}

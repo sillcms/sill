@@ -1,0 +1,56 @@
+:where(html[data-theme="business"]) {
+  .business-not-found {
+    inline-size: min(100% - var(--space-6), 48rem);
+    margin-inline: auto;
+    padding-block: var(--space-8);
+    text-align: center;
+  }
+
+  .business-not-found-code {
+    color: var(--color-accent);
+    font-size: 0.9rem;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    margin-block-end: var(--space-3);
+    text-transform: uppercase;
+  }
+
+  .business-not-found h1 {
+    margin-block: 0 var(--space-4);
+    font-size: clamp(2.3rem, 1.7rem + 2.6vw, 4rem);
+    letter-spacing: -0.04em;
+  }
+
+  .business-not-found > p:not(.business-not-found-code) {
+    color: var(--color-muted);
+    margin-inline: auto;
+  }
+
+  .business-not-found-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-3);
+    margin-block-start: var(--space-5);
+  }
+
+  .business-not-found-links a {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    color: var(--color-text);
+    font-weight: 700;
+    padding: var(--space-3) var(--space-5);
+    text-decoration: none;
+  }
+
+  .business-not-found-links a:first-child {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  .business-not-found-links a:hover {
+    border-color: var(--color-accent);
+    box-shadow: 0 0.55rem 1.4rem color-mix(in srgb, var(--color-accent) 24%, transparent);
+  }
+}

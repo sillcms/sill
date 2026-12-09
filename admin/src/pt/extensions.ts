@@ -67,6 +67,7 @@ const PtImage = Node.create({
       key: stored(),
       src: { default: '', rendered: false },
       alt: { default: null, rendered: false },
+      decorative: stored(),
       width: { default: 0, rendered: false },
       height: { default: 0, rendered: false },
       rest: stored({}),

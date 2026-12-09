@@ -731,6 +731,56 @@ func TestTwoFactorEnrollmentAndSignInFlow(t *testing.T) {
 	}
 }
 
+func TestTwoFactorKeyChangeIsAConflict(t *testing.T) {
+	var authStore *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+		authStore = d.Auth
+	})
+	personWithPassword(t, pool, "key-change@example.test")
+	cookie := sessionCookie(t, login(t, app, "key-change@example.test", sessionPassword))
+
+	resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", cookie.Value, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start enrollment = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI string `json:"uri"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	resp = login(t, app, "key-change@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("first login step = %d, want 202", resp.StatusCode)
+	}
+	pending := sessionCookie(t, resp)
+	if err := authStore.ConfigureTwoFactor("another test-only two-factor key", "Test CMS"); err != nil {
+		t.Fatalf("replace two-factor key: %v", err)
+	}
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"code":"`+testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))+`"}`)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read key-change response: %v", err)
+	}
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "key changed") {
+		t.Fatalf("complete sign-in with a changed key = %d %s, want 409 naming the changed key", resp.StatusCode, body)
+	}
+}
+
 func TestTwoFactorAttemptLimitSurvivesNewPendingCookieAndRestart(t *testing.T) {
 	var authStore *auth.Store
 	app, pool := newApp(t, func(d *httpapi.Deps) {
