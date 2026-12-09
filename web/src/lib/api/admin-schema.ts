@@ -569,7 +569,7 @@ export interface paths {
         put?: never;
         /**
          * Add a language
-         * @description A new language is never the default. Its URL prefix must be a lower-case language tag that no other language and no default-language page uses.
+         * @description A new language is never the default. Its URL prefix must be a lower-case language tag that no other language and no default-language page uses, trashed pages and unpublished draft slugs included, and not a fixed first segment such as api, tag or blog.
          */
         post: operations["createLanguage"];
         delete?: never;

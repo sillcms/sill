@@ -13,8 +13,8 @@ import (
 func newStore(t *testing.T) (*Store, *pgxpool.Pool, *testdb.Notifier) {
 	t.Helper()
 	pool := testdb.Open(t)
-	testdb.RemoveLanguages(t, pool, "de", "fr", "he")
-	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de", "fr", "he") })
+	testdb.RemoveLanguages(t, pool, "de", "fr", "he", "nl", "sv")
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de", "fr", "he", "nl", "sv") })
 	notifier := &testdb.Notifier{}
 	return NewStore(pool, notifier), pool, notifier
 }
@@ -33,7 +33,7 @@ func wantField(t *testing.T, err error, field string) {
 	t.Helper()
 	var v ValidationError
 	if !errors.As(err, &v) || v.Field != field {
-		t.Fatalf("err = %v, want validation error on %s", err, field)
+		t.Errorf("err = %v, want validation error on %s", err, field)
 	}
 }
 
@@ -83,6 +83,15 @@ func TestCreateRejectsUnsafeLanguages(t *testing.T) {
 		t.Fatal(err)
 	}
 	insertPage(t, pool, "en", "fr")
+	insertPage(t, pool, "en", "nl")
+	if _, err := pool.Exec(ctx, `UPDATE entries SET status = 'trash' WHERE slug = 'nl'`); err != nil {
+		t.Fatal(err)
+	}
+	insertPage(t, pool, "en", "about")
+	if _, err := pool.Exec(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title)
+		SELECT id, type, 'sv', lang, title FROM entries WHERE slug = 'about'`); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		in    Input
@@ -96,7 +105,10 @@ func TestCreateRejectsUnsafeLanguages(t *testing.T) {
 		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("it/x")}, "url_prefix"},
 		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("api")}, "url_prefix"},
 		{Input{Code: "de-AT", Name: "Österreich", URLPrefix: ptr("de")}, "url_prefix"},
+		{Input{Code: "it", Name: "Italiano", URLPrefix: ptr("tag")}, "url_prefix"},
 		{Input{Code: "fr", Name: "Français"}, "url_prefix"},
+		{Input{Code: "nl", Name: "Nederlands"}, "url_prefix"},
+		{Input{Code: "sv", Name: "Svenska"}, "url_prefix"},
 	} {
 		_, err := s.Create(ctx, tc.in)
 		wantField(t, err, tc.field)

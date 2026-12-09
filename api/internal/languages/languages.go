@@ -31,8 +31,14 @@ var (
 	codeRe   = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
 	prefixRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
 
-	// The first path segments the server routes itself.
-	reservedPrefixes = map[string]bool{"api": true, "mcp": true}
+	// First path segments with a fixed meaning: the front door's own routes and
+	// the namespaces web/src/lib/resolve.ts gives every language. Keep in step
+	// with both.
+	reservedPrefixes = map[string]bool{
+		"api": true, "mcp": true, "oauth": true, "media": true, "healthz": true, "readyz": true,
+		"_image": true, "_astro": true, "theme": true, "index": true,
+		"blog": true, "search": true, "category": true, "tag": true, "page": true,
+	}
 )
 
 // ValidationError is safe to show to API callers.
@@ -248,9 +254,10 @@ func lock(ctx context.Context, tx pgx.Tx) error {
 
 // checkPrefixes rejects a URL prefix of the touched languages that another
 // language shares, or that an active language uses while a default-language
-// page has the same slug, since both would claim the same address. When the
-// default moved, every active language is checked against the new default's
-// pages.
+// page has the same slug, since both would claim the same address. Trashed
+// pages and unpublished draft slugs count too: restoring or publishing them
+// does not check prefixes again. When the default moved, every active
+// language is checked against the new default's pages.
 func checkPrefixes(ctx context.Context, tx pgx.Tx, touched []string, defaultMoved bool) error {
 	var shared bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages a
@@ -263,8 +270,8 @@ func checkPrefixes(ctx context.Context, tx pgx.Tx, touched []string, defaultMove
 	}
 	var page string
 	err := tx.QueryRow(ctx, `SELECT l.url_prefix FROM languages l
-		JOIN entries e ON e.type = 'page' AND e.slug = l.url_prefix AND e.status <> 'trash'
-			AND e.lang = (SELECT code FROM languages WHERE is_default)
+		JOIN (SELECT type, slug, lang FROM entries UNION ALL SELECT type, slug, lang FROM entry_drafts) e
+			ON e.type = 'page' AND e.slug = l.url_prefix AND e.lang = (SELECT code FROM languages WHERE is_default)
 		WHERE l.active AND NOT l.is_default AND ($2 OR l.code = ANY($1))
 		LIMIT 1`, touched, defaultMoved).Scan(&page)
 	if errors.Is(err, pgx.ErrNoRows) {
