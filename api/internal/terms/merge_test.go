@@ -628,3 +628,55 @@ func TestDeleteRemovesBlogRedirectToDeletedArchive(t *testing.T) {
 		t.Fatalf("deleted German archive redirects to %q, want /de/blog/", target)
 	}
 }
+
+func TestDeleteRemovesPatternsMatchingBlog(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "de")
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	english := createTerm(t, store, tagInput(uniqueSlug("english"), "en"))
+	german := createTerm(t, store, tagInput(uniqueSlug("german"), "de"))
+	for _, in := range []redirects.Input{
+		{SourcePath: "/blog/*", Target: "/tag/" + english.Slug + "/", Status: 301},
+		{SourcePath: "/de/blog/*", Target: "/de/tag/" + german.Slug + "/", Status: 301},
+	} {
+		if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+			t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+		}
+	}
+
+	if err := store.BulkDelete(ctx, []uuid.UUID{english.ID, german.ID}, true); err != nil {
+		t.Fatalf("bulk delete: %v", err)
+	}
+	for _, source := range []string{"/blog/*", "/de/blog/*"} {
+		if target, _, ok := redirectRow(t, pool, source); ok {
+			t.Fatalf("%s now redirects to %q, which it matches itself; want it removed", source, target)
+		}
+	}
+}
+
+func TestDeleteKeepsGoneRuleNamingDeletedArchive(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	gone := createTerm(t, store, tagInput(uniqueSlug("gone"), "en"))
+	goneArchive := "/tag/" + gone.Slug + "/"
+	if _, err := redirectStore.Create(ctx, redirects.Input{SourcePath: "/blog/", Target: goneArchive, Status: 410}, nil); err != nil {
+		t.Fatalf("create 410 rule: %v", err)
+	}
+	if err := store.Delete(ctx, gone.ID, true); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var status int
+	var target string
+	if err := pool.QueryRow(ctx, `SELECT target, status FROM redirects WHERE source_path = '/blog/'`).Scan(&target, &status); err != nil {
+		t.Fatalf("load 410 rule: %v", err)
+	}
+	if status != 410 || target != goneArchive {
+		t.Fatalf("/blog/ rule = %d %q, want the 410 rule left as %s", status, target, goneArchive)
+	}
+}

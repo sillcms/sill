@@ -87,9 +87,10 @@ func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to
 // the old address that RecordTermMoveTx would, but leaves those at `to` alone:
 // the term never served that address. Because `to` can already lead elsewhere
 // through other redirects, it skips each redirect it would write that would
-// close a loop, rather than failing the delete, and removes a redirect from
-// `to` to the old address instead of pointing it at itself. It reports whether a redirect
-// from the old address now points at `to`.
+// close a loop, rather than failing the delete. It removes a redirect to the
+// old address whose source would match `to`, instead of pointing it at
+// itself. It reports whether a redirect from the old address now points at
+// `to`.
 func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
 	if from == to {
 		return false, nil
@@ -123,16 +124,19 @@ func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, 
 	var dropped []uuid.UUID
 	list := make([]Redirect, 0, len(rules))
 	for i, r := range rules {
-		owned := r.termID != nil && *r.termID == termID
+		// A 410 or 451 rule sends no Location, so its target is never followed.
+		rewrite := r.Target == from && sendsLocation(r.Status) &&
+			(manageRedirects || r.termID != nil && *r.termID == termID)
+		p, parsed := parseSource(r.SourcePath)
 		switch {
 		case r.SourcePath == from:
 			atFrom = &rules[i]
-		case r.Target == from && (manageRedirects || owned) && r.SourcePath == to:
-			// Pointed at `to` it would redirect to itself, which the static
-			// export would still write out as a looping rule.
+		case rewrite && parsed && targetMatchedBySource(p, to):
+			// Its source would match its new target. The front door skips such
+			// a rule, but the static export would still write it out as a loop.
 			dropped = append(dropped, r.ID)
 			continue
-		case r.Target == from && (manageRedirects || owned):
+		case rewrite:
 			planned[r.SourcePath] = r.ID
 		}
 		list = append(list, r.Redirect)
