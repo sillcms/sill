@@ -116,7 +116,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
-	adm.Get("/session/email-change", func(c fiber.Ctx) error {
+	adm.Get("/session/email-change", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		change, err := d.Auth.PendingEmailChange(c.Context(), u.ID)
 		if err != nil {

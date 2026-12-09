@@ -472,6 +472,7 @@ func TestOAuthTokenCannotChangeTheAccount(t *testing.T) {
 	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
 	for _, r := range []struct{ method, path, body string }{
 		{http.MethodPatch, "/api/v1/admin/session", `{"name":"Agent"}`},
+		{http.MethodGet, "/api/v1/admin/session/email-change", ""},
 		{http.MethodPut, "/api/v1/admin/session/avatar", `{"media_id":"` + mediaID.String() + `"}`},
 		{http.MethodDelete, "/api/v1/admin/session/avatar", ""},
 		{http.MethodPost, "/api/v1/admin/session/email-change", `{"new_email":"agent@example.test","current_password":"` + sessionPassword + `"}`},

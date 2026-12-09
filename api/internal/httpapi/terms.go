@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"strconv"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 
@@ -14,11 +16,56 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := d.Terms.List(c.Context(), c.Query("taxonomy"), c.Query("lang"), limit, offset)
+		f := terms.AdminFilter{Taxonomy: c.Query("taxonomy"), Lang: c.Query("lang"), Q: c.Query("q"),
+			Limit: limit, Offset: offset}
+		if raw := c.Query("unused"); raw != "" {
+			if f.Unused, err = strconv.ParseBool(raw); err != nil {
+				return terms.ValidationError{Msg: "unused must be true or false", Field: "unused"}
+			}
+		}
+		list, total, err := d.Terms.ListAdmin(c.Context(), f)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return c.JSON(fiber.Map{"data": list, "total": total})
+	})
+	type termIDsInput struct {
+		TermIDs []uuid.UUID `json:"term_ids"`
+	}
+	adm.Post("/terms/move", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		in, err := bindBody[termIDsInput](c)
+		if err != nil {
+			return err
+		}
+		if err := d.Terms.Move(c.Context(), in.TermIDs); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Post("/terms/bulk-delete", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		in, err := bindBody[termIDsInput](c)
+		if err != nil {
+			return err
+		}
+		if err := d.Terms.BulkDelete(c.Context(), in.TermIDs); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Post("/terms/bulk-translate", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		type translateInput struct {
+			TermIDs []uuid.UUID `json:"term_ids"`
+			Lang    string      `json:"lang"`
+		}
+		in, err := bindBody[translateInput](c)
+		if err != nil {
+			return err
+		}
+		created, err := d.Terms.BulkTranslate(c.Context(), in.TermIDs, in.Lang)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, created)
 	})
 	adm.Post("/terms", auth.Require(auth.CapTermsManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		in, err := bindBody[terms.Input](c)
@@ -40,11 +87,34 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		term, err := d.Terms.Update(c.Context(), id, in)
+		u, _ := auth.UserFromContext(c)
+		term, redirect, err := d.Terms.Update(c.Context(), id, in, u.Has(auth.CapRedirectsManage))
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, term)
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": term, "redirect": redirect})
+	})
+	adm.Post("/terms/:id/merge", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type mergeInput struct {
+			IntoID uuid.UUID `json:"into_id"`
+		}
+		in, err := bindBody[mergeInput](c)
+		if err != nil {
+			return err
+		}
+		if in.IntoID == uuid.Nil {
+			return terms.ValidationError{Msg: "into_id is required", Field: "into_id"}
+		}
+		u, _ := auth.UserFromContext(c)
+		result, err := d.Terms.Merge(c.Context(), id, in.IntoID, u.Has(auth.CapRedirectsManage))
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, result)
 	})
 	adm.Delete("/terms/:id", auth.Require(auth.CapTermsManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

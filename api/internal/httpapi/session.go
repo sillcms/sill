@@ -170,6 +170,14 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 	})
 }
 
+// refuseOAuthToken keeps OAuth tokens off routes that no scope covers.
+func refuseOAuthToken(c fiber.Ctx) error {
+	if u, ok := auth.UserFromContext(c); ok && u.Scopes != nil {
+		return fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot use this route")
+	}
+	return c.Next()
+}
+
 func registerSessionRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/session", func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
@@ -189,7 +197,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Get("/sessions", func(c fiber.Ctx) error {
+	adm.Get("/sessions", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		var currentID uuid.UUID
 		if sess, ok := auth.SessionFromContext(c); ok {
@@ -205,7 +213,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, sessions)
 	})
-	adm.Delete("/sessions", func(c fiber.Ctx) error {
+	adm.Delete("/sessions", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		sess, ok := auth.SessionFromContext(c)
 		if !ok {
@@ -216,7 +224,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Delete("/sessions/:id", func(c fiber.Ctx) error {
+	adm.Delete("/sessions/:id", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		id, err := uuidParam(c, "id")
 		if err != nil {
@@ -227,7 +235,7 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
-	adm.Get("/login-history", func(c fiber.Ctx) error {
+	adm.Get("/login-history", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		limit, offset, err := listPage(c)
 		if err != nil {
