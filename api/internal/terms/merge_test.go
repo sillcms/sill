@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/content"
@@ -509,5 +510,73 @@ func TestDeleteRedirectsArchiveAddress(t *testing.T) {
 	}
 	if !hasTag(notifier.Tags(), "redirects") {
 		t.Fatalf("delete tags %v missing redirects", notifier.Tags())
+	}
+}
+
+func TestDeleteSkipsRedirectsThatWouldLoop(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	redirectStore := redirects.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	for _, manage := range []bool{false, true} {
+		term := createTerm(t, store, tagInput(uniqueSlug("loop"), "en"))
+		archive, via := "/tag/"+term.Slug+"/", "/"+uniqueSlug("via")+"/"
+		for _, in := range []redirects.Input{
+			{SourcePath: via, Target: archive, Status: 301},
+			{SourcePath: "/blog/", Target: via, Status: 301},
+		} {
+			if _, err := redirectStore.Create(ctx, in, nil); err != nil {
+				t.Fatalf("create redirect %s: %v", in.SourcePath, err)
+			}
+		}
+		if err := store.Delete(ctx, term.ID, manage); err != nil {
+			t.Fatalf("delete (manage %v): %v", manage, err)
+		}
+		rows, err := pool.Query(ctx, `SELECT source_path, target, status FROM redirects`)
+		if err != nil {
+			t.Fatalf("list redirects: %v", err)
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (redirects.Redirect, error) {
+			var r redirects.Redirect
+			err := row.Scan(&r.SourcePath, &r.Target, &r.Status)
+			return r, err
+		})
+		if err != nil {
+			t.Fatalf("list redirects: %v", err)
+		}
+		if hops, loop := redirects.NewTable(list).Follow("/blog/"); loop {
+			t.Fatalf("delete (manage %v) closed a redirect loop: %+v", manage, hops)
+		}
+		if target, _, _ := redirectRow(t, pool, via); target != archive {
+			t.Fatalf("%s redirects to %q (manage %v), want it left at %s", via, target, manage, archive)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM redirects WHERE source_path = '/blog/'`); err != nil {
+			t.Fatalf("remove blog redirect: %v", err)
+		}
+	}
+}
+
+func TestDeleteInInactiveLanguageKeepsItsPrefix(t *testing.T) {
+	pool := testdb.Open(t)
+	addLanguage(t, pool, "sv")
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "sv") })
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	slug := uniqueSlug("shared")
+	swedish := createTerm(t, store, tagInput(slug, "sv"))
+	createTerm(t, store, tagInput(slug, "en"))
+	if _, err := pool.Exec(ctx, `UPDATE languages SET active = false WHERE code = 'sv'`); err != nil {
+		t.Fatalf("deactivate sv: %v", err)
+	}
+	if err := store.Delete(ctx, swedish.ID, false); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if target, _, ok := redirectRow(t, pool, "/tag/"+slug+"/"); ok {
+		t.Fatalf("live English archive now redirects to %q", target)
+	}
+	if target, _, _ := redirectRow(t, pool, "/sv/tag/"+slug+"/"); target != "/sv/blog/" {
+		t.Fatalf("/sv/tag/%s/ redirects to %q, want /sv/blog/", slug, target)
 	}
 }

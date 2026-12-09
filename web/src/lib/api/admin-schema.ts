@@ -912,7 +912,7 @@ export interface paths {
         put?: never;
         /**
          * Delete several terms
-         * @description Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept.
+         * @description Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
          */
         post: operations["bulkDeleteTerms"];
         delete?: never;
@@ -958,7 +958,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a term
-         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept.
+         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
          */
         delete: operations["deleteTerm"];
         options?: never;

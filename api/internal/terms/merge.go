@@ -130,7 +130,7 @@ const archivePageSize = 10
 // recorded. The target has at least as many pages: a rename keeps the entries
 // and a merge adds them to the kept term.
 func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
-	langs, err := redirects.ActiveLanguages(ctx, tx)
+	langs, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
 		return nil, err
 	}

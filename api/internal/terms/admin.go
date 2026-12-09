@@ -153,7 +153,7 @@ func (s *Store) BulkDelete(ctx context.Context, ids []uuid.UUID, manageRedirects
 // one's archive address, and the pages it has, to the blog index of its
 // language.
 func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageRedirects bool) error {
-	active, err := redirects.ActiveLanguages(ctx, tx)
+	configured, err := redirects.AllLanguages(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 	for _, term := range deleted {
 		ids = append(ids, term.ID)
 		langs = append(langs, term.Lang)
-		if err := recordDeleteTx(ctx, tx, active, term, manageRedirects); err != nil {
+		if err := recordDeleteTx(ctx, tx, configured, term, manageRedirects); err != nil {
 			return err
 		}
 	}
