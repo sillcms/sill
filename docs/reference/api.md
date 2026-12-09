@@ -100,7 +100,7 @@ The supported scopes are the capability names used by the admin API:
 | Entries | `entries:read`, `entries:create`, `entries:edit_own`, `entries:publish_own`, `entries:delete_own`, `entries:edit_any`, `entries:publish_any`, `entries:delete_any` |
 | Media | `media:upload`, `media:manage_any` |
 | Taxonomy and navigation | `terms:manage`, `menus:manage`, `redirects:manage` |
-| Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any` |
+| Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any`, `preferences:manage_own` |
 | Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage` |
 
 ## Two-step verification
@@ -139,6 +139,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `DELETE /api/v1/admin/sessions` | user | Sign out every other session; requires the session cookie, not an API token |
 | `DELETE /api/v1/admin/sessions/:id` | user | Sign out one of the signed-in user's sessions |
 | `GET /api/v1/admin/login-history` | user | List successful and failed sign-in and reauthentication steps for the signed-in user (`limit` default 50, max 100; `offset`); `method` is `password`, `totp`, `recovery_code`, `reauth_password`, `reauth_totp` or `passkey` |
+| `GET/PUT /api/v1/admin/me/preferences` | user | Read or replace the signed-in user's admin preferences (an OAuth token needs the `preferences:manage_own` scope): `admin_locale` (a language tag such as `he` or `en-US`; empty means the admin default) and `home_sections`, the Home sections in display order as `{"id","visible"}` (ids lower-case letters, digits, `-` or `_`, unique, at most 50). PUT replaces both; an omitted field is reset and an unknown key is rejected. A user who saved nothing gets `""` and `[]` |
 | `POST /api/v1/admin/session/passkey/begin` | none | Start a usernameless passkey sign-in and return WebAuthn assertion options; passkey routes are 404 when `PASSKEYS_ENABLED` is false |
 | `POST /api/v1/admin/session/passkey/finish` | none | Sign in with the browser's PublicKeyCredential JSON; sets a verified `cms_session` cookie and satisfies two-step verification |
 | `POST /api/v1/admin/session/two-factor` | pending session | Complete a password sign-in with either `code` (six-digit authenticator code) or `recovery_code`; rotates the pending `cms_session` cookie into a verified session |

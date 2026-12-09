@@ -971,6 +971,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's admin preferences
+         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace the signed-in user's admin preferences
+         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/login-history": {
         parameters: {
             query?: never;
@@ -1726,6 +1750,16 @@ export interface components {
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+        };
+        UserPreferences: {
+            /** @description Admin interface language tag such as en or he; empty means the admin default */
+            admin_locale?: string;
+            /** @description Home sections in display order; ids are unique */
+            home_sections?: components["schemas"]["HomeSection"][];
+        };
+        HomeSection: {
+            id: string;
+            visible: boolean;
         };
         SessionPolicy: {
             /** @description Seconds without a request after which a session ends */
@@ -4266,6 +4300,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
