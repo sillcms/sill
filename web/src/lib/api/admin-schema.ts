@@ -1726,7 +1726,7 @@ export interface components {
              * @enum {string}
              */
             translation_status: "in_progress" | "needs_review" | "done";
-            /** @description True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done. */
+            /** @description True when the default-language source entry's title, body, SEO, excerpt or cover changed and this language version has not since been explicitly marked done. */
             source_changed: boolean;
             /**
              * Format: date-time
@@ -1737,6 +1737,33 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
+            /**
+             * Format: uuid
+             * @description The media item used as the cover image; absent when the entry has none.
+             */
+            cover_media_id?: string;
+            /** @description Short summary for lists and previews; empty when not set. */
+            excerpt?: string;
+            /** @description Admin reads only, present when the entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
+            /** @description Admin reads only, present when the entry has an author. */
+            author?: {
+                /** Format: uuid */
+                id: string;
+                /** @description The author's display name, or their name when they have not set one. */
+                name: string;
+                /** @description Site path of the author's profile photo; absent when they have none. */
+                avatar_url?: string;
+            };
         };
         EntryInput: {
             /** @enum {string} */
@@ -1755,6 +1782,18 @@ export interface components {
              * @enum {string}
              */
             translation_status?: "in_progress" | "needs_review" | "done";
+            /**
+             * Format: uuid
+             * @description A live uploaded image to use as the cover. Omitted keeps the current cover; null removes it. Like the other content fields, a change to a published entry goes to its working draft.
+             */
+            cover_media_id?: string | null;
+            /** @description Omitted keeps the current excerpt; an empty string clears it. */
+            excerpt?: string;
+            /**
+             * Format: uuid
+             * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
+             */
+            author_id?: string;
         };
         TranslationProgress: {
             lang: string;

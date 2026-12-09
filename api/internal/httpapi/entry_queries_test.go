@@ -33,7 +33,7 @@ func (q *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 type mediaQueryCounter struct{ n atomic.Int64 }
 
 func (q *mediaQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, "media") {
+	if strings.Contains(data.SQL, "FROM media") {
 		q.n.Add(1)
 	}
 	return ctx

@@ -74,6 +74,8 @@ type Entry struct {
 	Title             string          `json:"title"`
 	Body              json.RawMessage `json:"body"`
 	SEO               json.RawMessage `json:"seo"`
+	CoverMediaID      *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt           string          `json:"excerpt"`
 	PublishedAt       *time.Time      `json:"published_at,omitempty"`
 	PublishAt         *time.Time      `json:"publish_at,omitempty"`
 	CreatedAt         time.Time       `json:"created_at"`
@@ -88,6 +90,27 @@ type Entry struct {
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
 	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
+	// Cover and Author are set only on admin reads.
+	Cover  *Cover  `json:"cover,omitempty"`
+	Author *Author `json:"author,omitempty"`
+}
+
+// Cover is the media item an entry uses as its cover image.
+type Cover struct {
+	ID     uuid.UUID `json:"id"`
+	URL    string    `json:"url"`
+	MIME   string    `json:"mime"`
+	Width  *int      `json:"width,omitempty"`
+	Height *int      `json:"height,omitempty"`
+	Alt    string    `json:"alt"`
+}
+
+// Author is the user an entry is assigned to. Name is the display name when
+// the user set one.
+type Author struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	AvatarURL *string   `json:"avatar_url,omitempty"`
 }
 
 // Translation points at another language version of the same entry (for hreflang).
@@ -114,6 +137,32 @@ type Input struct {
 	SEO               json.RawMessage `json:"seo"`
 	PublishAt         *time.Time      `json:"publish_at,omitempty"`
 	TranslationStatus string          `json:"translation_status,omitempty"`
+	// CoverMediaID, Excerpt and AuthorID keep the stored value when omitted.
+	// A null cover_media_id removes the cover. Only a caller who may edit any
+	// entry can assign it to another author.
+	CoverMediaID OptionalID `json:"cover_media_id,omitzero"`
+	Excerpt      *string    `json:"excerpt,omitempty"`
+	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
+}
+
+// OptionalID is a JSON uuid field that tells an omitted value from null: Set
+// is true when the field was present, and ID is nil when it was null.
+type OptionalID struct {
+	Set bool
+	ID  *uuid.UUID
+}
+
+func (o *OptionalID) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	o.ID = nil
+	if string(b) == "null" {
+		return nil
+	}
+	return json.Unmarshal(b, &o.ID)
+}
+
+func (o OptionalID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(o.ID)
 }
 
 // Entry events announced to outgoing webhooks.
@@ -168,13 +217,13 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version`
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
@@ -230,7 +279,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string) (Entry
 		FROM entries
 		WHERE status = 'published' AND type = $1 AND lang = $2 AND slug = $3`, typ, lang, slug).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -328,7 +377,10 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.draftFlags(ctx, list)
+	if list, err = s.draftFlags(ctx, list); err != nil {
+		return nil, err
+	}
+	return s.listDetails(ctx, list)
 }
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
@@ -342,7 +394,18 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 	if author == nil {
 		return Entry{}, ErrForbidden
 	}
+	authorID := author.ID
+	if in.AuthorID != nil && *in.AuthorID != author.ID {
+		if !author.Has(auth.CapEntriesEditAny) {
+			return Entry{}, ErrForbidden
+		}
+		authorID = *in.AuthorID
+	}
 	if err := s.checkReservedPath(ctx, in); err != nil {
+		return Entry{}, err
+	}
+	in.fill(Entry{})
+	if err := checkCover(ctx, s.pool, in.CoverMediaID.ID); err != nil {
 		return Entry{}, err
 	}
 	group := uuid.New()
@@ -360,10 +423,14 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		}
 		group = *in.TranslationGroup
 	}
-	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, author.ID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus)))
-	return e, mapErr(err)
+	e, err := ScanEntry(s.pool.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
+		uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
+		in.CoverMediaID.ID, *in.Excerpt))
+	if err != nil {
+		return Entry{}, mapErr(err)
+	}
+	return s.withDetails(ctx, e)
 }
 
 // SaveOptions controls a save. IfVersion, when not zero, refuses the save with a
@@ -382,6 +449,14 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, editor *auth
 
 // Save is Update with a version check and optional autosave.
 func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
+	e, err := s.save(ctx, id, in, editor, opts)
+	if err != nil {
+		return Entry{}, err
+	}
+	return s.withDetails(ctx, e)
+}
+
+func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.User, opts SaveOptions) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -407,6 +482,13 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if err := checkKept(before, in); err != nil {
 			return Entry{}, err
 		}
+		if err := checkReassign(before, in, editor); err != nil {
+			return Entry{}, err
+		}
+		in.fill(before)
+		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
+			return Entry{}, err
+		}
 		if before.Status == "scheduled" && in.PublishAt != nil && !in.PublishAt.After(time.Now()) {
 			return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 		}
@@ -414,9 +496,11 @@ func (s *Store) Save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			body = $6, seo = $7, publish_at = coalesce($8, publish_at),
 			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
 			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
+			cover_media_id = $11, excerpt = $12, author_id = coalesce($13, author_id),
 			version = version + 1, updated_at = now()
 			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus))
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
@@ -628,7 +712,12 @@ func navigationChanged(before, after Entry, deleted bool) bool {
 }
 
 func listContentChanged(before, after Entry) bool {
-	return before.Title != after.Title || !bytes.Equal(before.Body, after.Body) || !bytes.Equal(before.SEO, after.SEO)
+	return before.Title != after.Title || !bytes.Equal(before.Body, after.Body) || !bytes.Equal(before.SEO, after.SEO) ||
+		before.Excerpt != after.Excerpt || !sameID(before.CoverMediaID, after.CoverMediaID)
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 func entryInAnyMenuTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, error) {
@@ -669,6 +758,8 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: "title is required (at most 500 characters)", Field: "title"}
 	case in.TranslationStatus != "" && !ValidTranslationStatus(in.TranslationStatus):
 		return ValidationError{Msg: "translation_status must be in_progress, needs_review or done", Field: "translation_status"}
+	case in.Excerpt != nil && utf8.RuneCountInString(*in.Excerpt) > MaxExcerpt:
+		return ValidationError{Msg: fmt.Sprintf("excerpt must be at most %d characters", MaxExcerpt), Field: "excerpt"}
 	}
 	// A JSON null body is stored as an empty one: the renderers iterate the
 	// body as an array.
@@ -710,7 +801,137 @@ func mapErr(err error) error {
 	case db.IsUniqueViolation(err):
 		return ErrConflict
 	case db.IsForeignKeyViolation(err):
+		switch db.Constraint(err) {
+		case "entries_cover_media_id_fkey", "entry_drafts_cover_media_id_fkey":
+			return errUnknownCover
+		case "entries_author_id_fkey":
+			return errUnknownAuthor
+		}
 		return ValidationError{Msg: "unknown language", Field: "lang"}
 	}
 	return err
+}
+
+// MaxExcerpt is the longest excerpt an entry accepts, in characters.
+const MaxExcerpt = 1000
+
+var (
+	errUnknownCover  = ValidationError{Msg: "cover_media_id does not name an uploaded file", Field: "cover_media_id"}
+	errUnknownAuthor = ValidationError{Msg: "author_id does not name a user", Field: "author_id"}
+)
+
+// fill gives the optional fields in leaves out the values cur has.
+func (in *Input) fill(cur Entry) {
+	if !in.CoverMediaID.Set {
+		in.CoverMediaID = OptionalID{Set: true, ID: cur.CoverMediaID}
+	}
+	if in.Excerpt == nil {
+		in.Excerpt = &cur.Excerpt
+	}
+}
+
+// checkReassign refuses a change of author unless the editor may edit any
+// entry. A nil editor is an internal caller.
+func checkReassign(before Entry, in Input, editor *auth.User) error {
+	if in.AuthorID == nil || sameID(before.AuthorID, in.AuthorID) || editor == nil || editor.Has(auth.CapEntriesEditAny) {
+		return nil
+	}
+	return ErrForbidden
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// checkCover refuses a cover that is not an uploaded image.
+func checkCover(ctx context.Context, q rowQuerier, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+	var mime string
+	err := q.QueryRow(ctx, `SELECT mime FROM media WHERE id = $1 AND status = 'live'`, *id).Scan(&mime)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errUnknownCover
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(mime, "image/") {
+		return ValidationError{Msg: "the cover must be an image", Field: "cover_media_id"}
+	}
+	return nil
+}
+
+// withDetails adds the cover and author an admin read shows.
+func (s *Store) withDetails(ctx context.Context, e Entry) (Entry, error) {
+	list, err := s.listDetails(ctx, []Entry{e})
+	if err != nil {
+		return Entry{}, err
+	}
+	return list[0], nil
+}
+
+func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) {
+	var covers, authors []uuid.UUID
+	for _, e := range list {
+		if e.CoverMediaID != nil {
+			covers = append(covers, *e.CoverMediaID)
+		}
+		if e.AuthorID != nil {
+			authors = append(authors, *e.AuthorID)
+		}
+	}
+	coverByID := map[uuid.UUID]*Cover{}
+	if len(covers) > 0 {
+		rows, err := s.pool.Query(ctx, `SELECT id, storage_key, mime, width, height, alt FROM media WHERE id = ANY($1)`, covers)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c Cover
+			var key string
+			if err := rows.Scan(&c.ID, &key, &c.MIME, &c.Width, &c.Height, &c.Alt); err != nil {
+				return nil, err
+			}
+			c.URL = "/media/" + key
+			coverByID[c.ID] = &c
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	authorByID := map[uuid.UUID]*Author{}
+	if len(authors) > 0 {
+		rows, err := s.pool.Query(ctx, `SELECT u.id, CASE WHEN u.display_name <> '' THEN u.display_name ELSE u.name END, m.storage_key
+			FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id WHERE u.id = ANY($1)`, authors)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a Author
+			var key *string
+			if err := rows.Scan(&a.ID, &a.Name, &key); err != nil {
+				return nil, err
+			}
+			if key != nil {
+				url := "/media/" + *key
+				a.AvatarURL = &url
+			}
+			authorByID[a.ID] = &a
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	for i, e := range list {
+		if e.CoverMediaID != nil {
+			list[i].Cover = coverByID[*e.CoverMediaID]
+		}
+		if e.AuthorID != nil {
+			list[i].Author = authorByID[*e.AuthorID]
+		}
+	}
+	return list, nil
 }
