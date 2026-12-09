@@ -95,6 +95,7 @@ POST /api/v1/admin/terms/move 2
 POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
+POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2

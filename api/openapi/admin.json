@@ -2743,7 +2743,7 @@
         "tags": [
           "terms"
         ],
-        "description": "Language and taxonomy cannot change while entries or child terms use the term.",
+        "description": "Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"
@@ -2767,11 +2767,22 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "redirect"
                   ],
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/Term"
+                    },
+                    "redirect": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/TermRedirect"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   }
                 }
@@ -2824,6 +2835,78 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/terms/{id}/merge": {
+      "post": {
+        "operationId": "mergeTerm",
+        "summary": "Merge a term into another",
+        "tags": [
+          "terms"
+        ],
+        "description": "Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "into_id"
+                ],
+                "properties": {
+                  "into_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TermMergeResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5736,6 +5819,48 @@
           "lang",
           "slug",
           "name"
+        ]
+      },
+      "TermRedirect": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_path",
+          "target"
+        ]
+      },
+      "TermMergeResult": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "$ref": "#/components/schemas/Term"
+          },
+          "entries_moved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "redirect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermRedirect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "term",
+          "entries_moved",
+          "redirect"
         ]
       },
       "MenuItem": {

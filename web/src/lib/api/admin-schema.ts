@@ -645,12 +645,32 @@ export interface paths {
         get?: never;
         /**
          * Update a term
-         * @description Language and taxonomy cannot change while entries or child terms use the term.
+         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
          */
         put: operations["updateTerm"];
         post?: never;
         /** Delete a term */
         delete: operations["deleteTerm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge a term into another
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
+         */
+        post: operations["mergeTerm"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1439,6 +1459,16 @@ export interface components {
             /** Format: uuid */
             parent_id?: string;
             seo?: components["schemas"]["TermSeo"];
+        };
+        TermRedirect: {
+            source_path: string;
+            target: string;
+        };
+        TermMergeResult: {
+            term: components["schemas"]["Term"];
+            /** Format: int64 */
+            entries_moved: number;
+            redirect: components["schemas"]["TermRedirect"] | null;
         };
         /** @description Exactly one of entry_id or url is set */
         MenuItem: {
@@ -3624,6 +3654,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"];
+                        redirect: components["schemas"]["TermRedirect"] | null;
                     };
                 };
             };
@@ -3659,6 +3690,43 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    mergeTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    into_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TermMergeResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
