@@ -141,7 +141,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "email is managed by your sign-in provider")
 		}
 		if err != nil {
-			return err
+			return emailDeliveryError(err)
 		}
 		return sendData(c, fiber.StatusAccepted, change)
 	})
@@ -155,7 +155,7 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		change, err := d.Auth.ResendEmailChange(c.Context(), u.ID)
 		if err != nil {
-			return err
+			return emailDeliveryError(err)
 		}
 		return sendData(c, fiber.StatusAccepted, change)
 	})
@@ -169,6 +169,13 @@ func registerProfileRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+func emailDeliveryError(err error) error {
+	if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "email change is unavailable: email delivery is not configured")
+	}
+	return err
 }
 
 // profileUser returns the caller for a change to their own account. An agent

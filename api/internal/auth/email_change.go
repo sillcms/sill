@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/mail"
 	"strings"
 	"time"
@@ -27,8 +26,10 @@ var (
 	ErrEmailTaken              = db.Conflict("that email address is already in use")
 	ErrInvalidEmailChangeToken = errors.New("invalid email change link")
 	ErrExpiredEmailChangeToken = errors.New("expired email change link")
-	errEmailJobsNotConfigured  = errors.New("email change: no job queue configured")
-	errWrongCurrentPassword    = ValidationError{Msg: "current password is incorrect", Field: "current_password"}
+	// ErrEmailDeliveryUnavailable means no mailer is configured, so a
+	// confirmation link could not reach the new address.
+	ErrEmailDeliveryUnavailable = errors.New("email delivery is not configured")
+	errWrongCurrentPassword     = ValidationError{Msg: "current password is incorrect", Field: "current_password"}
 )
 
 // EmailChange is a pending change of the user's sign-in address.
@@ -43,7 +44,9 @@ type JobInserter interface {
 	InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
 }
 
-// SetEmailJobs sets the queue that email change requests send their mail through.
+// SetEmailJobs sets the queue that email change requests send their mail
+// through. Set it only when an EmailChangeWorker with a mailer works that
+// queue; until then requests and resends return ErrEmailDeliveryUnavailable.
 func (s *Store) SetEmailJobs(jobs JobInserter) {
 	s.emailJobs = jobs
 }
@@ -52,6 +55,9 @@ func (s *Store) SetEmailJobs(jobs JobInserter) {
 // change with one to newEmail. It queues the confirmation link to the new
 // address and a notice to the old one.
 func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEmail, password string) (EmailChange, error) {
+	if s.emailJobs == nil {
+		return EmailChange{}, ErrEmailDeliveryUnavailable
+	}
 	newEmail = normalizeEmail(newEmail)
 	if addr, err := mail.ParseAddress(newEmail); err != nil || addr.Address != newEmail || len(newEmail) > 320 {
 		return EmailChange{}, ValidationError{Msg: "new_email must be a valid email address", Field: "new_email"}
@@ -74,9 +80,6 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID uuid.UUID, newEma
 	}
 	if newEmail == current {
 		return EmailChange{}, ValidationError{Msg: "new_email is already your email address", Field: "new_email"}
-	}
-	if s.emailJobs == nil {
-		return EmailChange{}, errEmailJobsNotConfigured
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (EmailChange, error) {
 		var taken bool
@@ -121,7 +124,7 @@ func (s *Store) PendingEmailChange(ctx context.Context, userID uuid.UUID) (Email
 // confirmation link, which replaces the one sent before.
 func (s *Store) ResendEmailChange(ctx context.Context, userID uuid.UUID) (EmailChange, error) {
 	if s.emailJobs == nil {
-		return EmailChange{}, errEmailJobsNotConfigured
+		return EmailChange{}, ErrEmailDeliveryUnavailable
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (EmailChange, error) {
 		var out EmailChange
@@ -229,17 +232,12 @@ type EmailChangeWorker struct {
 }
 
 // NewEmailChangeWorker sends email change mail through mailer. Links point at
-// adminURL's confirm-email page. With a nil mailer each message is dropped and logged.
+// adminURL's confirm-email page.
 func NewEmailChangeWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *EmailChangeWorker {
 	return &EmailChangeWorker{pool: pool, mailer: mailer, adminURL: strings.TrimRight(adminURL, "/")}
 }
 
 func (w *EmailChangeWorker) Work(ctx context.Context, job *river.Job[EmailChangeMailArgs]) error {
-	if w.mailer == nil {
-		slog.WarnContext(ctx, "email delivery is not configured; email change mail not sent",
-			"event", "auth.email_change_mail_dropped", "user_id", job.Args.UserID)
-		return nil
-	}
 	if job.Args.NoticeTo != "" {
 		return w.mailer.Send(ctx, Mail{
 			To:      job.Args.NoticeTo,

@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/httpapi"
 )
 
 // passwordUser creates a user with role and sessionPassword and returns its id,
@@ -319,6 +320,27 @@ func TestEmailChangeExpiredTakenResendAndCancel(t *testing.T) {
 	}
 	if status, _ := request(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusNotFound {
 		t.Fatalf("resend without a pending change = %d, want 404", status)
+	}
+}
+
+func TestEmailChangeWithoutMailerIsUnavailable(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.Auth = auth.NewStore(d.Pool) })
+	userID, _, token := passwordUser(t, pool, auth.RoleEditor)
+	const path = "/api/v1/admin/session/email-change"
+	status, body := request(t, app, http.MethodPost, path, token, `{"new_email":"new@example.test","current_password":"`+sessionPassword+`"}`)
+	if status != http.StatusServiceUnavailable || !strings.Contains(string(body), "email delivery is not configured") {
+		t.Fatalf("request without a mailer = %d %s, want 503", status, body)
+	}
+	if status, body := request(t, app, http.MethodPost, path+"/resend", token, ""); status != http.StatusServiceUnavailable {
+		t.Fatalf("resend without a mailer = %d %s, want 503", status, body)
+	}
+	var changes, jobs int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM email_changes WHERE user_id = $1),
+		(SELECT count(*) FROM river_job WHERE kind = $2)`, userID, auth.EmailChangeMailArgs{}.Kind()).Scan(&changes, &jobs); err != nil {
+		t.Fatal(err)
+	}
+	if changes != 0 || jobs != 0 {
+		t.Fatalf("unavailable request stored %d changes and queued %d jobs", changes, jobs)
 	}
 }
 
