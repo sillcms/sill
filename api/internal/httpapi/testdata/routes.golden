@@ -50,6 +50,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
+GET /api/v1/admin/integrations 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -113,6 +114,7 @@ POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
+POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang 2
 POST /api/v1/admin/terms/move 2
 POST /api/v1/admin/terms/bulk-delete 2
 POST /api/v1/admin/terms/bulk-translate 2
@@ -142,6 +144,7 @@ PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
 PUT /api/v1/admin/entries/:id 2
+PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/users/:id/role 2
 DELETE / 2
 DELETE /mcp 1
@@ -164,6 +167,7 @@ DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
+DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2

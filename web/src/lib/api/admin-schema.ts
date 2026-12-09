@@ -237,6 +237,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an entry's editor, reviewer and due date
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
+         */
+        put: operations["assignEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/assignees/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a user from an entry's editor and reviewer roles
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.
+         */
+        delete: operations["unassignEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/terms": {
         parameters: {
             query?: never;
@@ -404,6 +444,26 @@ export interface paths {
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/menus/{location}/{lang}/copy-from/{source_lang}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a menu as a copy of the same location in another language
+         * @description Entry links point at the entry's translation in lang when one exists and keep the source entry otherwise.
+         */
+        post: operations["copyMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -912,6 +972,26 @@ export interface paths {
          * @description Counts entries outside the trash by translation_status for every language, default first. total is the number of translation groups; not_started is the groups the language has no entry in.
          */
         get: operations["translationSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Integration directory with connection status
+         * @description Every provider the CMS can connect to, in display order, with its last known status: connected, attention or not_connected (no status stored). stale is true when a connected or attention status was never checked or was last checked more than 24 hours ago. status and category filter items; counts always cover every provider, so a filter that matches nothing returns an empty items array with the full counts. Status only: no credentials or tokens. Needs integrations:read (editors and administrators).
+         */
+        get: operations["integrationDirectory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1720,6 +1800,30 @@ export interface components {
             /** @description Only true is accepted on a language that is not the default */
             is_default?: boolean;
         };
+        Integration: {
+            provider: string;
+            name: string;
+            /** @enum {string} */
+            category: "analytics" | "messaging" | "translation";
+            description: string;
+            /** @enum {string} */
+            status: "connected" | "attention" | "not_connected";
+            /** @description One line on the connection's state; empty when not connected */
+            summary: string;
+            /** Format: date-time */
+            last_checked_at: string | null;
+            stale: boolean;
+        };
+        IntegrationDirectory: {
+            items: components["schemas"]["Integration"][];
+            /** @description Providers per status, before filtering */
+            counts: {
+                connected: number;
+                attention: number;
+                not_connected: number;
+                total: number;
+            };
+        };
         LanguageProgress: {
             lang: string;
             total: number;
@@ -1797,6 +1901,25 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
+            /**
+             * Format: uuid
+             * @description Admin list reads only, present when the entry has an assigned editor.
+             */
+            editor_id?: string;
+            /** @description Admin list reads only, the assigned editor's display name. */
+            editor_name?: string;
+            /**
+             * Format: uuid
+             * @description Admin list reads only, present when the entry has an assigned reviewer.
+             */
+            reviewer_id?: string;
+            /** @description Admin list reads only, the assigned reviewer's display name. */
+            reviewer_name?: string;
+            /**
+             * Format: date-time
+             * @description Admin list reads only, present when the entry's assignment has a due date.
+             */
+            due_at?: string;
         };
         EntryInput: {
             /** @enum {string} */
@@ -1815,6 +1938,35 @@ export interface components {
              * @enum {string}
              */
             translation_status?: "in_progress" | "needs_review" | "done";
+        };
+        Assignment: {
+            /** Format: uuid */
+            entry_id: string;
+            /** Format: uuid */
+            editor_id: string | null;
+            editor_name: string | null;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: date-time */
+            due_at: string | null;
+            /**
+             * Format: uuid
+             * @description The user who last set the assignment
+             */
+            assigned_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AssignmentInput: {
+            /** Format: uuid */
+            editor_id?: string | null;
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            /** Format: date-time */
+            due_at?: string | null;
         };
         TranslationProgress: {
             lang: string;
@@ -1938,7 +2090,7 @@ export interface components {
             entries_moved: number;
             redirect: components["schemas"]["TermRedirect"] | null;
         };
-        /** @description Exactly one of entry_id or url is set */
+        /** @description An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither */
         MenuItem: {
             /** Format: uuid */
             id?: string;
@@ -1946,12 +2098,25 @@ export interface components {
             parent_id?: string;
             position: number;
             label: string;
+            /**
+             * @description Optional on input: inferred from entry_id or url, and heading when neither is set
+             * @enum {string}
+             */
+            kind?: "entry" | "url" | "heading";
             /** Format: uuid */
             entry_id?: string;
             url?: string;
             new_tab: boolean;
-            /** @description Resolved link; set on read */
+            /** @description Resolved link; set when a single menu is read, saved or copied, not in the menu list */
             href?: string;
+            /** @description The linked entry; set when a single menu is read, saved or copied, not in the menu list */
+            entry?: {
+                title: string;
+                status: string;
+                lang: string;
+            };
+            /** @description An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list */
+            entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
         };
         /** @description id and timestamps are absent for an unknown public menu */
@@ -1961,6 +2126,8 @@ export interface components {
             location: string;
             lang: string;
             name: string;
+            /** @description Help text for the location */
+            description?: string;
             items: components["schemas"]["MenuItem"][];
             /** Format: date-time */
             created_at?: string;
@@ -1970,6 +2137,7 @@ export interface components {
         /** @description At most 3 levels and 200 items */
         MenuInput: {
             name: string;
+            description?: string;
             items: components["schemas"]["MenuItem"][];
         };
         Redirect: {
@@ -2992,6 +3160,8 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
+                assignee?: string;
             };
             header?: never;
             path?: never;
@@ -3322,6 +3492,70 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    assignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unassignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3771,6 +4005,38 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    copyMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+                source_lang: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -4954,6 +5220,35 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    integrationDirectory: {
+        parameters: {
+            query?: {
+                status?: "connected" | "attention" | "not_connected";
+                category?: "analytics" | "messaging" | "translation";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IntegrationDirectory"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

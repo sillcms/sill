@@ -1019,6 +1019,15 @@
           "label": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "entry",
+              "url",
+              "heading"
+            ],
+            "description": "A heading has no href"
+          },
           "entry_id": {
             "type": "string",
             "format": "uuid"
