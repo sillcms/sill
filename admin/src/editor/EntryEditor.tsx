@@ -227,7 +227,7 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
           <p id="preview-help" className="hint" aria-live="polite">
             {preview.error
               ? preview.error instanceof ApiError && preview.error.status === 403
-                ? 'Only someone who can publish this entry can preview it.'
+                ? "You can preview this entry if you can publish it, or if it's your own draft."
                 : `Preview failed: ${preview.error instanceof ApiError ? preview.error.message : 'could not reach the server.'}`
               : unsaved
                 ? 'Save to preview your changes.'
