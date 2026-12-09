@@ -1,9 +1,15 @@
 ---
 name: tanstack-admin
-description: |
-  The skill for the admin app in `admin/`. Load it whenever you write, change, review or debug code there.
-  Signals: a `.ts` or `.tsx` file under `admin/` in the diff, `admin/package.json`, `routeTree.gen.ts`, or a question about TanStack Router or TanStack Query.
-  Topics: file-based routes, the session guard and return path, session expiry, route errors and stale chunks, pending views, typed search params with zod, loaders with shared query options, query keys, mutations and invalidation, write error toasts, optimistic edits, react-hook-form and zod forms, Problem errors in forms, stale-save conflicts, autosave, unsaved-changes guards, bulk actions and paging.
+description: >-
+  The skill for the admin app in `admin/`. Load it whenever you write, change, review or debug code
+  there. Signals: a `.ts` or `.tsx` file under `admin/` in the diff, `admin/package.json`,
+  `routeTree.gen.ts`, or a question about TanStack Router or TanStack Query. Topics: file-based
+  routes, the session guard and return path, session expiry, route errors and stale chunks, pending
+  views, typed search params with zod, loaders with shared query options, query keys, mutations and
+  invalidation, write error toasts, optimistic edits, react-hook-form and zod forms, Problem errors in
+  forms, stale-save conflicts, autosave, unsaved-changes guards, bulk actions and paging. Do NOT use
+  for public Astro site work (building-cms-site), Go API work (go-expert), or rendered browser
+  verification without code changes (browser-verification).
 ---
 
 # TanStack admin

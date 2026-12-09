@@ -1,6 +1,10 @@
 ---
 name: writing-comments
-description: How to write Go doc comments and inline // comments, and the few comments in Astro and TypeScript files, in this CMS. Use whenever you write or edit a comment, including comments added in passing while fixing a bug or building a feature. Does not cover README, guides or API reference docs (use writing-cms-docs).
+description: >-
+  How to write Go doc comments and inline // comments, and the few comments in Astro and TypeScript
+  files, in this CMS. Use whenever you write or edit a comment, including comments added in passing
+  while fixing a bug or building a feature. Do NOT use for README, guides, API reference docs, or
+  other documentation (writing-cms-docs), or pull request descriptions (writing-prs).
 ---
 
 # Write comments
