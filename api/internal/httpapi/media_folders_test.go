@@ -177,6 +177,25 @@ func TestMediaFoldersAPI(t *testing.T) {
 		t.Fatalf("moved folder = %+v, want Winter at the root", moved)
 	}
 
+	rootPath := "/api/v1/admin/media/" + atRoot.ID.String()
+	if code, raw := request(t, app, http.MethodPatch, rootPath, author, `{"alt":"changed by failed patch","folder_id":"`+uuid.NewString()+`"}`); code != http.StatusUnprocessableEntity {
+		t.Fatalf("patch with unknown folder = %d %s, want 422", code, raw)
+	}
+	var alt string
+	if err := pool.QueryRow(t.Context(), `SELECT alt FROM media WHERE id=$1`, atRoot.ID).Scan(&alt); err != nil {
+		t.Fatal(err)
+	}
+	if alt != atRoot.Alt {
+		t.Fatalf("alt after failed patch = %q, want unchanged %q", alt, atRoot.Alt)
+	}
+
+	if code, raw := request(t, app, http.MethodPost, "/api/v1/admin/media/move", author, `{"ids":["`+inFolder.ID.String()+`"]}`); code != http.StatusUnprocessableEntity {
+		t.Fatalf("move without folder_id = %d %s, want 422", code, raw)
+	}
+	if page := listPage("?folder_id=" + winter.ID.String()); page.Total != 1 {
+		t.Fatalf("winter-menu after rejected move holds %d files, want 1", page.Total)
+	}
+
 	move := `{"ids":["` + inFolder.ID.String() + `","` + atRoot.ID.String() + `"],"folder_id":"` + posts.ID.String() + `"}`
 	if code, _ := request(t, app, http.MethodPost, "/api/v1/admin/media/move", other, move); code != http.StatusForbidden {
 		t.Fatalf("other author bulk move = %d, want 403", code)
@@ -200,6 +219,13 @@ func TestMediaFoldersAPI(t *testing.T) {
 	}
 	if page := listPage("?folder_id=root"); page.Total != 1 || page.Items[0].ID != atRoot.ID {
 		t.Fatalf("root after patch = %+v", page)
+	}
+
+	if code, raw := request(t, app, http.MethodPost, "/api/v1/admin/media/move", author, `{"ids":["`+inFolder.ID.String()+`"],"folder_id":null}`); code != http.StatusNoContent {
+		t.Fatalf("move to root = %d %s, want 204", code, raw)
+	}
+	if page := listPage("?folder_id=root"); page.Total != 2 {
+		t.Fatalf("root after move to root holds %d files, want 2", page.Total)
 	}
 
 	if code, raw := request(t, app, http.MethodDelete, winterPath, editor, ""); code != http.StatusNoContent {

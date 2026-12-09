@@ -310,25 +310,93 @@ func (s *Store) Move(ctx context.Context, ids []uuid.UUID, folderID *uuid.UUID, 
 		return ValidationError{Msg: "too many ids", Field: "ids"}
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT uploaded_by FROM media WHERE id = ANY($1) AND status='live' FOR UPDATE`, ids)
-		if err != nil {
-			return err
+		return moveTx(ctx, tx, ids, folderID, user)
+	})
+}
+
+func moveTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, folderID *uuid.UUID, user *auth.User) error {
+	// Locking in id order keeps overlapping bulk moves from deadlocking.
+	rows, err := tx.Query(ctx, `SELECT uploaded_by FROM media WHERE id = ANY($1) AND status='live' ORDER BY id FOR UPDATE`, ids)
+	if err != nil {
+		return err
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[*uuid.UUID])
+	if err != nil {
+		return err
+	}
+	if len(owners) != countUnique(ids) {
+		return ErrNotFound
+	}
+	for _, owner := range owners {
+		if !canManage(user, owner) {
+			return ErrForbidden
 		}
-		owners, err := pgx.CollectRows(rows, pgx.RowTo[*uuid.UUID])
-		if err != nil {
-			return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE media SET folder_id=$2 WHERE id = ANY($1)`, ids, folderID)
+	return mapFolderErr(err)
+}
+
+// Patch is a change to a file's default-language text, its folder, or both.
+// SetFolder tells a move to the root (FolderID nil) from leaving the folder
+// unchanged.
+type Patch struct {
+	Alt       *string
+	Caption   *string
+	SetFolder bool
+	FolderID  *uuid.UUID
+}
+
+// Update applies p in one transaction, so a rejected folder leaves the text
+// unchanged too.
+func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.User) (Item, error) {
+	if p.Alt == nil && p.Caption == nil && !p.SetFolder {
+		return Item{}, ValidationError{Msg: "alt, caption or folder_id is required"}
+	}
+	current, err := s.Get(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	if !canManage(user, current.UploadedBy) {
+		return Item{}, ErrForbidden
+	}
+	changeText := p.Alt != nil || p.Caption != nil
+	if p.Alt != nil {
+		if alt := strings.TrimSpace(*p.Alt); alt != current.Alt {
+			if err := validateAlt(alt); err != nil {
+				return Item{}, err
+			}
+			current.Alt = alt
 		}
-		if len(owners) != countUnique(ids) {
-			return ErrNotFound
+	}
+	if p.Caption != nil {
+		if caption := strings.TrimSpace(*p.Caption); caption != current.Caption {
+			if err := validateCaption(caption); err != nil {
+				return Item{}, err
+			}
+			current.Caption = caption
 		}
-		for _, owner := range owners {
-			if !canManage(user, owner) {
-				return ErrForbidden
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if p.SetFolder {
+			if err := moveTx(ctx, tx, []uuid.UUID{id}, p.FolderID, user); err != nil {
+				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE media SET folder_id=$2 WHERE id = ANY($1)`, ids, folderID)
-		return mapFolderErr(err)
+		if !changeText {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2,caption=$3 WHERE id=$1`, id, current.Alt, current.Caption); err != nil {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
+	if err != nil {
+		return Item{}, err
+	}
+	if p.SetFolder {
+		current.FolderID = p.FolderID
+	}
+	return current, nil
 }
 
 func countUnique(ids []uuid.UUID) int {

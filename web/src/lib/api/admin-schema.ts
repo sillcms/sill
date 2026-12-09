@@ -304,7 +304,7 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit outside 1..100 is rejected with 400 rather than clamped. total and total_bytes count every file that matches folder_id, not just this page.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
@@ -328,7 +328,7 @@ export interface paths {
         };
         /**
          * List media folders
-         * @description Lists the folders directly under parent_id, ordered by name. limit outside 1..100 is rejected with 400 rather than clamped.
+         * @description Lists the folders directly under parent_id, ordered by name. limit above 100 is clamped to 100.
          */
         get: operations["listMediaFolders"];
         put?: never;

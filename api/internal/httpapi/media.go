@@ -186,15 +186,18 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Post("/media/move", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		type moveInput struct {
-			IDs      []uuid.UUID `json:"ids"`
-			FolderID *uuid.UUID  `json:"folder_id"`
+			IDs      []uuid.UUID        `json:"ids"`
+			FolderID content.OptionalID `json:"folder_id"`
 		}
 		body, err := bindBody[moveInput](c)
 		if err != nil {
 			return err
 		}
+		if !body.FolderID.Set {
+			return media.ValidationError{Msg: "folder_id is required; use null for the library root", Field: "folder_id"}
+		}
 		u, _ := auth.UserFromContext(c)
-		if err := d.Media.Move(c.Context(), body.IDs, body.FolderID, u); err != nil {
+		if err := d.Media.Move(c.Context(), body.IDs, body.FolderID.ID, u); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)
@@ -224,33 +227,12 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if body.Alt == nil && body.Caption == nil && !body.FolderID.Set {
-			return media.ValidationError{Msg: "alt, caption or folder_id is required"}
-		}
 		u, _ := auth.UserFromContext(c)
-		current, err := d.Media.Get(c.Context(), id)
+		item, err := d.Media.Update(c.Context(), id, media.Patch{Alt: body.Alt, Caption: body.Caption, SetFolder: body.FolderID.Set, FolderID: body.FolderID.ID}, u)
 		if err != nil {
 			return err
 		}
-		if body.Alt != nil || body.Caption != nil {
-			text := media.Text{Alt: current.Alt, Caption: current.Caption}
-			if body.Alt != nil {
-				text.Alt = *body.Alt
-			}
-			if body.Caption != nil {
-				text.Caption = *body.Caption
-			}
-			if current, err = d.Media.UpdateText(c.Context(), id, "", text, u); err != nil {
-				return err
-			}
-		}
-		if body.FolderID.Set {
-			if err := d.Media.Move(c.Context(), []uuid.UUID{id}, body.FolderID.ID, u); err != nil {
-				return err
-			}
-			current.FolderID = body.FolderID.ID
-		}
-		return sendData(c, fiber.StatusOK, current)
+		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Get("/media/:id/translations/:lang", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
