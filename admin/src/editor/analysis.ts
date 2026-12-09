@@ -44,13 +44,19 @@ function textBlocks(body: readonly PTObject[]): TextBlock[] {
   return out;
 }
 
+// Chinese and Japanese put no spaces between words, so each of their
+// characters counts as one word, as word processors count them.
+const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const WORD = new RegExp(`[${CJK}]|[^\\s${CJK}]+`, 'gu');
+const IS_CJK = new RegExp(`[${CJK}]`, 'u');
+
 export function countWords(text: string): number {
-  return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return (text.match(WORD) ?? []).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 }
 
 export function sentences(text: string): string[] {
   return text
-    .split(/(?<=[.!?…])\s+/u)
+    .split(/(?<=[.!?…])\s+|(?<=[。！？])/u)
     .map((s) => s.trim())
     .filter((s) => countWords(s) > 0);
 }
@@ -60,16 +66,28 @@ const headingLevel = (style: string) => {
   return m ? Number(m[1]) : 0;
 };
 
-// Whole-word, case-insensitive matches; letters on either side mean another word.
-export function countKeyword(text: string, keyword: string): number {
+// Whole-word, case-insensitive matches; letters on either side mean another
+// word, except next to Chinese or Japanese, which has no word breaks to check.
+function keywordPattern(keyword: string): RegExp | null {
   const k = keyword.trim().replace(/\s+/g, ' ');
-  if (!k) return 0;
+  if (!k) return null;
   const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
-  return text.match(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'))?.length ?? 0;
+  const before = IS_CJK.test(k[0] ?? '') ? '' : '(?<![\\p{L}\\p{N}])';
+  const after = IS_CJK.test(k.at(-1) ?? '') ? '' : '(?![\\p{L}\\p{N}])';
+  return new RegExp(`${before}${escaped}${after}`, 'giu');
+}
+
+const countMatches = (text: string, pattern: RegExp | null) => (pattern ? (text.match(pattern)?.length ?? 0) : 0);
+
+export function countKeyword(text: string, keyword: string): number {
+  return countMatches(text, keywordPattern(keyword));
 }
 
 export function metrics(body: readonly PTObject[]): Metrics {
-  const blocks = textBlocks(body);
+  return blockMetrics(textBlocks(body));
+}
+
+function blockMetrics(blocks: TextBlock[]): Metrics {
   const words = blocks.reduce((n, b) => n + countWords(b.text), 0);
   const characters = blocks.reduce((n, b) => n + [...b.text].length, 0);
   return { words, characters, readingMinutes: words === 0 ? 0 : Math.ceil(words / WORDS_PER_MINUTE) };
@@ -85,7 +103,8 @@ function lengthCheck(id: string, label: string, value: string, range: { min: num
 function keywordChecks(input: AnalysisInput, seoTitle: string, blocks: TextBlock[], words: number): Check[] {
   const k = input.keyword.trim();
   const checks: Check[] = [];
-  const has = (text: string) => countKeyword(text, k) > 0;
+  const pattern = keywordPattern(k);
+  const has = (text: string) => countMatches(text, pattern) > 0;
   checks.push(
     has(seoTitle)
       ? { id: 'keyword-title', status: 'good', message: 'The focus keyword is in the SEO title.' }
@@ -117,7 +136,7 @@ function keywordChecks(input: AnalysisInput, seoTitle: string, blocks: TextBlock
       : { id: 'keyword-heading', status: 'warn', message: 'Use the focus keyword in at least one subheading.' },
   );
   if (words > 0) {
-    const uses = blocks.reduce((n, b) => n + countKeyword(b.text, k), 0);
+    const uses = blocks.reduce((n, b) => n + countMatches(b.text, pattern), 0);
     const density = ((uses * countWords(k)) / words) * 100;
     const shown = `${uses} ${uses === 1 ? 'time' : 'times'}, ${density.toFixed(1)}% of the words`;
     if (uses === 0) checks.push({ id: 'keyword-density', status: 'bad', message: 'The body never uses the focus keyword.' });
@@ -201,14 +220,14 @@ function readabilityChecks(blocks: TextBlock[]): Check[] {
 // keyword use, then the body.
 export function analyze(input: AnalysisInput): { metrics: Metrics; checks: Check[] } {
   const blocks = textBlocks(input.body);
-  const m = metrics(input.body);
+  const m = blockMetrics(blocks);
   const seoTitle = input.seoTitle.trim() || input.title.trim();
   const checks: Check[] = [lengthCheck('title-length', 'The SEO title', seoTitle, TITLE_RANGE)];
   const description = input.description.trim();
   checks.push(
     description
       ? lengthCheck('description-length', 'The description', description, DESCRIPTION_RANGE)
-      : { id: 'description-length', status: 'warn', message: 'No description, so the site tagline is used. Write one for this page.' },
+      : { id: 'description-length', status: 'warn', message: 'No description. The page uses the default description for its type or language, if the site has one.' },
   );
   if (input.keyword.trim()) checks.push(...keywordChecks(input, seoTitle, blocks, m.words));
   checks.push(

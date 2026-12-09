@@ -36,9 +36,15 @@ describe('counting', () => {
     expect(countWords('')).toBe(0);
   });
 
+  test('Chinese and Japanese characters count one word each', () => {
+    expect(countWords('我喜欢咖啡。')).toBe(5);
+    expect(countWords('コーヒーが好き and tea')).toBe(9);
+  });
+
   test('sentences split after end punctuation', () => {
     expect(sentences('One two. Three? Four! Five')).toEqual(['One two.', 'Three?', 'Four!', 'Five']);
     expect(sentences('v1.2 is out')).toEqual(['v1.2 is out']);
+    expect(sentences('我喜欢咖啡。你呢？')).toEqual(['我喜欢咖啡。', '你呢？']);
   });
 
   test('keyword matches whole words, ignoring case and spacing', () => {
@@ -46,6 +52,7 @@ describe('counting', () => {
     expect(countKeyword('cats category', 'cat')).toBe(0);
     expect(countKeyword('price (USD) here', '(usd)')).toBe(1);
     expect(countKeyword('anything', '  ')).toBe(0);
+    expect(countKeyword('我喜欢咖啡，咖啡很好', '咖啡')).toBe(2);
   });
 
   test('metrics count text blocks only and round reading time up', () => {
@@ -66,7 +73,7 @@ describe('length checks', () => {
   });
 
   test('description', () => {
-    expect(check({}, 'description-length')?.message).toContain('tagline');
+    expect(check({}, 'description-length')?.message).toContain('default description');
     expect(check({ description: 'x'.repeat(100) }, 'description-length')?.status).toBe('good');
     expect(check({ description: 'x'.repeat(161) }, 'description-length')?.status).toBe('warn');
   });
