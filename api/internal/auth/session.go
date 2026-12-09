@@ -137,6 +137,21 @@ func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
 // session store. It returns the session's plaintext token, which only the
 // cookie holds; the table stores its hash.
 func (s *Store) Login(ctx context.Context, email, password string, meta LoginMetadata) (LoginResult, error) {
+	res, err := s.login(ctx, email, password, meta)
+	if errors.Is(err, errPasswordHashChanged) {
+		// Another login with the same password may have upgraded the legacy hash
+		// first, so the password is checked again against the stored hash.
+		res, err = s.login(ctx, email, password, meta)
+	}
+	if errors.Is(err, errPasswordHashChanged) {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	return res, err
+}
+
+var errPasswordHashChanged = errors.New("password hash changed during login")
+
+func (s *Store) login(ctx context.Context, email, password string, meta LoginMetadata) (LoginResult, error) {
 	email = normalizeEmail(email)
 	meta = cleanLoginMetadata(meta)
 	var hash *string
@@ -185,7 +200,7 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, err
 			}
 			if tag.RowsAffected() == 0 {
-				return outcome{}, ErrInvalidCredentials
+				return outcome{}, errPasswordHashChanged
 			}
 		}
 		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
