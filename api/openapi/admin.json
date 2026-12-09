@@ -6282,6 +6282,14 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "path": {
+                  "type": "string",
+                  "description": "JSON path of the invalid value in an entry body, such as body[2].images[0].src"
+                },
+                "block_type": {
+                  "type": "string",
+                  "description": "_type of the invalid entry body block; omitted when the block has none"
                 }
               },
               "required": [

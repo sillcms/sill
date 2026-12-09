@@ -198,6 +198,30 @@ SEO defaults per type sit beside the archive templates: `seo_templates.post`, `s
 - **Description:** the entry or term's own SEO description, then its type's description template (archives: then the site-wide template and the term description), then `languages.<code>.description`. The blog index uses `languages.<code>.description` alone.
 - **Robots:** an entry's own `seo.robots` wins, even one without `noindex`. Without one, `noindex: true` on its type renders `<meta name="robots" content="noindex">` and leaves the entry out of the sitemap and its hreflang alternates. Terms have no robots field, so a `noindex` taxonomy marks all its archives noindex and leaves them out of the sitemap.
 - **Share image:** an entry without its own `seo.og_image` uses `default_share_image_id` for `og:image` and `twitter:image`. Deleting that media item clears the setting.
+
+Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `cms entries import` check every
+body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
+except `image`, `children`, when present, must be an array of spans (`_type`, when present, is `span`) with string `text` and
+string-array `marks`, and `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named
+here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
+
+| `_type` | Shape |
+|---|---|
+| `block` | Paragraph, heading, quote or list item: `style`? string, `listItem`? string, `level`? number. The renderers draw `normal`, `h2`, `h3`, `h4` and `blockquote` styles and `bullet` and `number` list items, and show any other value as plain text |
+| `image` | See below |
+| `video` | Video embed: `url` absolute `https` URL; `title`? and `caption`? strings |
+| `gallery` | `images`: non-empty array of image objects with the image block's fields; `caption`? string |
+| `divider` | No other fields |
+| `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
+| `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
+| `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+
+The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
+that matches any version is accepted, so a body saved under an older shape can still be saved back.
+
+An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
+example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.
+
 An image block has this shape:
 
 ```text
