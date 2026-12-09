@@ -55,7 +55,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "description": "Lists the entries published in lang. When the type's language fallback is default, the list and counts also hold the default language's published entries that have no published translation in lang; those keep their own lang and url."
       }
     },
     "/entries/{type}/{lang}/{slug}": {
@@ -107,7 +108,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "description": "When lang has no published entry with this slug and the type's language fallback is default, returns the default language's entry with this slug, provided lang has no published translation of it. Its lang and url are the default language's."
       }
     },
     "/languages": {
@@ -1186,6 +1188,9 @@
           },
           "robots_txt": {
             "type": "string"
+          },
+          "language_fallback": {
+            "$ref": "#/components/schemas/LanguageFallback"
           }
         }
       },
@@ -1249,6 +1254,30 @@
             "items": {
               "$ref": "#/components/schemas/TermTranslation"
             }
+          }
+        }
+      },
+      "LanguageFallback": {
+        "type": "object",
+        "description": "What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version",
+        "required": [
+          "post",
+          "page"
+        ],
+        "properties": {
+          "post": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
           }
         }
       }
