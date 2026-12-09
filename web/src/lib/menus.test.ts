@@ -49,3 +49,30 @@ test("memoizeMenus loads each location and language once", async () => {
   expect(await load("main", "he")).toBe("main:he");
   expect(calls).toEqual(["main/en", "main/he"]);
 });
+
+test("navLinks keeps a label-only heading with its children and drops an empty one", () => {
+  const links = navLinks(
+    {
+      items: [
+        {
+          label: "Products",
+          new_tab: false,
+          children: [
+            { label: "Widgets", href: "/widgets/", new_tab: false, children: [] },
+            { label: "More", new_tab: false, children: [] },
+          ],
+        },
+        { label: "Empty", new_tab: false, children: [] },
+      ],
+    },
+    fallback,
+  );
+  expect(links).toEqual([
+    {
+      label: "Products",
+      href: undefined,
+      newTab: false,
+      children: [{ label: "Widgets", href: "/widgets/", newTab: false, children: [] }],
+    },
+  ]);
+});
