@@ -271,6 +271,57 @@ func TestMergeKeepsKeptTermsTranslation(t *testing.T) {
 	}
 }
 
+func TestMoveRedirectsEveryArchivePage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := terms.NewStore(pool, &testdb.Notifier{})
+	contentStore := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+
+	term, err := store.Create(ctx, tagInput(uniqueSlug("paged"), "en"))
+	if err != nil {
+		t.Fatalf("create term: %v", err)
+	}
+	kept, err := store.Create(ctx, tagInput(uniqueSlug("kept"), "en"))
+	if err != nil {
+		t.Fatalf("create kept term: %v", err)
+	}
+	// Eleven published entries fill two archive pages; the draft does not count.
+	for i := range 12 {
+		entry := createEntry(t, pool, contentStore, uniqueSlug("paged-entry"))
+		if err := store.SetEntryTerms(ctx, entry.ID, []uuid.UUID{term.ID}); err != nil {
+			t.Fatalf("tag entry: %v", err)
+		}
+		if i == 11 {
+			continue
+		}
+		if _, err := contentStore.SetStatus(ctx, entry.ID, "published"); err != nil {
+			t.Fatalf("publish entry: %v", err)
+		}
+	}
+
+	oldSlug := term.Slug
+	term, _, err = store.Update(ctx, term.ID, tagInput(uniqueSlug("renamed"), "en"), false)
+	if err != nil {
+		t.Fatalf("rename term: %v", err)
+	}
+	oldBase, newBase, keptBase := "/tag/"+oldSlug+"/", "/tag/"+term.Slug+"/", "/tag/"+kept.Slug+"/"
+	if target, _, _ := redirectRow(t, pool, oldBase+"page/2/"); target != newBase+"page/2/" {
+		t.Fatalf("page 2 redirects to %q, want %spage/2/", target, newBase)
+	}
+	if _, _, ok := redirectRow(t, pool, oldBase+"page/3/"); ok {
+		t.Fatal("redirect recorded for a page the archive does not have")
+	}
+
+	if _, err := store.Merge(ctx, term.ID, kept.ID, false); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	for _, source := range []string{oldBase + "page/2/", newBase + "page/2/"} {
+		if target, _, _ := redirectRow(t, pool, source); target != keptBase+"page/2/" {
+			t.Fatalf("%s redirects to %q, want %spage/2/", source, target, keptBase)
+		}
+	}
+}
+
 func TestMergeRejectsInvalidPairs(t *testing.T) {
 	pool := testdb.Open(t)
 	store := terms.NewStore(pool, &testdb.Notifier{})

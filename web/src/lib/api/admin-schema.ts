@@ -582,7 +582,7 @@ export interface paths {
         get?: never;
         /**
          * Update a term
-         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422.
+         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422.
          */
         put: operations["updateTerm"];
         post?: never;
@@ -604,7 +604,7 @@ export interface paths {
         put?: never;
         /**
          * Merge a term into another
-         * @description Moves every entry from the term `id` to the kept term `into_id`, records a 301 redirect from the merged term's archive address to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
          */
         post: operations["mergeTerm"];
         delete?: never;

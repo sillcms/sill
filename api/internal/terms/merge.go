@@ -77,6 +77,14 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			return MergeResult{}, err
 		}
 
+		if _, err := tx.Exec(ctx, `UPDATE redirects SET term_id = $2 WHERE term_id = $1`, id, intoID); err != nil {
+			return MergeResult{}, err
+		}
+		// Runs before the entries move, while the merged term's page count is known.
+		redirect, err := recordMoveTx(ctx, tx, intoID, *merged, *kept, manageRedirects)
+		if err != nil {
+			return MergeResult{}, err
+		}
 		var moved int64
 		if err := tx.QueryRow(ctx, `WITH moved AS (
 				DELETE FROM entry_terms WHERE term_id = $1 RETURNING entry_id
@@ -98,13 +106,6 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			WHERE parent_id = $1`, id, merged.ParentID); err != nil {
 			return MergeResult{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE redirects SET term_id = $2 WHERE term_id = $1`, id, intoID); err != nil {
-			return MergeResult{}, err
-		}
-		redirect, err := recordMoveTx(ctx, tx, intoID, *merged, *kept, manageRedirects)
-		if err != nil {
-			return MergeResult{}, err
-		}
 		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
 			return MergeResult{}, err
 		}
@@ -120,11 +121,24 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 	})
 }
 
-// recordMoveTx records the redirect from from's archive address to to's,
-// owned by owner, and returns it, or nil when none was recorded.
+// archivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
+const archivePageSize = 10
+
+// recordMoveTx records redirects from from's archive address to to's, owned by
+// owner: one for the first page and one for each later page from's published
+// entries fill now. It returns the first-page redirect, or nil when none was
+// recorded. The target has at least as many pages: a rename keeps the entries
+// and a merge adds them to the kept term.
 func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term, manageRedirects bool) (*Redirect, error) {
 	langs, err := redirects.ActiveLanguages(ctx, tx)
 	if err != nil {
+		return nil, err
+	}
+	var published int64
+	if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
+		FROM entry_terms et
+		JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
+		WHERE et.term_id = $1`, from.ID, from.Lang).Scan(&published); err != nil {
 		return nil, err
 	}
 	source := redirects.TermPath(redirects.TermRef{Taxonomy: from.Taxonomy, Slug: from.Slug, Lang: from.Lang}, langs)
@@ -132,6 +146,13 @@ func recordMoveTx(ctx context.Context, tx pgx.Tx, owner uuid.UUID, from, to Term
 	recorded, err := redirects.RecordTermMoveTx(ctx, tx, owner, source, target, manageRedirects)
 	if err != nil {
 		return nil, fmt.Errorf("record term redirect: %w", err)
+	}
+	pages := (published + archivePageSize - 1) / archivePageSize
+	for page := int64(2); page <= pages; page++ {
+		suffix := fmt.Sprintf("page/%d/", page)
+		if _, err := redirects.RecordTermMoveTx(ctx, tx, owner, source+suffix, target+suffix, manageRedirects); err != nil {
+			return nil, fmt.Errorf("record term redirect: %w", err)
+		}
 	}
 	if !recorded {
 		return nil, nil
