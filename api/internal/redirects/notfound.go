@@ -22,8 +22,9 @@ type NotFoundFilter struct {
 	New     bool
 	Ignored bool
 	Bots    bool
-	Limit   int
-	Offset  int
+	// Limit 0 returns every matching row.
+	Limit  int
+	Offset int
 }
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -54,7 +55,7 @@ func (s *Store) ListNotFound(ctx context.Context, f NotFoundFilter) ([]NotFound,
 		  AND (l.ignored_at IS NOT NULL) = $6
 		  AND ($7 OR NOT l.bot)
 		ORDER BY l.hits DESC, l.last_seen DESC, l.path
-		LIMIT $8 OFFSET $10`,
+		LIMIT nullif($8::int, 0) OFFSET $10`,
 		pattern, f.MinHits, from, to, f.New, f.Ignored, f.Bots, f.Limit, notFoundRecentDays, f.Offset)
 	if err != nil {
 		return nil, err
@@ -68,7 +69,7 @@ func (s *Store) ListNotFound(ctx context.Context, f NotFoundFilter) ([]NotFound,
 
 // ExportNotFound returns every row matching f, ignoring its Limit and Offset.
 func (s *Store) ExportNotFound(ctx context.Context, f NotFoundFilter) ([]NotFound, error) {
-	f.Limit, f.Offset = notFoundLogCap, 0
+	f.Limit, f.Offset = 0, 0
 	return s.ListNotFound(ctx, f)
 }
 

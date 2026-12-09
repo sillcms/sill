@@ -241,6 +241,27 @@ func TestNotFoundPruneDropsOldDailyCounts(t *testing.T) {
 	}
 }
 
+// The log can exceed its cap between prune passes; the export must not cut it.
+func TestExportNotFoundHasNoRowCap(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	q := token()
+	if _, err := pool.Exec(ctx, `INSERT INTO not_found_log (path, hits)
+		SELECT '/export-'||$1||'-'||gs||'/', 1 FROM generate_series(1, $2) gs`, q, notFoundLogCap+1); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM not_found_log WHERE path LIKE '/export-'||$1||'-%'`, q)
+	})
+	list, err := NewStore(pool, &testdb.Notifier{}).ExportNotFound(ctx, NotFoundFilter{Q: q, Limit: 50, Offset: 10})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(list) != notFoundLogCap+1 {
+		t.Fatalf("export rows = %d, want %d", len(list), notFoundLogCap+1)
+	}
+}
+
 type countingTracer struct{ queries atomic.Int64 }
 
 func (c *countingTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
