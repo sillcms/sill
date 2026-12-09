@@ -42,8 +42,20 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 				OR s.created_at + make_interval(secs => p.absolute_seconds) <= now()`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds())
-		return err
+		if _, err := tx.Exec(ctx, `DELETE FROM login_history WHERE created_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
+			return err
+		}
+		for _, sweep := range []string{
+			`DELETE FROM oauth_authorization_codes WHERE expires_at <= now()`,
+			`DELETE FROM oauth_authorization_states WHERE expires_at <= now()`,
+			`DELETE FROM oauth_access_tokens WHERE expires_at <= now()`,
+			`DELETE FROM oauth_refresh_tokens WHERE expires_at <= now()`,
+		} {
+			if _, err := tx.Exec(ctx, sweep); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

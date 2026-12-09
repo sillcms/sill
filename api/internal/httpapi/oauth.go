@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"errors"
 	"html/template"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -70,8 +72,12 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "unsupported_grant_type"})
 		}
-		if err != nil {
+		if errors.Is(err, auth.ErrInvalidToken) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_grant"})
+		}
+		if err != nil {
+			slog.ErrorContext(c.Context(), "oauth token request failed", "event", "oauth.token_failed", "grant_type", c.FormValue("grant_type"), "request_id", ensureRequestID(c), "err", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "server_error"})
 		}
 		return c.JSON(fiber.Map{
 			"access_token": grant.AccessToken, "refresh_token": grant.RefreshToken,
