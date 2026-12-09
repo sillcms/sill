@@ -252,7 +252,8 @@ function TermForm({
     },
   });
   const lang = watch('lang');
-  const parents = useQuery({ ...everyTermQuery('category', lang), enabled: taxonomy === 'category' && lang !== '' });
+  const needsParents = taxonomy === 'category' && lang !== '';
+  const parents = useQuery({ ...everyTermQuery('category', lang), enabled: needsParents });
 
   const save = useMutation({
     mutationFn: (values: TermFormValues) => {
@@ -298,7 +299,8 @@ function TermForm({
         {...field('name')}
         {...register('name', {
           onChange: (e) => {
-            if (!term && !dirtyFields.slug) setValue('slug', slugify(e.target.value));
+            const next = slugify(e.target.value);
+            if (!term && !dirtyFields.slug && next) setValue('slug', next);
           },
         })}
       />
@@ -314,7 +316,13 @@ function TermForm({
         ))}
       </datalist>
       {fieldError('lang')}
-      {taxonomy === 'category' && (
+      {needsParents && !parents.isSuccess && (
+        <p className={parents.isError ? 'form-error' : 'hint'}>
+          {parents.isError ? 'Could not load the categories to choose a parent from.' : 'Loading parent categories…'}
+        </p>
+      )}
+      {/* The select mounts only with its options, or it would show the saved parent as top level. */}
+      {needsParents && parents.isSuccess && (
         <>
           <label htmlFor={`${id}-parent_id`}>Parent</label>
           <select {...field('parent_id')} {...register('parent_id')}>
@@ -334,7 +342,7 @@ function TermForm({
       <textarea rows={3} {...field('description')} {...register('description')} />
       {fieldError('description')}
       <div className="dialog-actions">
-        <button type="submit" disabled={save.isPending}>
+        <button type="submit" disabled={save.isPending || (needsParents && !parents.isSuccess)}>
           {term ? 'Save' : 'Create'}
         </button>
         <button type="button" className="secondary" onClick={onDone}>
@@ -377,6 +385,11 @@ function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
       <div role="alert" className="form-error">
         {errors.root?.server?.message}
       </div>
+      {!targets.isSuccess && (
+        <p className={targets.isError ? 'form-error' : 'hint'}>
+          {targets.isError ? 'Could not load the terms to merge into.' : 'Loading terms…'}
+        </p>
+      )}
       <label htmlFor={`${id}-into`}>Merge into</label>
       <select
         id={`${id}-into`}
@@ -399,7 +412,7 @@ function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
         </p>
       )}
       <div className="dialog-actions">
-        <button type="submit" disabled={merge.isPending}>
+        <button type="submit" disabled={merge.isPending || !targets.isSuccess}>
           Merge
         </button>
         <button type="button" className="secondary" onClick={onDone}>
