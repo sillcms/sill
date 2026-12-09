@@ -13,14 +13,17 @@ export type User = {
 export type FieldProblem = { field: string; message: string };
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly field?: string,
-    readonly errors: FieldProblem[] = [],
-    readonly problem: Record<string, unknown> = {},
-  ) {
+  readonly status: number;
+  readonly field: string | undefined;
+  readonly errors: FieldProblem[];
+  readonly problem: Record<string, unknown>;
+
+  constructor(status: number, message: string, field?: string, errors: FieldProblem[] = [], problem: Record<string, unknown> = {}) {
     super(message);
+    this.status = status;
+    this.field = field;
+    this.errors = errors;
+    this.problem = problem;
   }
 }
 

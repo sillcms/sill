@@ -15,19 +15,23 @@ type Success<Op> = Op extends { responses: infer R }
   ? { [S in keyof R]: S extends 200 | 201 | 202 | 204 ? JsonOf<R[S]> : never }[keyof R]
   : never;
 
+type OptionalUndefined<T> = T extends object ? { [K in keyof T]: T[K] | undefined } : T;
+
 export type RequestOptions<Op> = {
   path?: Params<Op, "path">;
-  query?: Params<Op, "query">;
+  query?: OptionalUndefined<Params<Op, "query">>;
   body?: JsonBody<Op>;
   signal?: AbortSignal;
 };
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly problem?: Problem,
-  ) {
+  readonly status: number;
+  readonly problem: Problem | undefined;
+
+  constructor(status: number, problem?: Problem) {
     super(problem?.detail ?? `HTTP ${status}`);
+    this.status = status;
+    this.problem = problem;
   }
 }
 
@@ -42,7 +46,7 @@ export function createClient<Paths extends object>(opts: ClientOptions) {
   ): Promise<Success<Operation<Paths, P, M>>> {
     const pathParams = (options.path ?? {}) as Record<string, string>;
     const url = new URL(
-      opts.baseUrl.replace(/\/$/, "") + path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(pathParams[name])),
+      opts.baseUrl.replace(/\/$/, "") + path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(pathParams[name]))),
     );
     for (const [key, value] of Object.entries((options.query ?? {}) as Record<string, unknown>)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -54,7 +58,10 @@ export function createClient<Paths extends object>(opts: ClientOptions) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(options.body);
     }
-    const res = await doFetch(url, { method: method.toUpperCase(), headers, body, signal: options.signal });
+    const init: RequestInit = { method: method.toUpperCase(), headers };
+    if (body !== undefined) init.body = body;
+    if (options.signal !== undefined) init.signal = options.signal;
+    const res = await doFetch(url, init);
     if (!res.ok) {
       const problem = (await res.json().catch(() => undefined)) as Problem | undefined;
       throw new ApiError(res.status, problem);

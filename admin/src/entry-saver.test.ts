@@ -3,8 +3,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { EntryInput } from './entries';
 import { createEntrySaver } from './entry-saver';
 import { StaleVersionError } from './entry-save';
+import { mustAt } from './test-utils';
 
-type Pending = { url: string; ifMatch: string; title: string; respond: (status: number, body: unknown) => void };
+type Pending = { url: string; ifMatch: string | undefined; title: string; respond: (status: number, body: unknown) => void };
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -65,14 +66,14 @@ describe('createEntrySaver', () => {
     await tick();
     expect(net.requests).toHaveLength(1);
 
-    net.requests[0].respond(200, entry('one', 2));
+    mustAt(net.requests, 0).respond(200, entry('one', 2));
     await first;
     await tick();
     expect(net.requests).toHaveLength(2);
-    expect(net.requests[1].ifMatch).toBe('"2"');
-    expect(net.requests[1].title).toBe('two');
+    expect(mustAt(net.requests, 1).ifMatch).toBe('"2"');
+    expect(mustAt(net.requests, 1).title).toBe('two');
 
-    net.requests[1].respond(200, entry('two', 3));
+    mustAt(net.requests, 1).respond(200, entry('two', 3));
     await flush;
     expect(saved.map((s) => s.sent)).toEqual(['one', 'two']);
     expect(saver.version).toBe(3);
@@ -93,14 +94,14 @@ describe('createEntrySaver', () => {
     expect(a).toBe(b);
     expect(b).toBe(c);
 
-    net.requests[0].respond(200, entry('one', 2));
+    mustAt(net.requests, 0).respond(200, entry('one', 2));
     await tick();
     expect(net.requests).toHaveLength(2);
-    expect(net.requests[1].url).toBe('/api/v1/admin/entries/e1');
-    expect(net.requests[1].title).toBe('three');
+    expect(mustAt(net.requests, 1).url).toBe('/api/v1/admin/entries/e1');
+    expect(mustAt(net.requests, 1).title).toBe('three');
     expect(busy).toEqual([true]);
 
-    net.requests[1].respond(200, entry('three', 3));
+    mustAt(net.requests, 1).respond(200, entry('three', 3));
     await c;
     expect(saved.map((s) => s.autosave)).toEqual([true, false]);
     expect(busy.at(-1)).toBe(false);
@@ -117,9 +118,9 @@ describe('createEntrySaver', () => {
     await tick();
     // Only the first is on the wire; the second waits for its answer.
     expect(net.requests.map((r) => r.title)).toEqual(['one']);
-    net.requests[0].respond(200, entry('one', 2));
+    mustAt(net.requests, 0).respond(200, entry('one', 2));
     await tick();
-    net.requests[1].respond(200, entry('two', 3));
+    mustAt(net.requests, 1).respond(200, entry('two', 3));
     await tick();
     expect(saved.map((s) => s.sent)).toEqual(['one', 'two']);
     expect(net.requests.map((r) => r.ifMatch)).toEqual(['"1"', '"2"']);
@@ -132,7 +133,7 @@ describe('createEntrySaver', () => {
     void saver.save(true);
     await tick();
     const queued = saver.save(false);
-    net.requests[0].respond(409, { status: 409, code: 'stale_version', detail: 'stale', current_version: 5 });
+    mustAt(net.requests, 0).respond(409, { status: 409, code: 'stale_version', detail: 'stale', current_version: 5 });
     await queued;
     await saver.save(true);
     expect(net.requests).toHaveLength(1);
@@ -145,14 +146,14 @@ describe('createEntrySaver', () => {
 
     const first = saver.save(true);
     await tick();
-    net.requests[0].respond(500, { status: 500, detail: 'boom' });
+    mustAt(net.requests, 0).respond(500, { status: 500, detail: 'boom' });
     await first;
     const second = saver.save(false);
     await tick();
-    net.requests[1].respond(200, entry('one', 2));
+    mustAt(net.requests, 1).respond(200, entry('one', 2));
     await second;
     expect(errors).toHaveLength(1);
     expect(saved).toHaveLength(1);
-    expect(net.requests[1].ifMatch).toBe('"1"');
+    expect(mustAt(net.requests, 1).ifMatch).toBe('"1"');
   });
 });

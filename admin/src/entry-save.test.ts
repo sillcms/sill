@@ -3,8 +3,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
 import type { EntryInput } from './entries';
 import { saveEntry, StaleVersionError } from './entry-save';
+import { mustAt } from './test-utils';
 
-type Call = { url: string; method?: string; headers: Record<string, string>; body: unknown };
+type Call = { url: string; method?: string | undefined; headers: Record<string, string>; body: unknown };
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -33,25 +34,28 @@ describe('saveEntry', () => {
     const calls = fakeFetch(200, { data: saved });
     expect(await saveEntry('e1', input, { version: 7, autosave: true })).toEqual(saved as never);
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe('/api/v1/admin/entries/e1?autosave=1');
-    expect(calls[0].method).toBe('PUT');
-    expect(calls[0].headers['If-Match']).toBe('"7"');
-    expect(calls[0].headers['X-CMS-CSRF']).toBe('1');
-    expect(calls[0].body).toEqual(input);
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/entries/e1?autosave=1');
+    expect(call.method).toBe('PUT');
+    expect(call.headers['If-Match']).toBe('"7"');
+    expect(call.headers['X-CMS-CSRF']).toBe('1');
+    expect(call.body).toEqual(input);
   });
 
   test('a versioned explicit save sends If-Match without the autosave parameter', async () => {
     const calls = fakeFetch(200, { data: saved });
     await saveEntry('e1', input, { version: 3, autosave: false });
-    expect(calls[0].url).toBe('/api/v1/admin/entries/e1');
-    expect(calls[0].headers['If-Match']).toBe('"3"');
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/entries/e1');
+    expect(call.headers['If-Match']).toBe('"3"');
   });
 
   test('an entry without a version saves the old way', async () => {
     const calls = fakeFetch(200, { data: { ...saved, version: undefined } });
     await saveEntry('e1', input, { version: undefined, autosave: true });
-    expect(calls[0].url).toBe('/api/v1/admin/entries/e1');
-    expect(calls[0].headers['If-Match']).toBeUndefined();
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/entries/e1');
+    expect(call.headers['If-Match']).toBeUndefined();
   });
 
   test('a stale_version 409 becomes StaleVersionError with the current version', async () => {

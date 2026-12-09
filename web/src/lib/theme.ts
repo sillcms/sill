@@ -15,10 +15,9 @@ export type ThemeTokens = { light: ThemeModeTokens; dark: ThemeModeTokens };
 const sans = 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
 function rgb(hex: string): [number, number, number] {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) throw new Error(`invalid hex color: ${hex}`);
-  const value = match[1];
-  return [0, 2, 4].map((index) => parseInt(value.slice(index, index + 2), 16) / 255) as [number, number, number];
+  const value = hex.trim();
+  if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`invalid hex color: ${hex}`);
+  return [1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16) / 255) as [number, number, number];
 }
 
 function linearize(channel: number): number {
@@ -26,12 +25,15 @@ function linearize(channel: number): number {
 }
 
 export function relativeLuminance(hex: string): number {
-  const [r, g, b] = rgb(hex).map(linearize);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const [r, g, b] = rgb(hex);
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
 }
 
 export function contrastRatio(first: string, second: string): number {
-  const [high, low] = [relativeLuminance(first), relativeLuminance(second)].sort((a, b) => b - a);
+  const firstLuminance = relativeLuminance(first);
+  const secondLuminance = relativeLuminance(second);
+  const high = Math.max(firstLuminance, secondLuminance);
+  const low = Math.min(firstLuminance, secondLuminance);
   return (high + 0.05) / (low + 0.05);
 }
 

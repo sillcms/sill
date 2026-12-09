@@ -13,7 +13,7 @@ export interface SocialInput {
   title: string;
   canonical: string;
   translationLangs: string[];
-  twitterHandle?: string;
+  twitterHandle?: string | undefined;
 }
 
 // Languages are stored as bare BCP 47 codes ("en", "pt-BR") with no region, so a bare code borrows
@@ -48,7 +48,8 @@ const defaultTerritory: Record<string, string> = {
 export function ogLocale(lang: string): string | undefined {
   const m = /^([a-z]{2,3})(?:[-_]([a-z]{2}))?$/i.exec(lang.trim());
   if (!m) return undefined;
-  const language = m[1].toLowerCase();
+  const language = m[1]?.toLowerCase();
+  if (!language) return undefined;
   const territory = m[2]?.toUpperCase() ?? defaultTerritory[language];
   return territory ? `${language}_${territory}` : undefined;
 }

@@ -3,7 +3,7 @@ import type { Entry, Language, SiteSettings, Term } from "./cms";
 import { blogPath, entryPath, termPath } from "./paths";
 
 export type SitemapAlternate = { hreflang: string; href: string };
-export type SitemapUrl = { loc: string; lastmod?: string; alternates: SitemapAlternate[] };
+export type SitemapUrl = { loc: string; lastmod?: string | undefined; alternates: SitemapAlternate[] };
 export type SitemapIndexEntry = { loc: string; lastmod?: string };
 
 export function escapeXml(value: string): string {
@@ -132,7 +132,7 @@ export function sitemapIndexXml(sitemaps: SitemapIndexEntry[]): string {
 // per translation group would grow with the site.
 // Terms of every language are tagged: a sitemap lists its own term archives
 // and their translations as hreflang alternates.
-export function languageSitemapCacheTags(entries: Entry[], langs: Language[], lang: string, terms: Term[] = []): string[] {
+export function languageSitemapCacheTags(entries: Entry[], langs: Language[], _lang: string, terms: Term[] = []): string[] {
   const types = new Set(["post", ...entries.map((entry) => entry.type)]);
   return [
     "site",

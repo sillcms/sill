@@ -3,6 +3,7 @@ import { getSchema } from '@tiptap/core';
 import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, NODE, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
+import { must, mustAt } from '../test-utils';
 import bodies from './fixtures/bodies.json';
 
 const schema = getSchema(ptExtensions());
@@ -10,6 +11,10 @@ const schema = getSchema(ptExtensions());
 // The document as the editor holds it: parsed by the real schema and written
 // back, the way TipTap's getJSON() returns it.
 const throughEditor = (body: unknown[]) => schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode;
+
+function hasStringType(value: object): value is { _type: string } {
+  return '_type' in value && typeof value._type === 'string';
+}
 
 let n = 0;
 setKeySource(() => `k${++n}`);
@@ -31,7 +36,7 @@ describe('blocks the editor cannot edit', () => {
     const body = bodies['blocks of types the editor does not edit'];
     const doc = throughEditor(body);
     expect(doc.content?.map((c) => c.type)).toEqual([NODE.raw, NODE.raw, NODE.image]);
-    expect(doc.content?.[0].attrs?.block).toEqual(body[0]);
+    expect(mustAt(doc.content, 0).attrs?.block).toEqual(mustAt(body, 0));
   });
 });
 
@@ -39,14 +44,14 @@ describe('images', () => {
   test('the decorative flag stays an editable image attribute', () => {
     const body = [{ _type: 'image', src: '/media/a.png', alt: '', decorative: true, width: 10, height: 20 }];
     const doc = throughEditor(body);
-    expect(doc.content?.[0].attrs?.decorative).toBe(true);
+    expect(mustAt(doc.content, 0).attrs?.decorative).toBe(true);
     expect(fromEditor(doc)).toEqual(body);
   });
 
   test('an absent decorative flag stays absent', () => {
     const body = [{ _type: 'image', src: '/media/a.png', alt: 'A', width: 10, height: 20 }];
     const doc = throughEditor(body);
-    expect(doc.content?.[0].attrs?.decorative).toBeNull();
+    expect(mustAt(doc.content, 0).attrs?.decorative).toBeNull();
     expect(fromEditor(doc)).toEqual(body);
   });
 });
@@ -55,17 +60,21 @@ describe('edits', () => {
   test('text typed into an existing span stays in it', () => {
     const body = bodies['seed home (scripts/link-check-seed.ts)'];
     const doc = throughEditor(body);
-    const text = doc.content![0].content![0];
+    const text = mustAt(mustAt(doc.content, 0).content, 0);
     text.text = 'About our team';
     const out = fromEditor(doc);
-    expect(out[0]).toEqual({ ...body[0], children: [{ ...body[0].children[0], text: 'About our team' }] });
+    const originalBlock = mustAt(body, 0);
+    if (!hasStringType(originalBlock)) throw new Error('fixture block has no _type');
+    const originalSpan = mustAt(originalBlock.children, 0);
+    if (!hasStringType(originalSpan)) throw new Error('fixture span has no _type');
+    expect(mustAt(out, 0)).toEqual({ ...originalBlock, children: [{ ...originalSpan, text: 'About our team' }] });
   });
 
   test('a new paragraph gets keys, a normal style and an empty markDefs', () => {
     n = 0;
     const doc = throughEditor(bodies['api content_test: span without keys']);
     doc.content!.push({ type: NODE.text, content: [{ type: 'text', text: 'New', marks: [{ type: 'bold' }] }] });
-    expect(fromEditor(schema.nodeFromJSON(doc).toJSON())[1]).toEqual({
+    expect(mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 1)).toEqual({
       _type: 'block',
       _key: 'k2',
       style: 'normal',
@@ -78,27 +87,28 @@ describe('edits', () => {
     n = 0;
     const body = bodies['seed home (scripts/link-check-seed.ts)'];
     const doc = throughEditor(body);
-    const first = doc.content![0].content![0];
-    first.marks = first.marks!.filter((m) => m.type !== MARK.link);
-    const second = doc.content![1].content![0];
-    second.marks = [...second.marks!.filter((m) => m.type !== MARK.link), { type: MARK.link, attrs: { key: null, href: '/news/' } }];
+    const first = mustAt(mustAt(doc.content, 0).content, 0);
+    first.marks = must(first.marks, 'first marks').filter((m) => m.type !== MARK.link);
+    const second = mustAt(mustAt(doc.content, 1).content, 0);
+    second.marks = [...must(second.marks, 'second marks').filter((m) => m.type !== MARK.link), { type: MARK.link, attrs: { key: null, href: '/news/' } }];
     const out = fromEditor(schema.nodeFromJSON(doc).toJSON());
-    expect(out[0].markDefs).toEqual([]);
-    expect(out[0].children).toEqual([{ _type: 'span', _key: 's1', text: 'About us', marks: [] }]);
-    expect(out[1].markDefs).toEqual([{ _type: 'link', _key: 'k1', href: '/news/' }]);
-    expect(out[1].children).toEqual([{ _type: 'span', _key: 's1', text: 'Blog', marks: ['k1'] }]);
+    expect(mustAt(out, 0).markDefs).toEqual([]);
+    expect(mustAt(out, 0).children).toEqual([{ _type: 'span', _key: 's1', text: 'About us', marks: [] }]);
+    expect(mustAt(out, 1).markDefs).toEqual([{ _type: 'link', _key: 'k1', href: '/news/' }]);
+    expect(mustAt(out, 1).children).toEqual([{ _type: 'span', _key: 's1', text: 'Blog', marks: ['k1'] }]);
   });
 
   test('a span split by a new mark keeps unique keys', () => {
     n = 0;
     const doc = throughEditor(bodies['seed contact, as stored by jsonb (keys by length)']);
-    const span = doc.content![0].content![0];
-    doc.content![0].content = [
+    const firstBlock = mustAt(doc.content, 0);
+    const span = mustAt(firstBlock.content, 0);
+    firstBlock.content = [
       { ...span, text: 'Write ' },
-      { ...span, text: 'to', marks: [...span.marks!, { type: 'italic' }] },
+      { ...span, text: 'to', marks: [...must(span.marks, 'span marks'), { type: 'italic' }] },
       { ...span, text: ' us.' },
     ];
-    const children = fromEditor(schema.nodeFromJSON(doc).toJSON())[0].children as { _key: string; marks: string[] }[];
+    const children = mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0).children as { _key: string; marks: string[] }[];
     expect(children.map((c) => c._key)).toEqual(['s1', 'k1', 'k2']);
     expect(children.map((c) => c.marks)).toEqual([[], ['em'], []]);
   });
@@ -106,8 +116,11 @@ describe('edits', () => {
   test('changing a block style keeps its key and position', () => {
     const body = bodies['decorators, nested list levels, line breaks and headings'];
     const doc = throughEditor(body);
-    doc.content![4].attrs = { ...doc.content![4].attrs, style: 'h3' };
+    const block = mustAt(doc.content, 4);
+    block.attrs = { ...block.attrs, style: 'h3' };
     const out = fromEditor(schema.nodeFromJSON(doc).toJSON());
-    expect(out[4]).toEqual({ ...body[4], style: 'h3' });
+    const originalBlock = mustAt(body, 4);
+    if (!hasStringType(originalBlock)) throw new Error('fixture block has no _type');
+    expect(mustAt(out, 4)).toEqual({ ...originalBlock, style: 'h3' });
   });
 });

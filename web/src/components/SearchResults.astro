@@ -8,7 +8,7 @@ interface Props {
   langs: Language[];
   settings: SiteSettings;
   query: string;
-  result?: SearchResult;
+  result?: SearchResult | undefined;
 }
 const { lang, langs, settings, query, result } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });

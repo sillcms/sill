@@ -7,8 +7,11 @@ import type { Entry, EntryInput } from './entries';
 // the old way, with neither the header nor the parameter.
 
 export class StaleVersionError extends Error {
-  constructor(readonly currentVersion: number | undefined) {
+  readonly currentVersion: number | undefined;
+
+  constructor(currentVersion: number | undefined) {
     super('This entry was changed elsewhere after you opened it.');
+    this.currentVersion = currentVersion;
   }
 }
 

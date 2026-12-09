@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type AdminPaths, ApiError, createClient, type PublicPaths } from "./client";
+import { mustAt } from "../../test-utils";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -16,11 +17,11 @@ describe("createClient", () => {
     const api = createClient<AdminPaths>({ baseUrl: "http://cms.test/", token: "cms_abc", fetch });
     const out = await api("get", "/api/v1/admin/entries/{id}/revisions", { path: { id: "a b" } });
     expect(out.data).toEqual([]);
-    expect(calls[0].url).toBe("http://cms.test/api/v1/admin/entries/a%20b/revisions");
-    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer cms_abc");
+    expect(mustAt(calls, 0).url).toBe("http://cms.test/api/v1/admin/entries/a%20b/revisions");
+    expect((mustAt(calls, 0).init.headers as Record<string, string>).Authorization).toBe("Bearer cms_abc");
 
     await api("get", "/api/v1/admin/terms", { query: { taxonomy: "tag", limit: 10, offset: undefined } });
-    expect(calls[1].url).toBe("http://cms.test/api/v1/admin/terms?taxonomy=tag&limit=10");
+    expect(mustAt(calls, 1).url).toBe("http://cms.test/api/v1/admin/terms?taxonomy=tag&limit=10");
   });
 
   test("sends a JSON body", async () => {
@@ -28,8 +29,8 @@ describe("createClient", () => {
     const api = createClient<AdminPaths>({ baseUrl: "http://cms.test", fetch });
     const out = await api("put", "/api/v1/admin/users/{id}/role", { path: { id: "u1" }, body: { role: "editor" } });
     expect(out.data.role).toBe("editor");
-    expect(calls[0].init.method).toBe("PUT");
-    expect(calls[0].init.body).toBe('{"role":"editor"}');
+    expect(mustAt(calls, 0).init.method).toBe("PUT");
+    expect(mustAt(calls, 0).init.body).toBe('{"role":"editor"}');
     // @ts-expect-error role must be one of the declared roles
     await api("put", "/api/v1/admin/users/{id}/role", { path: { id: "u1" }, body: { role: "owner" } });
     // @ts-expect-error the route has no POST operation
