@@ -3634,6 +3634,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves */
+                q?: string;
             };
             header?: never;
             path?: never;

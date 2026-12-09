@@ -1183,6 +1183,14 @@
           },
           {
             "$ref": "#/components/parameters/LangQuery"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves"
           }
         ],
         "responses": {
