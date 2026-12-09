@@ -23,15 +23,26 @@ type User struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	Scopes    map[Capability]bool `json:"-"`
+	// ReadOnly is set for a token whose access is read: it may only make
+	// requests that change nothing.
+	ReadOnly bool `json:"-"`
 }
 
 type Token struct {
-	ID         uuid.UUID  `json:"id"`
-	UserID     uuid.UUID  `json:"user_id"`
-	Name       string     `json:"name"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	Name   string    `json:"name"`
+	// Prefix and Last4 let people recognise a token without its secret.
+	// Last4 is empty for tokens created before it was recorded.
+	Prefix     string      `json:"token_prefix"`
+	Last4      string      `json:"token_last4"`
+	Access     TokenAccess `json:"access"`
+	Scopes     []string    `json:"scopes"`
+	LastUsedAt *time.Time  `json:"last_used_at"`
+	ExpiresAt  *time.Time  `json:"expires_at,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
+	// ExpiresSoon is true while the token expires within TokenExpiryReminder.
+	ExpiresSoon bool `json:"expires_soon"`
 }
 
 type Store struct {
@@ -76,7 +87,7 @@ func (s *Store) EnableSessionRotation(secret string) error {
 }
 
 const userCols = `id, email, name, role, created_at, updated_at`
-const tokenCols = `id, user_id, name, last_used_at, expires_at, created_at`
+const tokenCols = `id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
@@ -98,10 +109,13 @@ func collectUsers(rows pgx.Rows, err error) ([]User, error) {
 
 func scanToken(row pgx.Row) (Token, error) {
 	var t Token
-	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt)
+	var access string
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Last4, &access, &t.Scopes, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
+	t.Access = TokenAccess(access)
+	t.ExpiresSoon = expiresSoon(t.ExpiresAt, time.Now())
 	return t, err
 }
 
@@ -250,33 +264,9 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 }
 
 // CreateToken returns the plaintext token once plus its stored metadata. The
-// database only receives the token's SHA-256 hash.
+// token can read and write with the owner's full role.
 func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, expiresAt *time.Time) (string, Token, error) {
-	name = strings.TrimSpace(name)
-	if len(name) > 100 {
-		return "", Token{}, ValidationError{Msg: "token name must be at most 100 characters", Field: "name"}
-	}
-	if expiresAt != nil && !expiresAt.After(time.Now()) {
-		return "", Token{}, ValidationError{Msg: "expires_at must be in the future", Field: "expires_at"}
-	}
-	if s.MaxTokenLifetime > 0 {
-		limit := time.Now().Add(s.MaxTokenLifetime)
-		if expiresAt == nil || expiresAt.After(limit) {
-			expiresAt = &limit
-		}
-	}
-	plaintext, err := GenerateToken()
-	if err != nil {
-		return "", Token{}, err
-	}
-	hash := HashToken(plaintext)
-	tok, err := scanToken(s.pool.QueryRow(ctx, `INSERT INTO api_tokens (id, user_id, name, token_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+tokenCols,
-		uuid.New(), userID, name, hash[:], expiresAt))
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return plaintext, tok, mapErr(err)
+	return s.IssueToken(ctx, userID, NewToken{Name: name, ExpiresAt: expiresAt})
 }
 
 func (s *Store) ListTokens(ctx context.Context, userID uuid.UUID) ([]Token, error) {
@@ -321,7 +311,7 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	hash := HashToken(plaintext)
 	row := s.pool.QueryRow(ctx, `WITH t AS (
 		SELECT t.token_hash,
-			t.id, t.user_id, t.name, t.last_used_at, t.expires_at, t.created_at,
+			t.id, t.user_id, t.name, t.token_prefix, t.token_last4, t.access, t.scopes, t.last_used_at, t.expires_at, t.created_at,
 			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1
@@ -332,15 +322,15 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 		WHERE id = (SELECT id FROM t)
 			AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
 	)
-	SELECT token_hash, id, user_id, name, last_used_at, expires_at, created_at,
+	SELECT token_hash, id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at,
 		uid, email, uname, role, ucreated, uupdated FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
 
 	var storedHash []byte
 	var tok Token
 	var u User
-	var role string
+	var role, access string
 	err := row.Scan(&storedHash,
-		&tok.ID, &tok.UserID, &tok.Name, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
+		&tok.ID, &tok.UserID, &tok.Name, &tok.Prefix, &tok.Last4, &access, &tok.Scopes, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
 		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -351,6 +341,16 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	u.Role = Role(role)
 	if subtle.ConstantTimeCompare(storedHash, hash[:]) != 1 {
 		return nil, nil, ErrInvalidToken
+	}
+	tok.Access = TokenAccess(access)
+	tok.ExpiresSoon = expiresSoon(tok.ExpiresAt, time.Now())
+	u.ReadOnly = tok.Access != AccessReadWrite
+	if tok.Scopes != nil {
+		// A name no role has grants nothing in Has, so it needs no check here.
+		u.Scopes = make(map[Capability]bool, len(tok.Scopes))
+		for _, name := range tok.Scopes {
+			u.Scopes[Capability(name)] = true
+		}
 	}
 	return &u, &tok, nil
 }

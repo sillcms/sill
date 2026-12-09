@@ -112,10 +112,73 @@ When the debounce settles, the worker atomically drains all pending tags and run
 - `static`: rebuilds the whole Astro site with `OUTPUT=static` and atomically switches
   `STATIC_OUTPUT_DIR/current` after a successful build. It ignores individual tags because every
   publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
+- `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
 
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
-`deploys`, and the job runs again when new tags arrive while it is working. Future CDN purgers can
-implement the same small publisher interface.
+`deploys`, and the job runs again when new tags arrive while it is working.
+
+### Purging a CDN
+
+Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
+door caches them for `PAGE_CACHE_TTL`. Add the `cdn` driver (`PUBLISHERS=cache,cdn`) to purge the
+CDN on publish instead of waiting for that lifetime to run out. It works in two halves:
+
+- The front door puts the purge tags of every response a CDN may cache in the `CDN_TAG_HEADER`
+  response header (default `Cache-Tag`), so the CDN stores each response under its tags.
+  `Surrogate-Key` is space-separated; any other header name gets a comma-separated list. The header
+  is sent only while the `cdn` driver is configured, and CDNs that read it remove it before the
+  visitor sees it.
+- After a publish, the driver runs after every other driver and sends the same tags the front
+  door's own cache drops as JSON, `{"<CDN_PURGE_FIELD>": ["entry:...", ...]}`, with
+  `CDN_PURGE_METHOD` (default `POST`) to `CDN_PURGE_URL`, at most 100 tags per request. When
+  `CDN_PURGE_AUTH` is set, its value goes in the `CDN_PURGE_AUTH_HEADER` header (default
+  `Authorization`). The request does not follow redirects, and a non-2xx answer fails the publish so
+  it retries.
+
+| Response | Tags |
+|---|---|
+| Pages, feeds and other rendered files, with or without a query string | the page's own tags, such as `entry:<id>`, `list:<type>:<lang>` and `site` |
+| Resized images (`/_image/`) and media files (`/media/...`) | `media:<id>` |
+| Public API (`/api/public/...`) | `public-api`, which every publish purges |
+| Redirects served by the front door | `redirects` |
+| `robots.txt` from the site settings | `site` |
+| Static mode files | `site`, which every publish purges while the site is in static mode |
+
+A response whose tag list would pass 4 KiB, such as a page that references hundreds of terms or
+images, is tagged `every-publish` instead. CDNs drop tags past 16 KiB without an error, so a long
+list would be only partly purgeable. The driver adds `every-publish` to every purge, so such a page
+is refetched after any publish.
+
+Every page carries the `site` tag, and menu and settings changes publish it, so they purge the whole
+CDN cache for the site. The API discovery documents and the bot key directory change only with a
+new release of the server, so they carry no tag.
+
+Cloudflare (an API token with the Zone, Cache Purge permission):
+
+```
+PUBLISHERS=cache,cdn
+CDN_PURGE_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_AUTH=Bearer <api-token>
+```
+
+The defaults (`POST`, `Authorization`, field `tags`, header `Cache-Tag`) match Cloudflare's purge
+by tag. HTML is not cached by Cloudflare by default; add a cache rule that makes the site's pages
+eligible for cache and respects the origin's `Cache-Control`.
+
+Fastly:
+
+```
+PUBLISHERS=cache,cdn
+CDN_PURGE_URL=https://api.fastly.com/service/<service-id>/purge
+CDN_PURGE_AUTH_HEADER=Fastly-Key
+CDN_PURGE_AUTH=<api-token>
+CDN_PURGE_FIELD=surrogate_keys
+CDN_TAG_HEADER=Surrogate-Key
+```
+
+Any other CDN or caching proxy that accepts a tag purge as a JSON array over HTTP works the same way.
+The driver purges by tag only: it does not turn tags into URLs, so a CDN that can purge only by URL
+is not covered yet (sillcms/sill#206).
 
 ## Redirects and not-found paths
 
@@ -137,6 +200,8 @@ from the private API listener; the front door does not expose it publicly. The f
 not-found hit counts itself, with the latest referrer (origin and path only) and whether only crawlers
 have asked for the path, judged by User-Agent. Each hit is also counted per UTC day for 30 days. The admin
 endpoints list, filter, export and ignore these paths for editorial review; see the API reference.
+A static export served by another host reports its 404s through a beacon instead; see
+[Static mode on other hosts](hosting.md#static-mode-on-other-hosts).
 
 ## Cache lifetime and redirects in memory
 

@@ -1,0 +1,8 @@
+---
+import { isStaticOutput } from "../lib/mode";
+import { notFoundBeaconURL } from "../lib/not-found-beacon";
+import NotFoundBeaconScript from "./NotFoundBeaconScript.astro";
+
+const url = notFoundBeaconURL(isStaticOutput, process.env.NOT_FOUND_BEACON_URL ?? import.meta.env?.NOT_FOUND_BEACON_URL);
+---
+{url && <NotFoundBeaconScript url={url} />}
