@@ -56,9 +56,27 @@ describe("judge", () => {
     expect(judge(bump, ["1.0.0", "1.2.0"], "bun", [{ name: "pkg", patched: "1.3.0" }]).ok).toBe(false);
   });
 
+  test("an advisory with no patched version does not pass the bump", () => {
+    expect(judge(bump, ["1.0.0", "1.2.0"], "bun", [{ name: "pkg", patched: null }]).ok).toBe(false);
+  });
+
   test("docker compares tags of the same variant only", () => {
-    const tags = ["24-alpine", "25-alpine", "25", "26", "26-slim", "1.27.0-alpine"];
+    const tags = ["24-alpine", "25-alpine", "25", "26", "26-slim", "26-alpine3.22"];
     const v = judge({ name: "node", from: "24-alpine", to: "25-alpine" }, tags, "docker", []);
+    expect(v.newer).toEqual([]);
+    expect(v.ok).toBe(false);
+  });
+
+  test("docker counts patch releases of a floating tag's line, once each", () => {
+    const tags = ["25-alpine", "25.0-alpine", "25.0.0-alpine", "25.1.0-alpine", "25.2-alpine", "25.2.1-alpine"];
+    const v = judge({ name: "node", from: "24-alpine", to: "25-alpine" }, tags, "docker", []);
+    expect(v.newer).toEqual(["25.1.0-alpine", "25.2-alpine", "25.2.1-alpine"]);
+    expect(v.ok).toBe(true);
+  });
+
+  test("docker does not mix Alpine versions", () => {
+    const tags = ["1.27.0-alpine3.22", "1.27.1-alpine3.25", "1.27.2-alpine3.25"];
+    const v = judge({ name: "golang", from: "1.26.0-alpine3.22", to: "1.27.0-alpine3.22" }, tags, "docker", []);
     expect(v.newer).toEqual([]);
     expect(v.ok).toBe(false);
   });

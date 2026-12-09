@@ -42,9 +42,16 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-// Docker tags carry a variant (`1.27.0-alpine`); only tags of the same shape and variant compare.
-function shape(version: string): string {
-  return version.replace(/^v/, "").replace(/\d+/g, "N");
+// Docker tags carry a variant (`1.27.0-alpine3.22`); only tags with exactly the same variant compare.
+function variant(version: string): string {
+  return version.replace(/^v?\d+(\.\d+)*/, "");
+}
+
+// Floating tags (`26-alpine`, `26.0-alpine`, `26.0.0-alpine`) name the same release; keep one of each.
+function distinct(versions: string[]): string[] {
+  const out: string[] = [];
+  for (const v of versions) if (!out.some((seen) => compareVersions(seen, v) === 0)) out.push(v);
+  return out;
 }
 
 export function isStable(version: string, ecosystem: Ecosystem): boolean {
@@ -72,13 +79,13 @@ export function ecosystemFromBranch(branch: string): Ecosystem | null {
 
 export function judge(bump: Bump, releases: string[], ecosystem: Ecosystem, alerts: Alert[]): Verdict {
   const target = bump.to.replace(/^v/, "");
-  const same = releases
-    .filter((v) => isStable(v, ecosystem) && shape(v) === shape(bump.to))
-    .sort(compareVersions);
+  const same = distinct(
+    releases.filter((v) => isStable(v, ecosystem) && variant(v) === variant(bump.to)).sort(compareVersions),
+  );
   const newer = same.filter((v) => compareVersions(v, target) > 0);
   const settled = same.length > REQUIRED_NEWER ? (same[same.length - 1 - REQUIRED_NEWER] ?? null) : null;
   const fix = alerts.find(
-    (a) => a.name === bump.name && (a.patched === null || compareVersions(target, a.patched) >= 0),
+    (a) => a.name === bump.name && a.patched !== null && compareVersions(target, a.patched) >= 0,
   );
   if (fix) return { bump, newer, settled, ok: true, reason: "fixes an open security advisory" };
   if (newer.length >= REQUIRED_NEWER) return { bump, newer, settled, ok: true, reason: "settled" };
@@ -110,7 +117,10 @@ async function releases(ecosystem: Ecosystem, name: string, target: string): Pro
     case "github_actions": {
       const repo = name.split("/").slice(0, 2).join("/");
       const out = run("gh", ["api", "--paginate", `repos/${repo}/releases?per_page=100`, "--jq", ".[] | select(.prerelease | not) | .tag_name"]);
-      return out.split("\n").filter((v) => v !== "");
+      const tags = out.split("\n").filter((v) => v !== "");
+      if (tags.length > 0) return tags;
+      // Some actions publish tags without GitHub releases.
+      return run("gh", ["api", "--paginate", `repos/${repo}/tags?per_page=100`, "--jq", ".[].name"]).split("\n").filter((v) => v !== "");
     }
     case "docker": {
       const repo = name.includes("/") ? name : `library/${name}`;
@@ -118,7 +128,7 @@ async function releases(ecosystem: Ecosystem, name: string, target: string): Pro
       // golang and node have thousands of tags; the variant filter keeps the walk short.
       const variant = target.match(/-[a-z]+[\d.]*$/)?.[0];
       const filter = variant ? `&name=${encodeURIComponent(variant)}` : "";
-      let url: string | null = `https://hub.docker.com/v2/repositories/${repo}/tags?page_size=100${filter}`;
+      let url: string | null = `https://hub.docker.com/v2/repositories/${repo}/tags?page_size=100&ordering=last_updated${filter}`;
       for (let page = 0; url !== null && page < 10; page++) {
         const res = await fetch(url);
         if (!res.ok) throw new Error(`hub.docker.com ${name}: ${res.status}`);
@@ -126,6 +136,7 @@ async function releases(ecosystem: Ecosystem, name: string, target: string): Pro
         tags.push(...data.results.map((r) => r.name));
         url = data.next;
       }
+      if (url !== null) console.error(`dep-settled: ${name} has more than 1000 matching tags; only the newest 1000 were read`);
       return tags;
     }
   }

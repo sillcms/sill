@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Allowed: @ts-expect-error in a test that proves a call must not type-check, @ts-nocheck in generated files.
-found=$(git grep -nE '@ts-(ignore|expect-error|nocheck)' -- 'web/src' 'admin/src' 'scripts' ':!scripts/ts-suppressions.sh' ':!scripts/ts-suppressions.test.ts' \
+found=$(git grep -nE '@ts-(ignore|expect-error|nocheck)' -- 'web' 'admin' 'scripts' ':!scripts/ts-suppressions.sh' ':!scripts/ts-suppressions.test.ts' \
   | awk -F: '
       $0 ~ /@ts-ignore/ { print; next }
       $0 ~ /@ts-expect-error/ && $1 !~ /\.test\.tsx?$/ { print; next }
