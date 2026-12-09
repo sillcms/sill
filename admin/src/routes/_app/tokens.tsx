@@ -17,7 +17,11 @@ export const Route = createFileRoute('/_app/tokens')({
 });
 
 const TokenSchema = z.object({
-  name: z.string().trim().max(100, 'Use at most 100 characters.'),
+  // The server counts the limit in UTF-8 bytes.
+  name: z
+    .string()
+    .trim()
+    .refine((s) => new TextEncoder().encode(s).length <= 100, 'Use a shorter name (at most 100 bytes).'),
   expiry: z.enum(['30', '90', '365', 'never']),
 });
 type TokenForm = z.infer<typeof TokenSchema>;
@@ -187,7 +191,10 @@ function NewSecret({ token, onDone }: { token: CreatedToken; onDone: () => void 
         <button
           type="button"
           onClick={() =>
-            navigator.clipboard.writeText(token.token).then(
+            // navigator.clipboard is undefined outside a secure context.
+            Promise.resolve()
+              .then(() => navigator.clipboard.writeText(token.token))
+              .then(
               () => showToast('Token copied.'),
               () => showToast('Could not copy. Show the token and copy it by hand.'),
             )

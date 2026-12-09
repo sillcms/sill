@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mustAt } from './test-utils';
-import { canManageUsers, createToken, expiresAt, ROLE_NAMES, setUserRole } from './users';
+import { canManageUsers, createToken, expiresAt, ROLE_NAMES, roleChangeSummary, setUserRole } from './users';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -10,10 +10,14 @@ afterEach(() => {
 
 function fakeFetch(body: unknown) {
   const calls: { url: string; method?: string | undefined; body: unknown }[] = [];
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
-    calls.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
-    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }) as typeof fetch;
+  const stub: typeof fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  globalThis.fetch = stub;
   return calls;
 }
 
@@ -50,6 +54,14 @@ describe('requests', () => {
     expect(call.url).toBe('/api/v1/admin/users/u1/role');
     expect(call.method).toBe('PUT');
     expect(call.body).toEqual({ role: 'editor' });
+  });
+});
+
+describe('roleChangeSummary', () => {
+  test('names the user, both roles and the sign-out', () => {
+    expect(roleChangeSummary('Dana', 'administrator', 'author')).toBe(
+      'Dana goes from Administrator to Author. This signs them out of the admin at once.',
+    );
   });
 });
 

@@ -1,9 +1,22 @@
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
+import { useState } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
+import { Dialog } from '../../editor/Dialog';
 import { showToast } from '../../toast';
-import { canManageUsers, ROLE_NAMES, ROLES, type Role, setUserRole, userKeys, USERS_PAGE_SIZE, usersQuery } from '../../users';
+import {
+  canManageUsers,
+  ROLE_NAMES,
+  ROLES,
+  type Role,
+  roleChangeSummary,
+  setUserRole,
+  type UserRow,
+  userKeys,
+  USERS_PAGE_SIZE,
+  usersQuery,
+} from '../../users';
 
 export const Route = createFileRoute('/_app/users')({
   validateSearch: z.object({ page: z.number().int().positive().default(1).catch(1) }),
@@ -25,12 +38,14 @@ function UsersPage() {
     placeholderData: keepPreviousData,
     enabled: allowed,
   });
+  const [pending, setPending] = useState<{ user: UserRow; role: Role } | null>(null);
   const roleChange = useMutation({
     mutationFn: ({ id, role }: { id: string; role: Role }) => setUserRole(id, role),
     onSuccess: (user) => {
       showToast(`${user.name} is now ${ROLES[user.role].label.toLowerCase()}.`);
       void queryClient.invalidateQueries({ queryKey: userKeys.lists() });
     },
+    onSettled: () => setPending(null),
   });
 
   if (!allowed) {
@@ -84,7 +99,7 @@ function UsersPage() {
                       disabled={roleChange.isPending}
                       onChange={(e) => {
                         const role = ROLE_NAMES.find((r) => r === e.target.value);
-                        if (role) roleChange.mutate({ id: user.id, role });
+                        if (role && role !== user.role) setPending({ user, role });
                       }}
                     >
                       {ROLE_NAMES.map((r) => (
@@ -109,6 +124,21 @@ function UsersPage() {
           </div>
         ))}
       </dl>
+      <Dialog open={pending !== null} title="Change this role?" role="alertdialog" onClose={() => setPending(null)}>
+        <p>{pending && roleChangeSummary(pending.user.name, pending.user.role, pending.role)}</p>
+        <div className="row-actions">
+          <button
+            type="button"
+            disabled={roleChange.isPending}
+            onClick={() => pending && roleChange.mutate({ id: pending.user.id, role: pending.role })}
+          >
+            Change role
+          </button>
+          <button type="button" onClick={() => setPending(null)}>
+            Cancel
+          </button>
+        </div>
+      </Dialog>
       <nav className="pager" aria-label="Pages">
         <Link from={Route.fullPath} to="." search={(prev) => ({ ...prev, page: prev.page - 1 })} disabled={page === 1}>
           Previous

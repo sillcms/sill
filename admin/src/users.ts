@@ -22,6 +22,10 @@ export function canManageUsers(role: string): boolean {
   return role === 'administrator';
 }
 
+export function roleChangeSummary(name: string, from: Role, to: Role): string {
+  return `${name} goes from ${ROLES[from].label} to ${ROLES[to].label}. This signs them out of the admin at once.`;
+}
+
 export const userKeys = {
   all: ['users'] as const,
   lists: () => [...userKeys.all, 'list'] as const,
