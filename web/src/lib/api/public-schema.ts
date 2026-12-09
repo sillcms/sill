@@ -329,6 +329,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
         };
         TermTranslation: {
             /** Format: uuid */

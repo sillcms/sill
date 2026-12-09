@@ -212,7 +212,7 @@ func TestTermSearchAppearance(t *testing.T) {
 	if status != fiber.StatusCreated {
 		t.Fatalf("create term status = %d body %s, want 201", status, raw)
 	}
-	created := decodeData[terms.AdminTerm](t, raw)
+	created := decodeData[terms.TermDetail](t, raw)
 	want := terms.SearchAppearance{OwnTitle: true, OwnDescription: false, Noindex: true}
 	if created.SearchAppearance != want {
 		t.Fatalf("created search_appearance = %+v, want %+v", created.SearchAppearance, want)
@@ -222,7 +222,7 @@ func TestTermSearchAppearance(t *testing.T) {
 	if status != fiber.StatusOK {
 		t.Fatalf("get term status = %d body %s, want 200", status, raw)
 	}
-	got := decodeData[terms.AdminTerm](t, raw)
+	got := decodeData[terms.TermDetail](t, raw)
 	if got.ID != created.ID || got.SearchAppearance != want {
 		t.Fatalf("get term = %+v, want id %s with %+v", got, created.ID, want)
 	}
@@ -236,7 +236,7 @@ func TestTermSearchAppearance(t *testing.T) {
 	if status != fiber.StatusOK {
 		t.Fatalf("update term status = %d body %s, want 200", status, raw)
 	}
-	updated := decodeData[terms.AdminTerm](t, raw)
+	updated := decodeData[terms.TermDetail](t, raw)
 	want = terms.SearchAppearance{OwnDescription: true}
 	if updated.SearchAppearance != want {
 		t.Fatalf("updated search_appearance = %+v, want %+v", updated.SearchAppearance, want)
@@ -274,7 +274,7 @@ func TestTermSearchAppearance(t *testing.T) {
 		t.Fatalf("get legacy term status = %d body %s, want 200", status, raw)
 	}
 	want = terms.SearchAppearance{OwnTitle: true}
-	if got := decodeData[terms.AdminTerm](t, raw).SearchAppearance; got != want {
+	if got := decodeData[terms.TermDetail](t, raw).SearchAppearance; got != want {
 		t.Fatalf("legacy search_appearance = %+v, want %+v", got, want)
 	}
 }

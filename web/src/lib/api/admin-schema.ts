@@ -561,11 +561,74 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List categories and tags */
+        /**
+         * List categories and tags
+         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters.
+         */
         get: operations["listTerms"];
         put?: never;
         /** Create a category or tag */
         post: operations["createTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the manual order of terms
+         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered. The public site does not use the order.
+         */
+        post: operations["moveTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete several terms
+         * @description Deletes every listed term or, when an id is unknown, none.
+         */
+        post: operations["bulkDeleteTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create translations of several terms
+         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied. Each listed term's translation in lang, created or existing, gets its parent's translation in lang as parent when one exists and it has none yet. Returns only the created terms.
+         */
+        post: operations["bulkTranslateTerms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -972,6 +1035,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's admin preferences
+         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace the signed-in user's admin preferences
+         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/login-history": {
         parameters: {
             query?: never;
@@ -1326,19 +1413,33 @@ export interface components {
             updated_at: string;
             seo: components["schemas"]["TermSeo"];
         };
-        AdminTerm: components["schemas"]["Term"] & {
+        TermDetail: components["schemas"]["Term"] & {
             search_appearance: components["schemas"]["TermSearchAppearance"];
         };
         /** @description Which search fields the term sets itself; a title or description it leaves blank uses the archive templates */
         TermSearchAppearance: {
             own_title: boolean;
             own_description: boolean;
-            /** @description seo.robots contains noindex */
+            /** @description The term's own seo.robots contains noindex; the taxonomy default is not included */
             noindex: boolean;
         };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
             count: number;
+        };
+        AdminTerm: components["schemas"]["Term"] & {
+            position: number;
+            /**
+             * Format: int64
+             * @description Entries in the term's language that are not in the trash
+             */
+            entry_count: number;
+            /** @description Languages of the term's translation group, its own included */
+            languages: string[];
+            search_appearance: components["schemas"]["TermSearchAppearance"];
+        };
+        TermIDsInput: {
+            term_ids: string[];
         };
         TermInput: {
             /** @enum {string} */
@@ -1587,6 +1688,14 @@ export interface components {
             default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url: string;
+            /** @description When true the front door answers page requests with 503 and Retry-After */
+            maintenance_mode: boolean;
+            /** @description Served verbatim at /robots.txt; empty keeps the generated file */
+            robots_txt: string;
+            /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
+            scheduled_publishing: boolean;
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -1610,6 +1719,14 @@ export interface components {
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address and changing only this republishes nothing */
+            site_url?: string;
+            /** @description Missing means false */
+            maintenance_mode?: boolean;
+            /** @description Full robots.txt text; empty keeps the generated file */
+            robots_txt?: string;
+            /** @description Missing means true */
+            scheduled_publishing?: boolean;
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
@@ -1633,6 +1750,9 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -1739,6 +1859,16 @@ export interface components {
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+        };
+        UserPreferences: {
+            /** @description Admin interface language tag such as en or he; empty means the admin default */
+            admin_locale?: string;
+            /** @description Home sections in display order; ids are unique */
+            home_sections?: components["schemas"]["HomeSection"][];
+        };
+        HomeSection: {
+            id: string;
+            visible: boolean;
         };
         SessionPolicy: {
             /** @description Seconds without a request after which a session ends */
@@ -3323,6 +3453,10 @@ export interface operations {
             query?: {
                 taxonomy?: components["parameters"]["TaxonomyQuery"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the name or slug */
+                q?: string;
+                /** @description When true, only terms with no entries */
+                unused?: boolean;
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -3341,6 +3475,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["AdminTerm"][];
+                        /** Format: int64 */
+                        total: number;
                     };
                 };
             };
@@ -3374,7 +3510,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AdminTerm"];
+                        data: components["schemas"]["TermDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkDeleteTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkTranslateTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    term_ids: string[];
+                    lang: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Term"][];
                     };
                 };
             };
@@ -3404,7 +3629,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AdminTerm"];
+                        data: components["schemas"]["TermDetail"];
                     };
                 };
             };
@@ -3437,7 +3662,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AdminTerm"];
+                        data: components["schemas"]["TermDetail"];
                     };
                 };
             };
@@ -4308,6 +4533,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

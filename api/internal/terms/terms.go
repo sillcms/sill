@@ -63,34 +63,39 @@ type Term struct {
 
 // SearchAppearance says which search fields a term sets itself; a title or
 // description it leaves blank falls back to the site's archive templates.
-// Noindex uses the renderer's and sitemap's test: seo.robots contains
-// "noindex" in any case.
+// Noindex is true when the term's own seo.robots contains "noindex" in any
+// case; the taxonomy's default is not included.
 type SearchAppearance struct {
 	OwnTitle       bool `json:"own_title"`
 	OwnDescription bool `json:"own_description"`
 	Noindex        bool `json:"noindex"`
 }
 
-// AdminTerm is the term shape of the admin API.
-type AdminTerm struct {
+// TermDetail is the term shape of the admin get, create and update responses.
+type TermDetail struct {
 	Term
 	SearchAppearance SearchAppearance `json:"search_appearance"`
 }
 
-// ForAdmin adds the term's search appearance. A field that is not a string,
-// such as a robots value saved before robots was validated, counts as unset.
-func ForAdmin(t Term) AdminTerm {
+// ForAdmin adds the term's search appearance.
+func ForAdmin(t Term) TermDetail {
+	return TermDetail{Term: t, SearchAppearance: searchAppearance(t.SEO)}
+}
+
+// searchAppearance treats a field that is not a string, such as a robots value
+// saved before robots was validated, as unset.
+func searchAppearance(raw json.RawMessage) SearchAppearance {
 	var seo map[string]any
-	_ = json.Unmarshal(t.SEO, &seo)
+	_ = json.Unmarshal(raw, &seo)
 	text := func(key string) string {
 		s, _ := seo[key].(string)
 		return s
 	}
-	return AdminTerm{Term: t, SearchAppearance: SearchAppearance{
+	return SearchAppearance{
 		OwnTitle:       strings.TrimSpace(text("title")) != "",
 		OwnDescription: strings.TrimSpace(text("description")) != "",
 		Noindex:        strings.Contains(strings.ToLower(text("robots")), "noindex"),
-	}}
+	}
 }
 
 // Summary is the term shape embedded in a public entry response.
