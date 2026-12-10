@@ -230,8 +230,12 @@ func main() {
 		fatal("page cache", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
+	var purgeGate *sitecache.PurgeGate
+	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
+		purgeGate = redisStore.PurgeGate()
+	}
 	listener := &sitecache.NotifyListener{
-		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
+		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
 		OnError: func(err error) {
 			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 		},
@@ -250,6 +254,7 @@ func main() {
 		SiteURL:        cfg.SiteURL,
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
+		PurgeGate:      purgeGate,
 		Redirects:      redirectLookup,
 		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/deploy"
@@ -19,7 +21,8 @@ const NotifyChannel = "sitecache_purge"
 const maxNotifyPayloadBytes = 7000 // PostgreSQL's hard limit is 8000 bytes.
 
 type purgeMessage struct {
-	Tags []string `json:"tags"`
+	Tags       []string `json:"tags"`
+	Generation uint64   `json:"generation,omitempty"`
 }
 
 // CachePublisher is the "cache" publisher driver. It only broadcasts; every
@@ -35,7 +38,11 @@ func (p CachePublisher) Publish(ctx context.Context, event deploy.PublishEvent) 
 	if channel == "" {
 		channel = NotifyChannel
 	}
-	return NotifyPurge(ctx, p.Pool, channel, PublishTags(event.Tags))
+	generation, err := deploy.LatestPurgeGeneration(ctx, p.Pool)
+	if err != nil {
+		return err
+	}
+	return NotifyPurgeAtGeneration(ctx, p.Pool, channel, PublishTags(event.Tags), generation)
 }
 
 // PublishTags is the full set of tags a publish purges: the changed tags plus
@@ -44,15 +51,23 @@ func PublishTags(tags []string) []string {
 	return append(append([]string(nil), tags...), publicAPITag)
 }
 
-// NotifyPurge broadcasts tag purges. Tags are batched, but every payload stays
-// well below PostgreSQL's NOTIFY payload limit.
+// NotifyPurge broadcasts tag purges without a durable generation. Tests and
+// administrative callers use it for stores that do not share one generation
+// sequence; CachePublisher uses NotifyPurgeAtGeneration.
 func NotifyPurge(ctx context.Context, pool *pgxpool.Pool, channel string, tags []string) error {
+	return NotifyPurgeAtGeneration(ctx, pool, channel, tags, 0)
+}
+
+// NotifyPurgeAtGeneration broadcasts tag purges at a durable generation. Tags
+// are batched, but every payload stays well below PostgreSQL's NOTIFY payload
+// limit.
+func NotifyPurgeAtGeneration(ctx context.Context, pool *pgxpool.Pool, channel string, tags []string, generation uint64) error {
 	if len(tags) == 0 {
 		return nil
 	}
 	tags = uniqueStrings(tags)
 	for _, batch := range tagBatches(tags) {
-		payload, err := json.Marshal(purgeMessage{Tags: batch})
+		payload, err := json.Marshal(purgeMessage{Tags: batch, Generation: generation})
 		if err != nil {
 			return err
 		}
@@ -96,14 +111,23 @@ type NotifyListener struct {
 	Redirects RedirectReloader
 	// Settings is reloaded on every purge notification, before the pages.
 	Settings RedirectReloader
-	OnError  func(error)
+	// PurgeGate is the front door's in-memory barrier for a shared store with
+	// durable generations. It is nil on the memory driver path.
+	PurgeGate *PurgeGate
+	OnError   func(error)
 
-	listened bool
+	listened           bool
+	reconciledFailures uint64
 }
 
 func (l *NotifyListener) Run(ctx context.Context) error {
 	for {
 		err := l.runOnce(ctx)
+		if l.PurgeGate != nil {
+			// A dropped LISTEN connection can have missed notifications, so the
+			// shared store stays closed to hits until the next reconciliation.
+			l.PurgeGate.block()
+		}
 		if ctx.Err() != nil {
 			return err
 		}
@@ -123,6 +147,7 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 	if channel == "" {
 		channel = NotifyChannel
 	}
+	applier, durable := l.generationApplier()
 	conn, err := l.Pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -130,6 +155,9 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 	defer conn.Release()
 	if _, err := conn.Exec(ctx, `LISTEN `+pgx.Identifier{channel}.Sanitize()); err != nil {
 		return err
+	}
+	if durable {
+		l.PurgeGate.block()
 	}
 	// Notifications sent while the connection was down are lost, so settings
 	// reload after every reconnect. The first connect needs none: the cache
@@ -140,14 +168,31 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 		}
 	}
 	l.listened = true
+	if durable {
+		if err := l.reconcileDurableWithRetry(ctx, applier); err != nil {
+			return err
+		}
+	}
 	for {
-		notification, err := conn.Conn().WaitForNotification(ctx)
+		if durable && l.redisRecoveryNeeded() {
+			if err := l.reconcileDurableWithRetry(ctx, applier); err != nil {
+				return err
+			}
+			continue
+		}
+		notification, err := waitForPurgeNotification(ctx, conn.Conn(), durable)
 		if err != nil {
+			if durable && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				continue
+			}
 			return err
 		}
 		var message purgeMessage
 		if err := json.Unmarshal([]byte(notification.Payload), &message); err != nil {
 			continue // a malformed payload is not a reason to stop invalidating content
+		}
+		if durable && message.Generation > 0 {
+			l.PurgeGate.require(message.Generation)
 		}
 		// Settings reload before the purge: a page rendered between the two
 		// would otherwise be cached with the old settings.
@@ -156,7 +201,12 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 				l.OnError(err)
 			}
 		}
-		if err := purgeWithRetry(ctx, l.Store, message.Tags, l.OnError); err != nil {
+		if durable && message.Generation > 0 {
+			err = l.purgeDurableWithRetry(ctx, applier, message.Tags, message.Generation)
+		} else {
+			err = purgeWithRetry(ctx, l.Store, message.Tags, l.OnError)
+		}
+		if err != nil {
 			return err
 		}
 		if l.Redirects != nil && reloadsRedirects(message.Tags) {
@@ -165,6 +215,150 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+type purgeGenerationApplier interface {
+	applyPurgeGenerations(context.Context, []deploy.PurgeGeneration) error
+}
+
+type failureCounter interface {
+	failureCount() uint64
+}
+
+func (l *NotifyListener) generationApplier() (purgeGenerationApplier, bool) {
+	if l.PurgeGate == nil {
+		return nil, false
+	}
+	applier, ok := l.Store.(purgeGenerationApplier)
+	return applier, ok
+}
+
+func (l *NotifyListener) failureCount() uint64 {
+	counter, ok := l.Store.(failureCounter)
+	if !ok {
+		return 0
+	}
+	return counter.failureCount()
+}
+
+func (l *NotifyListener) redisRecoveryNeeded() bool {
+	counter, ok := l.Store.(failureCounter)
+	if !ok {
+		return false
+	}
+	return counter.failureCount() != l.reconciledFailures || l.PurgeGate.minimum() == purgeGateBlocked
+}
+
+var errRedisChangedDuringPurge = errors.New("redis failed while purge generations were applied")
+
+// purgeDurableWithRetry applies one broadcast at its durable generation. The
+// gate is raised before the first attempt; while it is high, the front door
+// cannot serve a render that started before the publish as fresh.
+func (l *NotifyListener) purgeDurableWithRetry(ctx context.Context, applier purgeGenerationApplier, tags []string, generation uint64) error {
+	l.PurgeGate.require(generation)
+	purges := make([]deploy.PurgeGeneration, 0, len(tags))
+	for _, tag := range tags {
+		purges = append(purges, deploy.PurgeGeneration{Tag: tag, Generation: generation})
+	}
+	for attempt := 0; ; attempt++ {
+		if l.redisRecoveryNeeded() {
+			return l.reconcileDurableWithRetry(ctx, applier)
+		}
+		failures := l.failureCount()
+		err := applier.applyPurgeGenerations(ctx, purges)
+		if err == nil && l.failureCount() != failures {
+			err = errRedisChangedDuringPurge
+		}
+		if err == nil {
+			l.PurgeGate.trust()
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		l.PurgeGate.block()
+		if attempt == 0 && l.OnError != nil {
+			l.OnError(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(purgeRetryWaits[min(attempt, len(purgeRetryWaits)-1)]):
+		}
+	}
+}
+
+// reconcileDurableWithRetry reapplies every durable purge generation. It is
+// the recovery path after startup, a LISTEN reconnect or a Redis failure,
+// because either one can have missed an invalidation that PostgreSQL did keep.
+func (l *NotifyListener) reconcileDurableWithRetry(ctx context.Context, applier purgeGenerationApplier) error {
+	l.PurgeGate.block()
+	for attempt := 0; ; attempt++ {
+		err := l.reconcileDurable(ctx, applier)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		l.PurgeGate.block()
+		if attempt == 0 && l.OnError != nil {
+			l.OnError(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(purgeRetryWaits[min(attempt, len(purgeRetryWaits)-1)]):
+		}
+	}
+}
+
+func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGenerationApplier) error {
+	failures := l.failureCount()
+	generations, err := deploy.ReadPurgeGenerations(ctx, l.Pool)
+	if err != nil {
+		return err
+	}
+	var newest uint64
+	publicAPI := -1
+	for i, generation := range generations {
+		if generation.Tag == publicAPITag {
+			publicAPI = i
+		}
+		if generation.Generation > newest {
+			newest = generation.Generation
+		}
+	}
+	// Every publish purges the public API, whether or not its content tags name it.
+	if newest > 0 {
+		if publicAPI >= 0 {
+			generations[publicAPI].Generation = newest
+		} else {
+			generations = append(generations, deploy.PurgeGeneration{Tag: publicAPITag, Generation: newest})
+		}
+	}
+	if err := applier.applyPurgeGenerations(ctx, generations); err != nil {
+		return fmt.Errorf("apply durable purge generations: %w", err)
+	}
+	if l.failureCount() != failures {
+		return errRedisChangedDuringPurge
+	}
+	l.reconciledFailures = failures
+	l.PurgeGate.trust()
+	return nil
+}
+
+// redisReconcilePoll bounds how long a Redis failure reported outside the
+// listener (usually by a front-door read) waits for the next reconciliation.
+const redisReconcilePoll = time.Second
+
+func waitForPurgeNotification(ctx context.Context, conn *pgx.Conn, poll bool) (*pgconn.Notification, error) {
+	if !poll {
+		return conn.WaitForNotification(ctx)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, redisReconcilePoll)
+	defer cancel()
+	return conn.WaitForNotification(waitCtx)
 }
 
 // purgeRetryWaits space out retries of a failed purge; the last one repeats.

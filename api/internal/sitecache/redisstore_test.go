@@ -1,13 +1,21 @@
 package sitecache
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/deploy"
 )
 
 // twoRedisInstances opens two stores on one server, as two API instances would.
@@ -236,5 +244,180 @@ func TestRedisStoreUnreachableServerDoesNotStopStartup(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	if _, ok, err := store.Get(t.Context(), "/one/"); err == nil || ok {
 		t.Fatalf("get = ok %v err %v, want an error the front door treats as a miss", ok, err)
+	}
+}
+
+func TestRedisStoreAppliesDurablePurgeGenerations(t *testing.T) {
+	server := miniredis.RunT(t)
+	store, err := NewRedisStore("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:1", Generation: 42}}); err != nil {
+		t.Fatal(err)
+	}
+	if generation, _ := store.Generation(ctx); generation != 42 {
+		t.Fatalf("generation = %d, want the applied durable generation 42", generation)
+	}
+	if err := store.Set(ctx, "/old/", Entry{Body: []byte("old"), Tags: []string{"entry:1"}, Generation: 41}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(ctx, "/new/", Entry{Body: []byte("new"), Tags: []string{"entry:1"}, Generation: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if entry, _, _ := store.Get(ctx, "/old/"); !entry.Purged {
+		t.Fatal("render before durable generation 42 is fresh")
+	}
+	if entry, _, _ := store.Get(ctx, "/new/"); entry.Purged {
+		t.Fatal("render at durable generation 42 is purged")
+	}
+
+	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:2", Generation: 40}}); err != nil {
+		t.Fatal(err)
+	}
+	if generation, _ := store.Generation(ctx); generation != 42 {
+		t.Fatalf("generation = %d after an older purge, want 42", generation)
+	}
+}
+
+func TestRedisPurgeWithoutListenerIsReconciledAtStartup(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	server := miniredis.RunT(t)
+	cache, err := NewRedisStore("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	ctx := t.Context()
+	tag := "entry:no-listener-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := cache.Set(ctx, "/withdrawn/", Entry{Body: []byte("old"), Tags: []string{tag}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The notification is emitted before any listener connects, so PostgreSQL
+	// does not retain it. The durable generation is the only copy that survives.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return deploy.RecordTagsTx(ctx, tx, []string{tag})
+	}); err != nil {
+		t.Fatalf("record publish: %v", err)
+	}
+	publisher := CachePublisher{Pool: pool, Channel: channel}
+	if err := publisher.Publish(ctx, deploy.PublishEvent{Tags: []string{tag}}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	listenerCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	listener := &NotifyListener{Pool: pool, Store: cache, Channel: channel, PurgeGate: cache.PurgeGate()}
+	go func() { _ = listener.Run(listenerCtx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for cache.PurgeGate().minimum() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("listener did not finish the startup reconciliation")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	entry, ok, err := cache.Get(ctx, "/withdrawn/")
+	if err != nil || !ok {
+		t.Fatalf("get = ok %v err %v, want the retained entry", ok, err)
+	}
+	if !entry.Purged {
+		t.Fatal("entry published while no listener was connected is still fresh after startup reconciliation")
+	}
+}
+
+func TestRedisPurgeDuringOutageIsNotFreshAfterRecovery(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	server := miniredis.RunT(t)
+	cache, err := NewRedisStore("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+
+	renders := 0
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		renders++
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("X-Cache-Tags", "entry:withdrawn")
+		_, _ = fmt.Fprintf(w, "render %d", renders)
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{Origin: origin.URL, Cache: cache, PurgeGate: cache.PurgeGate(), Timeout: time.Second, CacheTTL: time.Minute})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	status, _, firstBody := request(t, app, http.MethodGet, "/withdrawn/", nil)
+	if status != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", status)
+	}
+
+	waits := purgeRetryWaits
+	purgeRetryWaits = []time.Duration{time.Hour}
+	t.Cleanup(func() { purgeRetryWaits = waits })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failed := make(chan error, 1)
+	listener := &NotifyListener{
+		Pool: pool, Store: cache, Channel: channel, PurgeGate: cache.PurgeGate(),
+		OnError: func(err error) {
+			select {
+			case failed <- err:
+			default:
+			}
+		},
+	}
+	go func() { _ = listener.Run(ctx) }()
+	listenQuery := `LISTEN "` + channel + `"`
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+			t.Fatalf("find listener: %v", err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("listener did not start listening")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	server.Close()
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return deploy.RecordTagsTx(ctx, tx, []string{"entry:withdrawn"})
+	}); err != nil {
+		t.Fatalf("record publish: %v", err)
+	}
+	publisher := CachePublisher{Pool: pool, Channel: channel}
+	if err := publisher.Publish(ctx, deploy.PublishEvent{Tags: []string{"entry:withdrawn"}}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	select {
+	case err := <-failed:
+		if err == nil {
+			t.Fatal("listener reported a nil purge failure")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener did not fail the purge while Redis was down")
+	}
+	if err := server.Restart(); err != nil {
+		t.Fatalf("restart redis: %v", err)
+	}
+	// The first failure pauses Redis calls for redisPause. The request after
+	// that pause must still render again because the purge retry is not due.
+	time.Sleep(redisPause + 100*time.Millisecond)
+
+	status, _, body := request(t, app, http.MethodGet, "/withdrawn/", nil)
+	if status != http.StatusOK {
+		t.Fatalf("second status = %d, want 200", status)
+	}
+	if string(body) == string(firstBody) {
+		t.Fatalf("served %q from before the publish after Redis recovered", body)
 	}
 }

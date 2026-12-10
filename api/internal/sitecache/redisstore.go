@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"gocms/api/internal/deploy"
 )
 
 const (
@@ -36,7 +38,7 @@ var errRedisPaused = errors.New("page cache redis is paused after a failure")
 // RedisStore is the shared page cache driver: every instance pointing at one
 // Redis (or Valkey) server reads and writes the same entries. Keys:
 //
-//	sill:pagecache:gen      purge generation counter
+//	sill:pagecache:gen      purge generation high-water mark
 //	sill:pagecache:purges   sorted set: tag scored by the generation of its last purge
 //	sill:pagecache:floor    entries rendered before this generation count as purged
 //	sill:pagecache:e:<key>  hash: d = gob-encoded Entry, g = render generation,
@@ -53,6 +55,11 @@ type RedisStore struct {
 	purgeLimit int
 	// pausedUntil is the UnixNano time until which calls skip Redis.
 	pausedUntil atomic.Int64
+	// failures counts real Redis call failures. The listener reconciles the
+	// durable generations whenever it changes, because a failover can lose a
+	// purge that Redis once acknowledged.
+	failures  atomic.Uint64
+	purgeGate *PurgeGate
 }
 
 // NewRedisStore builds a client for rawURL (redis:// or rediss://). It does not
@@ -73,7 +80,7 @@ func NewRedisStore(rawURL string) (*RedisStore, error) {
 	options.ReadTimeout = redisOpTimeout
 	options.WriteTimeout = redisOpTimeout
 	options.PoolTimeout = redisOpTimeout
-	return &RedisStore{client: redis.NewClient(options), purgeLimit: redisPurgeLimit}, nil
+	return &RedisStore{client: redis.NewClient(options), purgeLimit: redisPurgeLimit, purgeGate: NewPurgeGate()}, nil
 }
 
 // call runs op within redisOpTimeout and pauses Redis use for redisPause when
@@ -87,8 +94,20 @@ func (s *RedisStore) call(ctx context.Context, op func(context.Context) error) e
 	err := op(opCtx)
 	if err != nil && !errors.Is(err, redis.Nil) && ctx.Err() == nil {
 		s.pausedUntil.Store(time.Now().Add(redisPause).UnixNano())
+		s.failures.Add(1)
+		s.purgeGate.block()
 	}
 	return err
+}
+
+// PurgeGate returns the invalidation barrier the listener shares with the
+// front door for this store.
+func (s *RedisStore) PurgeGate() *PurgeGate {
+	return s.purgeGate
+}
+
+func (s *RedisStore) failureCount() uint64 {
+	return s.failures.Load()
 }
 
 func (s *RedisStore) Generation(ctx context.Context) (uint64, error) {
@@ -218,6 +237,65 @@ func (s *RedisStore) PurgeTags(ctx context.Context, tags []string) error {
 	return s.call(ctx, func(ctx context.Context) error {
 		return redisPurge.Run(ctx, s.client, keys, args...).Err()
 	})
+}
+
+// redisApplyPurge records purges at their durable PostgreSQL generations. The
+// generation key moves only up to a generation this script actually applied,
+// so a render that starts afterwards still races a later purge correctly.
+var redisApplyPurge = redis.NewScript(`
+local stored = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
+local highest = stored
+for i = 2, #ARGV, 2 do
+  local generation = tonumber(ARGV[i + 1])
+  local score = redis.call('ZSCORE', KEYS[2], ARGV[i])
+  if generation and ((not score) or tonumber(score) < generation) then
+    redis.call('ZADD', KEYS[2], generation, ARGV[i])
+  end
+  if generation and generation > highest then
+    highest = generation
+  end
+end
+if highest > stored then
+  redis.call('SET', KEYS[1], highest)
+end
+local over = redis.call('ZCARD', KEYS[2]) - tonumber(ARGV[1])
+if over > 0 then
+  local last = redis.call('ZRANGE', KEYS[2], over - 1, over - 1, 'WITHSCORES')
+  redis.call('ZREMRANGEBYRANK', KEYS[2], 0, over - 1)
+  local floor = tonumber(last[2])
+  if floor > (tonumber(redis.call('GET', KEYS[3]) or '0') or 0) then
+    redis.call('SET', KEYS[3], floor)
+  end
+end
+return highest
+`)
+
+// redisPurgeBatch bounds one Lua call during reconciliation. A failure before
+// the last batch leaves the gate closed and the whole reconciliation retries.
+const redisPurgeBatch = 500
+
+func (s *RedisStore) applyPurgeGenerations(ctx context.Context, purges []deploy.PurgeGeneration) error {
+	keys := []string{redisPrefix + "gen", redisPrefix + "purges", redisPrefix + "floor"}
+	for start := 0; start < len(purges); start += redisPurgeBatch {
+		batch := purges[start:min(start+redisPurgeBatch, len(purges))]
+		args := make([]any, 0, 1+2*len(batch))
+		args = append(args, s.purgeLimit)
+		for _, purge := range batch {
+			if purge.Tag == "" || purge.Generation == 0 {
+				continue
+			}
+			args = append(args, purge.Tag, strconv.FormatUint(purge.Generation, 10))
+		}
+		if len(args) == 1 {
+			continue
+		}
+		if err := s.call(ctx, func(ctx context.Context) error {
+			return redisApplyPurge.Run(ctx, s.client, keys, args...).Err()
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete drops a key outright, stale copy included.

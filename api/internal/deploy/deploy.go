@@ -62,6 +62,12 @@ type Settings struct {
 	Signer     *botauth.Signer
 }
 
+// PurgeGeneration is the durable generation at which a tag was last purged.
+type PurgeGeneration struct {
+	Tag        string
+	Generation uint64
+}
+
 // PublishEvent is one settled batch of content changes.
 type PublishEvent struct {
 	Reason    string
@@ -139,16 +145,60 @@ func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags [
 	return err
 }
 
-// RecordTagsTx upserts pending publish tags. A repeated tag moves forward to
-// the newest write's timestamp.
+// RecordTagsTx upserts pending publish tags and bumps their durable purge
+// generations. A repeated tag moves forward to the newest write's timestamp.
 func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	for _, tag := range uniqueTags(tags) {
+	tags = uniqueTags(tags)
+	if len(tags) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = generation + 1 WHERE id = true RETURNING generation)
+		INSERT INTO purge_generations (tag, generation)
+		SELECT tags.tag, tick.generation FROM unnest($1::text[]) AS tags(tag), tick
+		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, tags); err != nil {
+		return err
+	}
+	for _, tag := range tags {
 		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag) VALUES ($1)
 			ON CONFLICT (tag) DO UPDATE SET changed_at = now()`, tag); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ReadPurgeGenerations returns the durable generation of every purged tag.
+func ReadPurgeGenerations(ctx context.Context, pool *pgxpool.Pool) ([]PurgeGeneration, error) {
+	rows, err := pool.Query(ctx, `SELECT tag, generation FROM purge_generations`)
+	if err != nil {
+		return nil, fmt.Errorf("read purge generations: %w", err)
+	}
+	defer rows.Close()
+	generations := []PurgeGeneration{}
+	for rows.Next() {
+		var generation PurgeGeneration
+		var value int64
+		if err := rows.Scan(&generation.Tag, &value); err != nil {
+			return nil, fmt.Errorf("read purge generation: %w", err)
+		}
+		generation.Generation = uint64(value)
+		generations = append(generations, generation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read purge generations: %w", err)
+	}
+	return generations, nil
+}
+
+// LatestPurgeGeneration returns the current durable purge generation. It is
+// non-zero before the first content write, so every publish uses the same
+// sequence.
+func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, error) {
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT generation FROM purge_generation_state WHERE id = true`).Scan(&generation); err != nil {
+		return 0, fmt.Errorf("read latest purge generation: %w", err)
+	}
+	return uint64(generation), nil
 }
 
 // Trigger queues a publish now (the admin "Deploy" button).
