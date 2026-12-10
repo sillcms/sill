@@ -167,6 +167,19 @@ func main() {
 	if err := backupStore.Recover(ctx); err != nil {
 		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
 	}
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		backupStore.Heartbeat(ctx, func(err error) {
+			slog.Warn("server heartbeat", "event", "backups.heartbeat_failed", "err", err)
+		})
+	}()
+	// A clean exit deletes this server's heartbeat, so a restore elsewhere
+	// need not wait for it to go stale.
+	defer func() {
+		stop()
+		<-heartbeatDone
+	}()
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}

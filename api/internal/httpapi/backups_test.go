@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -319,5 +320,69 @@ func createEntryWithStatusForBackup(t *testing.T, app *fiber.App, body string) {
 	id := dataOf[content.Entry](t, out).ID.String()
 	if code, out := request(t, app, http.MethodPost, "/api/v1/admin/entries/"+id+"/status", adminToken, `{"status":"published"}`); code != http.StatusOK {
 		t.Fatalf("publish entry = %d %s", code, out)
+	}
+}
+
+func startOtherServer(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	other := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO server_heartbeats (id, hostname) VALUES ($1, 'api-2')`, other); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_heartbeats WHERE id = $1`, other)
+	})
+}
+
+func TestRestoreRefusesWhileAnotherServerIsRunningUnlessForced(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	b := takeBackup(t, env)
+	startOtherServer(t, env.pool)
+
+	_, out := request(t, env.app, http.MethodGet, "/api/v1/admin/backups/"+b.ID.String()+"/restore-preview", adminToken, "")
+	if p := dataOf[backups.Preview](t, out); p.CanRestore || len(p.Problems) != 1 || !strings.Contains(p.Problems[0], "api-2") {
+		t.Fatalf("preview with another server running = %s", out)
+	}
+	path := "/api/v1/admin/backups/" + b.ID.String() + "/restore"
+	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
+	if code, out := request(t, env.app, http.MethodPost, path, adminToken, string(confirm)); code != http.StatusConflict ||
+		!strings.Contains(string(out), "API server is running") {
+		t.Fatalf("restore with another server running = %d %s, want 409", code, out)
+	}
+	forced, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b), "force": true})
+	code, out := request(t, env.app, http.MethodPost, path, adminToken, string(forced))
+	if code != http.StatusAccepted {
+		t.Fatalf("forced restore = %d %s", code, out)
+	}
+	run := dataOf[backups.Run](t, out)
+	if err := backups.NewRunWorker(env.store).Work(t.Context(), &river.Job[backups.RunArgs]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 1},
+		Args:   backups.RunArgs{RunID: run.ID, Force: true},
+	}); err != nil {
+		t.Fatalf("forced restore job: %v", err)
+	}
+	if run, err := env.store.GetRun(t.Context(), run.ID); err != nil || run.Status != "succeeded" {
+		t.Fatalf("forced restore run = %+v, err %v", run, err)
+	}
+}
+
+func TestRestoreJobRefusesWhenAnotherServerStartedAfterItWasQueued(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	b := takeBackup(t, env)
+	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
+	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm))
+	if code != http.StatusAccepted {
+		t.Fatalf("restore = %d %s", code, out)
+	}
+	run := dataOf[backups.Run](t, out)
+	startOtherServer(t, env.pool)
+	if err := runRestoreJob(t, env.store, run.ID); err == nil {
+		t.Fatal("restore job ran with another server up")
+	}
+	run, err := env.store.GetRun(t.Context(), run.ID)
+	if err != nil || run.Status != "failed" || !strings.Contains(run.Error, "API server is running") || run.PreRestoreBackupID != nil {
+		t.Fatalf("restore run = %+v, err %v; want refused before backing up the site", run, err)
 	}
 }
