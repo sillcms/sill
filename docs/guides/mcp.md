@@ -6,7 +6,7 @@ The endpoint is private. Do not expose the admin API port on the public internet
 
 ## Get a token
 
-Create a user with `cms user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
+Create a user with `sill user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
 
 Set it in the shell that starts the MCP client:
 

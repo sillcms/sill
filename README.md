@@ -30,7 +30,7 @@ cd api && go run ./cmd/server   # migrations, API, jobs and the public front doo
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
 
-`cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
+`sill user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
 
 Or run the whole stack in containers:
 
@@ -83,7 +83,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
 | **Themes** | `starter` and `business`, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
-| **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `cms` CLI for users and JSON Lines import and export |
+| **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
 Coming next: passkeys, single sign-on, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
 
