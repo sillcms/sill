@@ -2,12 +2,17 @@ package main
 
 import "context"
 
-// stopThenForget runs each stop in order and only then stopHeartbeat. The
-// server must count as running until it can no longer write, or a restore on
-// another server could start while one of its writes is still in flight.
+// stopThenForget runs every stop in order and cancels the heartbeat only if
+// they all succeed. A failed stop can leave writes in flight, so its heartbeat
+// row must remain until it goes stale.
 func stopThenForget(ctx context.Context, stopHeartbeat func(), stops ...func(context.Context) error) {
-	defer stopHeartbeat()
+	failed := false
 	for _, stop := range stops {
-		_ = stop(ctx) // shutting down regardless; a timed-out stop leaves nothing to retry
+		if stop(ctx) != nil {
+			failed = true
+		}
+	}
+	if !failed {
+		stopHeartbeat()
 	}
 }

@@ -2,12 +2,28 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"gocms/api/internal/backups"
 	"gocms/api/internal/testdb"
 )
+
+func TestStopThenForgetKeepsHeartbeatWhenShutdownFails(t *testing.T) {
+	forgot := false
+	reachedLastStop := false
+	stopThenForget(t.Context(), func() { forgot = true },
+		func(context.Context) error { return errors.New("shutdown timed out") },
+		func(context.Context) error { reachedLastStop = true; return nil },
+	)
+	if forgot {
+		t.Error("heartbeat was cancelled after a failed shutdown")
+	}
+	if !reachedLastStop {
+		t.Error("a failed shutdown prevented the remaining stops from running")
+	}
+}
 
 func TestHeartbeatStaysUntilTheServersAndJobsHaveStopped(t *testing.T) {
 	pool := testdb.Open(t)
