@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"crypto/hmac"
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
@@ -99,6 +102,12 @@ func verifyPassword(password, encoded string) bool {
 	if isBcryptHash(encoded) {
 		return bcryptCompareHashAndPassword([]byte(encoded), []byte(password)) == nil
 	}
+	if isWordPressBcryptHash(encoded) {
+		return bcryptCompareHashAndPassword([]byte(encoded[len("$wp"):]), []byte(wordPressPrehash(password))) == nil
+	}
+	if isPHPassHash(encoded) {
+		return constantTimeCompare([]byte(phpassHash(password, encoded)), []byte(encoded)) == 1
+	}
 	parsed, ok := parseArgon2idHash(encoded)
 	if !ok {
 		return false
@@ -120,7 +129,7 @@ func verifyLoginPassword(password string, encoded *string) bool {
 }
 
 func passwordNeedsRehash(encoded string) bool {
-	if isBcryptHash(encoded) {
+	if isBcryptHash(encoded) || isWordPressBcryptHash(encoded) || isPHPassHash(encoded) {
 		return true
 	}
 	parsed, ok := parseArgon2idHash(encoded)
@@ -132,6 +141,70 @@ func passwordNeedsRehash(encoded string) bool {
 
 func isBcryptHash(encoded string) bool {
 	return strings.HasPrefix(encoded, "$2")
+}
+
+// WordPress 6.8 and later store "$wp" followed by a bcrypt hash of the
+// base64 HMAC-SHA384 of the password, which keeps long passwords within
+// bcrypt's 72-byte limit.
+func isWordPressBcryptHash(encoded string) bool {
+	return strings.HasPrefix(encoded, "$wp$2")
+}
+
+func wordPressPrehash(password string) string {
+	mac := hmac.New(sha512.New384, []byte("wp-sha384"))
+	mac.Write([]byte(password))
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// WordPress before 6.8 stored phpass portable hashes: "$P$" (or "$H$" from
+// phpBB-era installs), a cost character, an 8-character salt and an iterated
+// MD5 digest. phpass allows up to 2^30 rounds, but WordPress uses 2^13 and
+// phpBB 2^11; the lower cap keeps one sign-in attempt from tying up a CPU.
+func isPHPassHash(encoded string) bool {
+	if len(encoded) != 34 || (encoded[:3] != "$P$" && encoded[:3] != "$H$") {
+		return false
+	}
+	countLog2 := strings.IndexByte(phpassAlphabet, encoded[3])
+	return countLog2 >= 7 && countLog2 <= 16
+}
+
+const phpassAlphabet = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+func phpassHash(password, setting string) string {
+	sum := md5.Sum([]byte(setting[4:12] + password))
+	for range 1 << strings.IndexByte(phpassAlphabet, setting[3]) {
+		sum = md5.Sum(append(sum[:], password...))
+	}
+	return setting[:12] + phpassEncode64(sum[:])
+}
+
+// phpassEncode64 is phpass's own little-endian base64 variant, which differs
+// from encoding/base64 in both alphabet and bit order.
+func phpassEncode64(input []byte) string {
+	var out strings.Builder
+	for i := 0; i < len(input); {
+		value := int(input[i])
+		i++
+		out.WriteByte(phpassAlphabet[value&0x3f])
+		if i < len(input) {
+			value |= int(input[i]) << 8
+		}
+		out.WriteByte(phpassAlphabet[(value>>6)&0x3f])
+		if i >= len(input) {
+			break
+		}
+		i++
+		if i < len(input) {
+			value |= int(input[i]) << 16
+		}
+		out.WriteByte(phpassAlphabet[(value>>12)&0x3f])
+		if i >= len(input) {
+			break
+		}
+		i++
+		out.WriteByte(phpassAlphabet[(value>>18)&0x3f])
+	}
+	return out.String()
 }
 
 // A syntactically valid bcrypt hash used only for timing work. Invalid logins
@@ -151,11 +224,14 @@ func equalizePasswordWork(password string) {
 }
 
 func equalizeOtherPasswordWork(password, encoded string) {
-	if isBcryptHash(encoded) {
+	switch {
+	case isBcryptHash(encoded) || isWordPressBcryptHash(encoded):
 		_ = derivePasswordKey(password, make([]byte, passwordSaltLen), argonTime, argonMemory, argonThreads, passwordKeyLen)
-		return
+	case isPHPassHash(encoded):
+		equalizePasswordWork(password)
+	default:
+		_ = bcryptCompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
 	}
-	_ = bcryptCompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
 }
 
 func derivePasswordKey(password string, salt []byte, timeCost, memory uint32, threads uint8, keyLen uint32) []byte {
