@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 // resetLink prints a one-time password reset link, the way to give a person
 // their first password until the CMS can send mail.
 func resetLink(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("cms user reset-link", "usage: cms user reset-link [--admin-url <url>] <email>", stderr)
+	flags := newFlagSet("sill user reset-link", "usage: sill user reset-link [--admin-url <url>] <email>", stderr)
 	adminURL := flags.String("admin-url", envOr("ADMIN_URL", "http://localhost:5173"), "base URL of the admin app")
 	if err := parseFlags(flags, args); err != nil {
 		return err
@@ -60,7 +60,7 @@ func envOr(key, fallback string) string {
 }
 
 func createUser(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("cms user create", "usage: cms user create --email <email> --name <name> --role <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user create", "usage: sill user create --email <email> --name <name> --role <administrator|editor|author|contributor>", stderr)
 	email := flags.String("email", "", "user email")
 	name := flags.String("name", "", "display name")
 	roleName := flags.String("role", "", "administrator, editor, author or contributor")
@@ -103,7 +103,7 @@ func createUser(args []string, stdout, stderr io.Writer) error {
 }
 
 func listUsers(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("cms users list", "usage: cms users list", stderr)
+	flags := newFlagSet("sill users list", "usage: sill users list", stderr)
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func listUsers(args []string, stdout, stderr io.Writer) error {
 }
 
 func setUserRole(args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("cms user set-role", "usage: cms user set-role <email> <administrator|editor|author|contributor>", stderr)
+	flags := newFlagSet("sill user set-role", "usage: sill user set-role <email> <administrator|editor|author|contributor>", stderr)
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}

@@ -175,7 +175,7 @@ func TestAgentCatalogsServedWithoutRenderer(t *testing.T) {
 		t.Fatalf("decode agent skills index: %v", err)
 	}
 	if index.Schema != "https://schemas.agentskills.io/discovery/0.2.0/schema.json" || len(index.Skills) != 1 || index.Skills[0].Name != "gocms-content" || index.Skills[0].Type != "skill-md" {
-		t.Fatalf("agent skills index = %+v, want v0.2 Go CMS skill", index)
+		t.Fatalf("agent skills index = %+v, want v0.2 Sill skill", index)
 	}
 	_, _, artifact := request(t, app, http.MethodGet, index.Skills[0].URL, nil)
 	digest := sha256.Sum256(artifact)

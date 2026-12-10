@@ -32,7 +32,7 @@ func (s *Store) ExportPage(ctx context.Context, lang string, after uuid.UUID, li
 }
 
 // ExportJSONL writes entries in lang, or all languages when lang is "", to w
-// as one JSON object per line in id order: the format `cms entries import`
+// as one JSON object per line in id order: the format `sill entries import`
 // reads. keep, when not nil, skips the entries it returns false for.
 // progress, when not nil, runs after each page with the number written so
 // far. It returns the number of entries written.

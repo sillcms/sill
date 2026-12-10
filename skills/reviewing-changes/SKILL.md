@@ -1,7 +1,7 @@
 ---
 name: reviewing-changes
 description: >-
-  Review one change to this Go CMS (a delegate's branch, a worktree or a pull request) for real bugs,
+  Review one change to Sill (a delegate's branch, a worktree or a pull request) for real bugs,
   regressions, spec gaps and AGENTS.md violations. Enumerate candidate issues across the whole diff,
   verify each against the code, then return line-anchored findings and a verdict. Read-only. Use for
   the second-model review every Devin task gets before it lands, and for pull request review. Do NOT

@@ -1301,7 +1301,7 @@ export interface paths {
         put?: never;
         /**
          * Start a content export
-         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `cms entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).
+         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `sill entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).
          */
         post: operations["startExport"];
         delete?: never;

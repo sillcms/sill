@@ -1,6 +1,6 @@
 # Notice
 
-Parts of this skill adapt material from [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) at commit d68d80aec298e1b74b37c2a472c002b5217248b3 (skills `golang-modernize`, `golang-dependency-management` and `golang-refactoring`), used under the MIT License below: the deprecated-API table, the order of work when modernizing, the before/after idioms for `errors.AsType`, `new(expr)`, `sync.WaitGroup.Go`, `strings.SplitSeq`, `t.Context`, `b.Loop` and `omitzero`, and the toolchain and dependency-update commands. Everything else, including the examples drawn from this repository's code, was written for go-cms.
+Parts of this skill adapt material from [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) at commit d68d80aec298e1b74b37c2a472c002b5217248b3 (skills `golang-modernize`, `golang-dependency-management` and `golang-refactoring`), used under the MIT License below: the deprecated-API table, the order of work when modernizing, the before/after idioms for `errors.AsType`, `new(expr)`, `sync.WaitGroup.Go`, `strings.SplitSeq`, `t.Context`, `b.Loop` and `omitzero`, and the toolchain and dependency-update commands. Everything else, including the examples drawn from this repository's code, was written for Sill.
 
 ```text
 MIT License
