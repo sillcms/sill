@@ -39,11 +39,19 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SESSION_ENCRYPTION_KEY` | required in production | Secret (at least 16 characters) encrypting rotated session successor tokens in the database. Use a dedicated long random value independent of `PUBLIC_TOKEN`; in development, empty generates a random key for each process |
 | `TWO_FACTOR_ENABLED` | `false` | Enables the two-step verification API. It is off by default until the admin screens ship. While off, sign-in skips the authenticator code even for enrolled users; turning it back on restores the code step for them |
 | `TOTP_ENCRYPTION_KEY` | required in production when enabled | Secret (at least 16 characters) encrypting authenticator TOTP secrets in the database; use an independent long random value. In development, empty generates a random key for each process. Changing the key makes existing authenticator secrets unreadable, so the code step returns 409 `two-step verification key changed`; set a fixed key in development before enrolling. A changed key cannot recover existing rows: remove them from `user_totp` on the development database and enroll again |
-| `TOTP_ISSUER` | `Go CMS` | Issuer authenticator apps show for CMS accounts |
+| `TOTP_ISSUER` | `Sill` | Issuer authenticator apps show for CMS accounts |
 | `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
 | `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
 | `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
 | `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
+| `MAIL_DRIVER` | empty (no email) | How the server sends email: `smtp`, `log` or empty. Empty keeps notifications in the admin only and makes email change requests and admin-sent password resets answer 503. `log` writes every message, body and links included, to the log instead of sending it; it needs `APP_ENV=development` |
+| `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>` |
+| `SMTP_HOST` | required for `smtp` | SMTP server host |
+| `SMTP_PORT` | `587` | SMTP server port |
+| `SMTP_TLS` | `starttls` | `starttls` upgrades the connection with STARTTLS (usually port 587) and refuses to send when the server does not offer it, unless `SMTP_HOST` is a loopback address such as `localhost`; `tls` speaks TLS from the start (usually port 465) |
+| `SMTP_USERNAME` | empty | SMTP user name; empty skips authentication |
+| `SMTP_PASSWORD` | empty | SMTP password |
+| `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
 | `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
@@ -79,7 +87,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |
 | `NOT_FOUND_BEACON_URL` | empty | For a static export (`OUTPUT=static`) served by another host: the absolute URL of the front door's not-found beacon, `https://<front door>/api/public/v1/not-found`. The exported 404 page then reports each missing path there, so the not-found log keeps filling. Read when the site is built. The CMS's own static builds never pass it, because the front door logs the 404s it serves itself; see [Hosting](../guides/hosting.md#static-mode-on-other-hosts) |
-| `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
+| `SITE_NAME` | `Sill` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |

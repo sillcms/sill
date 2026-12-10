@@ -120,13 +120,13 @@ The second command prints a status. A CMS-generated `404` is expected before con
 
 ## Create the first administrator
 
-The `api` image does not include the `cms` operations CLI. Run it from the repository checkout on the host, where compose exposes PostgreSQL on `127.0.0.1:5442`:
+The `api` image does not include the `sill` operations CLI. Run it from the repository checkout on the host, where compose exposes PostgreSQL on `127.0.0.1:5442`:
 
 ```sh
 POSTGRES_PASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)
 cd api
 DATABASE_URL="postgres://cms:${POSTGRES_PASSWORD}@127.0.0.1:5442/cms?sslmode=disable" \
-  go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
+  go run ./cmd/sill user create --email you@example.com --name "You" --role administrator
 ```
 
 The command prints a `cms_...` API token once. Store it as a secret; only its hash is stored. The token authenticates to the admin API on the private `8795` listener.

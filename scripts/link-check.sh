@@ -34,8 +34,8 @@ trap cleanup EXIT
 
 pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null
 
-(cd api && go build -o "$work/server" ./cmd/server && go build -o "$work/cms" ./cmd/cms)
-admin_token=$("$work/cms" user create --email link-check@example.test --name "Link check" --role administrator |
+(cd api && go build -o "$work/server" ./cmd/server && go build -o "$work/sill" ./cmd/sill)
+admin_token=$("$work/sill" user create --email link-check@example.test --name "Link check" --role administrator |
   sed -n 's/^token: //p')
 pg_url_exec LINK_CHECK psql -v ON_ERROR_STOP=1 -qc "INSERT INTO languages (code, url_prefix) VALUES ('de', 'de')" >/dev/null
 

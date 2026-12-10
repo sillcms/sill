@@ -42,7 +42,7 @@ func NewAgentCatalogHandler(endpoint, siteURL string, publicAPI bool) http.Handl
 		"skills": []map[string]string{{
 			"name":        "gocms-content",
 			"type":        "skill-md",
-			"description": "Manage Go CMS content through its authenticated MCP tools.",
+			"description": "Manage Sill content through its authenticated MCP tools.",
 			"url":         agentSkillPath,
 			"digest":      "sha256:" + hex.EncodeToString(digest[:]),
 		}},
@@ -67,7 +67,7 @@ func NewARDHandler(mcpEndpoint, siteURL string, publicAPI bool) http.Handler {
 
 func agentSkillDocument(endpoint string, tools []toolMetadata) []byte {
 	var document strings.Builder
-	fmt.Fprintf(&document, "---\nname: gocms-content\ndescription: Manage Go CMS content through its authenticated MCP tools.\nmetadata:\n  mcp-endpoint: %s\n---\n\n# Go CMS content\n\nConnect to the authenticated MCP server at %s.\n\n## Tools\n\n", endpoint, endpoint)
+	fmt.Fprintf(&document, "---\nname: gocms-content\ndescription: Manage Sill content through its authenticated MCP tools.\nmetadata:\n  mcp-endpoint: %s\n---\n\n# Sill content\n\nConnect to the authenticated MCP server at %s.\n\n## Tools\n\n", endpoint, endpoint)
 	for _, tool := range tools {
 		fmt.Fprintf(&document, "- `%s`: %s\n", tool.Name, tool.Description)
 	}
@@ -118,7 +118,7 @@ func (h agentCatalogHandler) agentDiscovery(r *http.Request) map[string]any {
 	if h.endpoint != "" {
 		services["mcp"] = map[string]string{"url": h.endpoint, "type": "streamable-http"}
 	}
-	return map[string]any{"name": "Go CMS", "description": "Public interfaces for Go CMS content.", "services": services}
+	return map[string]any{"name": "Sill", "description": "Public interfaces for Sill content.", "services": services}
 }
 
 func (h agentCatalogHandler) ardCatalog(r *http.Request) map[string]any {
@@ -126,10 +126,10 @@ func (h agentCatalogHandler) ardCatalog(r *http.Request) map[string]any {
 	publisher := h.publisher()
 	if h.publicAPI {
 		// ARD v0.91 requires identifier, displayName, type, and an absolute url.
-		entries = append(entries, map[string]string{"identifier": "urn:air:" + publisher + ":public-api", "displayName": "Go CMS Public API", "type": "application/vnd.oai.openapi+json", "url": h.publicURL("/openapi.json")})
+		entries = append(entries, map[string]string{"identifier": "urn:air:" + publisher + ":public-api", "displayName": "Sill Public API", "type": "application/vnd.oai.openapi+json", "url": h.publicURL("/openapi.json")})
 	}
 	if h.endpoint != "" {
-		entries = append(entries, map[string]string{"identifier": "urn:air:" + publisher + ":mcp", "displayName": "Go CMS MCP server", "type": "application/mcp-server-card+json", "url": h.publicURL("/.well-known/mcp/server-card.json")})
+		entries = append(entries, map[string]string{"identifier": "urn:air:" + publisher + ":mcp", "displayName": "Sill MCP server", "type": "application/mcp-server-card+json", "url": h.publicURL("/.well-known/mcp/server-card.json")})
 	}
 	return map[string]any{"specVersion": ardSpecification, "entries": entries}
 }
