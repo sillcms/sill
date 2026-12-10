@@ -16,7 +16,7 @@ interface Props {
 const { entry, settings } = Astro.props;
 const home = isHomeEntry(entry, settings);
 const headerMenu = home ? await loadMenu(HEADER_MENU, entry.lang) : null;
-const cta = home ? navLinks(headerMenu, [])[0] : undefined;
+const cta = home ? navLinks(headerMenu, []).find((link) => link.href) : undefined;
 const heroCandidate = heroImageSrc(entry.seo.og_image ?? "", mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
 const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "medium" });

@@ -5,10 +5,29 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/media"
 )
+
+// folderQuery reads an optional folder id from the query string. An absent
+// value reports set false; "root" names the library root.
+func folderQuery(c fiber.Ctx, name string) (set bool, id *uuid.UUID, err error) {
+	raw := c.Query(name)
+	switch raw {
+	case "":
+		return false, nil, nil
+	case "root":
+		return true, nil, nil
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return false, nil, media.ValidationError{Msg: name + " must be a folder id or root", Field: name}
+	}
+	return true, &parsed, nil
+}
 
 func registerMediaRoutes(adm fiber.Router, d Deps) {
 	adm.Post("/media", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
@@ -24,8 +43,16 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		defer in.Close()
+		var folderID *uuid.UUID
+		if raw := c.FormValue("folder_id"); raw != "" {
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return media.ValidationError{Msg: "folder_id is not a valid id", Field: "folder_id"}
+			}
+			folderID = &id
+		}
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.Create(c.Context(), file.Filename, c.FormValue("alt"), c.FormValue("caption"), in, d.MediaMaxBytes, u)
+		item, err := d.Media.Create(c.Context(), file.Filename, c.FormValue("alt"), c.FormValue("caption"), folderID, in, d.MediaMaxBytes, u)
 		var validation media.ValidationError
 		if errors.As(err, &validation) && validation.Msg == "file is too large" {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, validation.Msg)
@@ -37,9 +64,10 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Post("/media/uploads", auth.Require(auth.CapMediaUpload), idempotentCreate(d), func(c fiber.Ctx) error {
 		type uploadInput struct {
-			Filename    string `json:"filename"`
-			ContentType string `json:"content_type"`
-			Size        int64  `json:"size"`
+			Filename    string     `json:"filename"`
+			ContentType string     `json:"content_type"`
+			Size        int64      `json:"size"`
+			FolderID    *uuid.UUID `json:"folder_id"`
 		}
 		body, err := bindBody[uploadInput](c)
 		if err != nil {
@@ -52,7 +80,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "file is too large")
 		}
 		u, _ := auth.UserFromContext(c)
-		grant, err := d.Media.CreateSignedUpload(c.Context(), body.Filename, body.ContentType, body.Size, d.MediaMaxBytes, u)
+		grant, err := d.Media.CreateSignedUpload(c.Context(), body.Filename, body.ContentType, body.FolderID, body.Size, d.MediaMaxBytes, u)
 		if errors.Is(err, media.ErrSignedUploadsUnsupported) {
 			return fiber.NewError(fiber.StatusNotImplemented, "signed uploads require MEDIA_DRIVER=s3")
 		}
@@ -81,49 +109,127 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		var items []media.Item
-		lang := c.Query("lang")
-		if q := strings.TrimSpace(c.Query("q")); q != "" {
-			items, err = d.Media.Search(c.Context(), q, lang, limit, offset)
-		} else if lang == "" {
-			items, err = d.Media.List(c.Context(), limit, offset)
-		} else {
-			items, err = d.Media.ListLocalized(c.Context(), limit, offset, lang)
-		}
+		inFolder, folderID, err := folderQuery(c, "folder_id")
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, items)
+		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Limit: limit, Offset: offset})
+		if err != nil {
+			return err
+		}
+		return c.JSON(page)
+	})
+	adm.Get("/media/folders", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		_, parentID, err := folderQuery(c, "parent_id")
+		if err != nil {
+			return err
+		}
+		list, total, err := d.Media.ListFolders(c.Context(), parentID, limit, offset)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list, "total": total})
+	})
+	adm.Post("/media/folders", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		in, err := bindBody[media.FolderInput](c)
+		if err != nil {
+			return err
+		}
+		f, err := d.Media.CreateFolder(c.Context(), in)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, f)
+	})
+	adm.Get("/media/folders/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		f, err := d.Media.GetFolder(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, f)
+	})
+	adm.Patch("/media/folders/:id", auth.Require(auth.CapMediaManageAny), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type folderPatch struct {
+			Name     *string            `json:"name"`
+			ParentID content.OptionalID `json:"parent_id"`
+		}
+		body, err := bindBody[folderPatch](c)
+		if err != nil {
+			return err
+		}
+		f, err := d.Media.UpdateFolder(c.Context(), id, media.FolderPatch{Name: body.Name, SetParent: body.ParentID.Set, ParentID: body.ParentID.ID})
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, f)
+	})
+	adm.Delete("/media/folders/:id", auth.Require(auth.CapMediaManageAny), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		if err := d.Media.DeleteFolder(c.Context(), id); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Post("/media/move", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		type moveInput struct {
+			IDs      []uuid.UUID        `json:"ids"`
+			FolderID content.OptionalID `json:"folder_id"`
+		}
+		body, err := bindBody[moveInput](c)
+		if err != nil {
+			return err
+		}
+		if !body.FolderID.Set {
+			return media.ValidationError{Msg: "folder_id is required; use null for the library root", Field: "folder_id"}
+		}
+		u, _ := auth.UserFromContext(c)
+		if err := d.Media.Move(c.Context(), body.IDs, body.FolderID.ID, u); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Get("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		item, err := d.Media.GetDetail(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, item)
 	})
 	adm.Patch("/media/:id", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err
 		}
-		type textPatch struct {
-			Alt     *string `json:"alt"`
-			Caption *string `json:"caption"`
+		type mediaPatch struct {
+			Alt      *string            `json:"alt"`
+			Caption  *string            `json:"caption"`
+			FolderID content.OptionalID `json:"folder_id"`
 		}
-		body, err := bindBody[textPatch](c)
+		body, err := bindBody[mediaPatch](c)
 		if err != nil {
 			return err
-		}
-		if body.Alt == nil && body.Caption == nil {
-			return media.ValidationError{Msg: "alt or caption is required"}
-		}
-		current, err := d.Media.Get(c.Context(), id)
-		if err != nil {
-			return err
-		}
-		text := media.Text{Alt: current.Alt, Caption: current.Caption}
-		if body.Alt != nil {
-			text.Alt = *body.Alt
-		}
-		if body.Caption != nil {
-			text.Caption = *body.Caption
 		}
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.UpdateText(c.Context(), id, "", text, u)
+		item, err := d.Media.Update(c.Context(), id, media.Patch{Alt: body.Alt, Caption: body.Caption, SetFolder: body.FolderID.Set, FolderID: body.FolderID.ID}, u)
 		if err != nil {
 			return err
 		}

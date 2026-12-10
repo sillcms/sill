@@ -97,6 +97,9 @@ type Config struct {
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
+	// CDNTagHeader, when set, repeats a cached page's tags in this response
+	// header so a CDN in front can purge them by tag.
+	CDNTagHeader string
 }
 
 // SiteBehavior is the part of the site settings the front door applies itself.
@@ -122,6 +125,8 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
+	cdnTagHeader     string
+	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
 	static           *staticFiles
@@ -130,6 +135,7 @@ type frontDoor struct {
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
 	searchLimiter    *publicAPIRateLimiter
+	beaconLimiter    *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
@@ -226,10 +232,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
 		now: now, media: cfg.Media, static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
+		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
 		metrics: metrics, siteBehavior: cfg.SiteBehavior,
 	}
@@ -285,6 +293,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token"} {
 		app.All(path, door.handleOAuthAPI)
 	}
+	app.Post(notFoundBeaconPath, door.handleNotFoundBeacon)
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
@@ -338,6 +347,8 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 func (d *frontDoor) serveRobots(c fiber.Ctx, body string, head bool) error {
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	// Saving the site settings publishes the site tag.
+	d.setCDNTags(c, []string{"site"})
 	if head {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
@@ -363,6 +374,9 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	// Browser uploads land under pending/ before they are checked.
 	if strings.HasPrefix(key, "pending/") {
 		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if tag := mediaTag("/media/" + key); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	if public, ok := d.media.(mediaPublicURLer); ok {
 		if target := public.PublicURL(key); target != "" {
@@ -504,6 +518,8 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
+		// Static files carry no page tags; in static mode every publish purges site.
+		d.setCDNTags(c, []string{"site"})
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
 	if method != http.MethodGet && method != http.MethodHead {
@@ -558,6 +574,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if err != nil || resp == nil {
 			return badGateway(c)
 		}
+		d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
 
@@ -620,6 +637,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		_ = d.cache.Set(requestContext(c), cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
+	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
@@ -658,6 +676,9 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		}
 		_ = d.cache.Set(requestContext(c), key, entry)
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
+	}
+	if tag := mediaTag(c.Query("href")); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
@@ -744,6 +765,7 @@ func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) erro
 	if d.redirectHits != nil {
 		d.redirectHits.RecordHit(redirect.ID)
 	}
+	d.setCDNTags(c, []string{"redirects"})
 	return writeRedirect(c, redirect)
 }
 
@@ -779,6 +801,7 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	d.setCDNTags(c, entry.Tags)
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -796,6 +819,7 @@ func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, imageCacheControl)
+	d.setCDNTags(c, entry.Tags)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
@@ -805,6 +829,36 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
 	return c.Status(fiber.StatusOK).Send(entry.Body)
+}
+
+// cdnTagBudget keeps the tag header well under the 16 KiB that Cloudflare and
+// Fastly index; past it they drop the remaining tags without an error.
+const cdnTagBudget = 4096
+
+// CDNFallbackTag stands in for a tag list over cdnTagBudget. The cdn publisher
+// purges it on every publish, so such a page is purged too often, never too little.
+const CDNFallbackTag = "every-publish"
+
+// setCDNTags lets a CDN in front file the response under the tags a publish
+// purges, so it never keeps a copy the CMS cannot purge.
+func (d *frontDoor) setCDNTags(c fiber.Ctx, tags []string) {
+	if d.cdnTagHeader == "" || len(tags) == 0 {
+		return
+	}
+	value := strings.Join(tags, d.cdnTagSep)
+	if len(value) > cdnTagBudget {
+		value = CDNFallbackTag
+	}
+	c.Set(d.cdnTagHeader, value)
+}
+
+// cdnTagSeparator joins tags the way the named header expects: Fastly's
+// Surrogate-Key is space-separated, Cache-Tag and Edge-Cache-Tag use commas.
+func cdnTagSeparator(header string) string {
+	if strings.EqualFold(header, "Surrogate-Key") {
+		return " "
+	}
+	return ","
 }
 
 func writeOriginResponse(c fiber.Ctx, resp *originResponse, head bool) error {

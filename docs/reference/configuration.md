@@ -26,7 +26,13 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`; static mode requires `static` |
+| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`, `cdn`; static mode requires `static` |
+| `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
+| `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |
+| `CDN_PURGE_AUTH_HEADER` | `Authorization` | Header that carries `CDN_PURGE_AUTH` |
+| `CDN_PURGE_AUTH` | empty | Secret header value for the purge request, such as `Bearer <token>`; empty sends no auth header |
+| `CDN_PURGE_FIELD` | `tags` | JSON key holding the tag list in the purge request body |
+| `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; `Surrogate-Key` is space-separated, others comma-separated |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
@@ -68,6 +74,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |
+| `NOT_FOUND_BEACON_URL` | empty | For a static export (`OUTPUT=static`) served by another host: the absolute URL of the front door's not-found beacon, `https://<front door>/api/public/v1/not-found`. The exported 404 page then reports each missing path there, so the not-found log keeps filling. Read when the site is built. The CMS's own static builds never pass it, because the front door logs the 404s it serves itself; see [Hosting](../guides/hosting.md#static-mode-on-other-hosts) |
 | `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |

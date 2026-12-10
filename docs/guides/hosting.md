@@ -1,6 +1,6 @@
 # Hosting
 
-The CMS needs only containers and PostgreSQL, so it runs on Railway, a Hetzner server or any Docker host. Expose only the front door publicly. Use [Deploy to Railway](deploy-railway.md) or [Deploy to a plain Docker host](deploy-docker.md) for a step-by-step setup.
+Sill is self-hosted: you run it on infrastructure you control, and there is no hosted Sill service. It needs only containers and PostgreSQL. We recommend Railway, a Hetzner server or any Docker host; these are suggestions, not partners or services we run. Expose only the front door publicly. Use [Deploy to Railway](deploy-railway.md) or [Deploy to a plain Docker host](deploy-docker.md) for a step-by-step setup.
 
 ## Static mode
 
@@ -23,6 +23,29 @@ With several API replicas, `STATIC_OUTPUT_DIR` must be storage that every replic
 `SITE_RENDER_MODE` is the starting mode. Once `PUBLISHERS` includes `static`, an administrator can switch between `live` and `static` with the `render_mode` site setting (`PUT /api/v1/admin/settings`), and that saved choice wins over the environment; saving `null` goes back to the environment. Publishes run the static build only while the site is in static mode. Switching to static queues a build and keeps the site rendering live until the first build exists. Switching to live only works on a host that also runs the Astro renderer at `RENDER_ORIGIN_URL`.
 
 Each successful build is written to a new directory under `STATIC_OUTPUT_DIR/builds/`, then `current` switches to it atomically. The newest three builds are kept. A failed or timed-out build removes its partial output, leaves the previous `current` untouched, and is recorded as failed in the deploys list.
+
+Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
+
+### Static mode on other hosts
+
+A static export can also be served by another host: a CI build with `OUTPUT=static` triggered by the `webhook` publisher, uploaded to Netlify, Cloudflare Pages or a plain file host. The front door then no longer sees visitors' page requests, so some features depend on the host:
+
+| Feature | Go front door (static mode) | Netlify | Cloudflare Pages | Plain file host (nginx, S3, GitHub Pages) |
+| --- | --- | --- | --- | --- |
+| Redirects 301, 302, 307 | yes, read from the database, no rebuild | yes, from `_redirects` at build time | yes, from `_redirects` at build time | no, unless you translate `_redirects` into the host's own rules |
+| Redirects 410, 451 | yes | no: `_redirects` lists them as comments | no: `_redirects` lists them as comments | no |
+| Redirect hit counts | yes | no | no | no |
+| Media (`/media/...`) | served by the front door | page links point at `CMS_MEDIA_URL` or `MEDIA_PUBLIC_URL`, so that origin must be public; resized images are files in the export | same as Netlify | same as Netlify |
+| Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
+| Draft previews | no | no | no | no |
+
+To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=https://<front door>/api/public/v1/not-found`. The exported 404 page then sends the missing path and the visitor's referrer there with `navigator.sendBeacon`. Limits:
+
+- It counts only visitors whose browser runs JavaScript, so most crawlers are missing from the log.
+- The front door records a path only when it would answer a GET of it with 404 too, so the export and the CMS should be built from the same content. A page that exists in the CMS but is missing from an old export is not logged.
+- The front door must be reachable from visitors' browsers, and the public API must be on (`PUBLIC_API_RATE` above 0). Each client may send 10 beacons a minute, and the log's usual write budget and filters apply.
+- A `Content-Security-Policy` on the static host must allow the front door's origin in `connect-src`.
+- Leave it unset for the CMS's own static builds: the static publisher does not pass it, because the front door already records the 404s it serves.
 
 ## Docker
 
