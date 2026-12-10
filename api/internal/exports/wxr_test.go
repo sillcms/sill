@@ -34,6 +34,16 @@ func TestBodyHTML(t *testing.T) {
 				{"_type":"video","url":"https://v.example/1","caption":"Clip"},{"_type":"button","text":"Go","href":"javascript:alert(1)"}]`,
 			`<figure><img src="https://s.example/media/a.png" alt="A" width="1" height="1"><img src="https://s.example/media/b.png" alt="" width="2" height="2"><figcaption>Two</figcaption></figure>` +
 				`<figure><a href="https://v.example/1">https://v.example/1</a><figcaption>Clip</figcaption></figure><p><a href="#">Go</a></p>`},
+		{"integral float image dimensions keep the body",
+			`[{"_type":"block","children":[{"_type":"span","text":"keep"}]},{"_type":"image","src":"/media/a.png","alt":"A","width":640.0,"height":480.0}]`,
+			`<p>keep</p><figure><img src="https://s.example/media/a.png" alt="A" width="640" height="480"></figure>`},
+		{"gallery item captions",
+			`[{"_type":"gallery","caption":"Two","images":[{"src":"/media/a.png","alt":"A","caption":"First","width":1,"height":1},{"src":"/media/b.png","alt":"B","width":2,"height":2}]}]`,
+			`<figure><figure><img src="https://s.example/media/a.png" alt="A" width="1" height="1"><figcaption>First</figcaption></figure>` +
+				`<figure><img src="https://s.example/media/b.png" alt="B" width="2" height="2"></figure><figcaption>Two</figcaption></figure>`},
+		{"one-image gallery item caption",
+			`[{"_type":"gallery","caption":"Gallery","images":[{"src":"/media/a.png","alt":"A","caption":"First","width":1,"height":1}]}]`,
+			`<figure><figure><img src="https://s.example/media/a.png" alt="A" width="1" height="1"><figcaption>First</figcaption></figure><figcaption>Gallery</figcaption></figure>`},
 		{"unknown blocks render nothing", `[{"_type":"widget"}]`, ``},
 	} {
 		if got := bodyHTML([]byte(tc.body), "https://s.example"); got != tc.want {
@@ -180,10 +190,14 @@ func TestWXRAuthorsTermsAndSEO(t *testing.T) {
 
 func TestMediaKeys(t *testing.T) {
 	e := content.Entry{
-		Body: json.RawMessage(`[{"_type":"image","src":"/media/2026/a.png?w=2"},{"_type":"gallery","images":[{"src":"/media/b.jpg"},{"src":"https://x.example/c.png"}]}]`),
-		SEO:  json.RawMessage(`{"og_image":"/media/o.png"}`),
+		Body: json.RawMessage(`[{"_type":"image","src":"/media/2026/a.png?w=2","width":640.0,"height":480.0},
+			{"_type":"gallery","images":[{"src":"/media/b.jpg"},{"src":"https://x.example/c.png"}]},
+			{"_type":"block","markDefs":[{"_key":"l","_type":"link","href":"/media/doc.pdf?download=1"},{"_key":"x","_type":"link","href":"https://other.example/media/other.pdf"}]},
+			{"_type":"button","href":"https://s.example/media/button.pdf#page=1"}]`),
+		SEO: json.RawMessage(`{"og_image":"https://s.example/media/o.png"}`),
 	}
-	if got := mediaKeys(e); !slices.Equal(got, []string{"2026/a.png", "b.jpg", "o.png"}) {
-		t.Fatalf("mediaKeys = %v", got)
+	want := []string{"2026/a.png", "b.jpg", "doc.pdf", "button.pdf", "o.png"}
+	if got := mediaKeys(e, "https://s.example"); !slices.Equal(got, want) {
+		t.Fatalf("mediaKeys = %v, want %v", got, want)
 	}
 }

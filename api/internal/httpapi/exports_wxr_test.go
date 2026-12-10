@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -20,9 +21,13 @@ import (
 
 	"gocms/api/internal/exports"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
 )
 
 type wxrFile struct {
+	Authors []struct {
+		Name string `xml:"http://wordpress.org/export/1.2/ author_display_name"`
+	} `xml:"channel>author"`
 	Items []struct {
 		Title    string `xml:"title"`
 		Content  string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
@@ -203,6 +208,118 @@ func TestExportJSONWithMediaIsZip(t *testing.T) {
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(files["media.jsonl"]), &m); err != nil || m.ID != cover {
 		t.Fatalf("media.jsonl = %s (%v), want only the cover", files["media.jsonl"], err)
+	}
+}
+
+func TestExportWXRResolvesMediaText(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	mediaID, key := putMedia(t, pool, driver, "cat.png", "cat bytes")
+	if _, err := pool.Exec(t.Context(), `UPDATE media SET alt = 'default cat', caption = 'default caption' WHERE id = $1`, mediaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id, lang, alt, caption) VALUES ($1, 'de', 'de cat', 'de caption')`, mediaID); err != nil {
+		t.Fatal(err)
+	}
+	src := "/media/" + key
+	createEntryWithStatus(t, app, `{"type":"post","slug":"wxr-media-text","lang":"de","title":"Media text",
+		"body":[{"_type":"image","src":"`+src+`","alt":"","width":640.0,"height":480.0},
+			{"_type":"image","src":"`+src+`","alt":"","decorative":true,"width":641.0,"height":481.0},
+			{"_type":"gallery","caption":"Gallery caption","images":[
+				{"src":"`+src+`","alt":"","width":642.0,"height":482.0},
+				{"src":"`+src+`","alt":"Explicit","caption":"Explicit caption","width":643,"height":483}]}]}`, "published")
+
+	run := startExport(t, app, `{"format":"wxr","include_media":true}`)
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("download = %d", resp.StatusCode)
+	}
+	files := unzip(t, file)
+	if _, ok := files["media/"+key]; !ok {
+		t.Fatalf("zip holds %v, want the body image despite its integral float dimensions", slices.Sorted(maps.Keys(files)))
+	}
+	var doc wxrFile
+	if err := xml.Unmarshal(files["export.xml"], &doc); err != nil {
+		t.Fatalf("export is not well-formed XML: %v\n%s", err, files["export.xml"])
+	}
+	if len(doc.Items) != 2 {
+		t.Fatalf("items = %d, want one attachment and the post", len(doc.Items))
+	}
+	content := doc.Items[1].Content
+	if !strings.Contains(content, `alt="de cat" width="640" height="480"`) {
+		t.Fatalf("content = %q, want the library alt and integral dimensions on the image", content)
+	}
+	if got := strings.Count(content, `alt="de cat"`); got != 2 {
+		t.Fatalf("library alt count = %d, want the image and gallery fallback only; content %q", got, content)
+	}
+	if got := strings.Count(content, "<figcaption>de caption</figcaption>"); got != 3 {
+		t.Fatalf("library caption count = %d, want it on the image, decorative image and gallery image; content %q", got, content)
+	}
+	if !strings.Contains(content, `alt="Explicit"`) || !strings.Contains(content, "<figcaption>Explicit caption</figcaption>") {
+		t.Fatalf("content = %q, want explicit image text to win over the library text", content)
+	}
+	if strings.Contains(content, `decorative=`) || !strings.Contains(content, `alt="" width="641" height="481"`) {
+		t.Fatalf("content = %q, want the decorative image to keep empty alt", content)
+	}
+}
+
+func TestExportMediaZipIncludesLinkedFiles(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	_, inlineKey := putMedia(t, pool, driver, "book.pdf", "inline pdf")
+	_, buttonKey := putMedia(t, pool, driver, "button.pdf", "button pdf")
+	_, ogKey := putMedia(t, pool, driver, "share.png", "share image")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"wxr-linked-media","lang":"en","title":"Linked media",
+		"seo":{"og_image":"https://site.example/media/`+ogKey+`"},
+		"body":[{"_type":"block","markDefs":[{"_key":"pdf","_type":"link","href":"/media/`+inlineKey+`?download=1"}],
+			"children":[{"_type":"span","text":"book","marks":["pdf"]}]},
+			{"_type":"button","text":"Download","href":"https://site.example/media/`+buttonKey+`#page=1"}]}`, "published")
+
+	run := startExport(t, app, `{"format":"wxr","include_media":true}`)
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("download = %d", resp.StatusCode)
+	}
+	paths := checkManifest(t, unzip(t, file))
+	want := []string{"export.xml", "media/" + inlineKey, "media/" + buttonKey, "media/" + ogKey}
+	slices.Sort(want)
+	if !slices.Equal(paths, want) {
+		t.Fatalf("zip holds %v, want linked and absolute media %v", paths, want)
+	}
+}
+
+func TestExportWXRAuthorUsesPublicDisplayName(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	author := testdb.User(t, pool, "author")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET name = 'Legal Name', display_name = 'Public Name' WHERE id = $1`, author); err != nil {
+		t.Fatal(err)
+	}
+	createEntryWithStatus(t, app, `{"type":"post","slug":"wxr-author","lang":"en","title":"Author","author_id":"`+author.String()+`"}`, "published")
+
+	run := startExport(t, app, `{"format":"wxr"}`)
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("download = %d", resp.StatusCode)
+	}
+	var doc wxrFile
+	if err := xml.Unmarshal(file, &doc); err != nil {
+		t.Fatalf("export is not well-formed XML: %v\n%s", err, file)
+	}
+	if len(doc.Authors) != 1 || doc.Authors[0].Name != "Public Name" {
+		t.Fatalf("authors = %+v, want the public display name", doc.Authors)
+	}
+	if strings.Contains(string(file), "Legal Name") {
+		t.Fatalf("export leaks the account name:\n%s", file)
 	}
 }
 

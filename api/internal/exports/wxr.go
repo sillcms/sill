@@ -327,11 +327,12 @@ type ptBlock struct {
 }
 
 type ptImage struct {
-	Src     string `json:"src"`
-	Alt     string `json:"alt"`
-	Caption string `json:"caption"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
+	Src        string  `json:"src"`
+	Alt        string  `json:"alt"`
+	Caption    string  `json:"caption"`
+	Width      float64 `json:"width"`
+	Height     float64 `json:"height"`
+	Decorative bool    `json:"decorative"`
 }
 
 var (
@@ -433,19 +434,41 @@ func spansHTML(bl ptBlock) string {
 }
 
 func figureHTML(b *strings.Builder, images []ptImage, caption, site string) {
-	b.WriteString("<figure>")
+	itemCaptions := false
 	for _, img := range images {
-		src := img.Src
-		if strings.HasPrefix(src, "/media/") {
-			src = site + src
+		if img.Caption != "" {
+			itemCaptions = true
+			break
 		}
-		b.WriteString(`<img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(img.Alt) +
-			`" width="` + strconv.Itoa(img.Width) + `" height="` + strconv.Itoa(img.Height) + `">`)
+	}
+	b.WriteString("<figure>")
+	if itemCaptions && (len(images) > 1 || images[0].Caption != caption) {
+		for _, img := range images {
+			b.WriteString("<figure>")
+			imageHTML(b, img, site)
+			if img.Caption != "" {
+				b.WriteString("<figcaption>" + html.EscapeString(img.Caption) + "</figcaption>")
+			}
+			b.WriteString("</figure>")
+		}
+	} else {
+		for _, img := range images {
+			imageHTML(b, img, site)
+		}
 	}
 	if caption != "" {
 		b.WriteString("<figcaption>" + html.EscapeString(caption) + "</figcaption>")
 	}
 	b.WriteString("</figure>")
+}
+
+func imageHTML(b *strings.Builder, img ptImage, site string) {
+	src := img.Src
+	if strings.HasPrefix(src, "/media/") {
+		src = site + src
+	}
+	b.WriteString(`<img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(img.Alt) +
+		`" width="` + strconv.FormatFloat(img.Width, 'f', -1, 64) + `" height="` + strconv.FormatFloat(img.Height, 'f', -1, 64) + `">`)
 }
 
 func tableHTML(b *strings.Builder, bl ptBlock) {

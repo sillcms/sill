@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"strings"
 	"time"
 
@@ -147,7 +148,7 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 			if e.CoverMediaID != nil {
 				ids[*e.CoverMediaID] = true
 			}
-			for _, k := range mediaKeys(e) {
+			for _, k := range mediaKeys(e, w.siteURL) {
 				keys[k] = true
 			}
 		}
@@ -179,24 +180,35 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 	})
 }
 
-// mediaKeys returns the storage keys of the site media an entry's body
-// images and SEO share image point at.
-func mediaKeys(e content.Entry) []string {
+// mediaKeys returns the storage keys of the site media an entry embeds or
+// links to: body images and galleries, link-bearing body fields, and the SEO
+// share image.
+func mediaKeys(e content.Entry, site string) []string {
 	var keys []string
-	add := func(src string) {
-		if k, ok := strings.CutPrefix(src, "/media/"); ok {
-			if i := strings.IndexAny(k, "?#"); i >= 0 {
-				k = k[:i]
-			}
-			keys = append(keys, k)
+	add := func(raw string) {
+		if key, ok := mediaReferenceKey(raw, site); ok {
+			keys = append(keys, key)
 		}
 	}
 	var blocks []ptBlock
 	if err := json.Unmarshal(e.Body, &blocks); err == nil {
 		for _, bl := range blocks {
-			add(bl.Src)
-			for _, img := range bl.Images {
-				add(img.Src)
+			switch bl.Type {
+			case "image":
+				add(bl.Src)
+			case "gallery":
+				for _, img := range bl.Images {
+					add(img.Src)
+				}
+			case "button":
+				add(bl.Href)
+			case "video":
+				add(bl.URL)
+			}
+			for _, def := range bl.MarkDefs {
+				if def.Type == "link" {
+					add(def.Href)
+				}
 			}
 		}
 	}
@@ -205,6 +217,32 @@ func mediaKeys(e content.Entry) []string {
 		add(seo.OGImage)
 	}
 	return keys
+}
+
+func mediaReferenceKey(raw, site string) (string, bool) {
+	if key, ok := strings.CutPrefix(raw, "/media/"); ok {
+		return cleanMediaKey(key)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
+		return "", false
+	}
+	base, err := url.Parse(site)
+	if err != nil || !strings.EqualFold(u.Host, base.Host) {
+		return "", false
+	}
+	key, ok := strings.CutPrefix(u.Path, "/media/")
+	if !ok {
+		return "", false
+	}
+	return cleanMediaKey(key)
+}
+
+func cleanMediaKey(key string) (string, bool) {
+	if i := strings.IndexAny(key, "?#"); i >= 0 {
+		key = key[:i]
+	}
+	return key, key != ""
 }
 
 // eachPage calls fn with every entry, a page at a time in id order.
@@ -230,6 +268,10 @@ func (w *Worker) writeWXR(ctx context.Context, out io.Writer, f Filters, keep fu
 	site := wxrSite{url: w.siteURL}
 	var err error
 	if site.loc, err = w.siteLocation(ctx); err != nil {
+		return 0, err
+	}
+	defaultLangs, err := w.defaultLanguages(ctx)
+	if err != nil {
 		return 0, err
 	}
 	authors, err := w.wxrAuthors(ctx, f)
@@ -267,12 +309,17 @@ func (w *Worker) writeWXR(ctx context.Context, out io.Writer, f Filters, keep fu
 		if err != nil {
 			return err
 		}
+		mediaTexts, err := w.entryMediaTexts(ctx, kept, defaultLangs)
+		if err != nil {
+			return err
+		}
 		for _, e := range kept {
 			postID++
 			thumbnail := 0
 			if e.CoverMediaID != nil {
 				thumbnail = attachmentIDs[*e.CoverMediaID]
 			}
+			e.Body = resolveBodyMediaText(e.Body, mediaTexts[e.Lang], w.siteURL)
 			if _, err := bw.WriteString(wxrEntry(site, e, postID, termsOf[e.ID], thumbnail)); err != nil {
 				return err
 			}
@@ -308,7 +355,7 @@ func (w *Worker) siteLocation(ctx context.Context) (*time.Location, error) {
 }
 
 func (w *Worker) wxrAuthors(ctx context.Context, f Filters) ([]wxrAuthor, error) {
-	rows, err := w.pool.Query(ctx, `SELECT id, name FROM users
+	rows, err := w.pool.Query(ctx, `SELECT id, CASE WHEN display_name <> '' THEN display_name ELSE name END FROM users
 		WHERE id IN (SELECT author_id FROM entries WHERE `+matchSQL+`) ORDER BY name, id`,
 		f.IncludeDrafts, f.Types, f.Langs)
 	if err != nil {
