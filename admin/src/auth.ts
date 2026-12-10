@@ -52,3 +52,13 @@ export function signInExpired(err: unknown): boolean {
 }
 
 export const signInTimedOut = 'Your sign-in timed out. Enter your password again.';
+
+type LoginNavigate = (opts: { to: '/login'; ignoreBlocker: true }) => Promise<void>;
+
+// Called once DELETE /session has succeeded. The session is already gone, so
+// an unsaved-changes guard must not hold the page: "Stay" would leave the
+// admin signed out on a screen whose next request fails.
+export async function leaveAfterSignOut(navigate: LoginNavigate, clear: () => void): Promise<void> {
+  await navigate({ to: '/login', ignoreBlocker: true });
+  clear();
+}

@@ -95,7 +95,6 @@ describe('contentLanguage', () => {
   const site: AdminSite = {
     name: 'Site',
     site_url: '',
-    default_language: 'en',
     languages: [
       { code: 'en', name: 'English', direction: 'ltr' },
       { code: 'fr', name: 'Français', direction: 'ltr' },

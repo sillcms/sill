@@ -13,10 +13,9 @@ import (
 )
 
 type siteBody struct {
-	Name            string `json:"name"`
-	SiteURL         string `json:"site_url"`
-	DefaultLanguage string `json:"default_language"`
-	Languages       []struct {
+	Name      string `json:"name"`
+	SiteURL   string `json:"site_url"`
+	Languages []struct {
 		Code string `json:"code"`
 		Name string `json:"name"`
 	} `json:"languages"`
@@ -43,7 +42,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			_, token := shellUser(t, pool, role)
 			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
-			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" || got.DefaultLanguage != "en" {
+			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" {
 				t.Errorf("site = %+v", got)
 			}
 			codes := make([]string, 0, len(got.Languages))
@@ -58,7 +57,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 
 	_, token := shellUser(t, pool, "author")
 	_, raw := request(t, app, http.MethodGet, "/api/v1/admin/site", token, "")
-	for _, secret := range []string{"robots_txt", "maintenance_mode", "seo_templates", "verification"} {
+	for _, secret := range []string{"robots_txt", "maintenance_mode", "seo_templates", "verification", "default_language"} {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("site exposes %s: %s", secret, raw)
 		}

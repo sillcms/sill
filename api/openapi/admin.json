@@ -12379,7 +12379,6 @@
         "required": [
           "name",
           "site_url",
-          "default_language",
           "languages"
         ],
         "properties": {
@@ -12390,11 +12389,9 @@
             "type": "string",
             "description": "Empty when the site address is not set"
           },
-          "default_language": {
-            "type": "string"
-          },
           "languages": {
             "type": "array",
+            "description": "Every active language, the default language first",
             "items": {
               "type": "object",
               "required": [

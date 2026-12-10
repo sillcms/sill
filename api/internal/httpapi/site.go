@@ -10,10 +10,10 @@ import (
 // address and the languages content can be written in. GET /settings and GET
 // /languages hold the same data but need settings:manage.
 type adminSite struct {
-	Name            string         `json:"name"`
-	SiteURL         string         `json:"site_url"`
-	DefaultLanguage string         `json:"default_language"`
-	Languages       []siteLanguage `json:"languages"`
+	Name    string `json:"name"`
+	SiteURL string `json:"site_url"`
+	// Languages lists the active languages, the default first.
+	Languages []siteLanguage `json:"languages"`
 }
 
 type siteLanguage struct {
@@ -28,20 +28,17 @@ func registerSiteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		langs, err := d.Languages.List(c.Context(), maxListLimit, 0)
+		langs, err := d.Languages.ListActive(c.Context())
 		if err != nil {
 			return err
 		}
 		out := adminSite{
-			Name:            s.Languages[s.DefaultLanguage].SiteName,
-			SiteURL:         s.SiteURL,
-			DefaultLanguage: s.DefaultLanguage,
-			Languages:       make([]siteLanguage, 0, len(langs)),
+			Name:      s.Languages[s.DefaultLanguage].SiteName,
+			SiteURL:   s.SiteURL,
+			Languages: make([]siteLanguage, 0, len(langs)),
 		}
 		for _, l := range langs {
-			if l.Active {
-				out.Languages = append(out.Languages, siteLanguage{Code: l.Code, Name: l.Name, Direction: l.Direction})
-			}
+			out.Languages = append(out.Languages, siteLanguage{Code: l.Code, Name: l.Name, Direction: l.Direction})
 		}
 		return sendData(c, fiber.StatusOK, out)
 	})

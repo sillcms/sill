@@ -25,6 +25,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { logout, type User } from '../api';
+import { leaveAfterSignOut } from '../auth';
 import { entryQuery } from '../entries';
 import {
   type AdminSite,
@@ -135,7 +136,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
             <div className="shell-tools">
               <Notifications />
               <LanguageMenu
-                value={lang ?? counts.data?.lang ?? site.data?.default_language ?? ''}
+                value={lang ?? counts.data?.lang ?? site.data?.languages[0]?.code ?? ''}
                 languages={site.data?.languages}
                 onChange={setLang}
               />
@@ -224,10 +225,7 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
   const signOut = useMutation({
     mutationFn: logout,
     meta: { errorToast: false },
-    onSuccess: async () => {
-      await navigate({ to: '/login' });
-      queryClient.clear();
-    },
+    onSuccess: () => leaveAfterSignOut((opts) => navigate(opts), () => queryClient.clear()),
     onError: () => showToast('Could not sign out. Try again.', { label: 'Retry', onClick: () => signOut.mutate() }),
   });
   return (

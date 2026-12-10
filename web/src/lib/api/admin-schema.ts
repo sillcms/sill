@@ -3317,7 +3317,7 @@ export interface components {
             name: string;
             /** @description Empty when the site address is not set */
             site_url: string;
-            default_language: string;
+            /** @description Every active language, the default language first */
             languages: {
                 code: string;
                 name: string;
