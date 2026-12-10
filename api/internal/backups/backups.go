@@ -176,10 +176,12 @@ type Store struct {
 	// gate is held for reading by every API write on this server and taken
 	// for writing by a restore once its fence is up; see AdmitWrite.
 	gate sync.RWMutex
+	// instance is this server's row in server_heartbeats; see Heartbeat.
+	instance uuid.UUID
 }
 
 func NewStore(pool *pgxpool.Pool, jobs jobClient, driver storage.Driver, cfg Config) *Store {
-	return &Store{pool: pool, jobs: jobs, driver: driver, cfg: cfg}
+	return &Store{pool: pool, jobs: jobs, driver: driver, cfg: cfg, instance: uuid.New()}
 }
 
 type querier interface {
@@ -424,7 +426,7 @@ func (s *Store) Preview(ctx context.Context, id uuid.UUID) (Preview, error) {
 		return Preview{}, err
 	}
 	p := Preview{Backup: b, ConfirmPhrase: ConfirmPhrase(b), Steps: restoreSteps}
-	if p.Problems, err = s.restoreProblems(ctx, s.pool, b, uuid.Nil); err != nil {
+	if p.Problems, err = s.restoreProblems(ctx, s.pool, b, uuid.Nil, false); err != nil {
 		return Preview{}, err
 	}
 	p.CanRestore = len(p.Problems) == 0
@@ -448,8 +450,9 @@ func (s *Store) Preview(ctx context.Context, id uuid.UUID) (Preview, error) {
 }
 
 // restoreProblems lists why b cannot be restored now. self is the restore
-// asking, which does not count as another restore in progress.
-func (s *Store) restoreProblems(ctx context.Context, q querier, b Backup, self uuid.UUID) ([]string, error) {
+// asking, which does not count as another restore in progress. force leaves
+// out other running API servers.
+func (s *Store) restoreProblems(ctx context.Context, q querier, b Backup, self uuid.UUID, force bool) ([]string, error) {
 	problems := []string{}
 	if problem := ToolsProblem(ctx, s.pool); problem != "" {
 		problems = append(problems, problem)
@@ -474,12 +477,22 @@ func (s *Store) restoreProblems(ctx context.Context, q querier, b Backup, self u
 	if running {
 		problems = append(problems, "another restore is queued or running")
 	}
+	if !force {
+		others, err := s.otherServers(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if others != "" {
+			problems = append(problems, others)
+		}
+	}
 	return problems, nil
 }
 
 // Restore queues a restore of backup id over the live site. confirm must be
-// the backup's ConfirmPhrase, and the preview must show no problems.
-func (s *Store) Restore(ctx context.Context, userID, id uuid.UUID, confirm string) (Run, error) {
+// the backup's ConfirmPhrase, and the preview must show no problems; force
+// lets it run while other API servers are up.
+func (s *Store) Restore(ctx context.Context, userID, id uuid.UUID, confirm string, force bool) (Run, error) {
 	b, err := s.Get(ctx, id)
 	if err != nil {
 		return Run{}, err
@@ -488,14 +501,14 @@ func (s *Store) Restore(ctx context.Context, userID, id uuid.UUID, confirm strin
 		return Run{}, ValidationError{Msg: "type " + ConfirmPhrase(b) + " to confirm the restore", Field: "confirm"}
 	}
 	r, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
-		problems, err := s.restoreProblems(ctx, tx, b, uuid.Nil)
+		problems, err := s.restoreProblems(ctx, tx, b, uuid.Nil, force)
 		if err != nil {
 			return Run{}, err
 		}
 		if len(problems) > 0 {
 			return Run{}, db.Conflict("restore refused: " + problems[0])
 		}
-		return s.queueRun(ctx, tx, "restore", b.ID, userID)
+		return s.queueRun(ctx, tx, "restore", b.ID, userID, force)
 	})
 	if db.IsUniqueViolation(err) {
 		return Run{}, ErrRestoreRunning
@@ -527,17 +540,17 @@ func (s *Store) Drill(ctx context.Context, userID uuid.UUID, id *uuid.UUID) (Run
 		return Run{}, ValidationError{Msg: "this backup did not finish or its file has expired", Field: "backup_id"}
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
-		return s.queueRun(ctx, tx, "drill", b.ID, userID)
+		return s.queueRun(ctx, tx, "drill", b.ID, userID, false)
 	})
 }
 
-func (s *Store) queueRun(ctx context.Context, tx pgx.Tx, kind string, backupID, userID uuid.UUID) (Run, error) {
+func (s *Store) queueRun(ctx context.Context, tx pgx.Tx, kind string, backupID, userID uuid.UUID, force bool) (Run, error) {
 	r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO restore_drills (id, kind, backup_id, created_by)
 		VALUES ($1, $2, $3, $4) RETURNING `+runCols, uuid.New(), kind, backupID, nilIfZero(userID)))
 	if err != nil {
 		return Run{}, err
 	}
-	if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{RunID: r.ID}, nil); err != nil {
+	if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{RunID: r.ID, Force: force}, nil); err != nil {
 		return Run{}, err
 	}
 	return r, nil

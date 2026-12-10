@@ -70,6 +70,9 @@ func (s *Store) Fenced(ctx context.Context) (bool, error) {
 // job on those queues runs and no transaction older than the fence is open.
 func (s *Store) fence(ctx context.Context, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, serverMembershipLockKey); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT name FROM river_queue WHERE name <> $1 AND paused_at IS NULL ORDER BY name`, Queue)
 		if err != nil {
 			return err
