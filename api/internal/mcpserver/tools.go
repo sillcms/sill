@@ -398,7 +398,7 @@ func setEntryStatus(ctx context.Context, req *mcp.CallToolRequest, d Deps, rawID
 	if !auth.CanPublishEntry(u, current.AuthorID) {
 		return content.Entry{}, errForbidden
 	}
-	return d.Store.SetStatus(ctx, id, status)
+	return d.Store.SetStatusAs(ctx, id, status, nil, u)
 }
 
 func revisionEntry(ctx context.Context, d Deps, rawID string) (content.Entry, error) {
