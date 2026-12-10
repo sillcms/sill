@@ -43,6 +43,12 @@ function LoginPage() {
 
   return (
     <main className="auth-page">
+      <div className="auth-brand">
+        <span className="auth-logo" aria-hidden>
+          S
+        </span>
+        <span className="auth-name">Sill</span>
+      </div>
       <form
         className="auth-form"
         onSubmit={handleSubmit(
@@ -52,44 +58,51 @@ function LoginPage() {
         aria-labelledby="login-title"
         noValidate
       >
-        <h1 id="login-title">Log in</h1>
+        <div>
+          <h1 id="login-title">Sign in</h1>
+          <p className="auth-sub">Sill admin</p>
+        </div>
         <div role="alert" id="login-error" className="form-error">
           {serverError}
         </div>
-        <label htmlFor="email">Email</label>
-        <input
-          id="email"
-          type="email"
-          autoComplete="username"
-          required
-          {...register('email')}
-          aria-invalid={serverError || errors.email ? true : undefined}
-          aria-describedby={serverError ? 'login-error' : errors.email ? 'email-error' : undefined}
-        />
-        {errors.email && (
-          <p id="email-error" className="form-error">
-            {errors.email.message}
-          </p>
-        )}
-        <label htmlFor="password">Password</label>
-        <input
-          id="password"
-          type="password"
-          autoComplete="current-password"
-          required
-          {...register('password')}
-          aria-invalid={serverError || errors.password ? true : undefined}
-          aria-describedby={serverError ? 'login-error' : errors.password ? 'password-error' : undefined}
-        />
-        {errors.password && (
-          <p id="password-error" className="form-error">
-            {errors.password.message}
-          </p>
-        )}
+        <div className="auth-field">
+          <label htmlFor="email">Email</label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="username"
+            required
+            {...register('email')}
+            aria-invalid={serverError || errors.email ? true : undefined}
+            aria-describedby={serverError ? 'login-error' : errors.email ? 'email-error' : undefined}
+          />
+          {errors.email && (
+            <p id="email-error" className="form-error">
+              {errors.email.message}
+            </p>
+          )}
+        </div>
+        <div className="auth-field">
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            {...register('password')}
+            aria-invalid={serverError || errors.password ? true : undefined}
+            aria-describedby={serverError ? 'login-error' : errors.password ? 'password-error' : undefined}
+          />
+          {errors.password && (
+            <p id="password-error" className="form-error">
+              {errors.password.message}
+            </p>
+          )}
+          <p className="hint">Forgot your password? Ask an administrator for a reset link.</p>
+        </div>
         <button type="submit" disabled={signIn.isPending}>
-          {signIn.isPending ? 'Logging in…' : 'Log in'}
+          {signIn.isPending ? 'Signing in…' : 'Sign in'}
         </button>
-        <p className="hint">Forgot your password? Ask an administrator for a reset link.</p>
       </form>
     </main>
   );

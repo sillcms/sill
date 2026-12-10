@@ -86,6 +86,12 @@ service's private Railway address and port. Route the public Railway domain only
 port (`8080` or the port configured in `SITE_LISTEN_ADDR`). No Railway build hook or CDN feature is
 required for normal cache invalidation.
 
+### A CDN in front
+
+A CDN placed in front of the front door can be purged on publish with the `cdn` publisher, by cache
+tag or, for a CDN that purges only by URL, with `CDN_PURGE_MODE=urls`. See
+[Purging a CDN](caching-and-publishing.md#purging-a-cdn) for the settings.
+
 ### Hetzner notes
 
 On a Hetzner VM or container host, use the compose `app` profile or the two images directly. Put a
