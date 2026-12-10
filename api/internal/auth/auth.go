@@ -165,6 +165,9 @@ func (u *User) Has(c Capability) bool {
 	if !RoleCapabilities[u.Role][c] {
 		return false
 	}
+	if u.PublishingWithdrawn && u.Role != RoleAdministrator && (c == CapEntriesPublishOwn || c == CapEntriesPublishAny) {
+		return false
+	}
 	return u.Scopes == nil || u.Scopes[c]
 }
 

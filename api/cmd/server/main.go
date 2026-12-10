@@ -129,6 +129,7 @@ func main() {
 	mailer, adminURL := newMailer()
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
+		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, mailer, adminURL))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
 	if err != nil {

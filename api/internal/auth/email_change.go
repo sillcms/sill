@@ -43,9 +43,10 @@ type JobInserter interface {
 	InsertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
 }
 
-// SetEmailJobs sets the queue that email change requests send their mail
-// through. Set it only when an EmailChangeWorker with a mailer works that
-// queue; until then requests and resends return ErrEmailDeliveryUnavailable.
+// SetEmailJobs sets the queue that email change requests and password reset
+// emails send their mail through. Set it only when an EmailChangeWorker and a
+// PasswordResetWorker with a mailer work that queue; until then those requests
+// return ErrEmailDeliveryUnavailable.
 func (s *Store) SetEmailJobs(jobs JobInserter) {
 	s.emailJobs = jobs
 }
