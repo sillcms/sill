@@ -3290,6 +3290,10 @@ export interface components {
             avatar_url: string | null;
             /** @description The identity provider that owns the email address, which is then read-only; null when the CMS manages it */
             email_managed_by: string | null;
+            /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
+            password_change_due: boolean;
+            /** @description Whole days since the password was set; null unless password_change_due is true */
+            password_age_days: number | null;
         };
         ProfileInput: {
             name?: string;

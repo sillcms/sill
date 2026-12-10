@@ -12295,6 +12295,17 @@
                   "null"
                 ],
                 "description": "The identity provider that owns the email address, which is then read-only; null when the CMS manages it"
+              },
+              "password_change_due": {
+                "type": "boolean",
+                "description": "True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password."
+              },
+              "password_age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Whole days since the password was set; null unless password_change_due is true"
               }
             },
             "required": [
@@ -12303,7 +12314,9 @@
               "theme",
               "avatar_media_id",
               "avatar_url",
-              "email_managed_by"
+              "email_managed_by",
+              "password_change_due",
+              "password_age_days"
             ]
           }
         ]

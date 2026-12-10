@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/testdb"
 )
 
 type stubBreaches struct {
@@ -290,5 +291,51 @@ func TestLockoutHoldsBackSignInsByEmail(t *testing.T) {
 	}
 	if r := login(t, app, "locked@example.test", sessionPassword); r.StatusCode != http.StatusOK {
 		t.Fatalf("login after the lockout window = %d, want 200", r.StatusCode)
+	}
+}
+
+func TestSessionCarriesPasswordChangeReminder(t *testing.T) {
+	app, pool := newApp(t)
+	id, _, cookie := passwordUser(t, app, pool, auth.RoleEditor)
+	session := func() auth.Profile {
+		t.Helper()
+		status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/session", cookie, "")
+		if status != http.StatusOK {
+			t.Fatalf("session = %d %s", status, body)
+		}
+		return decodeProfile(t, body)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET password_changed_at = now() - interval '40 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if p := session(); p.PasswordChangeDue || p.PasswordAgeDays != nil {
+		t.Fatalf("policy off: due=%v age=%v, want no reminder", p.PasswordChangeDue, p.PasswordAgeDays)
+	}
+	setPasswordPolicy(t, pool, auth.PasswordPolicyInput{MinLength: 12, ChangeEveryDays: 30})
+	p := session()
+	if !p.PasswordChangeDue || p.PasswordAgeDays == nil || *p.PasswordAgeDays != 40 {
+		t.Fatalf("40-day-old password: due=%v age=%v, want due at 40 days", p.PasswordChangeDue, p.PasswordAgeDays)
+	}
+
+	// Changing the password restarts the clock.
+	body := `{"current_password":"` + sessionPassword + `","new_password":"a brand new passphrase 7"}`
+	if status, out := cookieCall(t, app, http.MethodPut, "/api/v1/admin/session/password", cookie, body); status != http.StatusNoContent {
+		t.Fatalf("change password = %d %s", status, out)
+	}
+	if p := session(); p.PasswordChangeDue {
+		t.Fatal("reminder still due right after a password change")
+	}
+
+	// A user without a password (passkey or single sign-on) is never reminded.
+	token, _, err := auth.NewStore(pool).CreateToken(t.Context(), testdb.User(t, pool, "editor"), "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, out := request(t, app, http.MethodGet, "/api/v1/admin/session", token, "")
+	if status != http.StatusOK {
+		t.Fatalf("token session = %d %s", status, out)
+	}
+	if p := decodeProfile(t, out); p.PasswordChangeDue || p.PasswordAgeDays != nil {
+		t.Fatalf("no-password user: due=%v age=%v, want no reminder", p.PasswordChangeDue, p.PasswordAgeDays)
 	}
 }

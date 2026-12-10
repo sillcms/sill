@@ -25,6 +25,24 @@ type Profile struct {
 	// EmailManagedBy names the identity provider that owns the address; the
 	// user cannot change it here while it is set.
 	EmailManagedBy *string `json:"email_managed_by"`
+	// PasswordChangeDue is a reminder only: sign-in never depends on it.
+	PasswordChangeDue bool `json:"password_change_due"`
+	// PasswordAgeDays is set only when PasswordChangeDue is true.
+	PasswordAgeDays *int `json:"password_age_days"`
+}
+
+// PasswordChangeDue reports whether a password set at changedAt is older than
+// everyDays at now, and its age in whole days. Zero everyDays turns the
+// reminder off; a nil changedAt means the user has no password.
+func PasswordChangeDue(changedAt *time.Time, everyDays int, now time.Time) (bool, int) {
+	if everyDays <= 0 || changedAt == nil {
+		return false, 0
+	}
+	age := now.Sub(*changedAt)
+	if age <= time.Duration(everyDays)*24*time.Hour {
+		return false, 0
+	}
+	return true, int(age / (24 * time.Hour))
 }
 
 // ProfileInput holds the fields a PATCH changes; nil leaves a field as it is.
@@ -41,11 +59,17 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 	var p Profile
 	var role string
 	var storageKey *string
+	var passwordChangedAt *time.Time
+	var changeEveryDays int
+	var now time.Time
 	err := s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.role, u.created_at, u.updated_at,
-			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by
+			u.display_name, u.time_zone, u.theme, u.avatar_media_id, m.storage_key, u.email_managed_by,
+			CASE WHEN u.password_hash IS NULL THEN NULL ELSE u.password_changed_at END,
+			COALESCE((SELECT change_every_days FROM password_policy WHERE id = true), 0), now()
 		FROM users u LEFT JOIN media m ON m.id = u.avatar_media_id
 		WHERE u.id = $1`, userID).Scan(&p.ID, &p.Email, &p.Name, &role, &p.CreatedAt, &p.UpdatedAt,
-		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy)
+		&p.DisplayName, &p.TimeZone, &p.Theme, &p.AvatarMediaID, &storageKey, &p.EmailManagedBy,
+		&passwordChangedAt, &changeEveryDays, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Profile{}, ErrNotFound
 	}
@@ -53,6 +77,10 @@ func (s *Store) Profile(ctx context.Context, userID uuid.UUID) (Profile, error) 
 		return Profile{}, err
 	}
 	p.Role = Role(role)
+	if due, days := PasswordChangeDue(passwordChangedAt, changeEveryDays, now); due {
+		p.PasswordChangeDue = true
+		p.PasswordAgeDays = &days
+	}
 	if storageKey != nil {
 		url := "/media/" + *storageKey
 		p.AvatarURL = &url
