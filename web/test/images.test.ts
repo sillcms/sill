@@ -59,10 +59,10 @@ const entry = {
   lang: "en",
   translation_group: "00000000-0000-4000-8000-000000000012",
   title: "Fixture post",
-  cover: { id: "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", url: coverKey, mime: "image/png", width: 2400, height: 1200, alt: "Cover photo" },
+  cover: { id: "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", url: coverKey, mime: "image/png", width: 2400, height: 1200, alt: "Cover photo", blurhash: "L~KUZk00Rj-;ofWBayj[fQfQfQfQ", dominant_color: "#0a0a0a" },
   body: [
     { _type: "block", _key: "p", style: "normal", children: [{ _type: "span", text: "Fixture post body" }], markDefs: [] },
-    { _type: "image", _key: "i", src: bodyKey, width: 900, height: 600, alt: "Body photo" },
+    { _type: "image", _key: "i", src: bodyKey, width: 900, height: 600, alt: "Body photo", dominant_color: "#1e5aa0" },
   ],
   seo: {},
   published_at: "2026-01-02T00:00:00Z",
@@ -218,6 +218,14 @@ test("a static build converts every srcset width to a WebP file and never points
     expect(readFileSync(file).subarray(8, 12).toString("ascii")).toBe("WEBP");
   }
   expect(existsSync(join(cacheDir, "assets"))).toBe(true);
+  // Each placeholder is a data URL <img> right before its image, with no inline style.
+  const placeholder = /<span class="cms-image">\s*<img class="([^"]*)" src="data:image\/png;base64,[^"]+" width="(\d+)" alt="" aria-hidden="true">\s*(<img[^>]*>)/g;
+  const placeholders = [...post.matchAll(placeholder)].map(([, className, width, tag = ""]) => [className, width, attribute(tag, "alt")]);
+  expect(placeholders).toEqual([
+    ["hero-image cms-image-placeholder", "1200", "Cover photo"],
+    ["cms-image-placeholder", "900", "Body photo"],
+  ]);
+  expect(post).toMatch(/<span class="cms-picture">\s*<span class="cms-image">/);
   expectPlainHero(readFileSync(join(staticOut, "index.html"), "utf8"));
 }, 240_000);
 

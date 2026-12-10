@@ -1,6 +1,8 @@
 ---
 import { getImage } from "astro:assets";
 import { imageQuality, responsiveImage, type ImageBox } from "../lib/media";
+import { placeholderSrc, type Placeholder } from "../lib/placeholder";
+import "./cms-image.css";
 
 interface Props {
   src: string;
@@ -9,8 +11,9 @@ interface Props {
   original?: ImageBox | undefined;
   priority?: boolean;
   class?: string;
+  placeholder?: Placeholder | null | undefined;
 }
-const { src, alt, display, original, priority = false, class: className } = Astro.props;
+const { src, alt, display, original, priority = false, class: className, placeholder } = Astro.props;
 const plan = responsiveImage(display, original);
 // Site files such as the starter's /hero.svg are served as they are: only
 // uploaded media goes through the image endpoint, and sharp does not take SVG.
@@ -30,8 +33,18 @@ const image = resized
     })
   : undefined;
 const { width: _width, height: _height, ...attributes } = image?.attributes ?? {};
+const placeholderUrl = placeholderSrc(placeholder);
 ---
-{image ? (
+{placeholderUrl ? (
+  <span class="cms-image">
+    <img class:list={[className, "cms-image-placeholder"]} src={placeholderUrl} width={plan.width} alt="" aria-hidden="true" />
+    {image ? (
+      <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+    ) : (
+      <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+    )}
+  </span>
+) : image ? (
   <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
 ) : (
   <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />

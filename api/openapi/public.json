@@ -788,7 +788,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Portable Text blocks. Image block src values are absolute URLs."
+            "description": "Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color when the file has them."
           },
           "seo": {
             "type": "object",
@@ -832,6 +832,14 @@
               "alt": {
                 "type": "string",
                 "description": "Alt text in the entry's language, falling back to the media item's own alt text."
+              },
+              "blurhash": {
+                "type": "string",
+                "description": "Blurhash of the image, for a placeholder shown until it loads. Absent for files other than opaque JPEG and PNG."
+              },
+              "dominant_color": {
+                "type": "string",
+                "description": "Dominant colour of the image as #rrggbb. Absent when blurhash is."
               }
             }
           },
