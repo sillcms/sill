@@ -23,8 +23,9 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
-| `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
-| `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
+| `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
+| `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
+| `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
 | `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`, `cdn`; static mode requires `static` |
 | `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |

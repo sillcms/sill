@@ -34,11 +34,21 @@ front door answers `404` for any other spelling of the `/_image/` path. Static b
 and remove the ones the latest build no longer uses. Other assets are proxied through
 without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
-the page cache. The store interface is deliberately serializable so a Redis driver can be added later
-without changing publishers or the front door.
+the page cache. `PAGE_CACHE=redis` keeps the pages in a Redis or Valkey server
+(`PAGE_CACHE_REDIS_URL`) that every API instance shares.
 
-With several API instances, each instance has its own memory cache. Purges are broadcast on the
-PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
+With several API instances and `PAGE_CACHE=memory`, each instance has its own memory cache. Purges
+are broadcast on the PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies
+them to its own store. With `PAGE_CACHE=redis` a page rendered by one instance is served by all of
+them. Every instance still applies each purge to the shared store, after reloading its own settings,
+so a page another instance rendered with the old settings in the meantime is purged too.
+
+The Redis driver keeps each page, fresh or purged, for 24 hours so it can still be served when the
+renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
+eviction policy of `volatile-lru`. Every page and tag key it writes has an expiry; the purge
+counter does not, and `volatile-lru` never evicts it. It does not support Redis Cluster. A Redis
+read that fails or times out (half a second per try) counts as a miss and the page is rendered; the
+API refuses to start when Redis does not answer at startup.
 
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`

@@ -204,11 +204,11 @@ func main() {
 	go settingsCache.Run(ctx, func(err error) {
 		slog.Warn("settings cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
-	if cfg.PageCache == "memory" {
+	if cfg.PageCache != "off" {
 		publicSettings = settingsCache
 	}
 
-	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
+	cacheStore, err := sitecache.OpenStore(ctx, cfg.PageCache, cfg.PageCacheMaxMB, cfg.PageCacheRedisURL)
 	if err != nil {
 		fatal("page cache", err)
 	}
