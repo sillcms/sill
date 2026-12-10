@@ -4,6 +4,7 @@ import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
 import CmsImage from "./CmsImage.astro";
 import { isStaticOutput } from "../lib/mode";
+import { placeholderSrc } from "../lib/placeholder";
 
 type Item = { html: string } | { image: PTImage };
 const { blocks, onUnknown = () => {} } = Astro.props as { blocks: PTBlock[]; onUnknown?: (type: string) => void };
@@ -26,11 +27,16 @@ for (const block of blocks) {
 }
 flush();
 ---
-{items.map((item) => "html" in item
-  ? <Fragment set:html={item.html} />
-  : item.image.caption
+{items.map((item) => {
+  if ("html" in item) return <Fragment set:html={item.html} />;
+  // A placeholder adds a second <img>, which <picture> may not hold, so those
+  // images sit in a span that themes style like <picture>.
+  const Frame = placeholderSrc(item.image) ? "span" : "picture";
+  const frame = <Frame class={Frame === "span" ? "cms-picture" : undefined}><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} placeholder={item.image} /></Frame>;
+  return item.image.caption
     ? <figure>
-        <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>
+        {frame}
         <figcaption>{item.image.caption}</figcaption>
       </figure>
-    : <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>)}
+    : frame;
+})}

@@ -65,6 +65,10 @@ type Text struct {
 	Caption         string `json:"caption"`
 	AltFallback     bool   `json:"alt_fallback"`
 	CaptionFallback bool   `json:"caption_fallback"`
+	// Blurhash and DominantColor are set only by TextsForStorageKeys, for
+	// public image blocks; they are empty when the file has none.
+	Blurhash      string `json:"-"`
+	DominantColor string `json:"-"`
 }
 
 type Store struct {
@@ -150,12 +154,13 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 		width, height = &widthValue, &heightValue
 	}
 	sum := sha256.Sum256(data)
+	hash, dominant := placeholder(data, mime)
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
 		return Item{}, err
 	}
 	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now, FolderID: folderID}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now, folderID).Scan(&item.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,blurhash,dominant_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),NULLIF($15,'')) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now, folderID, hash, dominant).Scan(&item.CreatedAt)
 		if err != nil {
 			return mapFolderErr(err)
 		}
@@ -239,16 +244,18 @@ func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, e
 	return text, nil
 }
 
-// TextsForStorageKeys loads the effective text for many media objects in one
-// query. It is the batch public entry responses use, so a page with many images
-// does not turn into one query per image. Default-language text comes from the
-// media row; translations exist only for non-default languages.
+// TextsForStorageKeys loads the effective text and image placeholder for many
+// media objects in one query. It is the batch public entry responses use, so a
+// page with many images does not turn into one query per image. Default-language
+// text comes from the media row; translations exist only for non-default
+// languages.
 func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang string, defaultLang bool) (map[string]Text, error) {
 	out := make(map[string]Text, len(keys))
 	if len(keys) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption)
+	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
+		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,'')
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
 		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLang)
 	if err != nil {
@@ -258,7 +265,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 	for rows.Next() {
 		var key string
 		var text Text
-		if err := rows.Scan(&key, &text.Alt, &text.Caption); err != nil {
+		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor); err != nil {
 			return nil, err
 		}
 		text.Lang = lang

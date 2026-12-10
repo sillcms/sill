@@ -1321,7 +1321,7 @@ export interface paths {
         put?: never;
         /**
          * Start a content export
-         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `sill entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).
+         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) under media/, and manifest.json with each file's size and SHA-256; in WXR those media are attachment items. 422 when nothing matches. Needs exports:manage (administrators).
          */
         post: operations["startExport"];
         delete?: never;
@@ -2342,6 +2342,8 @@ export interface components {
             /** @description Language codes; empty means every language */
             langs?: string[];
             include_drafts?: boolean;
+            /** @description Make the file a zip that also holds the media files the exported entries use and a manifest of their SHA-256 digests */
+            include_media?: boolean;
         };
         ExportRun: {
             /** Format: uuid */
@@ -2354,6 +2356,7 @@ export interface components {
                 /** @description Language codes; empty means every language */
                 langs: string[];
                 include_drafts: boolean;
+                include_media: boolean;
             };
             /** @enum {string} */
             status: "queued" | "running" | "succeeded" | "failed";
@@ -7037,13 +7040,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description JSON lines, one entry per line */
+            /** @description JSON lines with one entry per line, a WXR file, or with include_media a zip of either plus the media files and manifest.json */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/x-ndjson": string;
+                    "application/zip": string;
+                    "application/xml": string;
                 };
             };
             400: components["responses"]["BadRequest"];
