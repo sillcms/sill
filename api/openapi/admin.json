@@ -324,7 +324,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -390,6 +390,46 @@
               "format": "uuid"
             },
             "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only this author's entries; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {"type": "string", "format": "uuid"},
+            "description": "Lists only entries with this tag or category; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "updated_from",
+            "in": "query",
+            "schema": {"type": "string", "format": "date"},
+            "description": "Lists entries last edited on or after this UTC day (YYYY-MM-DD)"
+          },
+          {
+            "name": "updated_to",
+            "in": "query",
+            "schema": {"type": "string", "format": "date"},
+            "description": "Lists entries last edited on or before this UTC day (YYYY-MM-DD)"
+          },
+          {
+            "name": "publish_month",
+            "in": "query",
+            "schema": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"},
+            "description": "Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM)"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"],
+              "default": "-updated_at"
+            },
+            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last"
           }
         ],
         "responses": {
@@ -399,14 +439,42 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": [
-                    "data"
-                  ],
+                  "required": ["data", "total", "status_counts", "author_counts"],
                   "properties": {
                     "data": {
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/Entry"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Entries matching every filter, across all pages"
+                    },
+                    "status_counts": {
+                      "type": "object",
+                      "description": "Entries per status, with every filter applied except status; every status is present",
+                      "properties": {
+                        "draft": {"type": "integer", "format": "int64"},
+                        "scheduled": {"type": "integer", "format": "int64"},
+                        "published": {"type": "integer", "format": "int64"},
+                        "private": {"type": "integer", "format": "int64"},
+                        "trash": {"type": "integer", "format": "int64"}
+                      },
+                      "required": ["draft", "scheduled", "published", "private", "trash"]
+                    },
+                    "author_counts": {
+                      "type": "array",
+                      "description": "Entries per author, with every filter applied except author, most entries first",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": ["string", "null"], "format": "uuid", "description": "null for entries whose author was deleted"},
+                          "name": {"type": "string"},
+                          "count": {"type": "integer", "format": "int64"}
+                        },
+                        "required": ["id", "name", "count"]
                       }
                     }
                   }
@@ -1176,7 +1244,7 @@
         "tags": [
           "media"
         ],
-        "description": "limit outside 1..100 is rejected with 400 rather than clamped.",
+        "description": "limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1195,6 +1263,15 @@
               "maxLength": 200
             },
             "description": "Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422."
+          },
+          {
+            "name": "folder_id",
+            "in": "query",
+            "required": false,
+            "description": "A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1205,7 +1282,9 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "total",
+                    "total_bytes"
                   ],
                   "properties": {
                     "data": {
@@ -1213,6 +1292,14 @@
                       "items": {
                         "$ref": "#/components/schemas/Media"
                       }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "total_bytes": {
+                      "type": "integer",
+                      "format": "int64"
                     }
                   }
                 }
@@ -1242,7 +1329,7 @@
         "tags": [
           "media"
         ],
-        "description": "Accepts JPEG, PNG, GIF, WebP, AVIF and PDF.",
+        "description": "Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1261,6 +1348,11 @@
                   "caption": {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  "folder_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The folder to upload into; omitted uploads to the library root."
                   }
                 },
                 "required": [
@@ -1315,6 +1407,375 @@
         ]
       }
     },
+    "/api/v1/admin/media/folders": {
+      "get": {
+        "operationId": "listMediaFolders",
+        "summary": "List media folders",
+        "tags": [
+          "media"
+        ],
+        "description": "Lists the folders directly under parent_id, ordered by name. limit above 100 is clamped to 100.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "parent_id",
+            "in": "query",
+            "required": false,
+            "description": "A folder id lists its subfolders; omitted or root lists the top-level folders.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "total"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MediaFolder"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMediaFolder",
+        "summary": "Create a media folder",
+        "tags": [
+          "media"
+        ],
+        "description": "Folder names are unique among siblings, ignoring case. parent_id null or omitted creates a top-level folder.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "parent_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MediaFolderDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/media/folders/{id}": {
+      "get": {
+        "operationId": "getMediaFolder",
+        "summary": "Read a media folder with its breadcrumb",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MediaFolderDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateMediaFolder",
+        "summary": "Rename or move a media folder",
+        "tags": [
+          "media"
+        ],
+        "description": "parent_id null moves the folder to the top level; omitted keeps its parent. A folder cannot move into itself or its subfolders.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "parent_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MediaFolderDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMediaFolder",
+        "summary": "Delete an empty media folder",
+        "tags": [
+          "media"
+        ],
+        "description": "Returns 409 while the folder holds files, pending uploads or subfolders.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/media/move": {
+      "post": {
+        "operationId": "moveMedia",
+        "summary": "Move files into a folder",
+        "tags": [
+          "media"
+        ],
+        "description": "Moves up to 100 files at once. folder_id null moves them to the library root. Every file must exist and be one the caller may manage, or nothing moves.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "folder_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "ids",
+                  "folder_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/media/uploads": {
       "post": {
         "operationId": "createSignedUpload",
@@ -1338,6 +1799,13 @@
                   "size": {
                     "type": "integer",
                     "format": "int64"
+                  },
+                  "folder_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
                   }
                 },
                 "required": [
@@ -1581,7 +2049,7 @@
     "/api/v1/admin/media/{id}": {
       "patch": {
         "operationId": "updateMediaText",
-        "summary": "Change default-language alt text or caption",
+        "summary": "Change default-language alt text, caption or folder",
         "tags": [
           "media"
         ],
@@ -1604,6 +2072,14 @@
                   "caption": {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  "folder_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "Moves the file into this folder; null moves it to the library root."
                   }
                 }
               }
@@ -1648,7 +2124,54 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Updates the default-language text kept on the media row. At least one of alt or caption is required."
+        "description": "Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required."
+      },
+      "get": {
+        "operationId": "getMedia",
+        "summary": "Read one file with its uploader's name",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MediaDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
       },
       "delete": {
         "operationId": "deleteMedia",
@@ -8345,6 +8868,11 @@
             "type": "string",
             "format": "date-time",
             "description": "Admin list reads only, present when the entry's assignment has a due date."
+          },
+          "tags": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/TermSummary"},
+            "description": "Admin entry list only, the entry's tags by name; absent when it has none."
           }
         },
         "required": [
@@ -9524,6 +10052,13 @@
           },
           "caption": {
             "type": "string"
+          },
+          "folder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         },
         "required": [
@@ -9538,7 +10073,110 @@
           "sha256",
           "uploaded_by",
           "created_at",
+          "folder_id",
           "url"
+        ]
+      },
+      "MediaDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Media"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "uploaded_by_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The uploader's display name, or account name when none is set. Null when the uploader was deleted."
+              }
+            },
+            "required": [
+              "uploaded_by_name"
+            ]
+          }
+        ]
+      },
+      "MediaFolder": {
+        "type": "object",
+        "description": "file_count and folder_count cover direct children only; file_count counts live files.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "file_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "folder_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "parent_id",
+          "file_count",
+          "folder_count",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "MediaFolderDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MediaFolder"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "breadcrumb": {
+                "type": "array",
+                "description": "The path from the library root, this folder last.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "breadcrumb"
+            ]
+          }
         ]
       },
       "MediaText": {

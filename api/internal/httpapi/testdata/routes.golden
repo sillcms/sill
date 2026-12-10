@@ -41,6 +41,9 @@ GET /api/v1/admin/entries/:id/revisions 2
 GET /api/v1/admin/entries/:id/revisions/:rev 2
 GET /api/v1/admin/entries/:id/preview-links 2
 GET /api/v1/admin/media 2
+GET /api/v1/admin/media/folders 2
+GET /api/v1/admin/media/folders/:id 2
+GET /api/v1/admin/media/:id 2
 GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
 GET /api/v1/admin/menus/:id 2
@@ -118,6 +121,8 @@ POST /api/v1/admin/entries/:id/preview-links 3
 POST /api/v1/admin/media 3
 POST /api/v1/admin/media/uploads 3
 POST /api/v1/admin/media/uploads/:id/complete 2
+POST /api/v1/admin/media/folders 2
+POST /api/v1/admin/media/move 2
 POST /api/v1/admin/menus/:location/:lang 2
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang 2
 POST /api/v1/admin/terms/move 2
@@ -170,6 +175,7 @@ DELETE /api/v1/admin/redirects/:id 2
 DELETE /api/v1/admin/entries/:id/draft/schedule 2
 DELETE /api/v1/admin/entries/:id/draft 2
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId 2
+DELETE /api/v1/admin/media/folders/:id 2
 DELETE /api/v1/admin/media/:id 2
 DELETE /api/v1/admin/menus/:id 2
 DELETE /api/v1/admin/terms/:id 2
@@ -202,6 +208,7 @@ PATCH /api/public/v1 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 1
 PATCH /api/v1/admin/session 1
+PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/languages/:code 2
 PATCH /api/v1/admin/tokens/:id 2
