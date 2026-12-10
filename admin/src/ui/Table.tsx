@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './Button';
 import { pageItems, rangeText } from './helpers';
@@ -17,7 +17,7 @@ export function Table({ label, children }: { label: string; children: ReactNode 
 
 export type SortDirection = 'ascending' | 'descending';
 
-// The chevron shows only on the sorted column.
+// The arrow shows only on the sorted column.
 export function SortHeader({
   children,
   sorted,
@@ -31,8 +31,8 @@ export function SortHeader({
     <th {...(sorted && { 'aria-sort': sorted })}>
       <button type="button" className="ui-sort" onClick={onSort}>
         {children}
-        {sorted === 'ascending' && <ChevronUp size={14} className="ui-icon" aria-hidden />}
-        {sorted === 'descending' && <ChevronDown size={14} className="ui-icon" aria-hidden />}
+        {sorted === 'ascending' && <ArrowUp size={12} className="ui-icon" aria-hidden />}
+        {sorted === 'descending' && <ArrowDown size={12} className="ui-icon" aria-hidden />}
       </button>
     </th>
   );
@@ -73,7 +73,7 @@ export function Pagination({
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
           >
-            <ChevronLeft size={16} className="ui-icon" aria-hidden />
+            <ChevronLeft size={14} className="ui-icon" aria-hidden />
           </Button>
           {pageItems(page, pageCount).map((item, i) =>
             item === 'gap' ? (
@@ -84,6 +84,7 @@ export function Pagination({
               <Button
                 key={item}
                 size="sm"
+                className="ui-pager-num"
                 variant={item === page ? 'primary' : 'ghost'}
                 aria-label={`Page ${item}`}
                 {...(item === page && { 'aria-current': 'page' })}
@@ -100,7 +101,7 @@ export function Pagination({
             disabled={page >= pageCount}
             onClick={() => onPageChange(page + 1)}
           >
-            <ChevronRight size={16} className="ui-icon" aria-hidden />
+            <ChevronRight size={14} className="ui-icon" aria-hidden />
           </Button>
         </div>
       )}

@@ -1,5 +1,5 @@
 import { Select as BaseSelect } from '@base-ui/react/select';
-import { Check, ChevronsUpDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cx } from './cx';
 import { MenuRowContent } from './Menu';
@@ -47,7 +47,7 @@ export function Select({
         <BaseSelect.Trigger className="ui-inp ui-selb">
           <BaseSelect.Value {...(placeholder !== undefined && { placeholder })} />
           <BaseSelect.Icon className="ui-icon">
-            <ChevronsUpDown size={16} aria-hidden />
+            <ChevronDown size={14} aria-hidden />
           </BaseSelect.Icon>
         </BaseSelect.Trigger>
         <BaseSelect.Portal>

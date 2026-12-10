@@ -1,5 +1,5 @@
-import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ChevronDown, Plus, X } from 'lucide-react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { cx } from './cx';
 
 export type BadgeTone = 'default' | 'ok' | 'warn' | 'err' | 'info' | 'vio';
@@ -50,4 +50,30 @@ export function Chip({ children, onRemove }: { children: string; onRemove?: () =
 
 export function Kbd({ children }: { children: string }) {
   return <kbd className="ui-kbd">{children}</kbd>;
+}
+
+// A list filter: "+ Author" while empty, "Stage: Draft, Review" once set. It is
+// the trigger of the filter's menu, so it takes the trigger's props.
+export function FilterPill({
+  label,
+  value,
+  className,
+  type = 'button',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; value?: string }) {
+  return (
+    <button type={type} className={cx('ui-fpill', value && 'ui-fpill-on', className)} {...props}>
+      {value ? (
+        <>
+          {label}: <span className="ui-fpill-v">{value}</span>
+          <ChevronDown size={13} className="ui-icon" aria-hidden />
+        </>
+      ) : (
+        <>
+          <Plus size={13} className="ui-icon" aria-hidden />
+          {label}
+        </>
+      )}
+    </button>
+  );
 }

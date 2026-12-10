@@ -19,6 +19,7 @@
 .ui-ptab,
 .ui-chip button,
 .ui-chip-x,
+.ui-fpill,
 .ui-sort,
 .ui-selb,
 .ui-toast-act,
@@ -68,7 +69,6 @@
   justify-content: center;
   gap: var(--sp-6);
   font-size: var(--text-base);
-  font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-pop) var(--ease-out);
 }
@@ -98,10 +98,21 @@
   background: var(--muted);
 }
 
-.ui-btn-danger,
+.ui-btn-danger {
+  background: var(--bg);
+  border-color: var(--err-bd);
+  color: var(--err);
+}
+
 .ui-btn-danger:hover:not(:disabled) {
-  background: var(--err-fill);
-  border-color: var(--err-fill);
+  background: var(--err-bg);
+}
+
+/* The success state a button holds for 2 s after it worked ("Sent for review"). */
+.ui-btn-success,
+.ui-btn-success:hover:not(:disabled) {
+  background: var(--ok-fill);
+  border-color: var(--ok-fill);
   color: var(--fill-ink);
 }
 
@@ -130,7 +141,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--sub);
+  color: var(--ink);
   flex: none;
 }
 
@@ -256,6 +267,35 @@
   display: flex;
 }
 
+/* Filter pill: dashed while empty, solid on the muted fill once it holds a value. */
+.ui-fpill {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px dashed var(--line3);
+  border-radius: var(--r-full);
+  background: var(--bg);
+  color: var(--ink2);
+  font-size: var(--text-base);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  white-space: nowrap;
+}
+
+.ui-fpill .ui-icon {
+  color: var(--mut);
+}
+
+.ui-fpill-on {
+  border-style: solid;
+  background: var(--muted);
+  color: var(--ink);
+}
+
+.ui-fpill-v {
+  font-weight: 500;
+}
+
 .ui-kbd {
   display: inline-flex;
   align-items: center;
@@ -370,7 +410,6 @@
 }
 
 .ui-count {
-  margin-left: auto;
   font-size: var(--text-xs);
   color: var(--mut);
   font-variant-numeric: tabular-nums;
@@ -562,7 +601,6 @@ textarea.ui-inp {
 
 .ui-sw[data-checked] .ui-sw-thumb {
   translate: 16px 0;
-  background: var(--pri-ink);
 }
 
 .ui-radio {
@@ -632,7 +670,7 @@ textarea.ui-inp {
   height: 36px;
   border: 1px solid var(--line);
   background: var(--bg);
-  color: var(--sub);
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -959,7 +997,7 @@ textarea.ui-inp {
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   font-size: var(--text-base);
-  color: var(--sub);
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   gap: var(--sp-6);
@@ -976,8 +1014,7 @@ textarea.ui-inp {
   display: flex;
   gap: var(--sp-2);
   padding: var(--sp-6);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
 
@@ -985,8 +1022,8 @@ textarea.ui-inp {
   height: 30px;
   padding: 0 10px;
   border-radius: var(--r-sm);
-  font-size: var(--text-sm);
-  color: var(--sub);
+  font-size: var(--text-base);
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   gap: var(--sp-6);
@@ -1047,7 +1084,7 @@ textarea.ui-inp {
   min-width: 300px;
   max-width: 420px;
   padding: 10px 12px;
-  border: 1px solid var(--toast-bd);
+  border: var(--toast-bw) solid var(--toast-bd);
   border-radius: var(--r-lg);
   background: var(--toast-bg);
   color: var(--toast-fg);
@@ -1140,6 +1177,10 @@ textarea.ui-inp {
   vertical-align: middle;
 }
 
+.ui-tbl .ui-check-label {
+  display: flex;
+}
+
 .ui-tbl tbody tr:first-child td {
   border-top: 0;
 }
@@ -1172,9 +1213,14 @@ textarea.ui-inp {
   gap: var(--sp-4);
 }
 
-.ui-pager-pages .ui-btn {
+.ui-pager-num {
   min-width: 32px;
   padding: 0 8px;
+}
+
+/* Previous and Next take the muted pager text, like the range beside them. */
+.ui-pager .ui-btn:not(.ui-btn-primary, .ui-btn-ghost) {
+  color: inherit;
 }
 
 .ui-pager-gap {

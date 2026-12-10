@@ -83,7 +83,8 @@
   --agent-bg: light-dark(#ede9fe, #3d313d);
   --agent-fg: light-dark(#5b21b6, #ecc7e3);
 
-  /* Toasts sit dark on the light theme and raised on the dark one. */
+  /* Toasts sit dark on the light theme and raised, with a hairline, on the dark one. */
+  --toast-bw: 0px;
   --toast-bg: light-dark(#171717, #38383a);
   --toast-fg: light-dark(#fafafa, #eceae6);
   --toast-bd: light-dark(#171717, #454547);
@@ -153,18 +154,21 @@
   color-scheme: dark;
   --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
   --thumb-filter: brightness(0.9);
+  --toast-bw: 1px;
 }
 
 [data-theme='light'] {
   color-scheme: light;
   --float: 0 12px 32px -12px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.04);
   --thumb-filter: none;
+  --toast-bw: 0px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
     --thumb-filter: brightness(0.9);
+    --toast-bw: 1px;
   }
 }
 

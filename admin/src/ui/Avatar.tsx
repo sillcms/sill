@@ -5,8 +5,6 @@ import { avatarTone, initials } from './helpers';
 
 export type AvatarSize = 'md' | 'lg' | 'xl';
 
-const iconSize: Record<AvatarSize, number> = { md: 14, lg: 16, xl: 20 };
-
 // Avatars sit beside the person's name, so by default they are hidden from screen
 // readers; pass `labelled` when the avatar stands alone.
 function a11y(name: string, labelled: boolean) {
@@ -51,7 +49,7 @@ export function AgentAvatar({
       className={cx('ui-av', 'ui-av-agent', size !== 'md' && `ui-av-${size}`)}
       {...a11y(`${name} · agent`, labelled)}
     >
-      <Sparkles size={iconSize[size]} className="ui-icon" aria-hidden />
+      <Sparkles size={14} className="ui-icon" aria-hidden />
     </span>
   );
 }
