@@ -85,7 +85,7 @@ func TestPublicAPIEntryDetailShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("entry data = %v", payload["data"])
 	}
-	allowed := []string{"body", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
+	allowed := []string{"body", "cover", "excerpt", "id", "lang", "published_at", "seo", "slug", "terms", "title", "translation_group", "translations", "type", "updated_at", "url"}
 	keys := make([]string, 0, len(entry))
 	for key := range entry {
 		keys = append(keys, key)

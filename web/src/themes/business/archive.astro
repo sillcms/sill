@@ -32,6 +32,7 @@ const {
 } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
+  if (entry.excerpt?.trim()) return entry.excerpt;
   for (const block of entry.body) {
     const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
     if (text) return text.length > 180 ? `${text.slice(0, 177)}…` : text;

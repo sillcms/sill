@@ -57,7 +57,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		perUser.Reset(userID.String())
 		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, reauthenticationMetadata(c, d))
 		if err != nil {
-			return err
+			return passkeyHTTPError(err)
 		}
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
@@ -247,7 +247,7 @@ func passkeyHTTPError(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrPasskeyChallenge):
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey challenge invalid, used or expired")
-	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned):
+	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned), errors.Is(err, auth.ErrInvalidCredentials):
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey verification failed")
 	case errors.Is(err, auth.ErrPasskeyDuplicate):
 		return fiber.NewError(fiber.StatusConflict, "passkey already registered")
