@@ -74,10 +74,31 @@ export const passwordRequirementsQuery = queryOptions({
   staleTime: 60_000,
 });
 
-export function login(email: string, password: string) {
-  return api<{ data: User }>('/session', {
+export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];
+export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
+export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
+
+// A 202 means the password was right but the account needs a second step; the
+// cookie it sets is a pending session that only the two-step endpoints accept.
+export async function login(email: string, password: string): Promise<LoginResult> {
+  const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
+  });
+  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+}
+
+export function completeTwoFactorLogin(code: string, recovery: boolean) {
+  return api<{ data: User }>('/session/two-factor', {
+    method: 'POST',
+    body: JSON.stringify(recovery ? { recovery_code: code } : { code }),
+  }).then((r) => r.data);
+}
+
+export function startTwoFactorEnrollment(password: string) {
+  return api<{ data: TwoFactorEnrollment }>('/security/two-factor', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
   }).then((r) => r.data);
 }
 

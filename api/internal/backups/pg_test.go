@@ -17,13 +17,15 @@ func TestReasonForReportsFullStorage(t *testing.T) {
 	}
 }
 
-func TestRestoreListSkipsBackupHistoryAndRiverTables(t *testing.T) {
+func TestRestoreListSkipsBackupHistoryHeartbeatsAndRiverTables(t *testing.T) {
 	toc := `;
 ; Selected TOC Entries:
 ;
 910; 1247 26090091 TYPE public river_job_state cms
 274; 1255 26090211 FUNCTION public river_job_state_in_bitmask(bit, public.river_job_state) cms
 217; 1259 26090028 TABLE public backups cms
+219; 1259 26090111 TABLE public server_heartbeats cms
+3755; 2606 26090112 CONSTRAINT public server_heartbeats server_heartbeats_pkey cms
 231; 1259 26217458 TABLE public entries cms
 4218; 0 0 SEQUENCE OWNED BY public river_job_id_seq cms
 4155; 0 26090028 TABLE DATA public backups cms

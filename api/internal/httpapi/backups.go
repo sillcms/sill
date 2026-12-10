@@ -166,12 +166,13 @@ func registerBackupRoutes(adm fiber.Router, d Deps) {
 		}
 		type restoreInput struct {
 			Confirm string `json:"confirm"`
+			Force   bool   `json:"force"`
 		}
 		in, err := bindBody[restoreInput](c)
 		if err != nil {
 			return err
 		}
-		r, err := d.Backups.Restore(c.Context(), userID(c), id, in.Confirm)
+		r, err := d.Backups.Restore(c.Context(), userID(c), id, in.Confirm, in.Force)
 		if err != nil {
 			return err
 		}
