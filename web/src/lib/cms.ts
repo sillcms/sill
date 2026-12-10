@@ -19,7 +19,7 @@ export type Entry = {
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
-export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;
@@ -68,6 +68,8 @@ export type PTBlock = {
   caption?: string;
   width?: number;
   height?: number;
+  blurhash?: string;
+  dominant_color?: string;
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
@@ -108,21 +110,21 @@ export const languages = async () => (await get<{ data: Language[] }>("/language
 
 type EntriesPage = { data: Entry[]; next_cursor: string | null; counts: Record<string, number> };
 
-const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string) =>
+const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string, resolveMedia = false) =>
   await get<EntriesPage>(
-    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
+    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}${resolveMedia ? "&resolve_media=true" : ""}`,
   );
 
 // The public API is keyset-paged. The site's numbered pages keep their offsets
 // by reading forward only as far as the page they render.
 const keysetLimit = (needed: number, fetched: number) => Math.min(100, needed - fetched);
 
-async function entriesThrough(lang: string, type: string, needed: number): Promise<EntriesPage> {
+async function entriesThrough(lang: string, type: string, needed: number, resolveMedia = false): Promise<EntriesPage> {
   const data: Entry[] = [];
   let counts: Record<string, number> = {};
   let cursor: string | undefined;
   do {
-    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor);
+    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor, resolveMedia);
     data.push(...page.data);
     counts = page.counts;
     cursor = page.next_cursor ?? undefined;
@@ -132,10 +134,12 @@ async function entriesThrough(lang: string, type: string, needed: number): Promi
 
 const newestFirst = (a: Entry, b: Entry) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || b.id.localeCompare(a.id);
 
-export const entries = async (lang = "", type = "") => {
-  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY)).data;
+// With resolveMedia, body images carry the media library's text and
+// placeholders, as on the single-entry route; static entry pages need them.
+export const entries = async (lang = "", type = "", { resolveMedia = false } = {}) => {
+  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY, resolveMedia)).data;
   const langs = await languages();
-  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY)));
+  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY, resolveMedia)));
   // A language's list can borrow default-language entries; each entry counts once, under its own language.
   return lists.flatMap((list, index) => list.data.filter((entry) => entry.lang === langs[index]?.code)).sort(newestFirst);
 };

@@ -223,7 +223,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `POST /api/v1/admin/not-found/:path/ignore` | editor | Ignore one logged path, escaped as a single segment (`/old/` is `%2Fold%2F`); `404` when it is not in the log |
 | `POST /api/v1/admin/not-found/ignore` | editor | Ignore `{"paths": [...]}` (1 to 100); returns `{"ignored": n}`, the number found in the log |
 | `POST /api/v1/admin/not-found/seen` | editor | Mark every logged path seen, so `not_found_new` drops to 0 |
-| `POST/GET /api/v1/admin/media` | author | Multipart upload and list media |
+| `POST/GET /api/v1/admin/media` | author | Multipart upload and list media. An opaque JPEG or PNG upload, here or through a signed upload, stores a blurhash and dominant colour (skipped, not refused, when the decoded image would exceed 64 MiB), which public entries return on the cover and on body image blocks as `blurhash` and `dominant_color` |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
 | `POST /api/v1/admin/media/uploads/:id/complete` | author | Verify the uploaded object and make the media row live |
 | `PATCH/DELETE /api/v1/admin/media/:id` | author | Change default-language alt text/caption or delete owned media (editors may manage any) |

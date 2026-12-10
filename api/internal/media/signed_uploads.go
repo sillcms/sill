@@ -142,6 +142,7 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 			width, height = &widthValue, &heightValue
 		}
 		sum := sha256.Sum256(data)
+		hash, dominant := placeholder(data, mime)
 		item.Size = int64(len(data))
 		item.Width, item.Height = width, height
 		item.SHA256 = hex.EncodeToString(sum[:])
@@ -157,8 +158,8 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 			return Item{}, err
 		}
 		finalKey = key
-		result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5 WHERE id=$1 AND status='pending'`,
-			id, item.Size, width, height, item.SHA256, finalKey)
+		result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5,blurhash=NULLIF($7,''),dominant_color=NULLIF($8,'') WHERE id=$1 AND status='pending'`,
+			id, item.Size, width, height, item.SHA256, finalKey, hash, dominant)
 		if err != nil {
 			return Item{}, err
 		}

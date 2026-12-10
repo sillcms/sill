@@ -105,12 +105,12 @@
     font-weight: 650;
   }
 
-  .business-home-section-inner picture {
+  .business-home-section-inner :is(picture, .cms-picture) {
     display: block;
     margin-block: var(--space-5);
   }
 
-  .business-home-section-inner picture img {
+  .business-home-section-inner :is(picture, .cms-picture) img {
     display: block;
     inline-size: 100%;
     block-size: auto;
@@ -161,12 +161,12 @@
     object-fit: cover;
   }
 
-  .business-article picture {
+  .business-article :is(picture, .cms-picture) {
     display: block;
     margin-block: var(--space-5);
   }
 
-  .business-article picture img {
+  .business-article :is(picture, .cms-picture) img {
     display: block;
     inline-size: 100%;
     block-size: auto;
