@@ -540,6 +540,10 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		d.setCDNTags(c, []string{"site"})
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
+	if otherImagePath(string(c.Request().URI().PathOriginal())) {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
+	}
 	if method != http.MethodGet && method != http.MethodHead {
 		resp, err := d.fetch(c, method)
 		if err != nil {
@@ -659,6 +663,25 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
+// otherImagePath reports a raw path the renderer could route to its image
+// endpoint although the front door does not see /_image/: Astro decodes a
+// path until it stops changing, so an escaped percent sign can hide the name.
+// Site paths never need one.
+func otherImagePath(raw string) bool {
+	if strings.Contains(raw, "%25") {
+		return true
+	}
+	decoded := raw
+	for range 10 {
+		next, err := url.PathUnescape(decoded)
+		if err != nil || next == decoded {
+			break
+		}
+		decoded = next
+	}
+	return strings.HasPrefix(decoded, "/_image") && decoded != "/_image/"
+}
+
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imagePublicBase)
 	if !ok {
@@ -683,7 +706,9 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		upstreamMethod = http.MethodGet
 	}
 	resp, err := d.group.Do(http.MethodGet+" "+key, func() (*originResponse, error) {
-		wait := time.NewTimer(d.timeout)
+		// Waiting for a slot takes at most half the timeout, so a request that
+		// gets one still has time for the render itself.
+		wait := time.NewTimer(d.timeout / 2)
 		defer wait.Stop()
 		select {
 		case d.imageRenders <- struct{}{}:
@@ -770,7 +795,11 @@ func imageHref(href, publicBase string) bool {
 		u.RawPath != "" || u.String() != href || strings.ContainsAny(href, "\\\x00") {
 		return false
 	}
-	if pathpkg.Clean(u.Path) != u.Path || mediaTag(href) == "" {
+	// The file name must be the id exactly as storage writes it: uuid.Parse
+	// also takes upper case and other uuid forms.
+	name := pathpkg.Base(u.Path)
+	ext := pathpkg.Ext(name)
+	if pathpkg.Clean(u.Path) != u.Path || ext != strings.ToLower(ext) || mediaTag(href) != "media:"+strings.TrimSuffix(name, ext) {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {

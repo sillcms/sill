@@ -28,8 +28,9 @@ images use: an uploaded media file named by its `/media/` path (the renderer rea
 `CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
 widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else
 gets `400`. A client may ask the renderer for 120 copies the cache does not hold yet per minute; past
-that it gets `429`. At most 4 copies are made at once, and a request that waits longer than the
-render timeout gets `503`. Static builds keep converted images in `<STATIC_OUTPUT_DIR>/astro-cache`
+that it gets `429`. At most 4 copies are made at once, and a request that waits longer than half the
+render timeout gets `503`. The renderer's endpoint applies the same transform rules itself, and the
+front door answers `404` for any other spelling of the `/_image/` path. Static builds keep converted images in `<STATIC_OUTPUT_DIR>/astro-cache`
 and remove the ones the latest build no longer uses. Other assets are proxied through
 without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables

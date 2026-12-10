@@ -714,6 +714,9 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 		"href=" + url.QueryEscape("/media/2026/%31%32/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
 		"href=" + url.QueryEscape("/media//2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
 		"href=" + url.QueryEscape("/media/pending/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape("/media/2026/12/0B6F8A4E-6D1C-4C8E-9A51-3F2A1D7C9E10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape("/media/2026/12/0b6f8a4e6d1c4c8e9a513f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape("/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.PNG") + "&w=640" + rest,
 		"href=" + url.QueryEscape("https://site.test"+file) + "&w=640" + rest,
 		"href=" + url.QueryEscape("http://api:8080"+file) + "&w=640" + rest,
 		"href=" + url.QueryEscape("https://evil.example"+file) + "&w=640" + rest,
@@ -755,6 +758,73 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 			t.Errorf("/_image/?%s = %d, want 200", query, status)
 		}
 	}
+}
+
+func TestImageEndpointHasOneSpelling(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "copy")
+	})
+	app := newImageTestDoor(t, origin, nil)
+	const query = "?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=1919&f=avif&q=100"
+	for _, path := range []string{"/%255Fimage/", "/%25255Fimage/", "/%255fimage/", "/_image", "/_image//", "/%5Fimage"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			if status, _, _ := request(t, app, method, path+query, nil); status != http.StatusNotFound {
+				t.Errorf("%s %s = %d, want 404", method, path, status)
+			}
+		}
+	}
+	if got := renders.Load(); got != 0 {
+		t.Fatalf("renderer calls = %d, want 0", got)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, "/%5Fimage/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=640&f=webp&q=85", nil); status != http.StatusOK {
+		t.Fatalf("escaped underscore = %d, want the image endpoint's 200", status)
+	}
+}
+
+func TestImageEndpointAnswersBusyPastTheRenderCap(t *testing.T) {
+	var calls atomic.Int64
+	release := make(chan struct{})
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-release
+		w.Header().Set("Content-Type", "image/webp")
+	})
+	server := httptest.NewServer(origin)
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	image := func(n int) *http.Request {
+		return httptest.NewRequest(http.MethodGet, fmt.Sprintf("/_image/?href=%%2Fmedia%%2F2026%%2F12%%2F%08x-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=640&f=webp&q=85", n), nil)
+	}
+	var started sync.WaitGroup
+	for n := range imageRenderConcurrency {
+		started.Go(func() {
+			if resp, err := app.Test(image(n), fiber.TestConfig{Timeout: 5 * time.Second}); err == nil {
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	for calls.Load() < imageRenderConcurrency {
+		time.Sleep(5 * time.Millisecond)
+	}
+	resp, err := app.Test(image(imageRenderConcurrency), fiber.TestConfig{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("request past the cap: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("request past the cap = %d (Retry-After %q), want 503 with Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if got := calls.Load(); got != imageRenderConcurrency {
+		t.Fatalf("renderer calls = %d, want %d", got, imageRenderConcurrency)
+	}
+	started.Wait()
 }
 
 func TestImageEndpointCapsConcurrentRenders(t *testing.T) {
