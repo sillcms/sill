@@ -128,10 +128,21 @@ func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
 		}
 		return id
 	}
+	news := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group) VALUES ($1, 'category', 'en', 'news', 'News', $1)`, news); err != nil {
+		t.Fatal(err)
+	}
+	tag := func(entry uuid.UUID) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, entry, news); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i := range 30 {
-		insert(fmt.Sprintf("a-%d", i))
+		tag(insert(fmt.Sprintf("a-%d", i)))
 	}
 	last := insert("zebra-facts")
+	tag(last)
 	var got []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string][]string
@@ -146,7 +157,7 @@ func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
 		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 10,
 	}, pool, deploy.Settings{}, nil)
-	tags := []string{"entry:" + last.String(), "list:post:en", "lang:en"}
+	tags := []string{"entry:" + last.String(), "term:" + news.String(), "list:post:en", "lang:en"}
 	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}

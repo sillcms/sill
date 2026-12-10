@@ -47,8 +47,9 @@ type expansion struct {
 // term tags the term archive and the pages of its published entries, list tags
 // the blog, feed, sitemaps, term archives and agent indexes, lang tags every
 // page of the language, and site every page of the site. Tags with no URL form
-// (media, public API, redirects) are skipped. The pages named by entry, group
-// and term tags come first and the language- and site-wide fill last, so a
+// (media, public API, redirects) are skipped. The pages of entry and group
+// tags come first, then term archives and the entries of those terms, and the
+// language- and site-wide fill last, so a
 // caller that caps the list cuts the broad part. Archives list one page past
 // their current count, so a list that just lost an entry also purges the page
 // it no longer fills; purging a missing page is harmless.
@@ -89,10 +90,15 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
-	if err := x.entries(ctx, entryIDs, groupIDs, termIDs, nil); err != nil {
+	if err := x.entries(ctx, entryIDs, groupIDs, nil, nil); err != nil {
 		return nil, err
 	}
 	if err := x.terms(ctx, termIDs, nil); err != nil {
+		return nil, err
+	}
+	// Every edit of an entry carries its terms' tags, so a large term's
+	// entries must not push the edited entry past the cap.
+	if err := x.entries(ctx, nil, nil, termIDs, nil); err != nil {
 		return nil, err
 	}
 	if site {

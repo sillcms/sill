@@ -198,7 +198,9 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 
 Media, public API, redirect and `every-publish` tags have no URL form. Those responses, and the
 `/_image/` variants of a changed image, stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs
-out. So does the old address of a deleted entry.
+out. So does the old address of a deleted entry, and a deleted term's archive and the entry pages
+that showed it, because the URLs are worked out after the term is gone; a term's old archive address
+after a slug change is not purged either.
 
 A publish can expand to many URLs: every page shows the language's navigation, so publishing or
 unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands
@@ -206,8 +208,10 @@ to more than `CDN_PURGE_MAX_URLS` (default 1000) URLs, the driver sends one requ
 `CDN_PURGE_ALL_URL` with `CDN_PURGE_ALL_BODY` as its body, using the same method and auth header.
 Without `CDN_PURGE_ALL_URL` it purges the first `CDN_PURGE_MAX_URLS` URLs and logs
 `deploy.cdn_purge_capped`; the rest expire with their `s-maxage`. The list puts the pages named by
-`entry`, `group` and `term` tags first and the language- and site-wide pages last, so the cap cuts
-the broad part. An archive also lists the page after its last one, so the page a list just stopped
+`entry` and `group` tags first, then term archives and the entries of those terms, and the language-
+and site-wide pages last, so the cap cuts the broad part. Every edit of an entry carries the tags of
+its terms, so editing a post in a category with hundreds of posts can pass the cap and, with
+`CDN_PURGE_ALL_URL` set, trigger a full purge. An archive also lists the page after its last one, so the page a list just stopped
 filling is purged too.
 
 Cloudflare purge by URL, for example on a plan without purge by tag:
