@@ -105,7 +105,7 @@ Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `N
 | Database | PostgreSQL 17 | any managed PostgreSQL |
 | Page cache | in-memory LRU per instance, purged over PostgreSQL LISTEN/NOTIFY | Redis or Valkey for a shared cache |
 | Media storage | local filesystem or S3-compatible | |
-| Publishing | page-cache purge, static build, signed webhook | CDN purge by tag |
+| Publishing | page-cache purge, static build, signed webhook | CDN purge by tag or by URL |
 | Hosting | Docker Compose, Railway, Hetzner | any container host |
 
 ## The `sill` CLI
