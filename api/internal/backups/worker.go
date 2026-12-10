@@ -455,6 +455,15 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	if err := s.fence(ctx, id); err != nil {
 		return err
 	}
+	if !force {
+		problem, err := s.otherServers(ctx, s.pool)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return stageError{"restore refused: " + problem, errors.New(problem)}
+		}
+	}
 	if err := s.stage(ctx, id, "signing everyone out", 15); err != nil {
 		return err
 	}

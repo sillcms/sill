@@ -180,11 +180,14 @@ func main() {
 	// waits for writers, and its row must survive a failed shutdown.
 	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())
 	heartbeatDone := make(chan struct{})
+	if err := backupStore.RegisterHeartbeat(ctx); err != nil {
+		fatal("server heartbeat registration", err)
+	}
 	go func() {
 		defer close(heartbeatDone)
-		backupStore.Heartbeat(heartbeat, func(err error) {
-			slog.Warn("server heartbeat", "event", "backups.heartbeat_failed", "err", err)
-		})
+		if err := backupStore.Heartbeat(heartbeat, heartbeatFailed); err != nil {
+			slog.Warn("server heartbeat cleanup", "event", "backups.heartbeat_cleanup_failed", "err", err)
+		}
 	}()
 	stopHeartbeat := func() {
 		cancelHeartbeat()

@@ -34,7 +34,7 @@ type backupEnv struct {
 	notifier *testdb.Notifier
 }
 
-func newBackupApp(t *testing.T) backupEnv {
+func newBackupApp(t *testing.T, configure ...func(*backups.Config)) backupEnv {
 	t.Helper()
 	dir := t.TempDir()
 	driver, err := storage.NewLocal(dir)
@@ -51,10 +51,14 @@ func newBackupApp(t *testing.T) backupEnv {
 		if err != nil {
 			t.Fatalf("river client: %v", err)
 		}
-		env.store = backups.NewStore(d.Pool, jobs, driver, backups.Config{
+		cfg := backups.Config{
 			Dir: dir, Retention: 24 * 60 * 60 * 1e9, Media: media,
 			Maintenance: settings.NewStore(d.Pool, env.notifier),
-		})
+		}
+		for _, apply := range configure {
+			apply(&cfg)
+		}
+		env.store = backups.NewStore(d.Pool, jobs, driver, cfg)
 		d.Backups = env.store
 	})
 	return env
@@ -364,6 +368,50 @@ func TestRestoreRefusesWhileAnotherServerIsRunningUnlessForced(t *testing.T) {
 	}
 	if run, err := env.store.GetRun(t.Context(), run.ID); err != nil || run.Status != "succeeded" {
 		t.Fatalf("forced restore run = %+v, err %v", run, err)
+	}
+}
+
+type maintenanceObserver struct {
+	backups.MaintenanceSwitch
+	before func(bool)
+}
+
+func (m maintenanceObserver) SetMaintenance(ctx context.Context, on bool) (bool, error) {
+	m.before(on)
+	return m.MaintenanceSwitch.SetMaintenance(ctx, on)
+}
+
+func TestRestoreRechecksPeersAfterRaisingFence(t *testing.T) {
+	var pool *pgxpool.Pool
+	env := newBackupApp(t, func(cfg *backups.Config) {
+		cfg.Maintenance = maintenanceObserver{MaintenanceSwitch: cfg.Maintenance, before: func(on bool) {
+			if on {
+				startOtherServer(t, pool)
+			}
+		}}
+	})
+	pool = env.pool
+	needTools(t, pool)
+	b := takeBackup(t, env)
+	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
+	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm))
+	if code != http.StatusAccepted {
+		t.Fatalf("restore = %d %s", code, out)
+	}
+	run := dataOf[backups.Run](t, out)
+	if err := runRestoreJob(t, env.store, run.ID); err == nil {
+		t.Fatal("restore continued after a peer registered between preflight and fencing")
+	}
+	run, err := env.store.GetRun(t.Context(), run.ID)
+	if err != nil || run.Status != "failed" || !strings.Contains(run.Error, "API server is running") || run.PreRestoreBackupID != nil {
+		t.Fatalf("restore run = %+v, err %v; want refusal before the pre-restore backup", run, err)
+	}
+	if fenced, err := env.store.Fenced(t.Context()); err != nil || fenced {
+		t.Fatalf("fence after refusal = %v, err %v", fenced, err)
+	}
+	var maintenance bool
+	if err := pool.QueryRow(t.Context(), `SELECT coalesce((SELECT maintenance_mode FROM site_settings), false)`).Scan(&maintenance); err != nil || maintenance {
+		t.Fatalf("maintenance after refusal = %v, err %v", maintenance, err)
 	}
 }
 

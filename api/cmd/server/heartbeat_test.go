@@ -10,6 +10,21 @@ import (
 	"gocms/api/internal/testdb"
 )
 
+func TestHeartbeatFailureExitsWithoutWaitingForLogShutdown(t *testing.T) {
+	oldExit, oldShutdown := exit, shutdownLogs
+	t.Cleanup(func() { exit, shutdownLogs = oldExit, oldShutdown })
+	code := 0
+	exit = func(status int) { code = status }
+	shutdownLogs = func(context.Context) error {
+		t.Error("heartbeat failure waited for log shutdown instead of terminating writers")
+		return nil
+	}
+	heartbeatFailed(errors.New("heartbeat timed out"))
+	if code != 1 {
+		t.Fatalf("heartbeat failure exit code = %d, want 1", code)
+	}
+}
+
 func TestStopThenForgetKeepsHeartbeatWhenShutdownFails(t *testing.T) {
 	forgot := false
 	reachedLastStop := false
@@ -42,7 +57,9 @@ func TestHeartbeatStaysUntilTheServersAndJobsHaveStopped(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		store.Heartbeat(heartbeat, func(err error) { t.Errorf("heartbeat: %v", err) })
+		if err := store.Heartbeat(heartbeat, func(err error) { t.Errorf("heartbeat: %v", err) }); err != nil {
+			t.Errorf("heartbeat cleanup: %v", err)
+		}
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for rows() != 1 {

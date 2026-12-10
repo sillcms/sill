@@ -6,7 +6,33 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
+
+const heartbeatTimeout = 5 * time.Second
+const serverMembershipLockKey int64 = 0x636d735f737276
+
+func (s *Store) RegisterHeartbeat(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, heartbeatTimeout)
+	defer cancel()
+	host, _ := os.Hostname()
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, serverMembershipLockKey); err != nil {
+			return err
+		}
+		var fenced bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM restore_drills WHERE fenced)`).Scan(&fenced); err != nil {
+			return err
+		}
+		if fenced {
+			return ErrFenced
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, clock_timestamp())
+			ON CONFLICT (id) DO UPDATE SET last_seen = clock_timestamp()`, s.instance, host)
+		return err
+	})
+}
 
 // HeartbeatInterval is how often a running API server refreshes its row in
 // server_heartbeats.
@@ -22,32 +48,33 @@ const heartbeatFresh = 2 * HeartbeatInterval
 const heartbeatForget = 24 * time.Hour
 
 // Heartbeat records this server as running until ctx ends, then deletes its
-// row so a restore need not wait for it to go stale. report receives errors
-// that do not stop the loop.
-func (s *Store) Heartbeat(ctx context.Context, report func(error)) {
+// row so a restore need not wait for it to go stale. report handles refresh
+// errors; a returned error means the final row deletion failed.
+func (s *Store) Heartbeat(ctx context.Context, report func(error)) error {
 	host, _ := os.Hostname() // the name only labels the row in a refusal
 	ticker := time.NewTicker(HeartbeatInterval)
 	defer ticker.Stop()
 	for {
-		if err := s.beat(ctx, host); err != nil && ctx.Err() == nil {
+		refresh, cancel := context.WithTimeout(ctx, heartbeatTimeout)
+		err := s.beat(refresh, host)
+		cancel()
+		if err != nil && ctx.Err() == nil {
 			report(err)
 		}
 		select {
 		case <-ctx.Done():
 			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if _, err := s.pool.Exec(final, `DELETE FROM server_heartbeats WHERE id = $1`, s.instance); err != nil {
-				report(err)
-			}
-			return
+			_, err := s.pool.Exec(final, `DELETE FROM server_heartbeats WHERE id = $1`, s.instance)
+			return err
 		case <-ticker.C:
 		}
 	}
 }
 
 func (s *Store) beat(ctx context.Context, host string) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname) VALUES ($1, $2)
-		ON CONFLICT (id) DO UPDATE SET last_seen = now()`, s.instance, host); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO server_heartbeats (id, hostname, last_seen) VALUES ($1, $2, clock_timestamp())
+		ON CONFLICT (id) DO UPDATE SET last_seen = clock_timestamp()`, s.instance, host); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `DELETE FROM server_heartbeats WHERE last_seen < now() - make_interval(secs => $1)`,
