@@ -12,17 +12,22 @@ export function entryRobots(entry: Pick<Entry, "type" | "seo">, settings: SiteSe
 }
 
 // Templates take %title% (the entry title), %description% (its own SEO
-// description) and %site%. A page with no description of its own or from its
-// type's template gets the language's default description.
-export function resolveEntrySeo(entry: Pick<Entry, "type" | "lang" | "title" | "seo">, settings: SiteSettings | undefined, siteName: string): Seo {
+// description, else its excerpt) and %site%. A page with no description of its
+// own or from its type's template uses its excerpt, then the language's default
+// description. The share image falls back to the cover before the site default.
+export function resolveEntrySeo(
+  entry: Pick<Entry, "type" | "lang" | "title" | "seo" | "excerpt" | "cover">,
+  settings: SiteSettings | undefined,
+  siteName: string,
+): Seo {
   const type = settings?.seo_templates?.[entry.type];
-  const vars = { name: entry.title, description: entry.seo.description ?? "" };
+  const vars = { name: entry.title, description: firstText([entry.seo.description, entry.excerpt]) };
   const render = (template: string | undefined) => (template ? renderTermTemplate(template, vars, siteName) : "");
   return {
     ...entry.seo,
     title: firstText([entry.seo.title, render(type?.title), entry.title]),
-    description: firstText([entry.seo.description, render(type?.description), settings?.languages[entry.lang]?.description]),
+    description: firstText([entry.seo.description, render(type?.description), entry.excerpt, settings?.languages[entry.lang]?.description]),
     robots: entryRobots(entry, settings),
-    og_image: firstText([entry.seo.og_image, settings?.default_share_image]),
+    og_image: firstText([entry.seo.og_image, entry.cover?.url, settings?.default_share_image]),
   };
 }

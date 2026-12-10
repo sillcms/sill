@@ -53,3 +53,16 @@ test("resolveEntrySeo ignores the archive-wide templates", () => {
   const seo = resolveEntrySeo({ ...entry, lang: "de" }, { languages: {}, seo_templates: { title: "Archive %title%", description: "Archive description" } }, "Site");
   expect(seo).toEqual({ title: "Hello", description: "", robots: "", og_image: "" });
 });
+
+test("resolveEntrySeo falls back to the excerpt and the cover", () => {
+  const withExtras = { ...entry, excerpt: "A short summary", cover: { id: "c", url: "https://example.test/media/c.png", mime: "image/png", alt: "" } };
+  expect(resolveEntrySeo(withExtras, settings, "My Site")).toMatchObject({
+    description: "A short summary",
+    og_image: "https://example.test/media/c.png",
+  });
+  const page = { ...withExtras, type: "page" as const };
+  const templated = { ...settings, seo_templates: { page: { description: "%description% (%site%)" } } };
+  expect(resolveEntrySeo(page, templated, "My Site").description).toBe("A short summary (My Site)");
+  const own = { ...withExtras, seo: { description: "Own", og_image: "/media/own.png" } };
+  expect(resolveEntrySeo(own, settings, "My Site")).toMatchObject({ description: "Own", og_image: "/media/own.png" });
+});
