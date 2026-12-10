@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +44,10 @@ type Config struct {
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
+	BackupDir              string
+	BackupInterval         time.Duration
+	BackupRetention        time.Duration
+	ExportDir              string
 	LogRequests            bool
 	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
@@ -94,6 +100,9 @@ func Load() (Config, error) {
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
+		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
+		BackupRetention:        30 * 24 * time.Hour,
+		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -170,6 +179,26 @@ func Load() (Config, error) {
 			return c, errors.New("SESSION_RETENTION must be positive")
 		}
 		c.SessionRetention = d
+	}
+	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_INTERVAL: " + err.Error())
+		}
+		if d != 0 && d < time.Hour {
+			return c, errors.New("BACKUP_INTERVAL must be 0 (off) or at least 1h")
+		}
+		c.BackupInterval = d
+	}
+	if v := os.Getenv("BACKUP_RETENTION"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_RETENTION: " + err.Error())
+		}
+		if d < time.Hour {
+			return c, errors.New("BACKUP_RETENTION must be at least 1h")
+		}
+		c.BackupRetention = d
 	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -375,6 +404,22 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
+	served := []string{c.StaticOutputDir, c.WebDir}
+	if c.MediaDriver == "local" {
+		served = append(served, c.MediaDir)
+	}
+	backupDir, err := filepath.Abs(c.BackupDir)
+	if err != nil {
+		return c, errors.New("BACKUP_DIR: " + err.Error())
+	}
+	for _, dir := range served {
+		if dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil && within(backupDir, abs) {
+			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+		}
+	}
 	return c, nil
 }
 
@@ -397,4 +442,54 @@ func getenv(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// CheckExportDir creates the directory export files are written to
+// (EXPORT_DIR/objectPrefix), the local media directory and, with the static
+// publisher, the static output directory, then refuses an export directory
+// that overlaps either of the other two: the front door serves both to
+// anyone, and exports can hold drafts and private entries. Paths are compared
+// after every symlink is resolved, so creating the directories first is what
+// makes a link to a missing target resolvable or an error. Without the static
+// publisher nothing is written to or served from the static output directory,
+// so it is checked only when it already exists.
+func (c Config) CheckExportDir(objectPrefix string) error {
+	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
+	if err != nil {
+		return fmt.Errorf("EXPORT_DIR: %w", err)
+	}
+	var public []struct{ name, dir string }
+	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
+	}
+	if c.MediaDriver == "local" {
+		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
+	}
+	for _, p := range public {
+		dir, err := realDir(p.dir)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if within(objects, dir) || within(dir, objects) {
+			return fmt.Errorf("EXPORT_DIR must not overlap %s, which is served publicly", p.name)
+		}
+	}
+	return nil
+}
+
+func realDir(p string) (string, error) {
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// within reports whether dir is root or below it.
+func within(dir, root string) bool {
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

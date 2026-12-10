@@ -254,7 +254,7 @@ func TestMediaListSearch(t *testing.T) {
 	for _, u := range []struct{ name, alt, caption string }{
 		{"harbour.png", "boats at dawn", ""},
 		{"forest.png", "tall pines", "taken in autumn"},
-		{"100%_done.png", "progress", ""},
+		{"done.png", "100%_done", ""},
 	} {
 		code, raw := uploadWithText(t, app, author, u.name, pngBytes(t), u.alt, u.caption)
 		if code != http.StatusCreated {
@@ -280,12 +280,12 @@ func TestMediaListSearch(t *testing.T) {
 		code  int
 		want  []string
 	}{
-		{"", http.StatusOK, []string{"100%_done.png", "forest.png", "harbour.png"}},
+		{"", http.StatusOK, []string{"done.png", "forest.png", "harbour.png"}},
 		{"?q=HARBOUR", http.StatusOK, []string{"harbour.png"}},
 		{"?q=pines", http.StatusOK, []string{"forest.png"}},
 		{"?q=autumn", http.StatusOK, []string{"forest.png"}},
-		{"?q=%25_", http.StatusOK, []string{"100%_done.png"}},
-		{"?q=%20%20", http.StatusOK, []string{"100%_done.png", "forest.png", "harbour.png"}},
+		{"?q=%25_", http.StatusOK, []string{"done.png"}},
+		{"?q=%20%20", http.StatusOK, []string{"done.png", "forest.png", "harbour.png"}},
 		{"?q=nothing", http.StatusOK, []string{}},
 		{"?q=morgengrauen&lang=de", http.StatusOK, []string{"harbour.png"}},
 		{"?q=morgengrauen", http.StatusOK, []string{}},

@@ -1,6 +1,14 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -14,6 +22,11 @@ import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '..
 import { ptExtensions } from '../pt/extensions';
 import { countUnsafeLinks, safeHref } from '../pt/href';
 import { Dialog } from './Dialog';
+import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
+
+export type BodyEditorHandle = {
+  focusAt: (pos: number) => void;
+};
 
 type Slash = { query: string; from: number; to: number; index: number; top: number; left: number };
 
@@ -27,11 +40,15 @@ const MARK_BUTTONS = [
 export function BodyEditor({
   initial,
   onChange,
+  onOutlineChange,
   labelledBy,
+  ref,
 }: {
   initial: readonly PTObject[];
   onChange: (body: PTObject[]) => void;
+  onOutlineChange?: (headings: OutlineHeading[]) => void;
   labelledBy: string;
+  ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
   const slashRef = useRef<Slash | null>(null);
@@ -45,6 +62,8 @@ export function BodyEditor({
   // reach the latest props.
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onOutlineChangeRef = useRef(onOutlineChange);
+  onOutlineChangeRef.current = onOutlineChange;
   const editorRef = useRef<Editor | null>(null);
   const [unsafeLinks] = useState(() => countUnsafeLinks(initial));
 
@@ -57,6 +76,7 @@ export function BodyEditor({
     },
     onUpdate: ({ editor }) => {
       onChangeRef.current(fromEditor(editor.getJSON() as PMNode));
+      onOutlineChangeRef.current?.(buildOutline(editor.state.doc));
       updateSlash(editor);
     },
     onSelectionUpdate: ({ editor }) => updateSlash(editor),
@@ -158,6 +178,24 @@ export function BodyEditor({
     const first = wrapRef.current?.querySelector<HTMLElement>('[role="toolbar"] select');
     if (first) first.tabIndex = 0;
   }, []);
+
+  useEffect(() => {
+    if (editor) onOutlineChangeRef.current?.(buildOutline(editor.state.doc));
+  }, [editor]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusAt(pos: number) {
+        const current = editorRef.current;
+        if (!current || current.isDestroyed) return;
+        const selection = resolveOutlineSelection(current.state.doc, pos);
+        if (current.view.dom instanceof HTMLElement) current.view.dom.focus({ preventScroll: true });
+        current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView());
+      },
+    }),
+    [],
+  );
 
   if (!editor || !state) return null;
   const options = slash ? matchBlockTypes(slash.query) : [];

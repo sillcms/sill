@@ -11,12 +11,14 @@ interface Props {
   settings: SiteSettings;
 }
 const { entry } = Astro.props;
-const heroCandidate = heroImageSrc(entry.seo.og_image || (entry.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
+const { cover } = entry;
+const heroCandidate = heroImageSrc(cover?.url || entry.seo.og_image || (entry.type === "page" && entry.slug === "home" ? "/hero.svg" : ""), mediaOrigin, Astro.site?.origin);
 const heroSrc = heroCandidate && (!isStaticOutput || (await mediaAvailable(heroCandidate))) ? heroCandidate : "";
+const heroAlt = cover ? cover.alt : entry.seo.og_image ? entry.title : "";
 ---
 <article>
   {heroSrc && (
-    <Image class="hero-image" src={heroSrc} alt={entry.seo.og_image ? entry.title : ""} width={1200} height={630} priority />
+    <Image class="hero-image" src={heroSrc} alt={heroAlt} width={cover?.width ?? 1200} height={cover?.height ?? 630} priority />
   )}
   <h1>{entry.title}</h1>
   <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />

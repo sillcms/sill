@@ -98,7 +98,9 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
-	// Cover and Author are set only on admin reads.
+	// Tags is set only by ListPage.
+	Tags []TermSummary `json:"tags,omitempty"`
+	// Cover is set on admin and public reads, Author only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
 }
@@ -284,7 +286,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 	if fb.appliesTo(lang) && slices.Contains(fb.Types, typ) {
 		fallbackLang = fb.Lang
 	}
-	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`,
+	err := s.pool.QueryRow(ctx, `SELECT `+EntryCols+`, `+publicCover("entries.cover_media_id", "entries.lang")+`,
 		COALESCE((SELECT json_agg(json_build_object('id', t.id, 'taxonomy', t.taxonomy, 'slug', t.slug, 'name', t.name)
 			ORDER BY t.taxonomy, t.name)
 			FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = entries.lang
@@ -295,7 +297,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.Cover, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -336,8 +338,20 @@ type ListFilter struct {
 	ScheduledChange  *bool
 	// Assignee matches entries whose editor or reviewer is this user.
 	Assignee *uuid.UUID
-	Limit    int
-	Offset   int
+	// Author is the author the caller filters by. AuthorID restricts what the
+	// caller may see, so ListPage's author counts honour it and ignore Author.
+	Author *uuid.UUID
+	Tag    *uuid.UUID
+	// UpdatedFrom is inclusive and UpdatedTo exclusive.
+	UpdatedFrom *time.Time
+	UpdatedTo   *time.Time
+	// PublishMonth is the first instant of a month; it matches entries
+	// published, or scheduled to publish, within that month.
+	PublishMonth *time.Time
+	// Sort is one of ListSorts; empty means newest edit first.
+	Sort   string
+	Limit  int
+	Offset int
 }
 
 // MaxListQuery is the longest q an admin entry list accepts, in characters.
@@ -355,6 +369,8 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", MaxListQuery), Field: "q"}
 	case !validText(f.Q):
 		return ValidationError{Msg: "q must be valid text", Field: "q"}
+	case listOrders[f.Sort] == "":
+		return ValidationError{Msg: "sort must be one of " + strings.Join(ListSorts, ", "), Field: "sort"}
 	}
 	if f.Lang == "" {
 		return nil
@@ -369,7 +385,8 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 	return nil
 }
 
-// ListAll returns recent entries matching the filter, newest edit first.
+// ListAll returns entries matching the filter, newest edit first unless
+// f.Sort says otherwise.
 func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	if err := s.checkListFilter(ctx, f); err != nil {
 		return nil, err
@@ -379,21 +396,10 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	}
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
-	pattern := ""
-	if f.Q != "" {
-		pattern = "%" + likeEscaper.Replace(f.Q) + "%"
-	}
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE ($1::uuid IS NULL OR author_id = $1)
-		  AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3) AND ($4 = '' OR status = $4)
-		  AND ($5 = '' OR title ILIKE $5 OR slug ILIKE $5)
-		  AND ($6::uuid IS NULL OR translation_group = $6)
-		  AND ($7::boolean IS NULL OR EXISTS (SELECT 1 FROM entry_drafts d
-			WHERE d.entry_id = entries.id AND d.publish_at IS NOT NULL) = $7)
-		  AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_assignments a
-			WHERE a.entry_id = entries.id AND (a.editor_id = $10 OR a.reviewer_id = $10)))
-		ORDER BY updated_at DESC, id LIMIT $8 OFFSET $9`,
-		f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Limit, f.Offset, f.Assignee))
+		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9)
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $15 OFFSET $16`,
+		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
 	}
