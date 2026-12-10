@@ -18,7 +18,7 @@ People have no password until they use a reset link. Until the CMS can send mail
 CLI and hand it over:
 
 ```sh
-cd api && go run ./cmd/cms user reset-link --admin-url http://localhost:5173 person@example.com
+cd api && go run ./cmd/sill user reset-link --admin-url http://localhost:5173 person@example.com
 ```
 
 The link works once and expires after an hour. Setting a password ends the person's other sessions.

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Go CMS admin API",
+    "title": "Sill admin API",
     "version": "1.0.0",
     "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. The anonymous content API under /api/public/v1 has its own OpenAPI document."
   },

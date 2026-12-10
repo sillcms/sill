@@ -70,7 +70,7 @@ Each call that waits on something outside the process needs an upper bound. Othe
 
 ## Secrets and logs
 
-- Secrets reach the program only through the environment. The server reads them in `config.Load` into `logging.Secret` fields, which print as `[redacted]`; the `cms` CLI reads `DATABASE_URL` itself. Never put a secret in code, test data or a command-line flag, where it ends up in git history or `ps` output.
+- Secrets reach the program only through the environment. The server reads them in `config.Load` into `logging.Secret` fields, which print as `[redacted]`; the `sill` CLI reads `DATABASE_URL` itself. Never put a secret in code, test data or a command-line flag, where it ends up in git history or `ps` output.
 - Never commit `.env`, tokens or deploy hook URLs.
 - Logs record what happened, not credentials or people. Leave out tokens, `Authorization` and `Cookie` headers, request and response bodies, and the `Config` struct. Identify things by id (entry id, deploy id); add an email, name or IP only when the log line is useless without it.
 - A `logging.Secret` prints `[redacted]` through `slog`. Converting it with `string(s)` to use it is fine; logging that string is not.

@@ -2,7 +2,7 @@
 # service renders server mode, so both get the same values from here.
 x-site-env: &site-env
   SITE_URL: ${SITE_URL:-http://localhost:8080}
-  SITE_NAME: ${SITE_NAME:-Go CMS}
+  SITE_NAME: ${SITE_NAME:-Sill}
   SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
   SITE_LOGO_URL: ${SITE_LOGO_URL:-}
   SITE_NOINDEX: ${SITE_NOINDEX:-}

@@ -47,7 +47,7 @@ func (c *PwnedPasswordsChecker) Breached(ctx context.Context, password string) (
 	if err != nil {
 		return false, fmt.Errorf("build breached password request: %w", err)
 	}
-	req.Header.Set("User-Agent", "go-cms-password-check")
+	req.Header.Set("User-Agent", "sill-password-check")
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return false, fmt.Errorf("query breached password service: %w", err)

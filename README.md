@@ -16,7 +16,7 @@ Publishing refreshes only the pages that changed, so there is no rebuild. No plu
 </div>
 
 > [!WARNING]
-> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026; the rename of the CLI and the code is tracked in [#65](https://github.com/sillcms/sill/issues/65).
+> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026.
 
 ## Quick start
 
@@ -25,7 +25,7 @@ You need Go 1.26, [Bun](https://bun.sh/) and Docker.
 ```sh
 cp .env.example .env
 docker compose up -d            # PostgreSQL on :5442
-cd api && go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
+cd api && go run ./cmd/sill user create --email you@example.com --name "You" --role administrator
 cd api && go run ./cmd/server   # migrations, API, jobs and the public front door
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
@@ -108,17 +108,17 @@ Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `N
 | Publishing | page-cache purge, static build, signed webhook | CDN purge by tag |
 | Hosting | Docker Compose, Railway, Hetzner | any container host |
 
-## The `cms` CLI
+## The `sill` CLI
 
-The CLI works directly on the configured database.
+The CLI works directly on the configured database. Its old name still works for one release: `go run ./cmd/cms` prints a notice and runs the same command.
 
 ```sh
 cd api
-go run ./cmd/cms users list
-go run ./cmd/cms user set-role editor@example.com editor
-go run ./cmd/cms user reset-link --admin-url http://localhost:5173 person@example.com
-go run ./cmd/cms entries export --lang en > entries.jsonl
-go run ./cmd/cms entries import --dry-run entries.jsonl
+go run ./cmd/sill users list
+go run ./cmd/sill user set-role editor@example.com editor
+go run ./cmd/sill user reset-link --admin-url http://localhost:5173 person@example.com
+go run ./cmd/sill entries export --lang en > entries.jsonl
+go run ./cmd/sill entries import --dry-run entries.jsonl
 ```
 
 <details>
@@ -160,7 +160,7 @@ Read [AGENTS.md](AGENTS.md) before changing code: it holds the rules for people 
 ```text
 api/
   cmd/server/     API, jobs and the public front door in one binary
-  cmd/cms/        CLI for users, entries and imports
+  cmd/sill/       CLI for users, entries and imports (cmd/cms is its old name, kept for one release)
   internal/       content, auth, media, terms, menus, redirects, sitecache, deploy, httpapi, ...
 admin/            React admin app
 web/              Astro site: pages, themes and shared components

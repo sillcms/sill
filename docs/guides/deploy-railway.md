@@ -108,7 +108,7 @@ Leave that tunnel open, copy the connection URL it prints, and in a second termi
 
 ```sh
 cd api
-DATABASE_URL='<printed-connection-url>' go run ./cmd/cms user create \
+DATABASE_URL='<printed-connection-url>' go run ./cmd/sill user create \
   --email you@example.com --name "You" --role administrator
 ```
 

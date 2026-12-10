@@ -3,7 +3,7 @@
 import type { HomeRef, SiteSettings } from "./cms";
 
 export function envSiteName(): string {
-  return process.env.SITE_NAME ?? import.meta.env?.SITE_NAME ?? "Go CMS";
+  return process.env.SITE_NAME ?? import.meta.env?.SITE_NAME ?? "Sill";
 }
 
 export function siteNameFor(settings: SiteSettings | undefined, lang: string, fallback = envSiteName()): string {
