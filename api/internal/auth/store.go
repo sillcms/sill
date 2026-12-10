@@ -320,7 +320,7 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	tok.Access = TokenAccess(access)
 	tok.ExpiresSoon = expiresSoon(tok.ExpiresAt, time.Now())
 	u.ReadOnly = tok.Access != AccessReadWrite
-	u.Agent = tok.Name
+	u.Agent = tokenAgent(tok)
 	if tok.Scopes != nil {
 		// A name no role has grants nothing in Has, so it needs no check here.
 		u.Scopes = make(map[Capability]bool, len(tok.Scopes))
@@ -329,6 +329,16 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 		}
 	}
 	return &u, &tok, nil
+}
+
+func tokenAgent(tok Token) string {
+	if name := strings.TrimSpace(tok.Name); name != "" {
+		return name
+	}
+	if tok.Last4 != "" {
+		return "API token ending " + tok.Last4
+	}
+	return "API token " + tok.ID.String()
 }
 
 func normalizeEmail(email string) string {

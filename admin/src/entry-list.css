@@ -169,6 +169,11 @@
   color: var(--mut);
 }
 
+.el-tbl[aria-busy='true'] .ui-tbl,
+.el-cards[aria-busy='true'] {
+  opacity: 0.6;
+}
+
 .el-person {
   display: inline-flex;
   align-items: center;

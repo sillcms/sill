@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -76,11 +77,20 @@ func TestListPageShowsLastChange(t *testing.T) {
 
 	// A published entry saves to its working draft; the list still shows the note.
 	in.RevisionNote = note("Fixed photo captions")
-	if _, err := store.Save(ctx, e.ID, in, dana, content.SaveOptions{}); err != nil {
+	drafted, err := store.Save(ctx, e.ID, in, dana, content.SaveOptions{})
+	if err != nil {
 		t.Fatalf("draft save: %v", err)
 	}
 	if got = last(e.ID); got.RevisionNote != "Fixed photo captions" || *got.UpdatedBy.ID != dana.ID {
 		t.Fatalf("after draft save: note %q, by %+v", got.RevisionNote, got.UpdatedBy)
+	}
+
+	if _, err := store.PublishDraft(ctx, e.ID, drafted.Version, agent); err != nil {
+		t.Fatalf("publish draft: %v", err)
+	}
+	if got = last(e.ID); got.RevisionNote != "Fixed photo captions" || got.UpdatedBy == nil ||
+		*got.UpdatedBy.ID != omer.ID || got.UpdatedBy.Agent != "Claude" {
+		t.Fatalf("after draft publish: note %q, by %+v; want Dana's note and Omer through Claude", got.RevisionNote, got.UpdatedBy)
 	}
 
 	in.RevisionNote = nil
@@ -111,4 +121,43 @@ func TestListPageShowsLastChange(t *testing.T) {
 	if _, err := store.Save(ctx, e.ID, in, dana, content.SaveOptions{}); !errors.As(err, &v) || v.Field != "revision_note" {
 		t.Errorf("long note = %v, want ValidationError on revision_note", err)
 	}
+}
+
+func TestApplyScheduledDraftShowsSchedulerAsLastChange(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	dana := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	omer := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	live, in := publishedEntry(t, store, dana, "scheduled-last-change")
+	note := "Fixed photo captions"
+	in.RevisionNote = &note
+	in.Title = "Scheduled correction"
+	if _, err := store.Save(ctx, live.ID, in, dana, content.SaveOptions{IfVersion: live.Version}); err != nil {
+		t.Fatalf("draft save: %v", err)
+	}
+	if _, err := store.ScheduleDraft(ctx, live.ID, time.Now().Add(time.Hour), omer); err != nil {
+		t.Fatalf("schedule draft: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, live.ID); err != nil {
+		t.Fatalf("make the draft due: %v", err)
+	}
+	if err := store.ApplyDueDraft(ctx, live.ID); err != nil {
+		t.Fatalf("apply due draft: %v", err)
+	}
+
+	page, err := store.ListPage(ctx, content.ListFilter{})
+	if err != nil {
+		t.Fatalf("ListPage: %v", err)
+	}
+	for _, got := range page.Data {
+		if got.ID != live.ID {
+			continue
+		}
+		if got.RevisionNote != note || got.UpdatedBy == nil || got.UpdatedBy.ID == nil || *got.UpdatedBy.ID != omer.ID {
+			t.Fatalf("after scheduled apply: note %q, by %+v; want Dana's note and Omer", got.RevisionNote, got.UpdatedBy)
+		}
+		return
+	}
+	t.Fatalf("entry %s not listed", live.ID)
 }

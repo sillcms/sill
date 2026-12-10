@@ -40,6 +40,7 @@ import {
   navGroups,
   notificationsQuery,
   shellKeys,
+  shellLanguage,
   siteQuery,
 } from '../nav';
 import { showToast } from '../toast';
@@ -97,8 +98,9 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const site = useQuery(siteQuery);
-  const lang = contentLanguage(storedLang, site.data);
-  const counts = useQuery({ ...countsQuery(lang), enabled: !site.isPending });
+  const requestedLang = contentLanguage(storedLang, site.data);
+  const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
+  const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
   const groups = navGroups(user.role, counts.data);
   const entryId = entryIdFromPath(location.pathname);
@@ -117,44 +119,40 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
 
   return (
     <ActionSlot.Provider value={actionSlot}>
-      <ContentLanguage.Provider value={lang ?? site.data?.languages[0]?.code}>
-      <div className="shell">
-        <Sidebar groups={groups} user={user} slim={sidebar === 'slim'} pathname={location.pathname} type={type} />
-        <BaseDialog.Root open={drawerOpen} onOpenChange={(open: boolean) => setDrawerOpen(open)}>
-          <BaseDialog.Portal>
-            <BaseDialog.Backdrop className="ui-scrim shell-drawer-scrim" />
-            <BaseDialog.Popup className="shell-drawer" aria-label="Admin menu">
-              <Sidebar groups={groups} user={user} slim={false} pathname={location.pathname} type={type} />
-            </BaseDialog.Popup>
-          </BaseDialog.Portal>
-        </BaseDialog.Root>
-        <div className="shell-main">
-          <header className="shell-top">
-            <IconButton
-              label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="shell-toggle"
-              onClick={toggleSidebar}
-            >
-              <PanelLeft size={16} aria-hidden />
-            </IconButton>
-            <IconButton label="Open menu" className="shell-menu" onClick={toggleSidebar}>
-              <MenuIcon size={20} aria-hidden />
-            </IconButton>
-            <Breadcrumbs groups={groups} pathname={location.pathname} type={type} />
-            <div className="shell-tools">
-              <Notifications />
-              <LanguageMenu
-                value={lang ?? counts.data?.lang ?? site.data?.languages[0]?.code ?? ''}
-                languages={site.data?.languages}
-                onChange={setLang}
-              />
-              <div className="shell-action" ref={setActionSlot} />
-            </div>
-            <RouteProgress />
-          </header>
-          <main className="shell-page">{children}</main>
+      <ContentLanguage.Provider value={lang}>
+        <div className="shell">
+          <Sidebar groups={groups} user={user} slim={sidebar === 'slim'} pathname={location.pathname} type={type} />
+          <BaseDialog.Root open={drawerOpen} onOpenChange={(open: boolean) => setDrawerOpen(open)}>
+            <BaseDialog.Portal>
+              <BaseDialog.Backdrop className="ui-scrim shell-drawer-scrim" />
+              <BaseDialog.Popup className="shell-drawer" aria-label="Admin menu">
+                <Sidebar groups={groups} user={user} slim={false} pathname={location.pathname} type={type} />
+              </BaseDialog.Popup>
+            </BaseDialog.Portal>
+          </BaseDialog.Root>
+          <div className="shell-main">
+            <header className="shell-top">
+              <IconButton
+                label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="shell-toggle"
+                onClick={toggleSidebar}
+              >
+                <PanelLeft size={16} aria-hidden />
+              </IconButton>
+              <IconButton label="Open menu" className="shell-menu" onClick={toggleSidebar}>
+                <MenuIcon size={20} aria-hidden />
+              </IconButton>
+              <Breadcrumbs groups={groups} pathname={location.pathname} type={type} />
+              <div className="shell-tools">
+                <Notifications />
+                <LanguageMenu value={lang ?? ''} languages={site.data?.languages} onChange={setLang} />
+                <div className="shell-action" ref={setActionSlot} />
+              </div>
+              <RouteProgress />
+            </header>
+            <main className="shell-page">{children}</main>
+          </div>
         </div>
-      </div>
       </ContentLanguage.Provider>
     </ActionSlot.Provider>
   );

@@ -2,8 +2,10 @@
 import { describe, expect, test } from 'bun:test';
 import { entryListParams } from './entries';
 import {
+  clampPage,
   DEFAULT_COLUMNS,
   entryCount,
+  entryLanguages,
   joinSort,
   moveColumn,
   parseColumns,
@@ -28,6 +30,28 @@ describe('relativeTime', () => {
   test('an edit late last night is yesterday, not hours ago', () => {
     const morning = new Date(2026, 11, 10, 1, 0);
     expect(relativeTime(at(new Date(2026, 11, 9, 23, 0)), morning)).toBe('Yesterday');
+  });
+
+  test('a future publish date is a date, never just now', () => {
+    expect(relativeTime(at(new Date(2026, 11, 17, 15, 0)), now)).toBe('Dec 17');
+    expect(relativeTime(at(new Date(2027, 0, 5, 15, 0)), now)).toBe('Jan 5, 2027');
+  });
+});
+
+describe('entryLanguages', () => {
+  test('the filter overrides only the list language', () => {
+    expect(entryLanguages('en', 'fr')).toEqual({ list: 'fr', create: 'en' });
+    expect(entryLanguages('en', undefined)).toEqual({ list: 'en', create: 'en' });
+    expect(entryLanguages(undefined, 'fr')).toEqual({ list: 'fr', create: undefined });
+  });
+});
+
+describe('clampPage', () => {
+  test('keeps a real page and brings an out-of-range page back to the last', () => {
+    expect(clampPage(1, 50, 50)).toBe(1);
+    expect(clampPage(999, 50, 50)).toBe(1);
+    expect(clampPage(4, 101, 50)).toBe(3);
+    expect(clampPage(2, 0, 50)).toBe(1);
   });
 });
 

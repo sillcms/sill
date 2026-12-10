@@ -18,20 +18,31 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 // "2 min ago", "3 h ago", "Yesterday", then a date: "Dec 5", or "Dec 5, 2025"
-// in another year.
+// in another year. A future publish date is always absolute.
 export function relativeTime(iso: string, now: Date): string {
   const then = new Date(iso);
   const ago = now.getTime() - then.getTime();
+  const date = () =>
+    then.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+    });
+  if (ago < 0) return date();
   if (ago < MINUTE) return 'Just now';
   if (ago < HOUR) return `${Math.floor(ago / MINUTE)} min ago`;
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   if (ago < 24 * HOUR && then.getTime() >= startOfToday) return `${Math.floor(ago / HOUR)} h ago`;
   if (then.getTime() >= startOfToday - 24 * HOUR) return 'Yesterday';
-  return then.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
-  });
+  return date();
+}
+
+export function entryLanguages(contentLanguage: string | undefined, filter: string | undefined) {
+  return { list: filter ?? contentLanguage, create: contentLanguage };
+}
+
+export function clampPage(page: number, total: number, perPage: number): number {
+  return Math.min(page, Math.max(1, Math.ceil(total / perPage)));
 }
 
 export type SortField = 'updated_at' | 'created_at' | 'title' | 'publish_date';

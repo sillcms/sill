@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
-import { type ReactNode, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { runLimited } from '../../../bulk';
 import {
@@ -20,10 +20,12 @@ import {
   TYPES,
 } from '../../../entries';
 import {
+  clampPage,
   COLUMN_LABELS,
   type Column,
   type ColumnId,
   entryCount,
+  entryLanguages,
   joinSort,
   moveColumn,
   parseColumns,
@@ -100,16 +102,23 @@ function EntriesPage() {
   const queryClient = useQueryClient();
   const phone = usePhone();
   const contentLanguage = useContentLanguage();
-  const lang = search.lang ?? contentLanguage;
+  const languages = entryLanguages(contentLanguage, search.lang);
   const [columns, setColumns] = useStored('sill.entries.columns', parseColumns);
   const [perPage, setPerPage] = useStored('sill.entries.perPage', parsePerPage);
   const [compact, setCompact] = useStored('sill.entries.compact', (raw) => raw === 'true');
   const list = useQuery({
-    ...entryListQuery({ ...search, lang, perPage }),
+    ...entryListQuery({ ...search, lang: languages.list, perPage }),
     placeholderData: keepPreviousData,
-    enabled: lang !== undefined,
+    enabled: languages.list !== undefined,
   });
   const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => {
+    if (!list.data || list.isPlaceholderData) return;
+    const clamped = clampPage(search.page, list.data.total, perPage);
+    if (clamped === search.page) return;
+    setSelected([]);
+    void navigate({ search: (prev) => ({ ...prev, page: clamped }), replace: true });
+  }, [list.data, list.isPlaceholderData, perPage, search.page, navigate]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const now = new Date();
 
@@ -156,7 +165,7 @@ function EntriesPage() {
 
   return (
     <section className="el" aria-labelledby="el-title">
-      <NewEntryAction type={search.type ?? 'post'} lang={lang} />
+      <NewEntryAction type={search.type ?? 'post'} lang={languages.create} />
       <div className="el-ph">
         <h1 id="el-title">{title}</h1>
         <p className="ui-num">{page ? entryCount(page.total) : ' '}</p>
@@ -218,9 +227,9 @@ function EntriesPage() {
           </Button>
         </div>
       ) : phone ? (
-        <EntryCards rows={rows} loading={!page} now={now} empty={empty} />
+        <EntryCards rows={rows} loading={!page} stale={list.isPlaceholderData} now={now} empty={empty} />
       ) : (
-        <div className={cx('el-tbl', compact && 'el-compact')} aria-busy={list.isFetching}>
+        <div className={cx('el-tbl', compact && 'el-compact')} aria-busy={list.isPlaceholderData}>
           <Table label={title}>
             <thead>
               <tr>
@@ -325,10 +334,11 @@ function EntriesPage() {
 
       {page && page.total > 0 && (
         <Pagination
-          page={search.page}
+          page={clampPage(search.page, page.total, perPage)}
           perPage={perPage}
           total={page.total}
           compact
+          disabled={list.isPlaceholderData}
           onPageChange={(n) => {
             setSelected([]);
             void navigate({ search: (prev) => ({ ...prev, page: n }) });
@@ -736,7 +746,19 @@ function RowMenu({
   );
 }
 
-function EntryCards({ rows, loading, now, empty }: { rows: Entry[]; loading: boolean; now: Date; empty: ReactNode }) {
+function EntryCards({
+  rows,
+  loading,
+  stale,
+  now,
+  empty,
+}: {
+  rows: Entry[];
+  loading: boolean;
+  stale: boolean;
+  now: Date;
+  empty: ReactNode;
+}) {
   if (loading) {
     return (
       <ul className="el-cards" aria-hidden>
@@ -751,7 +773,7 @@ function EntryCards({ rows, loading, now, empty }: { rows: Entry[]; loading: boo
   }
   if (rows.length === 0) return <div className="el-cards-empty">{empty}</div>;
   return (
-    <ul className="el-cards">
+    <ul className="el-cards" aria-busy={stale}>
       {rows.map((entry) => (
         <li key={entry.id}>
           <Link to="/entries/$id" params={{ id: entry.id }} className="el-card">

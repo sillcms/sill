@@ -1,6 +1,14 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, navGroups } from './nav';
+import {
+  type AdminSite,
+  activeItem,
+  contentLanguage,
+  crumbs,
+  entryIdFromPath,
+  navGroups,
+  shellLanguage,
+} from './nav';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -109,5 +117,14 @@ describe('contentLanguage', () => {
     expect(contentLanguage('de', site)).toBeUndefined();
     expect(contentLanguage('', site)).toBeUndefined();
     expect(contentLanguage('fr', undefined)).toBeUndefined();
+  });
+
+  test('shellLanguage falls back to the counts language when the site request failed', () => {
+    expect(shellLanguage('fr', undefined, 'en')).toBe('en');
+  });
+
+  test('shellLanguage keeps a valid stored language, then the site default', () => {
+    expect(shellLanguage('fr', site, 'en')).toBe('fr');
+    expect(shellLanguage('de', site, undefined)).toBe('en');
   });
 });

@@ -376,8 +376,8 @@ func (in Input) revisionNote(autosave bool) *string {
 }
 
 // recordChangeTx records who changed the entry, through which agent, and with
-// a non-nil note the note. A nil editor is an internal change, such as a
-// scheduled publication, and leaves the last person's change shown.
+// a non-nil note the note. A nil editor is an internal change and leaves the
+// last person's change shown.
 func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
 	if editor == nil {
 		return nil
