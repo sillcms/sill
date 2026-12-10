@@ -26,6 +26,7 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases struct {
+		PageSize  int `json:"page_size"`
 		Languages []struct {
 			Code      string `json:"code"`
 			URLPrefix string `json:"url_prefix"`
@@ -35,6 +36,9 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
+	}
+	if cases.PageSize != ArchivePageSize {
+		t.Errorf("ArchivePageSize = %d, web PAGE_SIZE case = %d", ArchivePageSize, cases.PageSize)
 	}
 	var langs []Language
 	for _, l := range cases.Languages {

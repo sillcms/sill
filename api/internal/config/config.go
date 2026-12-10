@@ -381,6 +381,9 @@ func Load() (Config, error) {
 				if os.Getenv("SITE_URL") == "" {
 					return c, errors.New("SITE_URL is required when CDN_PURGE_MODE=urls")
 				}
+				if strings.ContainsAny(c.SiteURL, "?#") {
+					return c, errors.New("SITE_URL must have no query or fragment when CDN_PURGE_MODE=urls")
+				}
 			default:
 				return c, errors.New("CDN_PURGE_MODE must be tags or urls")
 			}

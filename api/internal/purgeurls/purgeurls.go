@@ -44,11 +44,14 @@ type expansion struct {
 
 // Expand returns the absolute URLs, under base, of the pages that carry any of
 // tags: entry and group tags give the entry pages and their markdown mirrors,
-// list tags the blog, feed, sitemaps, term archives and agent indexes, term
-// tags the term archive, lang tags every page of the language, and site every
-// page of the site. Tags with no URL form (media, public API, redirects) are
-// skipped. Every archive page is listed, so a list that just lost an entry may
-// include a page that no longer exists; purging it is harmless.
+// term tags the term archive and the pages of its published entries, list tags
+// the blog, feed, sitemaps, term archives and agent indexes, lang tags every
+// page of the language, and site every page of the site. Tags with no URL form
+// (media, public API, redirects) are skipped. The pages named by entry, group
+// and term tags come first and the language- and site-wide fill last, so a
+// caller that caps the list cuts the broad part. Archives list one page past
+// their current count, so a list that just lost an entry also purges the page
+// it no longer fills; purging a missing page is harmless.
 func Expand(ctx context.Context, q redirects.Querier, base string, tags []string) ([]string, error) {
 	var entryIDs, groupIDs, termIDs []uuid.UUID
 	var listLangs, pageListLangs, fullLangs []string
@@ -86,9 +89,14 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
+	if err := x.entries(ctx, entryIDs, groupIDs, termIDs, nil); err != nil {
+		return nil, err
+	}
+	if err := x.terms(ctx, termIDs, nil); err != nil {
+		return nil, err
+	}
 	if site {
 		fullLangs = x.activeCodes()
-		x.add(siteFiles...)
 	}
 	listLangs = append(listLangs, fullLangs...)
 	if len(listLangs) > 0 || len(pageListLangs) > 0 || len(termIDs) > 0 {
@@ -102,6 +110,9 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 	for _, code := range fullLangs {
 		x.add(redirects.HomePath(code, x.refs))
 	}
+	if site {
+		x.add(siteFiles...)
+	}
 	for _, code := range listLangs {
 		x.add(redirects.FeedPath(code))
 		x.blog(code)
@@ -112,10 +123,10 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 			}
 		}
 	}
-	if err := x.entries(ctx, entryIDs, groupIDs, fullLangs); err != nil {
+	if err := x.terms(ctx, nil, listLangs); err != nil {
 		return nil, err
 	}
-	if err := x.terms(ctx, termIDs, listLangs); err != nil {
+	if err := x.entries(ctx, nil, nil, nil, fullLangs); err != nil {
 		return nil, err
 	}
 	base = strings.TrimSuffix(base, "/")
@@ -154,10 +165,11 @@ func (x *expansion) defaultCode() string {
 	return ""
 }
 
-// archive adds an archive's first page and every later page n entries fill.
+// archive adds an archive's first page, every later page n entries fill, and
+// the page after those.
 func (x *expansion) archive(base string, n int) {
 	x.add(base)
-	for page := 2; page <= (n+redirects.ArchivePageSize-1)/redirects.ArchivePageSize; page++ {
+	for page := 2; page <= (n+redirects.ArchivePageSize-1)/redirects.ArchivePageSize+1; page++ {
 		x.add(redirects.PagedPath(base, page))
 	}
 }
@@ -231,11 +243,11 @@ func (x *expansion) load(ctx context.Context) error {
 }
 
 // entries adds the pages of the given entries, of every entry in the given
-// translation groups, and of every published entry in langs, with the
-// addresses other languages borrow them at and exact redirects from where they
-// used to live.
-func (x *expansion) entries(ctx context.Context, ids, groups []uuid.UUID, langs []string) error {
-	if len(ids) == 0 && len(groups) == 0 && len(langs) == 0 {
+// translation groups, of the published entries carrying the given terms, and
+// of every published entry in langs, with the addresses other languages borrow
+// them at and exact redirects from where they used to live.
+func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID, langs []string) error {
+	if len(ids) == 0 && len(groups) == 0 && len(terms) == 0 && len(langs) == 0 {
 		return nil
 	}
 	borrowed := []string{}
@@ -253,7 +265,9 @@ func (x *expansion) entries(ctx context.Context, ids, groups []uuid.UUID, langs 
 		WHERE id = ANY($1) OR translation_group = ANY($2)
 			OR (status = 'published' AND lang = ANY($3))
 			OR (status = 'published' AND lang = $4 AND type = ANY($5))
-		ORDER BY lang, type, slug`, ids, groups, langs, x.defaultCode(), borrowed)
+			OR (status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et JOIN terms t ON t.id = et.term_id
+				WHERE et.entry_id = entries.id AND et.term_id = ANY($6) AND t.lang = entries.lang))
+		ORDER BY lang, type, slug`, ids, groups, langs, x.defaultCode(), borrowed, terms)
 	if err != nil {
 		return fmt.Errorf("load entries: %w", err)
 	}

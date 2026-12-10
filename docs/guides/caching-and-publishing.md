@@ -192,7 +192,7 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
-| `term:<id>` | every page of the term archive and the language sitemaps |
+| `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
 
@@ -205,7 +205,10 @@ unpublishing an entry purges its whole language. When a publish carries the `sit
 to more than `CDN_PURGE_MAX_URLS` (default 1000) URLs, the driver sends one request to
 `CDN_PURGE_ALL_URL` with `CDN_PURGE_ALL_BODY` as its body, using the same method and auth header.
 Without `CDN_PURGE_ALL_URL` it purges the first `CDN_PURGE_MAX_URLS` URLs and logs
-`deploy.cdn_purge_capped`; the rest expire with their `s-maxage`.
+`deploy.cdn_purge_capped`; the rest expire with their `s-maxage`. The list puts the pages named by
+`entry`, `group` and `term` tags first and the language- and site-wide pages last, so the cap cuts
+the broad part. An archive also lists the page after its last one, so the page a list just stopped
+filling is purged too.
 
 Cloudflare purge by URL, for example on a plan without purge by tag:
 

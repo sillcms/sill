@@ -542,18 +542,19 @@ func TestLoadCDNPurgeURLMode(t *testing.T) {
 
 func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 	cases := map[string]map[string]string{
-		"missing URL":             {},
-		"relative URL":            {"CDN_PURGE_URL": "/purge"},
-		"GET method":              {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
-		"bad auth header":         {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
-		"bad tag header":          {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
-		"auth with CRLF":          {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
-		"unknown mode":            {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "paths"},
-		"urls without SITE_URL":   {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls"},
-		"zero batch":              {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_BATCH": "0"},
-		"bad max URLs":            {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MAX_URLS": "many"},
-		"relative purge-all":      {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_URL": "/all"},
-		"purge-all body not JSON": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_BODY": "purge_everything"},
+		"missing URL":              {},
+		"relative URL":             {"CDN_PURGE_URL": "/purge"},
+		"GET method":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
+		"bad auth header":          {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
+		"bad tag header":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
+		"auth with CRLF":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
+		"unknown mode":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "paths"},
+		"urls without SITE_URL":    {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls"},
+		"urls with SITE_URL query": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls", "SITE_URL": "https://example.com/?x=1"},
+		"zero batch":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_BATCH": "0"},
+		"bad max URLs":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MAX_URLS": "many"},
+		"relative purge-all":       {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_URL": "/all"},
+		"purge-all body not JSON":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_BODY": "purge_everything"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -107,16 +107,43 @@ func TestExpandListTag(t *testing.T) {
 	f := setup(t)
 	got := expand(t, f, "list:post:en")
 	checkPaths(t, got,
-		[]string{"/blog/", "/blog/page/2/", "/rss-en.xml", "/sitemap-en.xml", "/sitemap-de.xml", "/llms.txt", "/AGENTS.md", "/category/news/"},
-		[]string{"/blog/page/3/", "/blog/hello/", "/about/", "/de/blog/", "/robots.txt"})
+		[]string{"/blog/", "/blog/page/2/", "/blog/page/3/", "/rss-en.xml", "/sitemap-en.xml", "/sitemap-de.xml", "/llms.txt", "/AGENTS.md", "/category/news/"},
+		[]string{"/blog/page/4/", "/blog/hello/", "/about/", "/de/blog/", "/robots.txt"})
+}
+
+func TestExpandListTagPurgesPageAShrunkArchiveLost(t *testing.T) {
+	f := setup(t)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET status = 'draft' WHERE id = $1`, f.hello); err != nil {
+		t.Fatal(err)
+	}
+	checkPaths(t, expand(t, f, "list:post:en"), []string{"/blog/", "/blog/page/2/"}, []string{"/blog/page/3/"})
 }
 
 func TestExpandTermAndLangTags(t *testing.T) {
 	f := setup(t)
-	checkPaths(t, expand(t, f, "term:"+f.news.String()), []string{"/category/news/", "/sitemap-en.xml"}, []string{"/blog/"})
+	checkPaths(t, expand(t, f, "term:"+f.news.String()),
+		[]string{"/category/news/", "/sitemap-en.xml", "/blog/hello/", "/blog/hello.md"},
+		[]string{"/blog/", "/blog/post-1/", "/de/blog/hallo/"})
 	checkPaths(t, expand(t, f, "lang:de"),
 		[]string{"/de/", "/de/blog/", "/de/blog/hallo/", "/de/start/", "/rss-de.xml"},
 		[]string{"/about/", "/blog/hello/"})
+}
+
+func TestExpandListsTaggedPagesBeforeBroadFill(t *testing.T) {
+	f := setup(t)
+	got := expand(t, f, "site", "lang:en", "list:post:en", "term:"+f.news.String(), "entry:"+f.about.String())
+	tagged := []string{"/about/", "/about.md", "/blog/hello/", "/category/news/"}
+	broad := []string{"/sitemap-en.xml", "/blog/", "/", "/robots.txt", "/blog/post-0/", "/de/blog/hallo/"}
+	checkPaths(t, got, append(tagged, broad...), nil)
+	last := -1
+	for _, p := range tagged {
+		last = max(last, slices.Index(got, p))
+	}
+	for _, p := range broad {
+		if i := slices.Index(got, p); i < last {
+			t.Errorf("%s at %d comes before the tagged pages end at %d: %v", p, i, last, got)
+		}
+	}
 }
 
 func TestExpandSiteListsEveryPage(t *testing.T) {

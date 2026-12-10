@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -113,5 +114,48 @@ func TestCDNPublisherPurgesEntryURLsInURLMode(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{"https://www.example.com/blog/hello.md", "https://www.example.com/blog/hello/"}; !slices.Equal(got, want) {
 		t.Fatalf("purged URLs = %v, want %v", got, want)
+	}
+}
+
+func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
+	pool := testdb.Open(t)
+	insert := func(slug string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+			VALUES ($1, 'post', $2, 'en', $1, 'published', $2, now())`, id, slug); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	for i := range 30 {
+		insert(fmt.Sprintf("a-%d", i))
+	}
+	last := insert("zebra-facts")
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string][]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		got = append(got, body["files"]...)
+	}))
+	defer server.Close()
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 10,
+	}, pool, deploy.Settings{}, nil)
+	tags := []string{"entry:" + last.String(), "list:post:en", "lang:en"}
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if len(got) != 10 {
+		t.Fatalf("purged %d URLs, want the cap of 10: %v", len(got), got)
+	}
+	for _, want := range []string{"https://www.example.com/blog/zebra-facts/", "https://www.example.com/blog/zebra-facts.md"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("capped purge %v is missing %s", got, want)
+		}
 	}
 }

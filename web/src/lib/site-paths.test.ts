@@ -5,12 +5,13 @@ import cases from "../../test/site-paths.json";
 import type { Language } from "./cms";
 import { feedPath } from "./feed";
 import { markdownMirrorPath } from "./markdown";
-import { pagedPath } from "./pagination";
+import { PAGE_SIZE, pagedPath } from "./pagination";
 import { blogPath, entryPath, homePath, termPath } from "./paths";
 
 const langs: Language[] = cases.languages.map((lang) => ({ ...lang, direction: lang.direction === "rtl" ? "rtl" : "ltr" }));
 
 test("shared site path cases match the web path rules", () => {
+  expect(PAGE_SIZE).toBe(cases.page_size);
   for (const c of cases.entries) {
     const type = c.type === "post" ? "post" : "page";
     expect(entryPath({ type, slug: c.slug, lang: c.lang }, langs, undefined)).toBe(c.path);
