@@ -98,3 +98,9 @@ Each rule ends with the reason. Rules marked *(pattern)* describe screens that a
 ## Verify
 
 Run `bun run typecheck` and `bun test` in `admin/`, then `scripts/check.sh` from the repository root. For a screen change, also check it in the browser with [browser-verification](../browser-verification/SKILL.md).
+
+## Screenshots
+
+A pull request that changes `admin/` shows each affected screen at desktop (1440×900) and mobile (390×844) size in its body, so a reviewer sees the result without running the stack. Show a changed screen before and after, and a new screen after only. Keep the viewport and content the same in each pair, give every image alt text that says what it shows, and put extra states (an error, an empty list, a long title) in a collapsed `<details>` block.
+
+`scripts/pr-screenshots.sh <pr-number> <list-file>` captures the pages, signs in to a local admin for screens behind the login, publishes the images to the `pr-screenshots` branch and prints the Markdown tables to paste. Its header describes the list file. For before images, run it on `main` with names ending in `-before`. The branch is public and keeps every image, so capture only local seed content signed in as a local account, never real content or a real admin.
