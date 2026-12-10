@@ -21,10 +21,10 @@
   --sub: light-dark(#525252, #c0beb9);
   --ink2: light-dark(#404040, #d6d4cf);
   --ink: light-dark(#171717, #eceae6);
-  --pri: light-dark(#171717, #97bae7);
+  --pri: light-dark(#171717, #eceae6);
   --pri-ink: light-dark(#ffffff, #1b1b1c);
-  --pri-line: light-dark(#404040, #7fa1cd);
-  --ring: light-dark(#737373, #97bae7);
+  --pri-line: light-dark(#404040, #d6d4cf);
+  --ring: light-dark(#737373, #c0beb9);
   --scrim: light-dark(rgb(10 10 10 / 0.38), rgb(10 10 10 / 0.55));
 
   /* Workflow stages */
@@ -36,10 +36,10 @@
   --draft-bd: light-dark(#bae6fd, #2c5556);
   --draft-dot: light-dark(#0284c7, #37afaf);
   --draft-fg: light-dark(#0c4a6e, #aae0e0);
-  --rev-bg: light-dark(#f5f3ff, #362e36);
-  --rev-bd: light-dark(#ddd6fe, #4d394b);
-  --rev-dot: light-dark(#7c3aed, #9a5e8f);
-  --rev-fg: light-dark(#4c1d95, #ecc7e3);
+  --rev-bg: light-dark(#f5f3ff, #322e33);
+  --rev-bd: light-dark(#ddd6fe, #45404a);
+  --rev-dot: light-dark(#7c3aed, #8f7a95);
+  --rev-fg: light-dark(#4c1d95, #d9cfdc);
   --pub-bg: light-dark(#ecfdf5, #2a332d);
   --pub-bd: light-dark(#a7f3d0, #304534);
   --pub-dot: light-dark(#059669, #42824c);
@@ -70,8 +70,10 @@
   --del-bg: light-dark(#ffe4e6, #45353a);
   --del-fg: light-dark(#9f1239, #f5c6ce);
   --sw-thumb: light-dark(#ffffff, #eceae6);
+  /* On the light dark-mode track, the thumb turns dark so it stays visible. */
+  --sw-thumb-on: light-dark(#ffffff, #1b1b1c);
   --hl: light-dark(rgb(220 249 134 / 0.6), rgb(214 196 120 / 0.22));
-  --violet: light-dark(#7c3aed, #9a5e8f);
+  --violet: light-dark(#7c3aed, #8f7a95);
 
   /* People and agents */
   --av-ink: light-dark(#262626, #e8e6e1);
@@ -80,8 +82,8 @@
   --av3: light-dark(#ede9fe, #523b4f);
   --av4: light-dark(#dcfce7, #314936);
   --av5: light-dark(#ffe4e6, #61424a);
-  --agent-bg: light-dark(#ede9fe, #3d313d);
-  --agent-fg: light-dark(#5b21b6, #ecc7e3);
+  --agent-bg: light-dark(#ede9fe, #33303a);
+  --agent-fg: light-dark(#5b21b6, #d9d3e3);
 
   /* Toasts sit dark on the light theme and raised, with a hairline, on the dark one. */
   --toast-bw: 0px;
@@ -122,7 +124,7 @@
 
   /* Type */
   --font-sans: Geist, system-ui, sans-serif;
-  --font-serif: 'Source Serif 4', Georgia, serif;
+  --font-serif: 'Source Serif 4 Variable', Georgia, serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
   --text-xs: 12px;
   --text-sm: 13px;

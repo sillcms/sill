@@ -199,7 +199,7 @@ const neutrals: Record<KitTheme, Array<{ name: string; hex: string; swatch: stri
   ],
 };
 
-const ringHex: Record<KitTheme, string> = { light: '#737373', dark: '#97bae7' };
+const ringHex: Record<KitTheme, string> = { light: '#737373', dark: '#c0beb9' };
 
 function FoundationsSheet({ theme }: { theme: KitTheme }) {
   return (

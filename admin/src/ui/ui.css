@@ -601,6 +601,7 @@ textarea.ui-inp {
 
 .ui-sw[data-checked] .ui-sw-thumb {
   translate: 16px 0;
+  background: var(--sw-thumb-on);
 }
 
 .ui-radio {
