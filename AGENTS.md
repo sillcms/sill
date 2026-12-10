@@ -7,6 +7,9 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
 ## How to work
 - State your assumptions. When a task can be read two ways or a simpler approach exists, say so
   before you build. Name anything unclear in your report instead of guessing.
+- Before you ask the owner a question, consult the `cto` subagent (`.claude/agents/cto.md`), which
+  decides from [docs/decision-policy.md](docs/decision-policy.md). Only high-risk merges, paid spend
+  and irreversible actions outside the repository go to the owner.
 - Write the least code that does the task: no features, options or abstractions nobody asked for, and
   no handling for cases that cannot happen.
 - Turn the task into a check you can run (for a bug, a test that reproduces it) and work until it

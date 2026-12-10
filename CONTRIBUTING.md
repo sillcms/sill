@@ -61,7 +61,10 @@ deleted.
 | Change | Who merges |
 | --- | --- |
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
-| A database migration, login or tokens, deploy or the front door (Dockerfiles, compose, `sitecache`), or a new dependency | the owner |
+| A database migration, a dependency change, or process docs (skills, agents, `AGENTS.md`, this file) | the `cto` subagent |
+| Login, sessions or tokens, the front door or public API (`sitecache`), deploy (Dockerfiles, compose) | the owner |
+
+[docs/decision-policy.md](docs/decision-policy.md) lists the exact paths for each tier.
 
 ## Dependencies
 
