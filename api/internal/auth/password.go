@@ -98,7 +98,16 @@ func parseArgonSetting(setting, prefix string, max uint32) (uint32, bool) {
 	return uint32(value), true
 }
 
+// maxVerifyPasswordBytes bounds the password a sign-in attempt may present,
+// as WordPress does. New passwords are far shorter (MaxPasswordLength), and
+// phpass work grows with password length, so longer input is refused before
+// any hashing.
+const maxVerifyPasswordBytes = 4096
+
 func verifyPassword(password, encoded string) bool {
+	if len(password) > maxVerifyPasswordBytes {
+		return false
+	}
 	if isBcryptHash(encoded) {
 		return bcryptCompareHashAndPassword([]byte(encoded), []byte(password)) == nil
 	}
@@ -116,13 +125,18 @@ func verifyPassword(password, encoded string) bool {
 	return constantTimeCompare(key, parsed.key) == 1
 }
 
+// verifyLoginPassword refuses an oversized password without any hashing; that
+// cost does not depend on the account, so it reveals nothing about it.
 func verifyLoginPassword(password string, encoded *string) bool {
+	if len(password) > maxVerifyPasswordBytes {
+		return false
+	}
 	if encoded == nil {
-		equalizePasswordWork(password)
+		equalizePasswordWork(password, hashUnknown)
 		return false
 	}
 	if !verifyPassword(password, *encoded) {
-		equalizeOtherPasswordWork(password, *encoded)
+		equalizePasswordWork(password, hashKindOf(*encoded))
 		return false
 	}
 	return true
@@ -139,15 +153,28 @@ func passwordNeedsRehash(encoded string) bool {
 	return parsed.timeCost < argonTime || parsed.memory < argonMemory || parsed.threads < argonThreads
 }
 
+// maxBcryptCost caps imported bcrypt work. WordPress writes cost 10 or 12, and
+// bcrypt honours any encoded cost up to 31, which would let one bad export row
+// pin a CPU for days on every sign-in attempt.
+const maxBcryptCost = 14
+
 func isBcryptHash(encoded string) bool {
-	return strings.HasPrefix(encoded, "$2")
+	return strings.HasPrefix(encoded, "$2") && isUsableBcryptHash(encoded)
 }
 
 // WordPress 6.8 and later store "$wp" followed by a bcrypt hash of the
 // base64 HMAC-SHA384 of the password, which keeps long passwords within
 // bcrypt's 72-byte limit.
 func isWordPressBcryptHash(encoded string) bool {
-	return strings.HasPrefix(encoded, "$wp$2")
+	return strings.HasPrefix(encoded, "$wp$2") && isUsableBcryptHash(encoded[len("$wp"):])
+}
+
+func isUsableBcryptHash(encoded string) bool {
+	if len(encoded) != 60 {
+		return false
+	}
+	cost, err := bcrypt.Cost([]byte(encoded))
+	return err == nil && cost <= maxBcryptCost
 }
 
 func wordPressPrehash(password string) string {
@@ -164,6 +191,11 @@ func isPHPassHash(encoded string) bool {
 	if len(encoded) != 34 || (encoded[:3] != "$P$" && encoded[:3] != "$H$") {
 		return false
 	}
+	for i := 4; i < len(encoded); i++ {
+		if strings.IndexByte(phpassAlphabet, encoded[i]) < 0 {
+			return false
+		}
+	}
 	countLog2 := strings.IndexByte(phpassAlphabet, encoded[3])
 	return countLog2 >= 7 && countLog2 <= 16
 }
@@ -171,11 +203,26 @@ func isPHPassHash(encoded string) bool {
 const phpassAlphabet = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 func phpassHash(password, setting string) string {
-	sum := md5.Sum([]byte(setting[4:12] + password))
-	for range 1 << strings.IndexByte(phpassAlphabet, setting[3]) {
-		sum = md5.Sum(append(sum[:], password...))
-	}
+	sum := phpassDigest(setting[4:12], password, 1<<strings.IndexByte(phpassAlphabet, setting[3]))
 	return setting[:12] + phpassEncode64(sum[:])
+}
+
+// phpassMD5 is the only MD5 use in Sill. phpass is built on iterated MD5, so
+// checking a password carried over from WordPress before 6.8 needs it; the
+// hash is replaced with argon2id at the first successful sign-in. Work is
+// bounded by the round cap in isPHPassHash and the password length cap here.
+func phpassMD5(salt, password string, rounds int) [md5.Size]byte {
+	if len(password) > maxVerifyPasswordBytes {
+		return [md5.Size]byte{}
+	}
+	sum := md5.Sum([]byte(salt + password))
+	buf := make([]byte, md5.Size+len(password))
+	copy(buf[md5.Size:], password)
+	for range rounds {
+		copy(buf, sum[:])
+		sum = md5.Sum(buf)
+	}
+	return sum
 }
 
 // phpassEncode64 is phpass's own little-endian base64 variant, which differs
@@ -207,30 +254,57 @@ func phpassEncode64(input []byte) string {
 	return out.String()
 }
 
-// A syntactically valid bcrypt hash used only for timing work. Invalid logins
-// run both password algorithms once because a cheaper algorithm would otherwise
-// reveal whether the email has an account.
+// A syntactically valid bcrypt hash used only for timing work.
 const dummyBcryptHash = "$2a$10$.ni5/F9gtqGfPozaq6a4POmnjUT86NNu6mLhGAcIAXPFaBddD4The"
+
+// dummyPHPassSalt and dummyPHPassRounds match a WordPress phpass hash at its
+// usual 2^13 rounds.
+const (
+	dummyPHPassSalt   = "dummySlt"
+	dummyPHPassRounds = 1 << 13
+)
 
 var (
 	argon2IDKey                  = argon2.IDKey
 	bcryptCompareHashAndPassword = bcrypt.CompareHashAndPassword
 	constantTimeCompare          = subtle.ConstantTimeCompare
+	phpassDigest                 = phpassMD5
 )
 
-func equalizePasswordWork(password string) {
-	_ = derivePasswordKey(password, make([]byte, passwordSaltLen), argonTime, argonMemory, argonThreads, passwordKeyLen)
-	_ = bcryptCompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
-}
+type hashKind int
 
-func equalizeOtherPasswordWork(password, encoded string) {
+const (
+	hashUnknown hashKind = iota
+	hashArgon2id
+	hashBcrypt
+	hashPHPass
+)
+
+func hashKindOf(encoded string) hashKind {
 	switch {
 	case isBcryptHash(encoded) || isWordPressBcryptHash(encoded):
-		_ = derivePasswordKey(password, make([]byte, passwordSaltLen), argonTime, argonMemory, argonThreads, passwordKeyLen)
+		return hashBcrypt
 	case isPHPassHash(encoded):
-		equalizePasswordWork(password)
-	default:
+		return hashPHPass
+	}
+	if _, ok := parseArgon2idHash(encoded); ok {
+		return hashArgon2id
+	}
+	return hashUnknown
+}
+
+// equalizePasswordWork runs every password algorithm Sill checks except the
+// one a failed attempt already ran, so an unknown email, a wrong password and
+// an imported account all cost about the same and do not reveal which exists.
+func equalizePasswordWork(password string, done hashKind) {
+	if done != hashArgon2id {
+		_ = derivePasswordKey(password, make([]byte, passwordSaltLen), argonTime, argonMemory, argonThreads, passwordKeyLen)
+	}
+	if done != hashBcrypt {
 		_ = bcryptCompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
+	}
+	if done != hashPHPass {
+		_ = phpassDigest(dummyPHPassSalt, password, dummyPHPassRounds)
 	}
 }
 
