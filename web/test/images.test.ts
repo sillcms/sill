@@ -257,7 +257,8 @@ test("a server build asks the image endpoint only for listed widths at quality 8
   for (const { url, width } of srcset(coverTag)) {
     const query = new URL(url, "https://images.test").searchParams;
     expect(new URL(url, "https://images.test").pathname).toBe("/_image/");
-    expect(query.get("href")).toBe(apiURL + coverKey);
+    // The renderer reads the path from its own media origin.
+    expect(query.get("href")).toBe(coverKey);
     expect(query.get("w")).toBe(String(width));
     expect(query.get("q")).toBe("85");
     expect(query.get("f")).toBe("webp");

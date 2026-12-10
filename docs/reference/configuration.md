@@ -52,8 +52,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `MCP_PUBLIC_URL` | empty | The public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`; empty means the site publishes no MCP discovery files. It must be an absolute `http(s)` URL when set |
-| `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
-| `RENDER_MEDIA_URL` | `CMS_MEDIA_URL` | Read by the API server: the `CMS_MEDIA_URL` the `web` image was built with. The front door's `/_image/` endpoint resizes `/media/` files only from this origin or `SITE_URL` (and files under `MEDIA_PUBLIC_URL`) and refuses any other `href`. Set it when the API's own `CMS_MEDIA_URL` differs, as in Docker Compose (`http://api:8080`) |
+| `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. Resized image URLs name only the `/media/` path, so the API needs no copy of this value. A static build leaves out an image it cannot fetch and logs a warning |
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |

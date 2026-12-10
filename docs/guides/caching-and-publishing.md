@@ -24,9 +24,13 @@ there. For each HTML request the front door:
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
 serves them with `Cache-Control: public, max-age=31536000`. It passes on only the URLs the site's
-images use: an uploaded media file, one of the widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920,
-WebP at quality 85, and no height. Anything else gets `400`. A client may ask the renderer for 120
-copies the cache does not hold yet per minute; past that it gets `429`. Other assets are proxied through
+images use: an uploaded media file named by its `/media/` path (the renderer reads it from its
+`CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
+widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else
+gets `400`. A client may ask the renderer for 120 copies the cache does not hold yet per minute; past
+that it gets `429`. At most 4 copies are made at once, and a request that waits longer than the
+render timeout gets `503`. Static builds keep converted images in `<STATIC_OUTPUT_DIR>/astro-cache`
+and remove the ones the latest build no longer uses. Other assets are proxied through
 without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
 the page cache. The store interface is deliberately serializable so a Redis driver can be added later

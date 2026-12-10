@@ -222,7 +222,6 @@ func main() {
 		Origin:         cfg.RenderOriginURL,
 		APIOrigin:      cfg.CMSAPIURL,
 		SiteURL:        cfg.SiteURL,
-		MediaURL:       cfg.RenderMediaURL,
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
 		Redirects:      redirectLookup,

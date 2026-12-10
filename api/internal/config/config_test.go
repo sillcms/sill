@@ -538,26 +538,3 @@ func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 		})
 	}
 }
-
-func TestLoadRenderMediaURLDefaultsToCMSMediaURL(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://example")
-	t.Setenv("RENDER_MEDIA_URL", "")
-	t.Setenv("CMS_MEDIA_URL", "http://localhost:8080")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.RenderMediaURL != "http://localhost:8080" {
-		t.Fatalf("RenderMediaURL = %q, want CMS_MEDIA_URL", cfg.RenderMediaURL)
-	}
-	t.Setenv("RENDER_MEDIA_URL", "http://api:8080")
-	if cfg, err = Load(); err != nil || cfg.RenderMediaURL != "http://api:8080" {
-		t.Fatalf("RenderMediaURL = %q, %v; want RENDER_MEDIA_URL", cfg.RenderMediaURL, err)
-	}
-	for _, value := range []string{"api:8080", "/media", "ftp://api:8080"} {
-		t.Setenv("RENDER_MEDIA_URL", value)
-		if _, err := Load(); err == nil {
-			t.Fatalf("Load succeeded with RENDER_MEDIA_URL=%q", value)
-		}
-	}
-}

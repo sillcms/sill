@@ -27,12 +27,12 @@ export function knownBox(image?: { width?: number; height?: number } | null): Im
 // Image props for a picture shown at most display.width CSS pixels wide: the
 // listed widths up to twice that, stopping at the first one that holds the
 // whole original, and a fallback at the first listed width that covers the
-// display. The element keeps the display size (or the original's, when that is
-// smaller), so a copy is only ever larger than its box. Heights keep the
+// display. The element keeps the display size, which the themes' CSS stretches
+// it to anyway, so a copy is only ever larger than its box. Heights keep the
 // original's shape.
 export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
   const shape = original ?? display;
-  const shown = Math.min(display.width, original?.width ?? Infinity);
+  const shown = display.width;
   const candidates = imageWidths.filter((width) => width <= display.width * 2);
   const listed = candidates.length ? candidates : imageWidths.slice(0, 1);
   const whole = original ? listed.findIndex((width) => width >= original.width) : -1;

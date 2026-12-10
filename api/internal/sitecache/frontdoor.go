@@ -87,19 +87,15 @@ type Config struct {
 	CacheTTL          time.Duration
 	Now               func() time.Time
 	Media             storage.Driver
-	// MediaURL is the origin the renderer reads /media/ from (its
-	// CMS_MEDIA_URL). The image endpoint resizes /media/ files only from it
-	// and SiteURL.
-	MediaURL       string
-	StaticDir      string
-	PublicAPIRate  int
-	PublicAPIOff   bool
-	TrustedProxies []string
-	LogRequests    bool
-	ReadyCheck     health.Check
-	BotAuthKey     *botauth.Key
-	BotVerifier    *botauth.Verifier
-	MeterProvider  metric.MeterProvider
+	StaticDir         string
+	PublicAPIRate     int
+	PublicAPIOff      bool
+	TrustedProxies    []string
+	LogRequests       bool
+	ReadyCheck        health.Check
+	BotAuthKey        *botauth.Key
+	BotVerifier       *botauth.Verifier
+	MeterProvider     metric.MeterProvider
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
@@ -135,7 +131,8 @@ type frontDoor struct {
 	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
-	imageSources     imageSources
+	imagePublicBase  string
+	imageRenders     chan struct{}
 	static           *staticFiles
 	group            renderGroup
 	publicAPIRate    int
@@ -241,7 +238,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
-		now: now, media: cfg.Media, imageSources: newImageSources(cfg), static: static,
+		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
+		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
@@ -662,7 +660,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imageSources)
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imagePublicBase)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
@@ -685,8 +683,23 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		upstreamMethod = http.MethodGet
 	}
 	resp, err := d.group.Do(http.MethodGet+" "+key, func() (*originResponse, error) {
+		wait := time.NewTimer(d.timeout)
+		defer wait.Stop()
+		select {
+		case d.imageRenders <- struct{}{}:
+		case <-wait.C:
+			return nil, errImageRendersBusy
+		case <-requestContext(c).Done():
+			return nil, requestContext(c).Err()
+		}
+		defer func() { <-d.imageRenders }()
 		return d.fetch(c, upstreamMethod)
 	})
+	if errors.Is(err, errImageRendersBusy) {
+		c.Set(fiber.HeaderRetryAfter, "1")
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusServiceUnavailable).SendString("Busy\n")
+	}
 	if err != nil || resp == nil {
 		return badGateway(c)
 	}
@@ -720,11 +733,16 @@ const (
 	// imageRenderRate is the per-client budget, per minute, for image copies
 	// the cache does not hold yet.
 	imageRenderRate = 120
+	// imageRenderConcurrency caps the copies the renderer makes at once, since
+	// each decodes a whole original.
+	imageRenderConcurrency = 4
 )
+
+var errImageRendersBusy = errors.New("image renders busy")
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
-func canonicalImageQuery(raw string, sources imageSources) (string, bool) {
+func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
 	if err != nil || len(values) != 4 {
 		return "", false
@@ -734,60 +752,33 @@ func canonicalImageQuery(raw string, sources imageSources) (string, bool) {
 			return "", false
 		}
 	}
-	if !sources.allows(values.Get("href")) || !slices.Contains(imageWidths, values.Get("w")) ||
+	if !imageHref(values.Get("href"), publicBase) || !slices.Contains(imageWidths, values.Get("w")) ||
 		values.Get("f") != imageFormat || values.Get("q") != imageQuality {
 		return "", false
 	}
 	return values.Encode(), true
 }
 
-// imageSources are the places the image endpoint may resize media from: the
-// /media/ path on the renderer's media origin or the site's own origin, and
-// the public media origin.
-type imageSources struct {
-	origins    []string
-	publicBase string
-}
-
-func newImageSources(cfg Config) imageSources {
-	sources := imageSources{publicBase: publicMediaBase(cfg.Media)}
-	for _, raw := range []string{cfg.MediaURL, cfg.SiteURL} {
-		if u, err := url.Parse(raw); err == nil && u.Host != "" {
-			sources.origins = append(sources.origins, imageOrigin(u))
-		}
-	}
-	return sources
-}
-
-// allows accepts only an uploaded media file, /media/.../<uuid>.<ext> on a
-// known origin or a file under the public media origin, so the renderer is
-// never asked to fetch from anywhere else.
-func (s imageSources) allows(href string) bool {
+// imageHref accepts only an uploaded media file, written the one way the
+// site writes it: a /media/.../<uuid>.<ext> path, which the renderer reads
+// from its own media origin, or a URL under the public media origin. Any other
+// spelling of the same file is refused, so each copy has one cache key and
+// the renderer is never asked to fetch from anywhere else.
+func imageHref(href, publicBase string) bool {
 	u, err := url.Parse(href)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(href, "\\\x00") {
-		return false
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		u.RawPath != "" || u.String() != href || strings.ContainsAny(href, "\\\x00") {
 		return false
 	}
 	if pathpkg.Clean(u.Path) != u.Path || mediaTag(href) == "" {
 		return false
 	}
-	if strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/") &&
-		slices.Contains(s.origins, imageOrigin(u)) {
-		return true
+	if u.Scheme == "" && u.Host == "" {
+		return strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/")
 	}
-	return s.publicBase != "" && strings.HasPrefix(href, s.publicBase)
-}
-
-// imageOrigin is scheme://host:port with the scheme's default port filled
-// in, so an origin written with or without it compares equal.
-func imageOrigin(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
-	}
-	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
+		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as

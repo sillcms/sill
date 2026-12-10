@@ -125,12 +125,12 @@ test("an image is shown at its display width, with a fallback copy that covers i
   }
 });
 
-test("a small original is shown at its own size and gets one copy", () => {
+test("a small original keeps the display box, so sizes matches the layout, and gets one copy", () => {
   expect(responsiveImage({ width: 1200, height: 630 }, { width: 300, height: 200 })).toEqual({
-    width: 300,
-    height: 200,
+    width: 1200,
+    height: 800,
     src: { width: 640, height: 427 },
     widths: [640],
-    sizes: "(min-width: 300px) 300px, 100vw",
+    sizes: "(min-width: 1200px) 1200px, 100vw",
   });
 });
