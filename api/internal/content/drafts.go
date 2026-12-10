@@ -170,6 +170,11 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
+		if in.TranslationStatus == TranslationDone {
+			if err := recordSourceRevisionTx(ctx, tx, id); err != nil {
+				return Entry{}, err
+			}
+		}
 		if err := tx.QueryRow(ctx, `INSERT INTO entry_drafts (entry_id, type, slug, lang, title, body, seo, updated_by, cover_media_id, excerpt)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (entry_id) DO UPDATE SET type = EXCLUDED.type, slug = EXCLUDED.slug, lang = EXCLUDED.lang,
