@@ -51,8 +51,9 @@ type Notification struct {
 }
 
 // New describes a notification to create. Link is an admin path such as
-// /tokens. A non-empty DedupeKey makes Notify a no-op when the user
-// already has a notification with that key.
+// /tokens. A non-empty DedupeKey makes Notify skip the in-app notification
+// when the user already has one with that key; its email is still queued
+// if none was queued before, such as when email was off at the time.
 type New struct {
 	Event     string
 	Title     string
@@ -101,17 +102,39 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 		return false, fmt.Errorf("insert notification: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return false, nil
+		if dedupe == nil || s.jobs == nil {
+			return false, nil
+		}
+		// FOR UPDATE serializes concurrent producers so the email is
+		// queued at most once for the existing notification.
+		err := tx.QueryRow(ctx, `
+			SELECT n.id FROM notifications n
+			WHERE n.user_id = $1 AND n.dedupe_key = $2
+				AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.notification_id = n.id)
+			FOR UPDATE`, userID, *dedupe).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("find unmailed notification: %w", err)
+		}
+		return false, s.queueEmail(ctx, tx, id, userID, n)
 	}
 	if s.jobs == nil {
 		return true, nil
 	}
+	return true, s.queueEmail(ctx, tx, id, userID, n)
+}
+
+// queueEmail queues the email for notification id when the user wants
+// email for n.Event.
+func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID, n New) error {
 	text := n.Body
 	if n.Link != "" {
 		text += "\n\n" + s.adminURL + n.Link
 	}
 	outboxID := uuid.New()
-	tag, err = tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO email_outbox (id, user_id, notification_id, to_address, subject, body)
 		SELECT $1, u.id, $2, u.email, $3, $4
 		FROM users u
@@ -121,15 +144,15 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 			AND COALESCE((p.email_events ->> $6)::boolean, true)`,
 		outboxID, id, n.Title, text, userID, n.Event)
 	if err != nil {
-		return false, fmt.Errorf("queue notification email: %w", err)
+		return fmt.Errorf("queue notification email: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return true, nil
+		return nil
 	}
 	if _, err := s.jobs.InsertTx(ctx, tx, MailArgs{OutboxID: outboxID}, nil); err != nil {
-		return false, fmt.Errorf("enqueue notification email: %w", err)
+		return fmt.Errorf("enqueue notification email: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 // Page is one page of a user's notifications with their unread total.

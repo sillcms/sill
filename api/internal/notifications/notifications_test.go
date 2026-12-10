@@ -319,7 +319,7 @@ func TestTokenExpiryWorker(t *testing.T) {
 	}
 }
 
-func TestTokenExpiryWorkerEmailsOwnerOnce(t *testing.T) {
+func TestTokenExpiryWorkerEmailsOwnerOncePerToken(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	jobs := &recordingJobs{}
@@ -327,8 +327,10 @@ func TestTokenExpiryWorkerEmailsOwnerOnce(t *testing.T) {
 	s.SetEmailJobs(jobs)
 	owner := newUser(t, pool)
 	soon := time.Now().Add(3 * 24 * time.Hour)
-	if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, "deploy bot", &soon); err != nil {
-		t.Fatalf("create token: %v", err)
+	for _, name := range []string{"deploy bot", "ci bot"} {
+		if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, name, &soon); err != nil {
+			t.Fatalf("create token: %v", err)
+		}
 	}
 
 	w := NewTokenExpiryWorker(s)
@@ -337,15 +339,69 @@ func TestTokenExpiryWorkerEmailsOwnerOnce(t *testing.T) {
 			t.Fatalf("work: %v", err)
 		}
 	}
-	ids := outboxIDs(jobs)
-	if len(ids) != 1 {
-		t.Fatalf("two sweeps queued %d emails, want 1", len(ids))
+	assertTokenEmails(t, pool, outboxIDs(jobs), owner.Email, "deploy bot", "ci bot")
+}
+
+func TestTokenExpiryWorkerEmailsAfterMailerIsConfigured(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	owner := newUser(t, pool)
+	soon := time.Now().Add(3 * 24 * time.Hour)
+	for _, name := range []string{"deploy bot", "ci bot"} {
+		if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, name, &soon); err != nil {
+			t.Fatalf("create token: %v", err)
+		}
 	}
-	var to, subject, body string
-	if err := pool.QueryRow(ctx, `SELECT to_address, subject, body FROM email_outbox WHERE id = $1`, ids[0]).Scan(&to, &subject, &body); err != nil {
-		t.Fatalf("load outbox: %v", err)
+	job := &river.Job[TokenExpiryArgs]{JobRow: &rivertype.JobRow{}}
+
+	// First sweep with no mailer: in-app reminders only.
+	if err := NewTokenExpiryWorker(NewStore(pool, "https://admin.example.test")).Work(ctx, job); err != nil {
+		t.Fatalf("work without email: %v", err)
 	}
-	if to != owner.Email || !strings.Contains(subject, `"deploy bot"`) || !strings.Contains(body, "https://admin.example.test/tokens") {
-		t.Fatalf("email = %q %q %q, want the owner told about the deploy bot token with a link to /tokens", to, subject, body)
+	if n, err := NewStore(pool, "").UnreadCount(ctx, owner.ID); err != nil || n != 2 {
+		t.Fatalf("unread after first sweep = %d %v, want 2", n, err)
+	}
+
+	jobs := &recordingJobs{}
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	w := NewTokenExpiryWorker(s)
+	for range 2 {
+		if err := w.Work(ctx, job); err != nil {
+			t.Fatalf("work with email: %v", err)
+		}
+	}
+	assertTokenEmails(t, pool, outboxIDs(jobs), owner.Email, "deploy bot", "ci bot")
+	if n, err := s.UnreadCount(ctx, owner.ID); err != nil || n != 2 {
+		t.Fatalf("unread after email sweeps = %d %v, want still 2", n, err)
+	}
+}
+
+// assertTokenEmails checks that ids are exactly one email to `to` per
+// token name, each linking to /tokens.
+func assertTokenEmails(t *testing.T, pool *pgxpool.Pool, ids []uuid.UUID, to string, names ...string) {
+	t.Helper()
+	if len(ids) != len(names) {
+		t.Fatalf("queued %d emails, want %d (one per token)", len(ids), len(names))
+	}
+	seen := map[string]int{}
+	for _, id := range ids {
+		var addr, subject, body string
+		if err := pool.QueryRow(t.Context(), `SELECT to_address, subject, body FROM email_outbox WHERE id = $1`, id).Scan(&addr, &subject, &body); err != nil {
+			t.Fatalf("load outbox: %v", err)
+		}
+		if addr != to || !strings.Contains(body, "https://admin.example.test/tokens") {
+			t.Fatalf("email = %q %q %q, want it sent to %q with a link to /tokens", addr, subject, body, to)
+		}
+		for _, name := range names {
+			if strings.Contains(subject, `"`+name+`"`) {
+				seen[name]++
+			}
+		}
+	}
+	for _, name := range names {
+		if seen[name] != 1 {
+			t.Fatalf("emails about %q = %d, want 1", name, seen[name])
+		}
 	}
 }
