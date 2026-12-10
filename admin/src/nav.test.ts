@@ -1,0 +1,133 @@
+/// <reference types="bun" />
+import { QueryClient } from '@tanstack/react-query';
+import { describe, expect, test } from 'bun:test';
+import { entryKeys } from './entries';
+import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, invalidateEntryWrites, navGroups, shellKeys } from './nav';
+
+const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
+
+function ids(role: string) {
+  return navGroups(role, counts).flatMap((g) => g.items.map((i) => i.id));
+}
+
+describe('navGroups', () => {
+  test('an administrator sees users and redirects', () => {
+    expect(ids('administrator')).toContain('users');
+    expect(ids('administrator')).toContain('redirects');
+  });
+
+  test('an author sees neither users nor redirects', () => {
+    expect(ids('author')).not.toContain('users');
+    expect(ids('author')).not.toContain('redirects');
+  });
+
+  test('an editor sees every content screen but not users', () => {
+    expect(ids('editor')).toEqual(['home', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
+  });
+
+  // Each hidden item's screen reads an endpoint the role is refused:
+  // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
+  test('an author sees media but no site screens', () => {
+    expect(ids('author')).toEqual(['home', 'pages', 'posts', 'media', 'tokens']);
+  });
+
+  test('a contributor sees only entries and tokens', () => {
+    expect(ids('contributor')).toEqual(['home', 'pages', 'posts', 'tokens']);
+  });
+
+  test('an unknown role sees nothing it would need a capability for', () => {
+    expect(ids('subscriber')).toEqual(['home', 'pages', 'posts', 'tokens']);
+  });
+
+  test('pages and posts carry their counts', () => {
+    const items = navGroups('editor', counts).flatMap((g) => g.items);
+    expect(items.find((i) => i.id === 'pages')?.count).toBe(12);
+    expect(items.find((i) => i.id === 'posts')?.count).toBe(48);
+  });
+});
+
+describe('activeItem', () => {
+  const groups = navGroups('administrator', counts);
+
+  test('home matches only the root', () => {
+    expect(activeItem(groups, '/', undefined)?.id).toBe('home');
+    expect(activeItem(groups, '/media', undefined)?.id).toBe('media');
+  });
+
+  test('pages and posts differ by type', () => {
+    expect(activeItem(groups, '/entries', 'post')?.id).toBe('posts');
+    expect(activeItem(groups, '/entries', 'page')?.id).toBe('pages');
+    expect(activeItem(groups, '/entries', undefined)).toBeUndefined();
+  });
+
+  test('a page below a section keeps the section active', () => {
+    expect(activeItem(groups, '/menus/abc', undefined)?.id).toBe('menus');
+    expect(activeItem(groups, '/menusx', undefined)).toBeUndefined();
+  });
+});
+
+describe('crumbs', () => {
+  const groups = navGroups('administrator', counts);
+
+  test('a list page is one crumb', () => {
+    expect(crumbs(groups, '/entries', 'post')).toEqual([{ label: 'Posts' }]);
+    expect(crumbs(groups, '/', undefined)).toEqual([{ label: 'Home' }]);
+  });
+
+  test('a detail page links back to its section', () => {
+    expect(crumbs(groups, '/menus/abc', undefined)).toEqual([{ label: 'Menus', to: '/menus' }, { label: 'Edit' }]);
+  });
+
+  test('an entry editor links back to the list of its type', () => {
+    expect(crumbs(groups, '/entries/abc', 'post')).toEqual([{ label: 'Posts', to: '/entries?type=post' }, { label: 'Edit' }]);
+    expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);
+    expect(activeItem(groups, '/entries/abc', 'post')?.id).toBe('posts');
+  });
+});
+
+describe('entryIdFromPath', () => {
+  test('matches only the entry editor', () => {
+    expect(entryIdFromPath('/entries/abc')).toBe('abc');
+    expect(entryIdFromPath('/entries')).toBeUndefined();
+    expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
+  });
+});
+
+describe('invalidateEntryWrites', () => {
+  test('invalidates entry lists and shell counts in every language, not the shell site', () => {
+    const client = new QueryClient();
+    const listKey = entryKeys.list({ page: 1 });
+    client.setQueryData(listKey, []);
+    client.setQueryData(shellKeys.counts('en'), counts);
+    client.setQueryData(shellKeys.counts('de'), counts);
+    client.setQueryData(shellKeys.site, {});
+
+    invalidateEntryWrites(client);
+
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.counts('en'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.counts('de'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.site)?.isInvalidated).toBe(false);
+  });
+});
+
+describe('contentLanguage', () => {
+  const site: AdminSite = {
+    name: 'Site',
+    site_url: '',
+    languages: [
+      { code: 'en', name: 'English', direction: 'ltr' },
+      { code: 'fr', name: 'Français', direction: 'ltr' },
+    ],
+  };
+
+  test('keeps a stored language the site still has', () => {
+    expect(contentLanguage('fr', site)).toBe('fr');
+  });
+
+  test('drops a removed or empty language, and waits for the site', () => {
+    expect(contentLanguage('de', site)).toBeUndefined();
+    expect(contentLanguage('', site)).toBeUndefined();
+    expect(contentLanguage('fr', undefined)).toBeUndefined();
+  });
+});

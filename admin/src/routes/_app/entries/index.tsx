@@ -14,6 +14,7 @@ import {
   TYPES,
 } from '../../../entries';
 import { languageList, languagesQuery } from '../../../languages';
+import { invalidateEntryWrites } from '../../../nav';
 import { showToast } from '../../../toast';
 
 const EntrySearch = z.object({
@@ -60,14 +61,14 @@ function EntriesPage() {
     mutationFn: ({ id, status }: { id: string; status: EntryStatus }) => setStatus(id, status),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
     },
   });
   const duplicate = useMutation({
     mutationFn: duplicateEntry,
     onSuccess: (copy) => {
       showToast(`Created “${copy.title}” as a draft.`);
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
     },
   });
 
@@ -76,7 +77,7 @@ function EntriesPage() {
     const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
     setSelected(failed);
     setBulkBusy(false);
-    void queryClient.invalidateQueries({ queryKey: entryKeys.all });
+    invalidateEntryWrites(queryClient, entryKeys.all);
     if (failed.length > 0) {
       showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
     }

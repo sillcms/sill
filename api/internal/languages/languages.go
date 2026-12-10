@@ -113,6 +113,16 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Language, error)
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Language, error) { return scan(row) })
 }
 
+// ListActive returns every active language, default first. It has no limit:
+// a site has few languages and callers need all of them.
+func (s *Store) ListActive(ctx context.Context) ([]Language, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+cols+` FROM languages WHERE active ORDER BY is_default DESC, code`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Language, error) { return scan(row) })
+}
+
 // Create adds a language. It returns ErrConflict when the code exists and a
 // ValidationError for an invalid field or a URL prefix another language or a
 // default-language page already uses.
