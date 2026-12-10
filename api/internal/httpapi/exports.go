@@ -60,8 +60,9 @@ func registerExportRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		c.Set(fiber.HeaderContentType, "application/x-ndjson")
-		c.Set(fiber.HeaderContentDisposition, `attachment; filename="export-`+r.CreatedAt.UTC().Format("20060102-150405")+`.jsonl"`)
+		name, contentType := r.File()
+		c.Set(fiber.HeaderContentType, contentType)
+		c.Set(fiber.HeaderContentDisposition, `attachment; filename="`+name+`"`)
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		c.Set("X-Content-Type-Options", "nosniff")
 		return c.SendStream(file, int(r.SizeBytes))
