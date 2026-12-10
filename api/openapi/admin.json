@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Go CMS admin API",
+    "title": "Sill admin API",
     "version": "1.0.0",
     "description": "The tokened admin API on LISTEN_ADDR. /api/v1/admin takes a per-user cms_ token and enforces role capabilities. Errors are RFC 9457 problem details. Every response carries X-Request-Id. The anonymous content API under /api/public/v1 has its own OpenAPI document."
   },
@@ -5464,7 +5464,7 @@
       "post": {
         "operationId": "startExport",
         "summary": "Start a content export",
-        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `cms entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).",
+        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `sill entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).",
         "tags": [
           "exports"
         ],
@@ -8069,6 +8069,215 @@
         ]
       }
     },
+    "/api/v1/admin/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "summary": "List the signed-in user's notifications",
+        "description": "Newest first. unread_count is the user's total of unread notifications, whatever the page; the shell bell can read it with limit=1.",
+        "tags": [
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "unread",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only unread notifications"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NotificationPage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "markNotificationsRead",
+        "summary": "Mark the signed-in user's notifications read",
+        "description": "Send ids (at most 100) or all: true. Ids of notifications that belong to someone else are ignored. Answers the unread count left.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkNotificationsRead"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "unread_count"
+                      ],
+                      "properties": {
+                        "unread_count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/me/notification-preferences": {
+      "get": {
+        "operationId": "getMyNotificationPreferences",
+        "summary": "Read the signed-in user's notification preferences",
+        "description": "A user who has saved none gets email on, every event on and no quiet hours.",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NotificationPreferences"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putMyNotificationPreferences",
+        "summary": "Replace the signed-in user's notification preferences",
+        "description": "Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NotificationPreferences"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/me/preferences": {
       "get": {
         "operationId": "getMyPreferences",
@@ -8892,7 +9101,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "cms_<64 hex>",
-        "description": "Per-user API token from `cms user create` or POST /api/v1/admin/tokens"
+        "description": "Per-user API token from `sill user create` or POST /api/v1/admin/tokens"
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -12962,6 +13171,139 @@
         "required": ["required_roles"],
         "properties": {
           "required_roles": {"type": "array", "items": {"type": "string", "enum": ["administrator", "editor", "author", "contributor"]}}
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "title",
+          "body",
+          "link",
+          "read_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "token.expiring"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string",
+            "description": "Admin path the notification points at, such as /tokens; may be empty"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotificationPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "unread_count"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            }
+          },
+          "unread_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "MarkNotificationsRead": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "all": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "email_enabled": {
+            "type": "boolean",
+            "description": "Whether to email notifications at all; defaults to true"
+          },
+          "events": {
+            "type": "object",
+            "description": "Whether each event may send email. A response lists every event.",
+            "additionalProperties": false,
+            "properties": {
+              "token.expiring": {
+                "type": "boolean"
+              }
+            }
+          },
+          "quiet_hours": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuietHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "QuietHours": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "additionalProperties": false,
+        "description": "Email is held from start until end, local times in time_zone. A window that ends before it starts runs past midnight.",
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "IANA time zone; defaults to UTC"
+          }
         }
       },
       "UserPreferences": {

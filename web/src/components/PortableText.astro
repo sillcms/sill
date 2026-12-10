@@ -1,8 +1,8 @@
 ---
-import { Picture } from "astro:assets";
 import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
 import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
+import CmsImage from "./CmsImage.astro";
 import { isStaticOutput } from "../lib/mode";
 
 type Item = { html: string } | { image: PTImage };
@@ -30,7 +30,7 @@ flush();
   ? <Fragment set:html={item.html} />
   : item.image.caption
     ? <figure>
-        <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />
+        <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>
         <figcaption>{item.image.caption}</figcaption>
       </figure>
-    : <Picture src={item.image.src} alt={item.image.alt} width={item.image.width} height={item.image.height} formats={["avif", "webp"]} />)}
+    : <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>)}

@@ -1,8 +1,8 @@
 ---
-import { Image } from "astro:assets";
 import type { Entry as CmsEntry, Language, SiteSettings } from "../../lib/cms";
 import PortableText from "../../components/PortableText.astro";
-import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
+import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
+import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
 
 interface Props {
@@ -18,7 +18,7 @@ const heroAlt = cover ? cover.alt : entry.seo.og_image ? entry.title : "";
 ---
 <article>
   {heroSrc && (
-    <Image class="hero-image" src={heroSrc} alt={heroAlt} width={cover?.width ?? 1200} height={cover?.height ?? 630} priority />
+    <CmsImage class="hero-image" src={heroSrc} alt={heroAlt} display={{ width: 1200, height: 630 }} original={knownBox(cover)} priority />
   )}
   <h1>{entry.title}</h1>
   <PortableText blocks={entry.body} onUnknown={(type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`)} />

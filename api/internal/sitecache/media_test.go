@@ -212,8 +212,8 @@ func TestDeletingMediaPurgesImageDerivatives(t *testing.T) {
 		_, _ = io.WriteString(w, "old image bytes")
 	})
 	cache := NewMemoryStore(1 << 20)
-	app, _ := newTestDoor(t, origin, cache, nil)
-	path := "/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100"
+	app := newImageTestDoor(t, origin, cache)
+	path := "/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=640&f=webp&q=85"
 
 	if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusOK || string(body) != "old image bytes" {
 		t.Fatalf("first image response = %d %q", status, body)

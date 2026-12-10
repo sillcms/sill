@@ -10,6 +10,44 @@ export const mediaOrigin: string =
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
 
+// The only widths the front door lets the image endpoint make, so each image
+// has a fixed set of copies.
+export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
+export const imageQuality = 85;
+
+export type ImageBox = { width: number; height: number };
+// width and height are the size the image is shown at; src is the fallback copy.
+export type ResponsiveImage = ImageBox & { src: ImageBox; widths: number[]; sizes: string };
+
+// The size of an image whose dimensions may be missing, such as a cover.
+export function knownBox(image?: { width?: number; height?: number } | null): ImageBox | undefined {
+  return image?.width && image.height ? { width: image.width, height: image.height } : undefined;
+}
+
+// Image props for a picture shown at most display.width CSS pixels wide: the
+// listed widths up to twice that, stopping at the first one that holds the
+// whole original, and a fallback at the first listed width that covers the
+// display. The element keeps the display size, which the themes' CSS stretches
+// it to anyway, so a copy is only ever larger than its box. Heights keep the
+// original's shape.
+export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
+  const shape = original ?? display;
+  const shown = display.width;
+  const candidates = imageWidths.filter((width) => width <= display.width * 2);
+  const listed = candidates.length ? candidates : imageWidths.slice(0, 1);
+  const whole = original ? listed.findIndex((width) => width >= original.width) : -1;
+  const widths = whole === -1 ? listed : listed.slice(0, whole + 1);
+  const fallback = widths.find((width) => width >= shown) ?? widths.at(-1) ?? shown;
+  const height = (width: number) => Math.round((width * shape.height) / shape.width);
+  return {
+    width: shown,
+    height: height(shown),
+    src: { width: fallback, height: height(fallback) },
+    widths,
+    sizes: `(min-width: ${shown}px) ${shown}px, 100vw`,
+  };
+}
+
 // Returns "" for anything Astro cannot render as an image: only http(s) URLs
 // and site paths work. The API marks CMS media with a /media/ path but uses its
 // own site origin, so absolute /media/ URLs are read from the media origin too;

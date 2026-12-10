@@ -16,7 +16,7 @@ Publishing refreshes only the pages that changed, so there is no rebuild. No plu
 </div>
 
 > [!WARNING]
-> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026; the rename of the CLI and the code is tracked in [#65](https://github.com/sillcms/sill/issues/65).
+> Sill is **early and not ready for production**. The API, the front door, the public site and the core of the admin app work end to end and are covered by tests, but the API can still change without notice. The project was called Go CMS until December 2026.
 
 ## Quick start
 
@@ -25,12 +25,12 @@ You need Go 1.26, [Bun](https://bun.sh/) and Docker.
 ```sh
 cp .env.example .env
 docker compose up -d            # PostgreSQL on :5442
-cd api && go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
+cd api && go run ./cmd/sill user create --email you@example.com --name "You" --role administrator
 cd api && go run ./cmd/server   # migrations, API, jobs and the public front door
 cd web && bun install && set -a && . ../.env && set +a && bun run dev
 ```
 
-`cms user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
+`sill user create` prints a `cms_...` API token once; only its hash is stored. Open the site at [http://localhost:8080](http://localhost:8080) and call the admin API on `:8795` with `Authorization: Bearer cms_...`. The admin app is in [`admin/`](admin/README.md).
 
 Or run the whole stack in containers:
 
@@ -77,13 +77,13 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | --- | --- |
 | **Content** | Posts and pages in many languages, Portable Text bodies, drafts with autosave, scheduled publishing and scheduled changes to live entries, revisions with restore, categories and tags, nested menus per language, full-text search per language |
 | **Admin** | React admin app with session sign-in, an entries list with filters and a block editor |
-| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role (API only, and off until `TWO_FACTOR_ENABLED=true`); session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed |
+| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role (API only, and off until `TWO_FACTOR_ENABLED=true`); session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed; in-app notifications with email over SMTP, per-event opt-out and quiet hours (`MAIL_DRIVER`) |
 | **SEO** | Per-language sitemaps with `hreflang`, canonical URLs, Open Graph and Twitter cards, SEO per category and tag, RSS per language, managed redirects (301, 302, 307, 410, 451) with patterns, automatic 301s when a URL changes, and a 404 log with redirect suggestions |
 | **Delivery** | Page cache with purge by tag, ETags and stale-if-error; pluggable publishers (`cache`, `webhook`, `static`); outgoing webhooks; readiness checks and cache and render metrics |
 | **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
 | **Themes** | `starter` and `business`, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
-| **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `cms` CLI for users and JSON Lines import and export |
+| **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
 Coming next: passkeys, single sign-on, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
 
@@ -108,17 +108,17 @@ Every theme exports `meta`, `tokens`, `Layout`, `Entry`, `List`, `Search` and `N
 | Publishing | page-cache purge, static build, signed webhook | CDN purge by tag or by URL |
 | Hosting | Docker Compose, Railway, Hetzner | any container host |
 
-## The `cms` CLI
+## The `sill` CLI
 
-The CLI works directly on the configured database.
+The CLI works directly on the configured database. Its old name still works for one release: `go run ./cmd/cms` prints a notice and runs the same command.
 
 ```sh
 cd api
-go run ./cmd/cms users list
-go run ./cmd/cms user set-role editor@example.com editor
-go run ./cmd/cms user reset-link --admin-url http://localhost:5173 person@example.com
-go run ./cmd/cms entries export --lang en > entries.jsonl
-go run ./cmd/cms entries import --dry-run entries.jsonl
+go run ./cmd/sill users list
+go run ./cmd/sill user set-role editor@example.com editor
+go run ./cmd/sill user reset-link --admin-url http://localhost:5173 person@example.com
+go run ./cmd/sill entries export --lang en > entries.jsonl
+go run ./cmd/sill entries import --dry-run entries.jsonl
 ```
 
 <details>
@@ -160,7 +160,7 @@ Read [AGENTS.md](AGENTS.md) before changing code: it holds the rules for people 
 ```text
 api/
   cmd/server/     API, jobs and the public front door in one binary
-  cmd/cms/        CLI for users, entries and imports
+  cmd/sill/       CLI for users, entries and imports (cmd/cms is its old name, kept for one release)
   internal/       content, auth, media, terms, menus, redirects, sitecache, deploy, httpapi, ...
 admin/            React admin app
 web/              Astro site: pages, themes and shared components

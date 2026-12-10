@@ -1,4 +1,4 @@
-# Optimization patterns for go-cms
+# Optimization patterns for Sill
 
 Each pattern names the profile signal that justifies it. Without that signal, leave the simpler code
 in place. Examples use this repository's code; where a snippet is a proposed change, it says so.
