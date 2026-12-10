@@ -58,6 +58,11 @@ func registerTranslationRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// Everything in the answer is derived from the source entry, so the
+		// caller needs access to it as well.
+		if !auth.CanAccessEntry(u, a.SourceAuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
 		return sendData(c, fiber.StatusOK, a)
 	})
 	adm.Post("/entries/:id/translation/up-to-date", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {

@@ -192,7 +192,7 @@ export interface paths {
         };
         /**
          * Paragraph progress and changed places in the source for a translation
-         * @description Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. title_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry. No default-language entry in the group: 422.
+         * @description Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. The source is read with its working draft, as the side-by-side pane shows it. title_changed, seo_changed, excerpt_changed, cover_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry and to its source entry (403 otherwise). No default-language entry in the group: 422.
          */
         get: operations["getTranslationProgress"];
         put?: never;
@@ -2698,6 +2698,12 @@ export interface components {
             recorded_source_version: number | null;
             /** @description The source title differs from the recorded one; false when none was recorded. */
             title_changed: boolean;
+            /** @description The source SEO fields differ from the recorded ones; false when none was recorded. */
+            seo_changed: boolean;
+            /** @description The source excerpt differs from the recorded one; false when none was recorded. */
+            excerpt_changed: boolean;
+            /** @description The source cover differs from the recorded one; false when none was recorded. */
+            cover_changed: boolean;
             /** @description Places where the source body differs from the recorded one; null when none was recorded. */
             changed_blocks: {
                 /** @enum {string} */

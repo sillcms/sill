@@ -47,3 +47,24 @@ func TestTranslationProgressEndpoint(t *testing.T) {
 		t.Fatalf("progress on the source: %d %s, want 422", status, raw)
 	}
 }
+
+// Progress describes the source entry, so a translator who cannot access the
+// source does not get it, as the translations list hides that entry from them.
+func TestTranslationProgressNeedsAccessToTheSource(t *testing.T) {
+	app, pool := testApp(t)
+	editor := tokenFor(t, pool, "editor")
+	alice, _ := userToken(t, pool, "author")
+	bob, bobToken := userToken(t, pool, "author")
+	source, translated := createTranslatedPair(t, app, pool, editor, uuid.NewString()[:8])
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET author_id = CASE WHEN id = $1 THEN $2::uuid ELSE $3::uuid END WHERE id IN ($1, $4)`,
+		source.ID, alice, bob, translated.ID); err != nil {
+		t.Fatalf("assign authors: %v", err)
+	}
+	path := "/api/v1/admin/entries/" + translated.ID.String() + "/translation/progress"
+	if status, raw := apiRequest(t, app, http.MethodGet, path, bobToken, nil); status != http.StatusForbidden {
+		t.Fatalf("progress for a translator without access to the source: %d %s, want 403", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, path, editor, nil); status != http.StatusOK {
+		t.Fatalf("progress for an editor: %d %s, want 200", status, raw)
+	}
+}

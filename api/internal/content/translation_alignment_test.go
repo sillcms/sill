@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
 )
@@ -139,7 +141,7 @@ func TestTranslationAlignmentWithoutRecordedSourceOrSource(t *testing.T) {
 	editor := translationAuthor(t, pool)
 	source, translated := createTranslationPair(t, store, editor)
 
-	if _, err := pool.Exec(t.Context(), `UPDATE entries SET source_version = NULL, source_title = NULL, source_body = NULL WHERE id = $1`, translated.ID); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE entries SET source_version = NULL, source_title = NULL, source_body = NULL, source_seo = NULL, source_excerpt = NULL, source_cover_media_id = NULL WHERE id = $1`, translated.ID); err != nil {
 		t.Fatal(err)
 	}
 	a, err := store.TranslationAlignment(t.Context(), translated.ID)
@@ -153,5 +155,124 @@ func TestTranslationAlignmentWithoutRecordedSourceOrSource(t *testing.T) {
 	var verr content.ValidationError
 	if _, err := store.TranslationAlignment(t.Context(), source.ID); !errors.As(err, &verr) {
 		t.Fatalf("source entry: err = %v, want ValidationError", err)
+	}
+}
+
+// A published source's working draft is what the side-by-side pane shows and
+// what a new translation copies, so it is the source the alignment reads.
+func TestTranslationAlignmentReadsTheSourceWorkingDraft(t *testing.T) {
+	pool := testdb.Open(t)
+	ensureLanguage(t, pool, "de")
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := translationAuthor(t, pool)
+	live, sourceIn := publishedEntry(t, store, editor, "draft-source-"+uuid.NewString()[:8])
+
+	sourceIn.Body = paragraphs("Draft one")
+	if _, err := store.Save(t.Context(), live.ID, sourceIn, editor, content.SaveOptions{IfVersion: live.Version}); err != nil {
+		t.Fatalf("save source draft: %v", err)
+	}
+	in := validInput("draft-translation-"+uuid.NewString()[:8], "de")
+	in.TranslationGroup = &live.TranslationGroup
+	in.Body = paragraphs("Draft one")
+	translated, err := store.Create(t.Context(), in, editor)
+	if err != nil {
+		t.Fatalf("create translation: %v", err)
+	}
+	a, err := store.TranslationAlignment(t.Context(), translated.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ParagraphsTotal != 1 || a.ParagraphsTranslated != 0 {
+		t.Fatalf("progress = %d of %d, want the copied draft paragraph untranslated (0 of 1)", a.ParagraphsTranslated, a.ParagraphsTotal)
+	}
+	if a.ChangedBlocks == nil || len(a.ChangedBlocks) != 0 || a.TitleChanged {
+		t.Fatalf("changes = %v title_changed=%v, want none against the draft it was created from", a.ChangedBlocks, a.TitleChanged)
+	}
+}
+
+// Every field whose change flags a translation outdated is recorded, so an
+// edit to only one of them still says what changed.
+func TestTranslationAlignmentReportsSEOExcerptAndCoverChanges(t *testing.T) {
+	pool := testdb.Open(t)
+	ensureLanguage(t, pool, "de")
+	store := content.NewStore(pool, &testdb.Notifier{})
+	editor := translationAuthor(t, pool)
+	cover := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, width, height, alt, sha256, status)
+		VALUES ($1, $2, 'f', 'image/png', 1, 640, 480, 'A cover', '', 'live')`, cover, "k/"+cover.String()); err != nil {
+		t.Fatalf("create media: %v", err)
+	}
+	excerpt := "A new excerpt"
+	for _, tc := range []struct {
+		name string
+		edit func(*content.Input)
+		got  func(content.TranslationAlignment) bool
+	}{
+		{"seo", func(in *content.Input) { in.SEO = json.RawMessage(`{"title":"Hello","description":"New"}`) },
+			func(a content.TranslationAlignment) bool { return a.SEOChanged }},
+		{"excerpt", func(in *content.Input) { in.Excerpt = &excerpt },
+			func(a content.TranslationAlignment) bool { return a.ExcerptChanged }},
+		{"cover", func(in *content.Input) { in.CoverMediaID = content.OptionalID{Set: true, ID: &cover} },
+			func(a content.TranslationAlignment) bool { return a.CoverChanged }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := uuid.NewString()[:8]
+			sourceIn := validInput("meta-source-"+tok, "en")
+			source, err := store.Create(t.Context(), sourceIn, editor)
+			if err != nil {
+				t.Fatalf("create source: %v", err)
+			}
+			in := validInput("meta-translation-"+tok, "de")
+			in.TranslationGroup = &source.TranslationGroup
+			translated, err := store.Create(t.Context(), in, editor)
+			if err != nil {
+				t.Fatalf("create translation: %v", err)
+			}
+			tc.edit(&sourceIn)
+			if _, err := store.Update(t.Context(), source.ID, sourceIn, editor); err != nil {
+				t.Fatalf("update source: %v", err)
+			}
+			a, err := store.TranslationAlignment(t.Context(), translated.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := [4]bool{a.TitleChanged, a.SEOChanged, a.ExcerptChanged, a.CoverChanged}
+			n := 0
+			for _, c := range changed {
+				if c {
+					n++
+				}
+			}
+			if !tc.got(a) || n != 1 || len(a.ChangedBlocks) != 0 {
+				t.Fatalf("title/seo/excerpt/cover changed = %v, blocks %v; want only %s", changed, a.ChangedBlocks, tc.name)
+			}
+		})
+	}
+}
+
+func TestImportedTranslationRecordsItsSource(t *testing.T) {
+	pool := testdb.Open(t)
+	ensureLanguage(t, pool, "de")
+	store := content.NewStore(pool, &testdb.Notifier{})
+	tok := uuid.NewString()[:8]
+	group := uuid.New()
+	translation := validInput("imported-de-"+tok, "de")
+	translation.TranslationGroup = &group
+	source := validInput("imported-en-"+tok, "en")
+	source.TranslationGroup = &group
+	// The translation comes first, before its source exists.
+	if _, err := store.ImportEntries(t.Context(), []content.ImportEntry{{Input: translation}, {Input: source}}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	var id uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM entries WHERE translation_group = $1 AND lang = 'de'`, group).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	a, err := store.TranslationAlignment(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.RecordedSourceVersion == nil || a.ChangedBlocks == nil || len(a.ChangedBlocks) != 0 {
+		t.Fatalf("imported translation: recorded=%v changes=%v, want the imported source recorded", a.RecordedSourceVersion, a.ChangedBlocks)
 	}
 }
