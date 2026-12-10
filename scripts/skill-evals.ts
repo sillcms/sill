@@ -425,8 +425,8 @@ async function main(): Promise<void> {
             "stream-json",
             "--verbose",
             "--no-session-persistence",
-            // Project settings only: user-level skills, plugins and memory would compete with the
-            // skills under test and make results differ between machines.
+            // Project settings only: user-level skills and memory would compete with the skills
+            // under test and make results differ between machines. Installed plugins still load.
             "--setting-sources",
             "project",
             "--max-turns",
