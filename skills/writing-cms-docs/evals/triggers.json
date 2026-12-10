@@ -1,0 +1,17 @@
+{
+  "skill": "writing-cms-docs",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Write an ADR for choosing URL purges over cache tags on CDNs that lack tags." },
+    { "kind": "should-trigger", "prompt": "The deploy guide in docs/guides still says the API listens on 8080. Fix it and anything else stale." },
+    { "kind": "should-trigger", "prompt": "De-slop the README: it reads like marketing copy." },
+    { "kind": "should-trigger", "prompt": "Write the task spec for adding scheduled unpublishing, for a delegate to build from." },
+    { "kind": "should-trigger", "prompt": "Add a section to the API reference for the notifications endpoints." },
+    { "kind": "should-ignore", "prompt": "Write a doc comment for the sitecache.Purge function.", "instead": "writing-comments" },
+    { "kind": "should-ignore", "prompt": "Write the pull request title and body for this branch.", "instead": "writing-prs" },
+    { "kind": "should-ignore", "prompt": "Add an About page to the Astro public site.", "instead": "building-cms-site" },
+    { "kind": "should-ignore", "prompt": "Add a not-found error message to the menus handler.", "instead": "go-expert" },
+    { "kind": "edge", "trigger": true, "prompt": "Tighten the description in skills/go-performance/SKILL.md so it stops triggering on leak bugs.", "why": "skills are repository documentation in this skill's list" },
+    { "kind": "edge", "trigger": true, "prompt": "Write the release notes for everything merged this week.", "why": "release notes are named in the description" },
+    { "kind": "edge", "trigger": false, "prompt": "Write a commit message for the staged changes.", "instead": "writing-prs", "why": "commit and PR text, not documentation" }
+  ]
+}

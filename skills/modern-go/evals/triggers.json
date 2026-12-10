@@ -1,0 +1,17 @@
+{
+  "skill": "modern-go",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Bump the go line in api/go.mod to the latest release and tell me what behaviour changes with it." },
+    { "kind": "should-trigger", "prompt": "Run go fix's modernizers over api/ and keep the changes that the go line allows." },
+    { "kind": "should-trigger", "prompt": "CI fails with 'requires go1.27 or later' after a dependency update. What do we do?" },
+    { "kind": "should-trigger", "prompt": "Can api/ use encoding/json/v2 yet, or does it need a GOEXPERIMENT?" },
+    { "kind": "should-trigger", "prompt": "Replace the interface{} uses and the loop-variable copies in api/internal/content with current idioms." },
+    { "kind": "should-ignore", "prompt": "Add a handler test for the 409 conflict on PUT /api/posts/:id.", "instead": "go-expert" },
+    { "kind": "should-ignore", "prompt": "Bump TypeScript in web/package.json to the next minor." },
+    { "kind": "should-ignore", "prompt": "Profile the sitemap generator; it takes two seconds on a 10k-post site.", "instead": "go-performance" },
+    { "kind": "should-ignore", "prompt": "Review PR 212, the responsive images change, before it lands.", "instead": "reviewing-changes" },
+    { "kind": "edge", "trigger": true, "prompt": "go vet reports a stdversion problem in api/internal/media. Explain and fix it.", "why": "stdversion is about the go line, despite being a vet report" },
+    { "kind": "edge", "trigger": false, "prompt": "Bump github.com/jackc/pgx/v5 to the latest patch release.", "why": "a module dependency bump does not move the go or toolchain line" },
+    { "kind": "edge", "trigger": true, "prompt": "Write a generic helper in api/ that maps a slice of rows to their IDs.", "why": "generics and what the go line permits are this skill's topic" }
+  ]
+}

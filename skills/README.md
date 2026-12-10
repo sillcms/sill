@@ -44,6 +44,18 @@ Write directives and examples, not essays. Explain the why for rules that matter
 
 Know which kind of skill you are writing. A capability skill supplies something the base model does not do consistently, such as a repository-specific command or file operation. A preference skill encodes this repository's chosen workflow and boundaries. Capability skills need periodic re-evaluation as models improve; preference skills need updating when the repository's practice changes.
 
+## Trigger evals
+
+A skill whose description does not route the right prompts to it is dead weight, and one that fires on a neighbour's prompts is worse. `skills/<name>/evals/triggers.json` holds 10 to 20 prompts for one skill, each marked `should-trigger`, `should-ignore` or `edge`. An edge case states its expected outcome in `trigger` and its reason in `why`; `instead` names the neighbouring skill that should take a prompt. The Go, review and writing skills have evals so far, because their descriptions overlap most.
+
+```sh
+scripts/skill-evals.sh --check                 # validate the eval files; scripts/check.sh runs the same check
+scripts/skill-evals.sh --skill go-expert       # one skill, 3 runs per prompt
+scripts/skill-evals.sh --runs 5 --out r.jsonl  # every skill, results per run as JSON lines
+```
+
+Each run is a fresh `claude -p` in a detached worktree of `HEAD`, with project settings only, so user-level skills and plugins do not compete, and edits and shell turned off. It ends after `--max-turns` (default 2), by which point the agent has chosen its skills. A run passes when the skill under test loaded, through the Skill tool or by reading its `SKILL.md`, exactly when it should. The path the agent took is not graded. The report gives pass rates by kind next to the mean turns, tokens and cost per run. A full run costs real money: a capped run on Opus costs roughly $0.10 to $0.40, so 108 prompts times 3 runs is tens of dollars. Use `--skill` and `--model` for a cheaper pass.
+
 ## Retiring a skill
 
 When a new model ships, rerun the skill evals with and without each capability skill, and compare tokens and turns as well as pass rate: two setups can score the same while one costs twice as much. A capability skill whose evals pass without the skill gets deleted. Do not keep it because it is already written: every loaded skill costs context and can steer a capable model away from a better answer. Build to delete by keeping each capability skill small, self-contained and separate from durable preference rules.
