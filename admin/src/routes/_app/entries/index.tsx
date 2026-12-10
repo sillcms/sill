@@ -37,6 +37,7 @@ import {
   untitledSlug,
 } from '../../../entry-list';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
+import { invalidateEntryWrites } from '../../../nav';
 import { showToast } from '../../../toast';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
@@ -127,19 +128,18 @@ function EntriesPage() {
     void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
   }
 
-  const invalidateLists = () => queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   const statusChange = useMutation({
     mutationFn: ({ id, status }: { id: string; status: EntryStatus }) => setStatus(id, status),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
-      void invalidateLists();
+      invalidateEntryWrites(queryClient);
     },
   });
   const duplicate = useMutation({
     mutationFn: duplicateEntry,
     onSuccess: (copy) => {
       showToast(`Created “${copy.title}” as a draft.`);
-      void invalidateLists();
+      invalidateEntryWrites(queryClient);
     },
   });
 
@@ -148,7 +148,7 @@ function EntriesPage() {
     const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
     setSelected(failed);
     setBulkBusy(false);
-    void queryClient.invalidateQueries({ queryKey: entryKeys.all });
+    invalidateEntryWrites(queryClient, entryKeys.all);
     if (failed.length > 0) {
       showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
     }

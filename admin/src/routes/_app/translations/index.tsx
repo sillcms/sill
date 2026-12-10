@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError } from '../../../api';
 import { type Entry, entryKeys, entryQuery } from '../../../entries';
+import { invalidateEntryWrites } from '../../../nav';
 import {
   createTranslation,
   entryTranslationsQuery,
@@ -99,7 +100,7 @@ function SourceTable({ source }: { source: string }) {
     onSuccess: (created, { entry }) => {
       void queryClient.invalidateQueries({ queryKey: translationKeys.all });
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
       void navigate({ to: '/translations/$id', params: { id: created.id } });
     },
   });

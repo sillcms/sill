@@ -15,6 +15,7 @@ import {
   translationsQuery,
 } from '../entries';
 import { languageList, languagesQuery } from '../languages';
+import { invalidateEntryWrites, shellKeys } from '../nav';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
 import { createTranslation, entryTranslationsQuery, STATUS_LABELS } from '../translations';
@@ -32,6 +33,7 @@ function localInput(date: Date): string {
 }
 
 export function PublishingPanel({ entry, onWritten }: { entry: Entry; onWritten: (entry: Entry) => void }) {
+  const queryClient = useQueryClient();
   const [status, setStatusValue] = useState<EntryStatus>(entry.status);
   const [when, setWhen] = useState(entry.publish_at ? localInput(new Date(entry.publish_at)) : '');
   const [problem, setProblem] = useState('');
@@ -40,6 +42,7 @@ export function PublishingPanel({ entry, onWritten }: { entry: Entry; onWritten:
     meta: { errorToast: false },
     onSuccess: (saved) => {
       setProblem('');
+      void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       onWritten(saved);
     },
   });
@@ -174,7 +177,7 @@ export function LanguagePanel({ entry }: { entry: Entry }) {
     mutationFn: (lang: string) => createTranslation(entry, lang),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: entryKeys.group(entry.translation_group) });
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
       void navigate({ to: '/entries/$id', params: { id: created.id } });
     },
   });

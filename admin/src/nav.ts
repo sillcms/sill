@@ -1,7 +1,8 @@
-import { queryOptions } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 import { can } from './capabilities';
+import { entryKeys } from './entries';
 
 export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
@@ -95,9 +96,17 @@ export function entryIdFromPath(pathname: string): string | undefined {
 
 export const shellKeys = {
   site: ['shell', 'site'] as const,
-  counts: (lang: string | undefined) => ['shell', 'counts', { lang }] as const,
+  countsAll: () => ['shell', 'counts'] as const,
+  counts: (lang: string | undefined) => [...shellKeys.countsAll(), { lang }] as const,
   notifications: ['notifications', 'list', { limit: 8 }] as const,
 };
+
+// The sidebar counts are entry counts keyed by language, so an entry write
+// invalidates their whole prefix with the entry queries the write affects.
+export function invalidateEntryWrites(queryClient: QueryClient, entries: QueryKey = entryKeys.lists()) {
+  void queryClient.invalidateQueries({ queryKey: entries });
+  void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
+}
 
 export const siteQuery = queryOptions({
   queryKey: shellKeys.site,
