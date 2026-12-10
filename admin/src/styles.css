@@ -130,6 +130,7 @@ textarea {
   border: 1px solid var(--line3);
   border-radius: var(--r-sm);
   background: var(--bg);
+  color: var(--ink);
 }
 
 [aria-invalid='true'] {
@@ -387,15 +388,15 @@ textarea {
 }
 
 .check-good {
-  border-color: #15803d;
+  border-color: var(--ok);
 }
 
 .check-warn {
-  border-color: #b45309;
+  border-color: var(--warn);
 }
 
 .check-bad {
-  border-color: #b91c1c;
+  border-color: var(--err);
 }
 
 .timeline {
@@ -433,6 +434,8 @@ textarea {
   border: 0;
   border-radius: var(--r-md);
   padding: 1.5rem;
+  background: var(--bg);
+  color: var(--ink);
 }
 
 .dialog form {
@@ -465,8 +468,8 @@ textarea {
   max-height: calc(100vh - 2rem);
   overflow: auto;
   padding: 1rem;
-  background: #fff;
-  border-radius: 8px;
+  background: var(--bg);
+  border-radius: var(--r-md);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
 }
 
@@ -615,16 +618,16 @@ textarea {
 
 .menu-item > * {
   padding: 0.75rem;
-  background: #fff;
+  background: var(--bg);
 }
 
 .menu-item > :first-child {
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
 }
 
 .menu-item > :last-child {
-  border-radius: 0 0 8px 8px;
-  border-top: 1px solid #ddd;
+  border-radius: 0 0 var(--r-md) var(--r-md);
+  border-top: 1px solid var(--line);
 }
 
 .menu-item-row,
@@ -658,7 +661,7 @@ textarea {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.25rem 0;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--line);
 }
 
 .picker-results button {

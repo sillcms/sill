@@ -827,13 +827,17 @@ textarea.ui-inp {
 }
 
 .ui-empty-row {
-  padding: 6px 8px;
   font-size: var(--text-sm);
   color: var(--mut);
 }
 
 .ui-empty-row:empty {
-  display: none;
+  height: 0;
+  padding: 0;
+}
+
+.ui-empty-row:not(:empty) {
+  padding: 6px 8px;
 }
 
 /* Tooltip */
