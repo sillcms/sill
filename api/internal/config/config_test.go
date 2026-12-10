@@ -43,6 +43,40 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsBackupSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.BackupDir != "./data/backups" || cfg.BackupInterval != 0 || cfg.BackupRetention != 30*24*time.Hour {
+		t.Fatalf("backup defaults = %q %s %s", cfg.BackupDir, cfg.BackupInterval, cfg.BackupRetention)
+	}
+	t.Setenv("BACKUP_INTERVAL", "24h")
+	t.Setenv("BACKUP_RETENTION", "168h")
+	if cfg, err = Load(); err != nil || cfg.BackupInterval != 24*time.Hour || cfg.BackupRetention != 168*time.Hour {
+		t.Fatalf("backup settings = %s %s, err %v", cfg.BackupInterval, cfg.BackupRetention, err)
+	}
+	t.Setenv("BACKUP_INTERVAL", "5m")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted a BACKUP_INTERVAL under an hour")
+	}
+}
+
+func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/site/x"} {
+		t.Setenv("BACKUP_DIR", dir)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted BACKUP_DIR=%s", dir)
+		}
+	}
+	t.Setenv("BACKUP_DIR", "./data/media-backups")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
+	}
+}
+
 func TestLoadReadsTwoFactorEnabled(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("TWO_FACTOR_ENABLED", "true")

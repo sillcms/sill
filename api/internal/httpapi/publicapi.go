@@ -41,6 +41,8 @@ type publicEntry struct {
 	Title            string              `json:"title"`
 	Body             json.RawMessage     `json:"body"`
 	SEO              json.RawMessage     `json:"seo"`
+	Excerpt          string              `json:"excerpt"`
+	Cover            *content.Cover      `json:"cover"`
 	PublishedAt      *time.Time          `json:"published_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Translations     []publicTranslation `json:"translations"`
@@ -471,8 +473,13 @@ func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs [
 	if err != nil {
 		return nil, err
 	}
+	covers, err := d.Store.PublicCovers(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]publicEntry, 0, len(entries))
 	for _, entry := range entries {
+		entry.Cover = covers[entry.ID]
 		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site))
 	}
 	return out, nil
@@ -497,6 +504,12 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 	if termList == nil {
 		termList = []terms.Summary{}
 	}
+	var cover *content.Cover
+	if entry.Cover != nil {
+		c := *entry.Cover
+		c.URL = absolutePublicURL(site, c.URL)
+		cover = &c
+	}
 	return publicEntry{
 		ID:               entry.ID,
 		Type:             entry.Type,
@@ -507,6 +520,8 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		Title:            entry.Title,
 		Body:             absoluteImageURLs(entry.Body, site),
 		SEO:              absoluteSEOImage(entry.SEO, site),
+		Excerpt:          entry.Excerpt,
+		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
 		UpdatedAt:        entry.UpdatedAt,
 		Translations:     publicTranslations,

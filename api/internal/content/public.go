@@ -190,3 +190,50 @@ func (s *Store) PublishedTranslations(ctx context.Context, entries []Entry) (map
 	}
 	return out, nil
 }
+
+// publicCover selects a live cover image as JSON, or NULL, with its alt text
+// in the entry's language. Both arguments are column references written in
+// this package, never input.
+func publicCover(mediaCol, langCol string) string {
+	return `(SELECT json_build_object('id', m.id, 'url', '/media/' || m.storage_key, 'mime', m.mime,
+			'width', m.width, 'height', m.height, 'alt', COALESCE(mt.alt, m.alt))
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id = m.id AND mt.lang = ` + langCol + `
+			AND NOT EXISTS (SELECT 1 FROM languages l WHERE l.code = ` + langCol + ` AND l.is_default)
+		WHERE m.id = ` + mediaCol + ` AND m.status = 'live')`
+}
+
+// PublicCovers returns the live cover of each entry that has one, keyed by
+// entry ID, from one query. It reads the cover ID each Entry carries rather
+// than the stored row, so a preview of a draft shows the draft's cover.
+func (s *Store) PublicCovers(ctx context.Context, entries []Entry) (map[uuid.UUID]*Cover, error) {
+	out := map[uuid.UUID]*Cover{}
+	var ids, covers []uuid.UUID
+	var langs []string
+	for _, e := range entries {
+		if e.CoverMediaID != nil {
+			ids = append(ids, e.ID)
+			covers = append(covers, *e.CoverMediaID)
+			langs = append(langs, e.Lang)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT src.id, `+publicCover("src.cover", "src.lang")+`
+		FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS src(id, cover, lang)`, ids, covers, langs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var c *Cover
+		if err := rows.Scan(&id, &c); err != nil {
+			return nil, err
+		}
+		if c != nil {
+			out[id] = c
+		}
+	}
+	return out, rows.Err()
+}

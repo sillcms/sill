@@ -24,6 +24,13 @@ test('toInput keeps unknown SEO keys and drops emptied fields', () => {
   expect(toInput(entry, values).seo as Record<string, unknown>).toEqual({ robots: 'noindex', custom: 1, description: 'New' });
 });
 
+test('toInput sends translation_status only when one was picked', () => {
+  const values = formValues(entry);
+  expect('translation_status' in toInput(entry, values)).toBe(false);
+  values.translation_status = 'done';
+  expect(toInput(entry, values).translation_status).toBe('done');
+});
+
 test('the schema follows the server limits', () => {
   const ok = formValues(entry);
   expect(EntryFormSchema.safeParse(ok).success).toBe(true);
