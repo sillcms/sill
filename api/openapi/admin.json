@@ -838,6 +838,35 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/translation/progress": {
+      "get": {
+        "operationId": "getTranslationProgress",
+        "summary": "Paragraph progress and changed places in the source for a translation",
+        "tags": ["entries"],
+        "description": "Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. title_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry. No default-language entry in the group: 422.",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/TranslationAlignment"}}
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/revisions": {
       "get": {
         "operationId": "listRevisions",
@@ -10485,6 +10514,31 @@
           "editor_id": {"type": ["string", "null"], "format": "uuid"},
           "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
           "due_at": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "TranslationAlignment": {
+        "type": "object",
+        "required": ["source_entry_id", "source_version", "paragraphs_total", "paragraphs_translated", "recorded_source_version", "title_changed", "changed_blocks"],
+        "properties": {
+          "source_entry_id": {"type": "string", "format": "uuid", "description": "The default-language entry in the translation group."},
+          "source_version": {"type": "integer", "description": "The source entry's version now."},
+          "paragraphs_total": {"type": "integer", "description": "The source's text blocks."},
+          "paragraphs_translated": {"type": "integer", "description": "Source text blocks whose block at the same position in the translation is a text block with text that is not empty and not a copy of the source's."},
+          "recorded_source_version": {"type": ["integer", "null"], "description": "The source version the translation was last brought up to date with; null when none was recorded."},
+          "title_changed": {"type": "boolean", "description": "The source title differs from the recorded one; false when none was recorded."},
+          "changed_blocks": {
+            "type": ["array", "null"],
+            "description": "Places where the source body differs from the recorded one; null when none was recorded.",
+            "items": {
+              "type": "object",
+              "required": ["change"],
+              "properties": {
+                "change": {"type": "string", "enum": ["changed", "added", "removed"]},
+                "index": {"type": "integer", "description": "Position in the current source body; absent for removed."},
+                "recorded_index": {"type": "integer", "description": "Position in the recorded source body; absent for added."}
+              }
+            }
+          }
         }
       },
       "TranslationProgress": {

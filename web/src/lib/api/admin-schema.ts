@@ -183,6 +183,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/translation/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paragraph progress and changed places in the source for a translation
+         * @description Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. title_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry. No default-language entry in the group: 422.
+         */
+        get: operations["getTranslationProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/revisions": {
         parameters: {
             query?: never;
@@ -2662,6 +2682,32 @@ export interface components {
             /** Format: date-time */
             due_at?: string | null;
         };
+        TranslationAlignment: {
+            /**
+             * Format: uuid
+             * @description The default-language entry in the translation group.
+             */
+            source_entry_id: string;
+            /** @description The source entry's version now. */
+            source_version: number;
+            /** @description The source's text blocks. */
+            paragraphs_total: number;
+            /** @description Source text blocks whose block at the same position in the translation is a text block with text that is not empty and not a copy of the source's. */
+            paragraphs_translated: number;
+            /** @description The source version the translation was last brought up to date with; null when none was recorded. */
+            recorded_source_version: number | null;
+            /** @description The source title differs from the recorded one; false when none was recorded. */
+            title_changed: boolean;
+            /** @description Places where the source body differs from the recorded one; null when none was recorded. */
+            changed_blocks: {
+                /** @enum {string} */
+                change: "changed" | "added" | "removed";
+                /** @description Position in the current source body; absent for removed. */
+                index?: number;
+                /** @description Position in the recorded source body; absent for added. */
+                recorded_index?: number;
+            }[] | null;
+        };
         TranslationProgress: {
             lang: string;
             /** @description The language's display name. */
@@ -4292,6 +4338,36 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getTranslationProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationAlignment"];
                     };
                 };
             };

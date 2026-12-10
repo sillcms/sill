@@ -41,6 +41,25 @@ func registerTranslationRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, out)
 	})
+	adm.Get("/entries/:id/translation/progress", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		e, err := d.Store.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if !auth.CanAccessEntry(u, e.AuthorID) {
+			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		a, err := d.Store.TranslationAlignment(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, a)
+	})
 	adm.Post("/entries/:id/translation/up-to-date", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
