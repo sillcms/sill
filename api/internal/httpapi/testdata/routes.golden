@@ -31,6 +31,8 @@ GET /api/v1/admin/security/two-factor-policy 2
 GET /api/v1/admin/security/password-policy 2
 GET /api/v1/admin/session/email-change 2
 GET /api/v1/admin/me/preferences 2
+GET /api/v1/admin/notifications 2
+GET /api/v1/admin/me/notification-preferences 2
 GET /api/v1/admin/redirects 2
 GET /api/v1/admin/redirects/suggestions 2
 GET /api/v1/admin/redirects/export 2
@@ -162,6 +164,7 @@ PUT /api/v1/admin/security/two-factor-policy 2
 PUT /api/v1/admin/security/password-policy 2
 PUT /api/v1/admin/session/avatar 1
 PUT /api/v1/admin/me/preferences 2
+PUT /api/v1/admin/me/notification-preferences 2
 PUT /api/v1/admin/redirects/:id 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
@@ -222,6 +225,7 @@ PATCH /api/public/v1 1
 PATCH /api/v1/admin/security/passkeys/:id 1
 PATCH /api/v1/admin 1
 PATCH /api/v1/admin/session 1
+PATCH /api/v1/admin/notifications 2
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/languages/:code 2

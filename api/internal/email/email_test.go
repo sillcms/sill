@@ -1,0 +1,111 @@
+package email
+
+import (
+	"bufio"
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFormat(t *testing.T) {
+	now := time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC)
+	raw, err := Format("Site <noreply@example.test>", Message{To: "ana@example.test", Subject: "Token expiring – soon", Text: "Line one\nhttps://admin.example.test/tokens"}, now)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	got := string(raw)
+	for _, want := range []string{
+		"From: \"Site\" <noreply@example.test>\r\n",
+		"To: ana@example.test\r\n",
+		"Subject: =?utf-8?q?Token_expiring_=E2=80=93_soon?=\r\n",
+		"Date: Thu, 10 Dec 2026 09:30:00 +0000\r\n",
+		"Content-Type: text/plain; charset=utf-8\r\n",
+		"\r\n\r\nLine one\r\nhttps://admin.example.test/tokens\r\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("message lacks %q:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(got, "@example.test>\r\n") || !strings.Contains(got, "Message-ID: <") {
+		t.Errorf("message lacks a Message-ID on the sender's domain:\n%s", got)
+	}
+}
+
+func TestFormatRejectsHeaderInjection(t *testing.T) {
+	for _, m := range []Message{
+		{To: "ana@example.test\r\nBcc: eve@example.test", Subject: "Hi"},
+		{To: "Ana <ana@example.test>", Subject: "Hi"},
+		{To: "ana@example.test, eve@example.test", Subject: "Hi"},
+		{To: "ana@example.test", Subject: "Hi\r\nBcc: eve@example.test"},
+	} {
+		if _, err := Format("noreply@example.test", m, time.Now()); err == nil {
+			t.Errorf("Format(%+v) succeeded, want an error", m)
+		}
+	}
+}
+
+// fakeSMTP accepts one plain SMTP session and reports the commands and the
+// message data it received.
+func fakeSMTP(t *testing.T) (string, <-chan []string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	got := make(chan []string, 1)
+	go func() {
+		var lines []string
+		defer func() { got <- lines }()
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		r := bufio.NewReader(conn)
+		write := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
+		write("220 fake ready")
+		inData := false
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			lines = append(lines, line)
+			switch {
+			case inData && line == ".":
+				inData = false
+				write("250 queued")
+			case inData:
+			case strings.HasPrefix(line, "EHLO"):
+				write("250 fake")
+			case line == "DATA":
+				inData = true
+				write("354 go ahead")
+			case line == "QUIT":
+				write("221 bye")
+				return
+			default:
+				write("250 ok")
+			}
+		}
+	}()
+	return ln.Addr().String(), got
+}
+
+func TestSMTPSend(t *testing.T) {
+	addr, got := fakeSMTP(t)
+	s := &SMTP{Addr: addr, From: "Site <noreply@example.test>"}
+	if err := s.Send(t.Context(), Message{To: "ana@example.test", Subject: "Hello", Text: "Body text"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	session := strings.Join(<-got, "\n")
+	for _, want := range []string{"MAIL FROM:<noreply@example.test>", "RCPT TO:<ana@example.test>", "Subject: Hello", "Body text", "QUIT"} {
+		if !strings.Contains(session, want) {
+			t.Errorf("session lacks %q:\n%s", want, session)
+		}
+	}
+}

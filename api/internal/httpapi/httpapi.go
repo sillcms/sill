@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
@@ -65,6 +66,7 @@ type Deps struct {
 	// PasskeysEnabled exposes the passkey endpoints. The auth store carries
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
+	Notifications   *notifications.Store
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -132,6 +134,7 @@ func New(d Deps) *fiber.App {
 	registerSessionRoutes(adm, d)
 	registerProfileRoutes(adm, d)
 	registerPreferenceRoutes(adm, d)
+	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
