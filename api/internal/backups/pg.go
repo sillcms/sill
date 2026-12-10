@@ -108,11 +108,11 @@ func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
 }
 
 // skippedOnRestore names the objects a restore leaves alone: the backup
-// history and River's job tables, so the running restore job and its record
-// survive it.
+// history, the server heartbeats and River's job tables, so the running
+// restore job and its record survive it.
 func skippedOnRestore(name string) bool {
 	name = strings.TrimSuffix(strings.Trim(name, `"`), "()")
-	for _, table := range []string{"backups", "restore_drills"} {
+	for _, table := range []string{"backups", "restore_drills", "server_heartbeats"} {
 		if name == table || strings.HasPrefix(name, table+"_") {
 			return true
 		}
