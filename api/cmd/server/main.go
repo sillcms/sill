@@ -180,7 +180,7 @@ func main() {
 	// waits for writers, and its row must survive a failed shutdown.
 	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())
 	heartbeatDone := make(chan struct{})
-	if err := backupStore.RegisterHeartbeat(ctx); err != nil {
+	if err := registerHeartbeat(ctx, backupStore.RegisterHeartbeat, 5*time.Second, 10*time.Minute); err != nil {
 		fatal("server heartbeat registration", err)
 	}
 	go func() {

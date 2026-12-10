@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -85,8 +86,120 @@ func TestRegistrationWaitsForFenceCommit(t *testing.T) {
 	}
 }
 
-func TestHeartbeatReportsBlockedRefreshBeforeItCanExpire(t *testing.T) {
+var quickHeartbeat = heartbeatTiming{
+	interval: 50 * time.Millisecond,
+	retry:    20 * time.Millisecond,
+	timeout:  100 * time.Millisecond,
+	budget:   800 * time.Millisecond,
+}
+
+// runHeartbeat starts a heartbeat with quickHeartbeat timing and returns a
+// channel of the failures it reports.
+func runHeartbeat(t *testing.T, s *Store) <-chan error {
+	t.Helper()
+	reports := make(chan error, 100)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.heartbeat(ctx, func(err error) {
+			select {
+			case reports <- err:
+			default:
+			}
+		}, quickHeartbeat)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return reports
+}
+
+func lockHeartbeats(t *testing.T, pool *pgxpool.Pool, lock string) pgx.Tx {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), lock); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func TestDefaultHeartbeatReportsBeforeTheRowGoesStale(t *testing.T) {
+	d := defaultHeartbeat
+	if last := d.budget + d.retry + d.timeout; last >= heartbeatFresh {
+		t.Errorf("a failure is reported up to %v after the last refresh, but the row is stale after %v", last, heartbeatFresh)
+	}
+	if d.interval+d.timeout >= d.budget {
+		t.Errorf("one slow refresh (%v + %v) uses the whole failure budget %v", d.interval, d.timeout, d.budget)
+	}
+	if d.retry < time.Second || d.retry > 2*time.Second {
+		t.Errorf("retry = %v, want 1 to 2 seconds", d.retry)
+	}
+}
+
+func TestHeartbeatRidesOutABriefRefreshFailure(t *testing.T) {
 	s, pool, _ := newTestStore(t)
+	if err := s.RegisterHeartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tx := lockHeartbeats(t, pool, `LOCK TABLE server_heartbeats IN ACCESS EXCLUSIVE MODE`)
+	reports := runHeartbeat(t, s)
+	// Long enough for several refreshes to time out, short of the budget.
+	time.Sleep(quickHeartbeat.budget / 2)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	released := time.Now()
+	time.Sleep(2 * quickHeartbeat.budget)
+	select {
+	case err := <-reports:
+		t.Fatalf("a failure shorter than the budget was reported: %v", err)
+	default:
+	}
+	var refreshed bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_seen > now() - make_interval(secs => $2) FROM server_heartbeats WHERE id = $1`,
+		s.instance, time.Since(released).Seconds()).Scan(&refreshed); err != nil || !refreshed {
+		t.Fatalf("heartbeat not refreshed after the failure ended: %v, err %v", refreshed, err)
+	}
+}
+
+func TestHeartbeatReportsASustainedFailureBeforeTheRowGoesStale(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	if err := s.RegisterHeartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tx := lockHeartbeats(t, pool, `LOCK TABLE server_heartbeats IN ACCESS EXCLUSIVE MODE`)
+	started := time.Now()
+	reports := runHeartbeat(t, s)
+	// Release the lock before the heartbeat stops and deletes its row.
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	q := quickHeartbeat
+	select {
+	case err := <-reports:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("blocked refresh = %v, want deadline exceeded", err)
+		}
+		// Registration counts as sent one timeout before the loop started.
+		if took := time.Since(started); took < q.budget-q.timeout {
+			t.Fatalf("failure reported after %v, before the %v budget was spent", took, q.budget)
+		}
+	case <-time.After(q.budget + q.retry + q.timeout + 500*time.Millisecond):
+		t.Fatal("a sustained failure was not reported before the row could go stale")
+	}
+}
+
+func TestHeartbeatOnlyLogsAFailedForget(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_heartbeats WHERE id = $1`, s.instance)
+	})
+	forgotten := uuid.New()
+	insertHeartbeat(t, pool, forgotten, "crashed", heartbeatForget+time.Minute)
 	if err := s.RegisterHeartbeat(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -94,30 +207,21 @@ func TestHeartbeatReportsBlockedRefreshBeforeItCanExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(t.Context(), `LOCK TABLE server_heartbeats IN ACCESS EXCLUSIVE MODE`); err != nil {
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM server_heartbeats WHERE id = $1 FOR UPDATE`, forgotten); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	errs := make(chan error, 2)
-	go func() {
-		defer close(done)
-		if err := s.Heartbeat(ctx, func(err error) { errs <- err }); err != nil {
-			errs <- err
-		}
-	}()
-	defer func() {
-		cancel()
-		_ = tx.Rollback(context.Background())
-		<-done
-	}()
+	reports := runHeartbeat(t, s)
+	time.Sleep(2 * quickHeartbeat.budget)
 	select {
-	case err := <-errs:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("blocked refresh = %v, want deadline exceeded", err)
-		}
-	case <-time.After(7 * time.Second):
-		t.Fatal("a blocked heartbeat did not report failure before its registration could expire")
+	case err := <-reports:
+		t.Fatalf("a blocked cleanup of old rows was reported as a refresh failure: %v", err)
+	default:
+	}
+	var refreshed bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_seen > now() - interval '1 second' FROM server_heartbeats WHERE id = $1`,
+		s.instance).Scan(&refreshed); err != nil || !refreshed {
+		t.Fatalf("heartbeat not refreshed while cleanup was blocked: %v, err %v", refreshed, err)
 	}
 }
 

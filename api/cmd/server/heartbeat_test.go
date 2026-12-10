@@ -25,6 +25,34 @@ func TestHeartbeatFailureExitsWithoutWaitingForLogShutdown(t *testing.T) {
 	}
 }
 
+func TestRegisterHeartbeatWaitsOutARestoreFence(t *testing.T) {
+	calls := 0
+	err := registerHeartbeat(t.Context(), func(context.Context) error {
+		calls++
+		if calls < 3 {
+			return backups.ErrFenced
+		}
+		return nil
+	}, time.Millisecond, time.Second)
+	if err != nil || calls != 3 {
+		t.Fatalf("registration after the fence lifted = %v after %d calls, want nil after 3", err, calls)
+	}
+
+	started := time.Now()
+	err = registerHeartbeat(t.Context(), func(context.Context) error { return backups.ErrFenced },
+		10*time.Millisecond, 100*time.Millisecond)
+	if !errors.Is(err, backups.ErrFenced) || time.Since(started) > time.Second {
+		t.Fatalf("registration under a lasting fence = %v after %v, want ErrFenced within the limit", err, time.Since(started))
+	}
+
+	calls = 0
+	refused := errors.New("connection refused")
+	err = registerHeartbeat(t.Context(), func(context.Context) error { calls++; return refused }, time.Millisecond, time.Second)
+	if !errors.Is(err, refused) || calls != 1 {
+		t.Fatalf("registration with a database error = %v after %d calls, want it returned at once", err, calls)
+	}
+}
+
 func TestStopThenForgetKeepsHeartbeatWhenShutdownFails(t *testing.T) {
 	forgot := false
 	reachedLastStop := false
