@@ -32,6 +32,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
@@ -126,28 +127,36 @@ func main() {
 		fatal("export storage", err)
 	}
 	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
-	mailer, adminURL := newMailer()
+	mailer := newMailer(cfg)
+	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
+	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
 	if mailer != nil {
-		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
-		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, mailer, adminURL))
+		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
 	if err != nil {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob()},
 		Queues: map[string]river.QueueConfig{
-			"deploy":        {MaxWorkers: 1},
-			scheduler.Queue: {MaxWorkers: 1},
-			"webhooks":      {MaxWorkers: 4},
-			exports.Queue:   {MaxWorkers: 1},
-			backups.Queue:   {MaxWorkers: 1},
+			// Email jobs use the default queue.
+			river.QueueDefault: {MaxWorkers: 2},
+			"deploy":           {MaxWorkers: 1},
+			scheduler.Queue:    {MaxWorkers: 1},
+			"webhooks":         {MaxWorkers: 4},
+			exports.Queue:      {MaxWorkers: 1},
+			backups.Queue:      {MaxWorkers: 1},
 		},
 		Workers: workers,
 	})
 	if err != nil {
 		fatal("river", err)
+	}
+	if mailer != nil {
+		notificationStore.SetEmailJobs(jobs)
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
@@ -294,6 +303,7 @@ func main() {
 		Exports:          exports.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
+		Notifications:    notificationStore,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

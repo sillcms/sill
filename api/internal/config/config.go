@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"gocms/api/internal/logging"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -72,6 +73,15 @@ type Config struct {
 	TokenMaxLifetime   time.Duration
 	SessionRetention   time.Duration
 	Environment        string
+	// MailDriver is "" (no email), smtp or log.
+	MailDriver   string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword logging.Secret
+	SMTPTLS      string
+	MailFrom     string
+	AdminURL     string
 }
 
 func Load() (Config, error) {
@@ -123,6 +133,14 @@ func Load() (Config, error) {
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),
+		MailDriver:         os.Getenv("MAIL_DRIVER"),
+		SMTPHost:           os.Getenv("SMTP_HOST"),
+		SMTPPort:           587,
+		SMTPUsername:       os.Getenv("SMTP_USERNAME"),
+		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
+		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
+		MailFrom:           os.Getenv("MAIL_FROM"),
+		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -391,6 +409,41 @@ func Load() (Config, error) {
 	case "production", "development":
 	default:
 		return c, errors.New("APP_ENV must be production or development")
+	}
+	if v := os.Getenv("SMTP_PORT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > 65535 {
+			return c, errors.New("SMTP_PORT must be a port number")
+		}
+		c.SMTPPort = n
+	}
+	switch c.MailDriver {
+	case "":
+	case "log":
+		if c.Environment != "development" {
+			return c, errors.New("MAIL_DRIVER=log requires APP_ENV=development")
+		}
+	case "smtp":
+		if c.SMTPHost == "" {
+			return c, errors.New("SMTP_HOST is required when MAIL_DRIVER=smtp")
+		}
+		if c.SMTPTLS != "starttls" && c.SMTPTLS != "tls" {
+			return c, errors.New("SMTP_TLS must be starttls or tls")
+		}
+	default:
+		return c, fmt.Errorf("unknown MAIL_DRIVER %q (supported: smtp, log)", c.MailDriver)
+	}
+	if c.MailDriver != "" {
+		if a, err := mail.ParseAddress(c.MailFrom); err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
+			return c, fmt.Errorf("MAIL_FROM must be an email address when MAIL_DRIVER=%s", c.MailDriver)
+		}
+		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)
+		}
+	}
+	adminURL, err := url.Parse(c.AdminURL)
+	if err != nil || adminURL.Host == "" || (adminURL.Scheme != "http" && adminURL.Scheme != "https") || adminURL.User != nil || adminURL.RawQuery != "" || adminURL.Fragment != "" {
+		return c, errors.New("ADMIN_URL must be an absolute http(s) URL without credentials, query or fragment")
 	}
 	if c.WebhookAllowPrivate && c.Environment == "production" {
 		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")
