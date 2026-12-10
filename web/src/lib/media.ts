@@ -10,33 +10,38 @@ export const mediaOrigin: string =
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
 
-// The only widths the front door lets the image endpoint make (plus any width
-// below the first, for a small original), so each image has a fixed set of copies.
+// Widths the srcset offers besides the display width itself. The front door's
+// image endpoint makes no copy wider than the last.
 export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
 export const imageQuality = 85;
 
 export type ImageBox = { width: number; height: number };
-export type ResponsiveImage = ImageBox & { widths: number[]; sizes: string };
+// width and height are the size the image is shown at; src is the fallback copy.
+export type ResponsiveImage = ImageBox & { src: ImageBox; widths: number[]; sizes: string };
 
 // The size of an image whose dimensions may be missing, such as a cover.
 export function knownBox(image?: { width?: number; height?: number } | null): ImageBox | undefined {
   return image?.width && image.height ? { width: image.width, height: image.height } : undefined;
 }
 
-// Image props for a picture shown at most display.width CSS pixels wide: srcset
-// widths from imageWidths up to twice that, never wider than the original, and
-// a fallback at the widest of them that fits the display, in the original's shape.
+// Image props for a picture shown at most display.width CSS pixels wide, as
+// EmDash sizes them: the display width plus the listed widths up to twice it,
+// never wider than the original, and a fallback at the first listed width that
+// covers the display. Heights keep the original's shape.
 export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
   const shape = original ?? display;
-  const limit = Math.min(display.width * 2, original?.width ?? Infinity);
-  const fitting = imageWidths.filter((width) => width <= Math.min(display.width, limit));
-  const width = fitting.at(-1) ?? Math.min(display.width, limit);
-  const wider = imageWidths.filter((candidate) => candidate <= limit);
+  const widest = Math.min(original?.width ?? Infinity, imageWidths.at(-1) ?? Infinity);
+  const shown = Math.min(display.width, widest);
+  const limit = Math.min(display.width * 2, widest);
+  const widths = [...new Set([...imageWidths.filter((width) => width <= limit), shown])].sort((a, b) => a - b);
+  const fallback = Math.min(imageWidths.find((width) => width >= shown) ?? shown, widest);
+  const height = (width: number) => Math.round((width * shape.height) / shape.width);
   return {
-    width,
-    height: Math.round((width * shape.height) / shape.width),
-    widths: wider.length ? wider : [width],
-    sizes: `(min-width: ${width}px) ${width}px, 100vw`,
+    width: shown,
+    height: height(shown),
+    src: { width: fallback, height: height(fallback) },
+    widths,
+    sizes: `(min-width: ${shown}px) ${shown}px, 100vw`,
   };
 }
 

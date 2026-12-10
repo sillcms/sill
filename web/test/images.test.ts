@@ -143,6 +143,10 @@ function imageTag(html: string, alt: string): string {
   return tag;
 }
 
+function attribute(tag: string, name: string): string {
+  return (tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1] ?? "").replaceAll("&#38;", "&").replaceAll("&amp;", "&");
+}
+
 function srcset(tag: string): { url: string; width: number }[] {
   const value = tag.match(/srcset="([^"]*)"/)?.[1] ?? "";
   return value.split(",").map((item) => {
@@ -179,10 +183,14 @@ test("a static build converts every srcset width to a WebP file and never points
   const pages = walkFiles(staticOut, ".html");
   expect(pages.filter((file) => readFileSync(file, "utf8").includes("/_image"))).toEqual([]);
   const post = readFileSync(join(staticOut, "blog", "hello", "index.html"), "utf8");
-  const cover = srcset(imageTag(post, "Cover photo"));
-  expect(cover.map((item) => item.width)).toEqual(imageWidths);
-  const body = srcset(imageTag(post, "Body photo"));
-  expect(body.map((item) => item.width)).toEqual([640, 750, 828]);
+  const coverTag = imageTag(post, "Cover photo");
+  const cover = srcset(coverTag);
+  expect(cover.map((item) => item.width)).toEqual([640, 750, 828, 960, 1080, 1200, 1280, 1600, 1920]);
+  expect(attribute(coverTag, "width")).toBe("1200");
+  const bodyTag = imageTag(post, "Body photo");
+  const body = srcset(bodyTag);
+  expect(body.map((item) => item.width)).toEqual([640, 750, 828, 900]);
+  expect([attribute(bodyTag, "width"), attribute(bodyTag, "height")]).toEqual(["900", "600"]);
   for (const { url } of [...cover, ...body]) {
     expect(url).toMatch(/^\/_astro\/.+\.webp$/);
     const file = join(staticOut, url);
@@ -192,7 +200,7 @@ test("a static build converts every srcset width to a WebP file and never points
   expect(existsSync(join(cacheDir, "assets"))).toBe(true);
 }, 240_000);
 
-test("a server build asks the image endpoint only for listed widths at quality 85 in WebP", async () => {
+test("a server build asks the image endpoint for the listed widths and the display width at quality 85 in WebP", async () => {
   const serverOut = join(work, "server");
   await build("server", serverOut, join(work, "server-cache"));
   const port = 20000 + Math.floor(Math.random() * 20000);
@@ -214,13 +222,16 @@ test("a server build asks the image endpoint only for listed widths at quality 8
   } finally {
     renderer.kill();
   }
-  for (const { url, width } of srcset(imageTag(html, "Cover photo"))) {
+  const coverTag = imageTag(html, "Cover photo");
+  const fallback = new URL(attribute(coverTag, "src"), "https://images.test").searchParams;
+  expect(fallback.get("w")).toBe("1280");
+  for (const { url, width } of srcset(coverTag)) {
     const query = new URL(url, "https://images.test").searchParams;
     expect(new URL(url, "https://images.test").pathname).toBe("/_image/");
     expect(query.get("href")).toBe(apiURL + coverKey);
     expect(query.get("w")).toBe(String(width));
     expect(query.get("q")).toBe("85");
     expect(query.get("f")).toBe("webp");
-    expect(imageWidths).toContain(width);
+    expect([...imageWidths, 1200]).toContain(width);
   }
 }, 240_000);

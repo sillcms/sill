@@ -60,6 +60,8 @@ services:
       LISTEN_ADDR: :8795
       SITE_LISTEN_ADDR: :8080
       RENDER_ORIGIN_URL: http://web:4321
+      # The web image's CMS_MEDIA_URL build argument below.
+      RENDER_MEDIA_URL: http://api:8080
       SESSION_ENCRYPTION_KEY: ${SESSION_ENCRYPTION_KEY:-}
       SESSION_RETENTION: ${SESSION_RETENTION:-2160h}
       PUBLIC_API_RATE: ${PUBLIC_API_RATE:-120}

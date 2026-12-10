@@ -1,0 +1,29 @@
+---
+import { getImage } from "astro:assets";
+import { imageQuality, responsiveImage, type ImageBox } from "../lib/media";
+
+interface Props {
+  src: string;
+  alt: string;
+  display: ImageBox;
+  original?: ImageBox | undefined;
+  priority?: boolean;
+  class?: string;
+}
+const { src, alt, display, original, priority = false, class: className } = Astro.props;
+const plan = responsiveImage(display, original);
+// Astro's <Image> sizes the element from the copy in src; here the element
+// keeps the display size while src is the listed copy that covers it.
+const image = await getImage({
+  src,
+  width: plan.src.width,
+  height: plan.src.height,
+  widths: plan.widths,
+  sizes: plan.sizes,
+  format: "webp",
+  quality: imageQuality,
+  priority,
+});
+const { width: _width, height: _height, ...attributes } = image.attributes;
+---
+<img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />

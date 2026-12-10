@@ -1,8 +1,8 @@
 ---
-import { Image } from "astro:assets";
 import type { PTBlock } from "../lib/cms";
 import { imageBlock, toHTML, type PTImage } from "../lib/portabletext";
-import { imageQuality, mediaAvailable, mediaOrigin, mediaSrc, responsiveImage } from "../lib/media";
+import { mediaAvailable, mediaOrigin, mediaSrc } from "../lib/media";
+import CmsImage from "./CmsImage.astro";
 import { isStaticOutput } from "../lib/mode";
 
 type Item = { html: string } | { image: PTImage };
@@ -25,13 +25,12 @@ for (const block of blocks) {
   if (image && (!isStaticOutput || (await mediaAvailable(image.src)))) items.push({ image });
 }
 flush();
-const sized = (image: PTImage) => responsiveImage(image, image);
 ---
 {items.map((item) => "html" in item
   ? <Fragment set:html={item.html} />
   : item.image.caption
     ? <figure>
-        <picture><Image src={item.image.src} alt={item.image.alt} {...sized(item.image)} format="webp" quality={imageQuality} /></picture>
+        <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>
         <figcaption>{item.image.caption}</figcaption>
       </figure>
-    : <picture><Image src={item.image.src} alt={item.image.alt} {...sized(item.image)} format="webp" quality={imageQuality} /></picture>)}
+    : <picture><CmsImage src={item.image.src} alt={item.image.alt} display={item.image} original={item.image} /></picture>)}

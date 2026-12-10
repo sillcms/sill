@@ -1,7 +1,7 @@
 ---
-import { Image } from "astro:assets";
 import type { Entry, Language, SiteSettings } from "../../lib/cms";
-import { heroImageSrc, imageQuality, mediaAvailable, mediaOrigin, responsiveImage } from "../../lib/media";
+import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
+import CmsImage from "../../components/CmsImage.astro";
 import { isStaticOutput } from "../../lib/mode";
 import { entryPath } from "../../lib/paths";
 import "./archive.css";
@@ -59,7 +59,7 @@ const cards = await Promise.all(posts.map(async (post) => {
         <li lang={post.lang}>
           <a class="business-card" href={entryPath(post, langs, settings)}>
             {image && (
-              <Image class="business-card-image" src={image} alt={post.title} {...responsiveImage({ width: 640, height: 360 })} format="webp" quality={imageQuality} />
+              <CmsImage class="business-card-image" src={image} alt={post.title} display={{ width: 640, height: 360 }} />
             )}
             <div class="business-card-body">
               {post.published_at && (

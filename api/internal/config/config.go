@@ -16,10 +16,13 @@ import (
 )
 
 type Config struct {
-	DatabaseURL            logging.Secret
-	ListenAddr             string
-	SiteListenAddr         string
-	RenderOriginURL        string
+	DatabaseURL     logging.Secret
+	ListenAddr      string
+	SiteListenAddr  string
+	RenderOriginURL string
+	// RenderMediaURL is the origin the renderer reads /media/ from, its
+	// CMS_MEDIA_URL; the front door resizes media only from there.
+	RenderMediaURL         string
 	DeployHookURL          logging.Secret
 	DeployHookSecret       logging.Secret
 	DeployDebounce         time.Duration
@@ -120,6 +123,7 @@ func Load() (Config, error) {
 		CMSAPIURL:          getenv("CMS_API_URL", "http://localhost:8795"),
 		MCPPublicURL:       os.Getenv("MCP_PUBLIC_URL"),
 		SiteURL:            getenv("SITE_URL", "http://localhost:8080"),
+		RenderMediaURL:     getenv("RENDER_MEDIA_URL", os.Getenv("CMS_MEDIA_URL")),
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),
@@ -380,6 +384,12 @@ func Load() (Config, error) {
 	siteURL, err := url.Parse(c.SiteURL)
 	if err != nil || siteURL.Host == "" || (siteURL.Scheme != "http" && siteURL.Scheme != "https") {
 		return c, errors.New("SITE_URL must be an absolute http(s) URL")
+	}
+	if c.RenderMediaURL != "" {
+		u, err := url.Parse(c.RenderMediaURL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return c, errors.New("RENDER_MEDIA_URL must be an absolute http(s) URL")
+		}
 	}
 	if c.MCPPublicURL != "" {
 		mcpURL, err := url.Parse(c.MCPPublicURL)

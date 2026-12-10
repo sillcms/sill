@@ -86,15 +86,19 @@ type Config struct {
 	CacheTTL          time.Duration
 	Now               func() time.Time
 	Media             storage.Driver
-	StaticDir         string
-	PublicAPIRate     int
-	PublicAPIOff      bool
-	TrustedProxies    []string
-	LogRequests       bool
-	ReadyCheck        health.Check
-	BotAuthKey        *botauth.Key
-	BotVerifier       *botauth.Verifier
-	MeterProvider     metric.MeterProvider
+	// MediaURL is the origin the renderer reads /media/ from (its
+	// CMS_MEDIA_URL). The image endpoint resizes /media/ files only from it
+	// and SiteURL.
+	MediaURL       string
+	StaticDir      string
+	PublicAPIRate  int
+	PublicAPIOff   bool
+	TrustedProxies []string
+	LogRequests    bool
+	ReadyCheck     health.Check
+	BotAuthKey     *botauth.Key
+	BotVerifier    *botauth.Verifier
+	MeterProvider  metric.MeterProvider
 	// SiteBehavior is read on every page request, so it must not query the
 	// database.
 	SiteBehavior func(context.Context) (SiteBehavior, error)
@@ -130,7 +134,7 @@ type frontDoor struct {
 	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
-	mediaPublicBase  string
+	imageSources     imageSources
 	static           *staticFiles
 	group            renderGroup
 	publicAPIRate    int
@@ -235,7 +239,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
-		now: now, media: cfg.Media, mediaPublicBase: publicMediaBase(cfg.Media), static: static,
+		now: now, media: cfg.Media, imageSources: newImageSources(cfg), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
@@ -655,7 +659,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.mediaPublicBase)
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imageSources)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
@@ -697,21 +701,22 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 }
 
 // Each transform costs the renderer a decode and resize, so only the
-// parameters the site's images use are passed on: widths from the srcset list
-// in web/src/lib/media.ts, or narrower than all of them for a small original,
-// and the one quality the site asks for.
-var imageWidths = []int{640, 750, 828, 960, 1080, 1280, 1600, 1920}
-
-const maxImageHeight = 4000
+// parameters the site's images use are passed on: widths up to the widest in
+// the srcset list in web/src/lib/media.ts (a srcset also holds the display
+// width, which any original can set), and the one quality the site asks for.
+const (
+	maxImageWidth  = 1920
+	maxImageHeight = 4000
+)
 
 var imageFormats = map[string]bool{"avif": true, "webp": true, "png": true, "jpeg": true}
 var imageQualities = map[string]bool{"85": true}
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
-func canonicalImageQuery(raw, publicBase string) (string, bool) {
+func canonicalImageQuery(raw string, sources imageSources) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || !imageHref(values.Get("href"), publicBase) {
+	if err != nil || !sources.allows(values.Get("href")) {
 		return "", false
 	}
 	for name, list := range values {
@@ -722,7 +727,7 @@ func canonicalImageQuery(raw, publicBase string) (string, bool) {
 		switch name {
 		case "href":
 		case "w":
-			if !imageWidth(value) {
+			if !imageNumber(value, maxImageWidth) {
 				return "", false
 			}
 		case "h":
@@ -744,38 +749,43 @@ func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	return values.Encode(), true
 }
 
-func imageWidth(value string) bool {
-	if !imageNumber(value, imageWidths[len(imageWidths)-1]) {
-		return false
-	}
-	n, _ := strconv.Atoi(value)
-	return n < imageWidths[0] || slices.Contains(imageWidths, n)
+// imageSources are the places the image endpoint may resize media from: the
+// /media/ path on the renderer's media origin or the site's own origin, and
+// the public media origin.
+type imageSources struct {
+	origins    []string
+	publicBase string
 }
 
-// imageHref accepts only an uploaded media file: /media/.../<uuid>.<ext> on
-// any host, or a file under the public media origin. The renderer's
-// remotePatterns fix which host it fetches /media/ from; that host is a web
-// build setting the front door does not share.
-func imageHref(href, publicBase string) bool {
+func newImageSources(cfg Config) imageSources {
+	sources := imageSources{publicBase: publicMediaBase(cfg.Media)}
+	for _, raw := range []string{cfg.MediaURL, cfg.SiteURL} {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			sources.origins = append(sources.origins, u.Scheme+"://"+strings.ToLower(u.Host))
+		}
+	}
+	return sources
+}
+
+// allows accepts only an uploaded media file, /media/.../<uuid>.<ext> on a
+// known origin or a file under the public media origin, so the renderer is
+// never asked to fetch from anywhere else.
+func (s imageSources) allows(href string) bool {
 	u, err := url.Parse(href)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(href, "\\\x00") {
 		return false
 	}
-	switch {
-	case u.Scheme == "http" || u.Scheme == "https":
-		if u.Host == "" {
-			return false
-		}
-	case u.Scheme != "" || u.Host != "" || !strings.HasPrefix(href, "/"):
+	if u.Scheme != "http" && u.Scheme != "https" {
 		return false
 	}
 	if pathpkg.Clean(u.Path) != u.Path || mediaTag(href) == "" {
 		return false
 	}
-	if strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/") {
+	if strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/") &&
+		slices.Contains(s.origins, u.Scheme+"://"+strings.ToLower(u.Host)) {
 		return true
 	}
-	return publicBase != "" && strings.HasPrefix(href, publicBase)
+	return s.publicBase != "" && strings.HasPrefix(href, s.publicBase)
 }
 
 // imageNumber accepts a decimal 1..max written without leading zeros.

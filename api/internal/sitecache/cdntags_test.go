@@ -84,6 +84,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 	app, err := NewApp(Config{
 		Origin: origin.URL, APIOrigin: origin.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second,
 		Media:        driver,
+		MediaURL:     "http://media.internal:8080",
 		Redirects:    fakeRedirects{byPath: map[string]redirects.Redirect{"/old/": {SourcePath: "/old/", Target: "/new/", Status: 301}}},
 		SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{RobotsTxt: "User-agent: *\n"}, nil },
 		CDNTagHeader: "Cache-Tag",
@@ -92,7 +93,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 		t.Fatalf("NewApp: %v", err)
 	}
 	cases := []struct{ path, want string }{
-		{"/_image/?href=%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100", "media:" + id},
+		{"/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100", "media:" + id},
 		{"/api/public/v1/entries?lang=en", "public-api"},
 		{"/media/2026/12/" + id + ".png", "media:" + id},
 		{"/robots.txt", "site"},
