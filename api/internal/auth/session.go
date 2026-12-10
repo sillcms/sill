@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"gocms/api/internal/db"
 )
 
@@ -158,7 +159,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 	var u User
 	var role string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE email = $1`,
-		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &hash)
+		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return LoginResult{}, err
 	}
@@ -252,8 +253,18 @@ func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) err
 }
 
 func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+	// The key share lock waits out a deactivation in flight, so a login racing it
+	// cannot leave behind a session the deactivation did not see.
+	var active bool
+	err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&active)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
+		return time.Time{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
 	var expiresAt time.Time
-	err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
+	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
 		SELECT $1, $2, $3,
 			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
 				ELSE now() + make_interval(secs => $7) END,
@@ -285,7 +296,7 @@ const activeSessionWhere = `
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at`
+		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish`
 
 func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var sess Session
@@ -295,7 +306,7 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	copy(sess.tokenHash[:], tokenHash)
 	u.Role = Role(role)
 	return sess, u, tokenCreatedAt, err
@@ -350,7 +361,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &sealed)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sealed)
 	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -559,23 +570,31 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 	if err != nil {
 		return "", User{}, err
 	}
-	plaintext, err := randomHex()
-	if err != nil {
-		return "", User{}, err
-	}
-	hash := HashToken(plaintext)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, u.ID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
-			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), u.ID, hash[:], ResetTokenLifetime.Seconds())
-		return err
-	})
+	plaintext, err := issueResetToken(ctx, s.pool, u.ID)
 	if err != nil {
 		return "", User{}, err
 	}
 	return plaintext, u, nil
+}
+
+func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) (string, error) {
+	plaintext, err := randomHex()
+	if err != nil {
+		return "", err
+	}
+	hash := HashToken(plaintext)
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), userID, hash[:], ResetTokenLifetime.Seconds())
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return plaintext, nil
 }
 
 // ResetPassword spends a reset token, sets the new password and revokes every

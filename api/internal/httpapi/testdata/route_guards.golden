@@ -75,7 +75,7 @@ GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403
 GET /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/translations/summary none=401 administrator=passed author=403 contributor=403 editor=passed
-GET /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/users none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
@@ -85,6 +85,7 @@ PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 c
 PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 PATCH /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
+PATCH /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/:id/restore none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contributor=403 editor=403
@@ -132,6 +133,9 @@ POST /api/v1/admin/terms/move none=401 administrator=passed author=403 contribut
 POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/tokens/:id/rotate none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/users/:id/deactivate none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/users/:id/password-reset none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/users/:id/reactivate none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
