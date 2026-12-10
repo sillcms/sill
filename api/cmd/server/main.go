@@ -167,15 +167,16 @@ func main() {
 	if err := backupStore.Recover(ctx); err != nil {
 		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
 	}
+	// The heartbeat outlives ctx: the shutdown below cancels it once the
+	// servers and jobs have stopped, and its row is deleted then.
+	heartbeat, stopHeartbeat := context.WithCancel(context.Background())
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
-		backupStore.Heartbeat(ctx, func(err error) {
+		backupStore.Heartbeat(heartbeat, func(err error) {
 			slog.Warn("server heartbeat", "event", "backups.heartbeat_failed", "err", err)
 		})
 	}()
-	// A clean exit deletes this server's heartbeat, so a restore elsewhere
-	// need not wait for it to go stale.
 	defer func() {
 		stop()
 		<-heartbeatDone
@@ -331,9 +332,7 @@ func main() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = app.ShutdownWithContext(shutdown)
-		_ = siteApp.ShutdownWithContext(shutdown)
-		_ = jobs.Stop(shutdown)
+		stopThenForget(shutdown, stopHeartbeat, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
 	}()
 
 	go func() {
