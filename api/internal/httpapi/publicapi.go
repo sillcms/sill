@@ -131,6 +131,14 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
 		typ := c.Query("type")
+		var resolve bool
+		switch c.Query("resolve_media") {
+		case "", "false":
+		case "true":
+			resolve = true
+		default:
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "resolve_media must be true or false")
+		}
 		fallback, err := publicFallback(c.Context(), d, langs)
 		if err != nil {
 			return err
@@ -138,6 +146,14 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor, fallback)
 		if err != nil {
 			return err
+		}
+		// The static export renders entry pages from this list, so it asks for
+		// the detail route's library text and placeholders on body images.
+		// Other list readers skip the media query.
+		if resolve {
+			if err := resolveEntryMedia(c.Context(), d.Media, entries, "", langs); err != nil {
+				return err
+			}
 		}
 		data, err := publicEntries(c.Context(), d, entries, langs, site)
 		if err != nil {

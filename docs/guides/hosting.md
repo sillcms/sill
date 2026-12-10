@@ -39,6 +39,8 @@ A static export can also be served by another host: a CI build with `OUTPUT=stat
 | Not-found log | yes, recorded by the front door | through the beacon below | through the beacon below | through the beacon below |
 | Draft previews | no | no | no | no |
 
+Image placeholders (the blurred preview shown while a photo loads) are inline `data:` images. A `Content-Security-Policy` on the host must allow `data:` in `img-src`, or browsers block them and the image space stays empty until the photo arrives.
+
 To keep the not-found log filling, build the export with `NOT_FOUND_BEACON_URL=https://<front door>/api/public/v1/not-found`. The exported 404 page then sends the missing path and the visitor's referrer there with `navigator.sendBeacon`. Limits:
 
 - It counts only visitors whose browser runs JavaScript, so most crawlers are missing from the log.
