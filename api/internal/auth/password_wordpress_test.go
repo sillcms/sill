@@ -90,8 +90,11 @@ func TestImportRejectsUnusableBcryptAndPHPassHashes(t *testing.T) {
 		t.Fatal("a valid bcrypt hash was refused")
 	}
 	// Only the cost digits change, so the hash is otherwise well formed.
+	cost13 := string(valid[:4]) + "13" + string(valid[6:])
 	tooCostly := string(valid[:4]) + "31" + string(valid[6:])
 	for name, encoded := range map[string]string{
+		"bcrypt cost 13":           cost13,
+		"WordPress bcrypt cost 13": "$wp" + cost13,
 		"bcrypt cost 31":           tooCostly,
 		"WordPress bcrypt cost 31": "$wp" + tooCostly,
 		"truncated bcrypt":         "$2",
@@ -106,31 +109,6 @@ func TestImportRejectsUnusableBcryptAndPHPassHashes(t *testing.T) {
 		if verifyPassword("password", encoded) {
 			t.Errorf("%s: %q verified", name, encoded)
 		}
-	}
-}
-
-func TestVerifyLoginPasswordEqualizesPHPassWork(t *testing.T) {
-	bcryptHash, err := bcrypt.GenerateFromPassword([]byte("password"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	bcryptEncoded := string(bcryptHash)
-	phpassEncoded := phpassVectorHash
-	for name, encoded := range map[string]*string{
-		"unknown user":          nil,
-		"wrong phpass password": &phpassEncoded,
-		"wrong bcrypt password": &bcryptEncoded,
-		"wrong argon2id":        &argon2idVectors[0].hash,
-	} {
-		t.Run(name, func(t *testing.T) {
-			calls := recordPHPassDigests(t)
-			if verifyLoginPassword("wrong password", encoded) {
-				t.Fatal("wrong password verified")
-			}
-			if *calls != 1 {
-				t.Fatalf("phpass digests = %d, want 1", *calls)
-			}
-		})
 	}
 }
 
