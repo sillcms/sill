@@ -36,6 +36,8 @@ func (BackupArgs) InsertOpts() river.InsertOpts {
 // RunArgs is the River job that runs one restore drill or restore.
 type RunArgs struct {
 	RunID uuid.UUID `json:"run_id"`
+	// Force restores while other API servers are running.
+	Force bool `json:"force,omitempty"`
 }
 
 func (RunArgs) Kind() string { return "backup_restore_run" }
@@ -228,7 +230,7 @@ func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	} else {
 		// restore finishes before finishRun, so its deferred maintenance
 		// switch has run when the run reads as finished.
-		err = s.restore(ctx, job.Args.RunID, backupID)
+		err = s.restore(ctx, job.Args.RunID, backupID, job.Args.Force)
 		if err == nil {
 			return s.finishRun(ctx, job.Args.RunID, "passed", nil, 0, 0, nil, "")
 		}
@@ -404,7 +406,7 @@ func (s *Store) readable(ctx context.Context, key string) error {
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
 // transaction: when it fails the site is unchanged.
-func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
+func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) error {
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
 		return err
 	}
@@ -413,7 +415,7 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
 		return err
 	}
 	defer func() { _ = os.Remove(path) }()
-	problems, err := s.restoreProblems(ctx, s.pool, b, id)
+	problems, err := s.restoreProblems(ctx, s.pool, b, id, force)
 	if err != nil {
 		return err
 	}
@@ -452,6 +454,15 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
 	}
 	if err := s.fence(ctx, id); err != nil {
 		return err
+	}
+	if !force {
+		problem, err := s.otherServers(ctx, s.pool)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return stageError{"restore refused: " + problem, errors.New(problem)}
+		}
 	}
 	if err := s.stage(ctx, id, "signing everyone out", 15); err != nil {
 		return err
