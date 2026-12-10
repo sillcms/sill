@@ -534,7 +534,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		TranslationGroup: entry.TranslationGroup,
 		URL:              entryURL,
 		Title:            entry.Title,
-		Body:             absoluteImageURLs(entry.Body, site),
+		Body:             publicBody(entry.Body, site),
 		SEO:              absoluteSEOImage(entry.SEO, site),
 		Excerpt:          entry.Excerpt,
 		Cover:            cover,
@@ -556,12 +556,24 @@ func absolutePublicURL(site *url.URL, value string) string {
 	return site.ResolveReference(ref).String()
 }
 
-func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
+// publicBody is body as visitors may see it: imported HTML blocks are
+// dropped, so their raw markup never reaches the site, and image srcs are
+// made absolute. A body it cannot read is served empty rather than as stored.
+func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
 	if err := json.Unmarshal(body, &blocks); err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	changed := false
+	kept := blocks[:0]
+	for _, block := range blocks {
+		if block["_type"] == content.ImportedHTMLType {
+			changed = true
+			continue
+		}
+		kept = append(kept, block)
+	}
+	blocks = kept
 	for _, block := range blocks {
 		if block["_type"] != "image" {
 			continue
@@ -580,7 +592,7 @@ func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
 	}
 	out, err := json.Marshal(blocks)
 	if err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	return out
 }

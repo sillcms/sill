@@ -1,6 +1,7 @@
 package content
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -32,7 +33,18 @@ var blockSchemas = map[string][]blockSchema{
 	"button":    {buttonBlockV1},
 	"code":      {codeBlockV1},
 	"codeBlock": {codeBlockV1},
+	// ImportedHTMLType has no renderer: the public API drops it.
+	ImportedHTMLType: {importedHTMLBlockV1},
 }
+
+// ImportedHTMLType is the _type of a block an importer could not convert. Its
+// html field holds the original markup, blockName and attrs the source block's
+// name and attributes. It is kept for editors to review and rewrite; the public
+// API omits it, so its HTML never reaches visitors.
+const ImportedHTMLType = "importedHtml"
+
+// MaxImportedHTML is the largest html an imported HTML block may hold, in bytes.
+const MaxImportedHTML = 256 << 10
 
 func validateBody(blocks []map[string]any) error {
 	for i, b := range blocks {
@@ -223,6 +235,34 @@ func galleryBlockV1(b map[string]any) *blockProblem {
 }
 
 func dividerBlockV1(map[string]any) *blockProblem { return nil }
+
+func importedHTMLBlockV1(b map[string]any) *blockProblem {
+	if !optionalString(b, "html") {
+		return &blockProblem{".html", "imported html must be a string"}
+	}
+	if html, _ := b["html"].(string); len(html) > MaxImportedHTML {
+		return &blockProblem{".html", fmt.Sprintf("imported html must be at most %d bytes", MaxImportedHTML)}
+	}
+	return nil
+}
+
+// ImportedHTMLCount is how many imported HTML blocks body holds; 0 when body
+// is not a block array.
+func ImportedHTMLCount(body []byte) int {
+	var blocks []struct {
+		Type string `json:"_type"`
+	}
+	if err := json.Unmarshal(body, &blocks); err != nil {
+		return 0
+	}
+	n := 0
+	for _, b := range blocks {
+		if b.Type == ImportedHTMLType {
+			n++
+		}
+	}
+	return n
+}
 
 func tableBlockV1(b map[string]any) *blockProblem {
 	rows, ok := b["rows"].([]any)

@@ -80,3 +80,13 @@ test("marks and styles named after Object properties render as plain text", () =
   expect(toHTML([textBlock("x", { children: [{ _type: "span", text: "x", marks: ["constructor", "toString"] }] })])).toBe("<p>x</p>");
   expect(toHTML([textBlock("x", { style: "constructor" })])).toBe("<p>x</p>");
 });
+
+test("renders nothing of an imported HTML block", () => {
+  // The public API already drops these blocks; the renderer must not draw one
+  // that slips through either.
+  const imported = { _type: "importedHtml", html: "<script>leak()</script>", blockName: "core/html" };
+  const seen: string[] = [];
+  const html = toHTML([textBlock("Kept"), imported, textBlock("After")], (type) => seen.push(type));
+  expect(html).toBe("<p>Kept</p><p>After</p>");
+  expect(seen).toEqual(["importedHtml"]);
+});

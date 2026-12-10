@@ -10,13 +10,15 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/redirects"
 )
 
-// HTMLBlockType is the _type of a block kept as HTML. Its html field holds the
-// block's saved markup, or the block comment for a dynamic block that saves
-// none; blockName and attrs hold the original block name and attributes.
-const HTMLBlockType = "html"
+// HTMLBlockType is the _type of a block kept as HTML, content's imported HTML
+// block. Its html field holds the block's saved markup, or the block comment
+// for a dynamic block that saves none; blockName and attrs hold the original
+// block name and attributes.
+const HTMLBlockType = content.ImportedHTMLType
 
 // ImageRef is a WordPress image found in the content.
 type ImageRef struct {

@@ -278,7 +278,7 @@ func TestConvertFallbacks(t *testing.T) {
 		{
 			name:          "dynamic block keeps its comment",
 			in:            `<!-- wp:latest-posts {"postsToShow":3} /-->`,
-			want:          `[{"_type":"html","html":"<!-- wp:latest-posts {\"postsToShow\":3} /-->","blockName":"core/latest-posts","attrs":{"postsToShow":3}}]`,
+			want:          `[{"_type":"importedHtml","html":"<!-- wp:latest-posts {\"postsToShow\":3} /-->","blockName":"core/latest-posts","attrs":{"postsToShow":3}}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/latest-posts", Count: 1}},
 		},
 		{
@@ -294,9 +294,9 @@ func TestConvertFallbacks(t *testing.T) {
 <!-- wp:html -->
 <marquee>hi</marquee>
 <!-- /wp:html -->`,
-			want: `[{"_type":"html","html":"<div class=\"promo\"><script>track()</script></div>","blockName":"core/html"},
-				{"_type":"html","html":"[contact-form-7 id=\"1\"]","blockName":"core/shortcode"},
-				{"_type":"html","html":"<marquee>hi</marquee>","blockName":"core/html"}]`,
+			want: `[{"_type":"importedHtml","html":"<div class=\"promo\"><script>track()</script></div>","blockName":"core/html"},
+				{"_type":"importedHtml","html":"[contact-form-7 id=\"1\"]","blockName":"core/shortcode"},
+				{"_type":"importedHtml","html":"<marquee>hi</marquee>","blockName":"core/html"}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/html", Count: 2}, {Name: "core/shortcode", Count: 1}},
 		},
 		{
@@ -304,7 +304,7 @@ func TestConvertFallbacks(t *testing.T) {
 			in: `<!-- wp:acme/map {"lat":1.5} -->
 <div class="wp-block-acme-map"></div>
 <!-- /wp:acme/map -->`,
-			want:          `[{"_type":"html","html":"<div class=\"wp-block-acme-map\"></div>","blockName":"acme/map","attrs":{"lat":1.5}}]`,
+			want:          `[{"_type":"importedHtml","html":"<div class=\"wp-block-acme-map\"></div>","blockName":"acme/map","attrs":{"lat":1.5}}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "acme/map", Count: 1}},
 		},
 		{
@@ -324,7 +324,7 @@ func TestConvertFallbacks(t *testing.T) {
 https://twitter.com/x/status/1
 </div></figure>
 <!-- /wp:embed -->`,
-			want:          `[{"_type":"html","html":"<figure class=\"wp-block-embed is-type-rich is-provider-twitter wp-block-embed-twitter\"><div class=\"wp-block-embed__wrapper\">\nhttps://twitter.com/x/status/1\n</div></figure>","blockName":"core/embed","attrs":{"url":"https://twitter.com/x/status/1","type":"rich","providerNameSlug":"twitter"}}]`,
+			want:          `[{"_type":"importedHtml","html":"<figure class=\"wp-block-embed is-type-rich is-provider-twitter wp-block-embed-twitter\"><div class=\"wp-block-embed__wrapper\">\nhttps://twitter.com/x/status/1\n</div></figure>","blockName":"core/embed","attrs":{"url":"https://twitter.com/x/status/1","type":"rich","providerNameSlug":"twitter"}}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/embed", Count: 1}},
 		},
 		{
@@ -332,7 +332,7 @@ https://twitter.com/x/status/1
 			in: `<!-- wp:table -->
 <figure class="wp-block-table"><table><tbody><tr><td colspan="2">Wide</td></tr></tbody></table></figure>
 <!-- /wp:table -->`,
-			want:          `[{"_type":"html","html":"<figure class=\"wp-block-table\"><table><tbody><tr><td colspan=\"2\">Wide</td></tr></tbody></table></figure>","blockName":"core/table"}]`,
+			want:          `[{"_type":"importedHtml","html":"<figure class=\"wp-block-table\"><table><tbody><tr><td colspan=\"2\">Wide</td></tr></tbody></table></figure>","blockName":"core/table"}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/table", Count: 1}},
 		},
 		{
@@ -340,7 +340,7 @@ https://twitter.com/x/status/1
 			in: `<!-- wp:table -->
 <figure class="wp-block-table"><table><tbody><tr><td><a href="/x">X</a></td></tr></tbody></table></figure>
 <!-- /wp:table -->`,
-			want:          `[{"_type":"html","html":"<figure class=\"wp-block-table\"><table><tbody><tr><td><a href=\"/x\">X</a></td></tr></tbody></table></figure>","blockName":"core/table"}]`,
+			want:          `[{"_type":"importedHtml","html":"<figure class=\"wp-block-table\"><table><tbody><tr><td><a href=\"/x\">X</a></td></tr></tbody></table></figure>","blockName":"core/table"}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/table", Count: 1}},
 		},
 		{
@@ -348,7 +348,7 @@ https://twitter.com/x/status/1
 			in: `<!-- wp:button -->
 <div class="wp-block-button"><a class="wp-block-button__link" href="javascript:alert(1)">Go</a></div>
 <!-- /wp:button -->`,
-			want:          `[{"_type":"html","html":"<div class=\"wp-block-button\"><a class=\"wp-block-button__link\" href=\"javascript:alert(1)\">Go</a></div>","blockName":"core/button"}]`,
+			want:          `[{"_type":"importedHtml","html":"<div class=\"wp-block-button\"><a class=\"wp-block-button__link\" href=\"javascript:alert(1)\">Go</a></div>","blockName":"core/button"}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/button", Count: 1}},
 		},
 		{
@@ -358,13 +358,13 @@ https://twitter.com/x/status/1
 <p>Hi</p>
 <!-- /wp:paragraph --></div></div>
 <!-- /wp:cover -->`,
-			want:          `[{"_type":"html","html":"<div class=\"wp-block-cover\"><video class=\"wp-block-cover__video-background\" autoplay muted loop playsinline src=\"https://old.example/bg.mp4\"></video><div class=\"wp-block-cover__inner-container\">\n<p>Hi</p>\n</div></div>","blockName":"core/cover","attrs":{"url":"https://old.example/bg.mp4","backgroundType":"video"}}]`,
+			want:          `[{"_type":"importedHtml","html":"<div class=\"wp-block-cover\"><video class=\"wp-block-cover__video-background\" autoplay muted loop playsinline src=\"https://old.example/bg.mp4\"></video><div class=\"wp-block-cover__inner-container\">\n<p>Hi</p>\n</div></div>","blockName":"core/cover","attrs":{"url":"https://old.example/bg.mp4","backgroundType":"video"}}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/cover", Count: 1}},
 		},
 		{
 			name:          "classic HTML keeps only the unconvertible element as HTML",
 			in:            "<p>Before</p>\n<iframe src=\"https://maps.example/x\"></iframe>\n<p>After</p>",
-			want:          `[` + text("normal", "Before") + `,{"_type":"html","html":"<iframe src=\"https://maps.example/x\"></iframe>","blockName":"core/freeform"},` + text("normal", "After") + `]`,
+			want:          `[` + text("normal", "Before") + `,{"_type":"importedHtml","html":"<iframe src=\"https://maps.example/x\"></iframe>","blockName":"core/freeform"},` + text("normal", "After") + `]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/freeform", Count: 1}},
 		},
 	}
@@ -393,6 +393,25 @@ func TestConvertListsShortcodesInText(t *testing.T) {
 	want := []gutenberg.Count{{Name: "caption", Count: 1}, {Name: "gallery", Count: 2}}
 	if !reflect.DeepEqual(res.Shortcodes, want) {
 		t.Errorf("Shortcodes = %+v, want %+v", res.Shortcodes, want)
+	}
+}
+
+// Blocks the converter keeps as imported HTML (a dynamic block, an unknown
+// block, raw HTML and classic HTML it cannot convert) pass body validation too.
+func TestFallbackBodyValidates(t *testing.T) {
+	in := strings.Join([]string{
+		`<!-- wp:latest-posts {"postsToShow":3} /-->`,
+		`<!-- wp:acme/map {"lat":1.5} --><div class="wp-block-acme-map"></div><!-- /wp:acme/map -->`,
+		`<!-- wp:html --><div class="promo"><script>track()</script></div><!-- /wp:html -->`,
+		`<iframe src="https://maps.example/x"></iframe>`,
+	}, "\n\n")
+	res := gutenberg.Convert(in, gutenberg.Options{})
+	if got := content.ImportedHTMLCount(res.Body); got != 4 {
+		t.Fatalf("ImportedHTMLCount = %d, want 4\nbody: %s", got, res.Body)
+	}
+	entry := content.Input{Type: "post", Slug: "imported", Lang: "en", Title: "Imported", Body: res.Body}
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("Validate() = %v\nbody: %s", err, res.Body)
 	}
 }
 
@@ -438,7 +457,7 @@ func TestParserEdgeCases(t *testing.T) {
 		{
 			name: "attributes holding a brace and an escaped comment end",
 			in:   `<!-- wp:acme/note {"text":"a } b \u002d\u002d\u003e"} /-->`,
-			want: `[{"_type":"html","html":"<!-- wp:acme/note {\"text\":\"a } b \\u002d\\u002d\\u003e\"} /-->","blockName":"acme/note","attrs":{"text":"a } b -->"}}]`,
+			want: `[{"_type":"importedHtml","html":"<!-- wp:acme/note {\"text\":\"a } b \\u002d\\u002d\\u003e\"} /-->","blockName":"acme/note","attrs":{"text":"a } b -->"}}]`,
 		},
 		{
 			name: "unclosed block is closed at the end",

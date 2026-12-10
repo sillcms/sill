@@ -273,6 +273,7 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 | `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
 | `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
 | `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+| `importedHtml` | A block an importer could not convert: `html`? string of at most 256 KiB, the original markup; `blockName` and `attrs`, the source block's name and attributes, are not checked. Review-only: public entry responses (and so the site, feeds and preview links) omit it. Admin entry reads carry `imported_html_count`, and the admin entry list takes `imported_html=true` or `false` |
 
 The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
