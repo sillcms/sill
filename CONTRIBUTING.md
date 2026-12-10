@@ -32,6 +32,8 @@ prefixes. Add a body when the why is not obvious.
   both: `... (#99) (#115)`.
 - **Body:** the Changes, Testing and Docs sections and one `Closes #N` line per issue it finishes, as the
   [writing-prs skill](skills/writing-prs/SKILL.md) describes; the pull request template starts it.
+- **Screenshots:** a change to `admin/` or `web/` shows each affected screen at desktop and mobile
+  size, before and after; `scripts/pr-screenshots.sh` captures and publishes them and prints the tables.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
   `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
   that issue's number; it skips Dependabot's version-bump pull requests. The `link-check` job (`scripts/link-check.sh`) seeds content in two
