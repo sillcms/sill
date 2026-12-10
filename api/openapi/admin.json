@@ -442,7 +442,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["data", "total", "status_counts", "author_counts"],
+                  "required": ["data", "total", "status_counts", "author_counts", "tag_counts"],
                   "properties": {
                     "data": {
                       "type": "array",
@@ -474,6 +474,19 @@
                         "type": "object",
                         "properties": {
                           "id": {"type": ["string", "null"], "format": "uuid", "description": "null for entries whose author was deleted"},
+                          "name": {"type": "string"},
+                          "count": {"type": "integer", "format": "int64"}
+                        },
+                        "required": ["id", "name", "count"]
+                      }
+                    },
+                    "tag_counts": {
+                      "type": "array",
+                      "description": "Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": "string", "format": "uuid"},
                           "name": {"type": "string"},
                           "count": {"type": "integer", "format": "int64"}
                         },
@@ -10561,6 +10574,21 @@
             "type": "array",
             "items": {"$ref": "#/components/schemas/TermSummary"},
             "description": "Admin entry list only, the entry's tags by name; absent when it has none."
+          },
+          "revision_note": {
+            "type": "string",
+            "description": "Admin entry list only, the note left on the latest save; absent when that save had none."
+          },
+          "updated_by": {
+            "type": "object",
+            "description": "Admin entry list only, who last changed the entry; absent for entries nobody has changed since this was recorded.",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {"type": ["string", "null"], "format": "uuid", "description": "null once the user is deleted"},
+              "name": {"type": "string", "description": "The user's display name, or their name when they have not set one."},
+              "agent": {"type": "string", "description": "The API token or OAuth app the change was made with; absent for a change made in the admin."},
+              "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."}
+            }
           }
         },
         "required": [
@@ -10638,6 +10666,11 @@
             "type": "string",
             "format": "uuid",
             "description": "Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry."
+          },
+          "revision_note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "What this save changed, shown on the entry list. A save without it clears the previous note; an autosave keeps it."
           }
         },
         "required": [

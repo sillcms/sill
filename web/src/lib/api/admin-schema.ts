@@ -2665,6 +2665,22 @@ export interface components {
             due_at?: string;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
+            /** @description Admin entry list only, the note left on the latest save; absent when that save had none. */
+            revision_note?: string;
+            /** @description Admin entry list only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
+            updated_by?: {
+                /**
+                 * Format: uuid
+                 * @description null once the user is deleted
+                 */
+                id: string | null;
+                /** @description The user's display name, or their name when they have not set one. */
+                name: string;
+                /** @description The API token or OAuth app the change was made with; absent for a change made in the admin. */
+                agent?: string;
+                /** @description Site path of the user's profile photo; absent when they have none. */
+                avatar_url?: string;
+            };
         };
         EntryInput: {
             /** @enum {string} */
@@ -2695,6 +2711,8 @@ export interface components {
              * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
              */
             author_id?: string;
+            /** @description What this save changed, shown on the entry list. A save without it clears the previous note; an autosave keeps it. */
+            revision_note?: string;
         };
         Assignment: {
             /** Format: uuid */
@@ -4205,6 +4223,14 @@ export interface operations {
                              * @description null for entries whose author was deleted
                              */
                             id: string | null;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
+                        /** @description Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags */
+                        tag_counts: {
+                            /** Format: uuid */
+                            id: string;
                             name: string;
                             /** Format: int64 */
                             count: number;

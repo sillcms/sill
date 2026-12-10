@@ -98,8 +98,10 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
-	// Tags is set only by ListPage.
-	Tags []TermSummary `json:"tags,omitempty"`
+	// Tags, RevisionNote and UpdatedBy are set only by ListPage.
+	Tags         []TermSummary `json:"tags,omitempty"`
+	RevisionNote string        `json:"revision_note,omitempty"`
+	UpdatedBy    *UpdatedBy    `json:"updated_by,omitempty"`
 	// Cover is set on admin and public reads, Author only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
@@ -160,6 +162,9 @@ type Input struct {
 	CoverMediaID OptionalID `json:"cover_media_id,omitzero"`
 	Excerpt      *string    `json:"excerpt,omitempty"`
 	AuthorID     *uuid.UUID `json:"author_id,omitempty"`
+	// RevisionNote says what this save changed. A save without one clears the
+	// note the previous save left; an autosave keeps it.
+	RevisionNote *string `json:"revision_note,omitempty"`
 }
 
 // OptionalID is a JSON uuid field that tells an omitted value from null: Set
@@ -361,6 +366,34 @@ type ListFilter struct {
 	Offset int
 }
 
+// MaxRevisionNote is the longest revision note a save accepts, in characters.
+const MaxRevisionNote = 200
+
+// revisionNote is the note a save stores: nil keeps the stored one, which an
+// autosave does, and a save without a note clears it.
+func (in Input) revisionNote(autosave bool) *string {
+	if autosave {
+		return nil
+	}
+	note := ""
+	if in.RevisionNote != nil {
+		note = strings.TrimSpace(*in.RevisionNote)
+	}
+	return &note
+}
+
+// recordChangeTx records who changed the entry, through which agent, and with
+// a non-nil note the note. A nil editor is an internal change and leaves the
+// last person's change shown.
+func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
+	if editor == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
+		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note)
+	return err
+}
+
 // MaxListQuery is the longest q an admin entry list accepts, in characters.
 const MaxListQuery = 200
 
@@ -404,7 +437,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Limit = min(f.Limit, 100)
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9)
+		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
 		ORDER BY `+listOrders[f.Sort]+` LIMIT $15 OFFSET $16`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
@@ -467,8 +500,11 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
 			uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
 			in.CoverMediaID.ID, *in.Excerpt))
-		if err != nil || in.TranslationGroup == nil {
+		if err != nil {
 			return e, mapErr(err)
+		}
+		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
+			return e, err
 		}
 		return e, recordSourceRevisionTx(ctx, tx, e.ID)
 	})
@@ -557,6 +593,9 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 				return Entry{}, err
 			}
 		}
+		if err := recordChangeTx(ctx, tx, id, editor, in.revisionNote(opts.Autosave)); err != nil {
+			return Entry{}, err
+		}
 		if opts.Autosave {
 			return e, nil
 		}
@@ -600,7 +639,10 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
 			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, id, status, publishAt))
-		if err != nil || status == "published" {
+		if err != nil {
+			return e, err
+		}
+		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil || status == "published" {
 			return e, err
 		}
 		// Once off the public site the entry is edited in place, so pending
@@ -831,6 +873,10 @@ func (in *Input) validate() error {
 		return ValidationError{Msg: fmt.Sprintf("excerpt must be at most %d characters", MaxExcerpt), Field: "excerpt"}
 	case in.Excerpt != nil && !validText(*in.Excerpt):
 		return ValidationError{Msg: "excerpt must be valid text", Field: "excerpt"}
+	case in.RevisionNote != nil && utf8.RuneCountInString(*in.RevisionNote) > MaxRevisionNote:
+		return ValidationError{Msg: fmt.Sprintf("revision_note must be at most %d characters", MaxRevisionNote), Field: "revision_note"}
+	case in.RevisionNote != nil && !validText(*in.RevisionNote):
+		return ValidationError{Msg: "revision_note must be valid text", Field: "revision_note"}
 	}
 	// A JSON null body is stored as an empty one: the renderers iterate the
 	// body as an array.
