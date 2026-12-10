@@ -41,3 +41,9 @@ The CMS has no shipped custom content types, custom taxonomies beyond category a
 Run focused unit tests for changed helpers. Run `scripts/check.sh` before completing repository work when the task's test policy permits it.
 
 For a cache-sensitive change, run the API, renderer, and front door against disposable data. Request the page twice through the front door and confirm the second response is a hit using the front-door logs or test store. Publish or update the dependency, let the publisher drain its tags, then confirm the next request renders fresh content. Also exercise `OUTPUT=static` when the change affects route enumeration or build-time fetching.
+
+## Screenshots
+
+A pull request that changes `web/` shows each affected page at desktop (1440×900) and mobile (390×844) size in its body, so a reviewer sees the result without running the stack. Capture pages through the front door. Show a changed page before and after, and a new page after only. Keep the viewport and content the same in each pair, give every image alt text that says what it shows, and put extra states (dark mode, a right-to-left language, an empty list) in a collapsed `<details>` block.
+
+`scripts/pr-screenshots.sh <pr-number> <list-file>` captures the pages, publishes the images to the `pr-screenshots` branch and prints the Markdown tables to paste. Its header describes the list file. For before images, run it on `main` with names ending in `-before`. The branch is public and keeps every image, so capture only local seed content, never a real site. Turn off Astro's dev toolbar before you start `bun run dev`, or it appears in every capture: run `bunx astro preferences disable devToolbar` once in `web/`; the setting is stored in the ignored `.astro/` folder.
