@@ -158,6 +158,8 @@ func passwordNeedsRehash(encoded string) bool {
 // export row pin a CPU for days on every sign-in attempt.
 const maxBcryptCost = 12
 
+const bcryptAlphabet = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
 func isBcryptHash(encoded string) bool {
 	if !strings.HasPrefix(encoded, "$2") {
 		return false
@@ -178,11 +180,34 @@ func isWordPressBcryptHash(encoded string) bool {
 }
 
 func usableBcryptCost(encoded string) (int, bool) {
-	if len(encoded) != 60 {
+	cost, ok := validBcryptCost(encoded)
+	return cost, ok && cost <= maxBcryptCost
+}
+
+func validBcryptCost(encoded string) (int, bool) {
+	if len(encoded) != 60 || encoded[0] != '$' || encoded[1] != '2' || encoded[3] != '$' || encoded[6] != '$' {
 		return 0, false
 	}
 	cost, err := bcrypt.Cost([]byte(encoded))
-	return cost, err == nil && cost <= maxBcryptCost
+	if err != nil {
+		return 0, false
+	}
+	for i := 7; i < len(encoded); i++ {
+		if strings.IndexByte(bcryptAlphabet, encoded[i]) < 0 {
+			return 0, false
+		}
+	}
+	return cost, true
+}
+
+func bcryptHashCost(encoded string) (int, bool) {
+	if strings.HasPrefix(encoded, "$wp$2") {
+		return validBcryptCost(encoded[len("$wp"):])
+	}
+	if strings.HasPrefix(encoded, "$2") {
+		return validBcryptCost(encoded)
+	}
+	return 0, false
 }
 
 func wordPressPrehash(password string) string {

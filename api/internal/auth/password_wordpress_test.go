@@ -36,10 +36,11 @@ func TestVerifyWordPressBcryptHash(t *testing.T) {
 	// Built as WordPress 6.8 wp_hash_password does: "$wp" + bcrypt of the
 	// base64 HMAC-SHA384 of the password keyed with "wp-sha384".
 	password := "a WordPress password that is longer than bcrypt's seventy-two byte input limit, by a lot"
-	inner, err := bcrypt.GenerateFromPassword([]byte(wordPressPrehash(password)), bcrypt.MinCost)
+	inner, err := bcrypt.GenerateFromPassword([]byte(wordPressPrehash(password)), 10)
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
+	inner[2] = 'y'
 	encoded := "$wp" + string(inner)
 
 	if !verifyPassword(password, encoded) {
@@ -93,15 +94,18 @@ func TestImportRejectsUnusableBcryptAndPHPassHashes(t *testing.T) {
 	cost13 := string(valid[:4]) + "13" + string(valid[6:])
 	tooCostly := string(valid[:4]) + "31" + string(valid[6:])
 	for name, encoded := range map[string]string{
-		"bcrypt cost 13":           cost13,
-		"WordPress bcrypt cost 13": "$wp" + cost13,
-		"bcrypt cost 31":           tooCostly,
-		"WordPress bcrypt cost 31": "$wp" + tooCostly,
-		"truncated bcrypt":         "$2",
-		"truncated WordPress":      "$wp$2",
-		"short bcrypt":             string(valid[:50]),
-		"phpass bad salt":          phpassVectorHash[:5] + "!" + phpassVectorHash[6:],
-		"phpass bad digest":        phpassVectorHash[:33] + "*",
+		"bcrypt cost 13":            cost13,
+		"WordPress bcrypt cost 13":  "$wp" + cost13,
+		"bcrypt cost 31":            tooCostly,
+		"WordPress bcrypt cost 31":  "$wp" + tooCostly,
+		"truncated bcrypt":          "$2",
+		"truncated WordPress":       "$wp$2",
+		"short bcrypt":              string(valid[:50]),
+		"bcrypt bad salt":           string(valid[:7]) + "!" + string(valid[8:]),
+		"bcrypt bad digest":         string(valid[:59]) + "!",
+		"WordPress bcrypt bad salt": "$wp" + string(valid[:7]) + "!" + string(valid[8:]),
+		"phpass bad salt":           phpassVectorHash[:5] + "!" + phpassVectorHash[6:],
+		"phpass bad digest":         phpassVectorHash[:33] + "*",
 	} {
 		if isImportablePasswordHash(encoded) {
 			t.Errorf("%s: %q accepted", name, encoded)

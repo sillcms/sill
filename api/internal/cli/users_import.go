@@ -48,7 +48,7 @@ func importUsersCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	defer pool.Close()
 
-	imported, existing, err := auth.NewStore(pool).ImportUsers(ctx, users)
+	imported, existing, needsPasswordReset, err := auth.NewStore(pool).ImportUsers(ctx, users)
 	if err != nil {
 		return fmt.Errorf("import users: %w", err)
 	}
@@ -61,6 +61,12 @@ func importUsersCommand(args []string, stdout, stderr io.Writer) error {
 	if len(existing) > 0 {
 		if err := writef(stderr, "%d users skipped, already in Sill: %s\n",
 			len(existing), strings.Join(existing, ", ")); err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+	}
+	if len(needsPasswordReset) > 0 {
+		if err := writef(stderr, "%d users need a password reset before they can sign in: %s\n",
+			len(needsPasswordReset), strings.Join(needsPasswordReset, ", ")); err != nil {
 			return fmt.Errorf("write output: %w", err)
 		}
 	}
