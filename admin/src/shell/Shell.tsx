@@ -25,19 +25,23 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { logout, type User } from '../api';
-import { type SiteSettings, settingsQuery } from '../entries';
-import { languagesQuery } from '../languages';
+import { entryQuery } from '../entries';
 import {
+  type AdminSite,
   activeItem,
+  contentLanguage,
   countsQuery,
   crumbs,
+  entryIdFromPath,
   markAllNotificationsRead,
   type NavGroup,
   type NavIcon,
   navGroups,
   notificationsQuery,
   shellKeys,
+  siteQuery,
 } from '../nav';
+import { showToast } from '../toast';
 import { Avatar } from '../ui/Avatar';
 import { Button, IconButton } from '../ui/Button';
 import { cx } from '../ui/cx';
@@ -81,13 +85,18 @@ export function PageAction({ children }: { children: ReactNode }) {
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
-  const [lang, setLang] = useStoredState('sill.lang', '');
+  const [storedLang, setLang] = useStoredState('sill.lang', '');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
-  const counts = useQuery(countsQuery(lang || undefined));
+  const site = useQuery(siteQuery);
+  const lang = contentLanguage(storedLang, site.data);
+  const counts = useQuery({ ...countsQuery(lang), enabled: !site.isPending });
   const location = useRouterState({ select: (s) => s.location });
   const groups = navGroups(user.role, counts.data);
-  const type = location.search.type;
+  const entryId = entryIdFromPath(location.pathname);
+  // Disabled: the editor route's loader fetches the entry; this only reads it.
+  const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
+  const type = entryId ? entry.data?.type : location.search.type;
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -125,7 +134,11 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
             <Breadcrumbs groups={groups} pathname={location.pathname} type={type} />
             <div className="shell-tools">
               <Notifications />
-              <LanguageMenu value={lang || counts.data?.lang || ''} onChange={setLang} />
+              <LanguageMenu
+                value={lang ?? counts.data?.lang ?? site.data?.default_language ?? ''}
+                languages={site.data?.languages}
+                onChange={setLang}
+              />
               <div className="shell-action" ref={setActionSlot} />
             </div>
             <RouteProgress />
@@ -197,26 +210,25 @@ function Sidebar({
   );
 }
 
-function siteName(settings: SiteSettings | undefined): string {
-  if (!settings) return 'Site';
-  return settings.languages[settings.default_language]?.site_name || 'Site';
-}
-
 function useSite() {
-  const { data: settings } = useQuery(settingsQuery);
-  return { settings, name: siteName(settings) };
+  const { data: site } = useQuery(siteQuery);
+  return { site, name: site?.name || 'Site' };
 }
 
 function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { name: site } = useSite();
+  // Leave only once the server has ended the session, and leave before
+  // clearing, so the mounted shell cannot refetch into the emptied cache.
   const signOut = useMutation({
     mutationFn: logout,
-    onSettled: () => {
+    meta: { errorToast: false },
+    onSuccess: async () => {
+      await navigate({ to: '/login' });
       queryClient.clear();
-      void navigate({ to: '/login' });
     },
+    onError: () => showToast('Could not sign out. Try again.', { label: 'Retry', onClick: () => signOut.mutate() }),
   });
   return (
     <Menu
@@ -253,7 +265,7 @@ function roleName(role: string): string {
 }
 
 function SiteSwitcher() {
-  const { settings, name } = useSite();
+  const { site, name } = useSite();
   return (
     <Menu
       label="Sites"
@@ -270,12 +282,12 @@ function SiteSwitcher() {
       <MenuGroup label="Sites">
         <MenuItem icon={<Check size={16} aria-hidden />}>{name}</MenuItem>
       </MenuGroup>
-      {settings?.site_url && (
+      {site?.site_url && (
         <>
           <MenuSeparator />
           <MenuItem
             icon={<ExternalLink size={16} aria-hidden />}
-            onClick={() => window.open(settings.site_url, '_blank', 'noopener')}
+            onClick={() => window.open(site.site_url, '_blank', 'noopener')}
           >
             Visit site
           </MenuItem>
@@ -301,7 +313,7 @@ function Breadcrumbs({ groups, pathname, type }: { groups: NavGroup[]; pathname:
                 href={c.to}
                 onClick={(e) => {
                   e.preventDefault();
-                  router.history.push(e.currentTarget.pathname);
+                  router.history.push(`${e.currentTarget.pathname}${e.currentTarget.search}`);
                 }}
               >
                 {c.label}
@@ -361,7 +373,10 @@ function Notifications() {
               if (n.link.startsWith('/') && !n.link.startsWith('//')) router.history.push(n.link);
             }}
           >
-            <span className="shell-nt-t">{n.title}</span>
+            <span className="shell-nt-t">
+              {n.read_at === null && <span className="visually-hidden">Unread: </span>}
+              {n.title}
+            </span>
             {n.body && <span className="shell-nt-b">{n.body}</span>}
           </button>
         ))}
@@ -370,8 +385,15 @@ function Notifications() {
   );
 }
 
-function LanguageMenu({ value, onChange }: { value: string; onChange: (lang: string) => void }) {
-  const { data: languages } = useQuery(languagesQuery);
+function LanguageMenu({
+  value,
+  languages,
+  onChange,
+}: {
+  value: string;
+  languages: AdminSite['languages'] | undefined;
+  onChange: (lang: string) => void;
+}) {
   if (!value) return null;
   const codes = languages?.length ? languages.map((l) => l.code) : [value];
   return (
@@ -388,7 +410,7 @@ function LanguageMenu({ value, onChange }: { value: string; onChange: (lang: str
       <MenuRadioGroup value={value} onValueChange={onChange} label="Content language">
         {codes.map((code) => (
           <MenuRadioItem key={code} value={code} indicator="tick">
-            {languages?.find((l) => l.code === code)?.name ?? code.toUpperCase()}
+            {languages?.find((l) => l.code === code)?.name || code.toUpperCase()}
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>

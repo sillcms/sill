@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { activeItem, crumbs, navGroups } from './nav';
+import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, navGroups } from './nav';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -17,6 +17,24 @@ describe('navGroups', () => {
   test('an author sees neither users nor redirects', () => {
     expect(ids('author')).not.toContain('users');
     expect(ids('author')).not.toContain('redirects');
+  });
+
+  test('an editor sees every content screen but not users', () => {
+    expect(ids('editor')).toEqual(['home', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
+  });
+
+  // Each hidden item's screen reads an endpoint the role is refused:
+  // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
+  test('an author sees media but no site screens', () => {
+    expect(ids('author')).toEqual(['home', 'pages', 'posts', 'media', 'tokens']);
+  });
+
+  test('a contributor sees only entries and tokens', () => {
+    expect(ids('contributor')).toEqual(['home', 'pages', 'posts', 'tokens']);
+  });
+
+  test('an unknown role sees nothing it would need a capability for', () => {
+    expect(ids('subscriber')).toEqual(['home', 'pages', 'posts', 'tokens']);
   });
 
   test('pages and posts carry their counts', () => {
@@ -55,6 +73,42 @@ describe('crumbs', () => {
   });
 
   test('a detail page links back to its section', () => {
-    expect(crumbs(groups, '/entries/abc', undefined)).toEqual([{ label: 'Entries', to: '/entries' }, { label: 'Edit' }]);
+    expect(crumbs(groups, '/menus/abc', undefined)).toEqual([{ label: 'Menus', to: '/menus' }, { label: 'Edit' }]);
+  });
+
+  test('an entry editor links back to the list of its type', () => {
+    expect(crumbs(groups, '/entries/abc', 'post')).toEqual([{ label: 'Posts', to: '/entries?type=post' }, { label: 'Edit' }]);
+    expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);
+    expect(activeItem(groups, '/entries/abc', 'post')?.id).toBe('posts');
+  });
+});
+
+describe('entryIdFromPath', () => {
+  test('matches only the entry editor', () => {
+    expect(entryIdFromPath('/entries/abc')).toBe('abc');
+    expect(entryIdFromPath('/entries')).toBeUndefined();
+    expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
+  });
+});
+
+describe('contentLanguage', () => {
+  const site: AdminSite = {
+    name: 'Site',
+    site_url: '',
+    default_language: 'en',
+    languages: [
+      { code: 'en', name: 'English', direction: 'ltr' },
+      { code: 'fr', name: 'Français', direction: 'ltr' },
+    ],
+  };
+
+  test('keeps a stored language the site still has', () => {
+    expect(contentLanguage('fr', site)).toBe('fr');
+  });
+
+  test('drops a removed or empty language, and waits for the site', () => {
+    expect(contentLanguage('de', site)).toBeUndefined();
+    expect(contentLanguage('', site)).toBeUndefined();
+    expect(contentLanguage('fr', undefined)).toBeUndefined();
   });
 });

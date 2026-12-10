@@ -2951,6 +2951,45 @@
         }
       }
     },
+    "/api/v1/admin/site": {
+      "get": {
+        "operationId": "adminSite",
+        "summary": "Site name, address and enabled languages for the admin shell",
+        "tags": [
+          "settings"
+        ],
+        "description": "Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AdminSite"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/search": {
       "get": {
         "operationId": "adminShellSearch",
@@ -12271,6 +12310,53 @@
               "null"
             ],
             "description": "Always null until the CMS stores comments"
+          }
+        }
+      },
+      "AdminSite": {
+        "type": "object",
+        "required": [
+          "name",
+          "site_url",
+          "default_language",
+          "languages"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "site_url": {
+            "type": "string",
+            "description": "Empty when the site address is not set"
+          },
+          "default_language": {
+            "type": "string"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "name",
+                "direction"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "ltr",
+                    "rtl"
+                  ]
+                }
+              }
+            }
           }
         }
       },

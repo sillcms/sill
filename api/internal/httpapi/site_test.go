@@ -1,0 +1,66 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"gocms/api/internal/httpapi"
+	"gocms/api/internal/languages"
+	"gocms/api/internal/settings"
+	"gocms/api/internal/testdb"
+)
+
+type siteBody struct {
+	Name            string `json:"name"`
+	SiteURL         string `json:"site_url"`
+	DefaultLanguage string `json:"default_language"`
+	Languages       []struct {
+		Code string `json:"code"`
+		Name string `json:"name"`
+	} `json:"languages"`
+}
+
+func TestAdminSiteForEveryRole(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
+		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
+	})
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'fr'), ('de', 'Deutsch', 'de')
+		ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, active = true`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'de'`); err != nil {
+		t.Fatal(err)
+	}
+	put := `{"site_url": "https://example.org", "languages": {"en": {"site_name": "Field Notes"}}}`
+	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
+		t.Fatalf("put settings = %d %s", status, raw)
+	}
+
+	for _, role := range []string{"contributor", "author", "editor", "administrator"} {
+		t.Run(role, func(t *testing.T) {
+			_, token := shellUser(t, pool, role)
+			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
+			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" || got.DefaultLanguage != "en" {
+				t.Errorf("site = %+v", got)
+			}
+			codes := make([]string, 0, len(got.Languages))
+			for _, l := range got.Languages {
+				codes = append(codes, l.Code)
+			}
+			if len(codes) == 0 || codes[0] != "en" || !slices.Contains(codes, "fr") || slices.Contains(codes, "de") {
+				t.Errorf("languages = %v, want en first, fr, and not the inactive de", codes)
+			}
+		})
+	}
+
+	_, token := shellUser(t, pool, "author")
+	_, raw := request(t, app, http.MethodGet, "/api/v1/admin/site", token, "")
+	for _, secret := range []string{"robots_txt", "maintenance_mode", "seo_templates", "verification"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("site exposes %s: %s", secret, raw)
+		}
+	}
+}

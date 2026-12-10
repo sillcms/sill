@@ -1,11 +1,11 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
-import { canManageRedirects } from './redirects';
-import { canManageUsers } from './users';
+import { can } from './capabilities';
 
 export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
+export type AdminSite = components['schemas']['AdminSite'];
 
 export type NavIcon = 'home' | 'page' | 'post' | 'image' | 'menu' | 'tag' | 'redirect' | 'lang' | 'users' | 'key';
 
@@ -29,22 +29,22 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
         { id: 'home', label: 'Home', icon: 'home', to: '/' },
         { id: 'pages', label: 'Pages', icon: 'page', to: '/entries', type: 'page', count: counts?.pages },
         { id: 'posts', label: 'Posts', icon: 'post', to: '/entries', type: 'post', count: counts?.posts },
-        { id: 'media', label: 'Media', icon: 'image', to: '/media' },
+        { id: 'media', label: 'Media', icon: 'image', to: '/media', show: can(role, 'media:upload') },
       ],
     },
     {
       label: 'Site',
       items: [
-        { id: 'menus', label: 'Menus', icon: 'menu', to: '/menus' },
-        { id: 'terms', label: 'Categories and tags', icon: 'tag', to: '/terms' },
-        { id: 'redirects', label: 'Redirects', icon: 'redirect', to: '/redirects', show: canManageRedirects(role) },
-        { id: 'translations', label: 'Translations', icon: 'lang', to: '/translations' },
+        { id: 'menus', label: 'Menus', icon: 'menu', to: '/menus', show: can(role, 'menus:manage') },
+        { id: 'terms', label: 'Categories and tags', icon: 'tag', to: '/terms', show: can(role, 'terms:manage') },
+        { id: 'redirects', label: 'Redirects', icon: 'redirect', to: '/redirects', show: can(role, 'redirects:manage') },
+        { id: 'translations', label: 'Translations', icon: 'lang', to: '/translations', show: can(role, 'entries:edit_any') },
       ],
     },
     {
       label: 'Settings',
       items: [
-        { id: 'users', label: 'Users', icon: 'users', to: '/users', show: canManageUsers(role) },
+        { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
       ],
     },
@@ -84,13 +84,31 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   if (section === undefined) return [{ label: 'Home' }];
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
-  return [{ label, to: `/${section}` }, { label: 'Edit' }];
+  const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
+  return [{ label, to }, { label: 'Edit' }];
+}
+
+// The entry editor's URL has no type, so the shell reads it from the loaded entry.
+export function entryIdFromPath(pathname: string): string | undefined {
+  return /^\/entries\/([^/]+)$/.exec(pathname)?.[1];
 }
 
 export const shellKeys = {
+  site: ['shell', 'site'] as const,
   counts: (lang: string | undefined) => ['shell', 'counts', { lang }] as const,
   notifications: ['notifications', 'list', { limit: 8 }] as const,
 };
+
+export const siteQuery = queryOptions({
+  queryKey: shellKeys.site,
+  queryFn: async ({ signal }) => (await api<{ data: AdminSite }>('/site', { signal })).data,
+  staleTime: 5 * 60_000,
+});
+
+// A stored language is used only while the site still has it enabled.
+export function contentLanguage(stored: string, site: AdminSite | undefined): string | undefined {
+  return site?.languages.some((l) => l.code === stored) ? stored : undefined;
+}
 
 export const countsQuery = (lang: string | undefined) =>
   queryOptions({

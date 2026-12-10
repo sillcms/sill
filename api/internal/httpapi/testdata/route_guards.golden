@@ -73,6 +73,7 @@ GET /api/v1/admin/session none=401 administrator=passed author=passed contributo
 GET /api/v1/admin/session/email-change none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
