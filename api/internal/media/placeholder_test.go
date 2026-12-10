@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/gif"
@@ -64,6 +66,61 @@ func TestPlaceholderSkipsImagesTooLargeToDecode(t *testing.T) {
 	if hash, dominant := placeholder(data, "image/png"); hash != "" || dominant != "" {
 		t.Fatalf("placeholder = %q %q, want none above the decode budget", hash, dominant)
 	}
+}
+
+func TestPlaceholderBudgetsGrayPNGTransparencyExpansion(t *testing.T) {
+	data := gray16TransparentPNG(t, 12000, 2793)
+	if len(data) > 1<<20 {
+		t.Fatalf("test PNG is %d bytes, want a small upload", len(data))
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	if cfg.ColorModel != color.Gray16Model {
+		t.Fatalf("DecodeConfig color model = %v, want Gray16Model", cfg.ColorModel)
+	}
+	// The grayscale config estimate is 67,032,000 bytes, just under the 64 MiB
+	// budget, while the tRNS expansion decodes to 268,128,000 bytes of NRGBA64.
+	if estimate := int64(cfg.Width) * int64(cfg.Height) * 2; estimate >= placeholderMaxBytes {
+		t.Fatalf("grayscale config estimate = %d, want under %d", estimate, placeholderMaxBytes)
+	}
+	if hash, dominant := placeholder(data, "image/png"); hash != "" || dominant != "" {
+		t.Fatalf("placeholder = %q %q, want none above the decode budget", hash, dominant)
+	}
+}
+
+func gray16TransparentPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(width))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(height))
+	ihdr[8] = 16
+	ihdr[9] = 0
+
+	// Transparent gray value 1 does not occur in the zero pixels, so the
+	// decoded image is opaque and only the decode budget can skip it.
+	trns := make([]byte, 2)
+	binary.BigEndian.PutUint16(trns, 1)
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	row := make([]byte, 1+width*2)
+	for range height {
+		if _, err := zw.Write(row); err != nil {
+			t.Fatalf("compress PNG row: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("finish PNG pixel data: %v", err)
+	}
+
+	out := append([]byte{}, pngSignature...)
+	out = append(out, pngChunk("IHDR", ihdr)...)
+	out = append(out, pngChunk("tRNS", trns)...)
+	out = append(out, pngChunk("IDAT", compressed.Bytes())...)
+	out = append(out, pngChunk("IEND", nil)...)
+	return out
 }
 
 // rgbView makes png.Encode write an 8-bit RGB PNG from a cheap gray buffer.

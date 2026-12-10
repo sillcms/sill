@@ -31,7 +31,7 @@ func placeholder(data []byte, mime string) (hash, dominant string) {
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 ||
-		int64(cfg.Width)*int64(cfg.Height)*decodedBytesPerPixel(cfg.ColorModel) > placeholderMaxBytes {
+		int64(cfg.Width)*int64(cfg.Height)*decodedBytesPerPixel(mime, cfg.ColorModel) > placeholderMaxBytes {
 		return "", ""
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
@@ -52,8 +52,19 @@ func placeholder(data []byte, mime string) (hash, dominant string) {
 }
 
 // decodedBytesPerPixel is how many bytes the standard decoders use per pixel
-// for model, rounded up. YCbCr counts as 4:4:4, the largest JPEG layout.
-func decodedBytesPerPixel(model color.Model) int64 {
+// for model, rounded up. PNG grayscale is budgeted as its tRNS expansion:
+// DecodeConfig stops before tRNS for non-paletted PNGs, but Decode honors it
+// and returns NRGBA or NRGBA64. YCbCr counts as 4:4:4, the largest JPEG layout.
+// https://go.dev/src/image/png/reader.go
+func decodedBytesPerPixel(mime string, model color.Model) int64 {
+	if mime == "image/png" {
+		switch model {
+		case color.GrayModel:
+			return 4
+		case color.Gray16Model:
+			return 8
+		}
+	}
 	if _, ok := model.(color.Palette); ok {
 		return 1
 	}
