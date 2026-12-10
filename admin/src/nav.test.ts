@@ -1,6 +1,8 @@
 /// <reference types="bun" />
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
-import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, navGroups } from './nav';
+import { entryKeys } from './entries';
+import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, invalidateEntryWrites, navGroups, shellKeys } from './nav';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -88,6 +90,24 @@ describe('entryIdFromPath', () => {
     expect(entryIdFromPath('/entries/abc')).toBe('abc');
     expect(entryIdFromPath('/entries')).toBeUndefined();
     expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
+  });
+});
+
+describe('invalidateEntryWrites', () => {
+  test('invalidates entry lists and shell counts in every language, not the shell site', () => {
+    const client = new QueryClient();
+    const listKey = entryKeys.list({ page: 1 });
+    client.setQueryData(listKey, []);
+    client.setQueryData(shellKeys.counts('en'), counts);
+    client.setQueryData(shellKeys.counts('de'), counts);
+    client.setQueryData(shellKeys.site, {});
+
+    invalidateEntryWrites(client);
+
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.counts('en'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.counts('de'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(shellKeys.site)?.isInvalidated).toBe(false);
   });
 });
 
