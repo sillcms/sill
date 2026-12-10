@@ -157,6 +157,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
+		if err := recordChangeTx(ctx, tx, id, editor, in.revisionNote(opts.Autosave)); err != nil {
+			return Entry{}, err
+		}
 		var editorID *uuid.UUID
 		if editor != nil {
 			editorID = &editor.ID

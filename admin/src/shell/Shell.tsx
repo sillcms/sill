@@ -77,6 +77,13 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 }
 
 const ActionSlot = createContext<HTMLElement | null>(null);
+const ContentLanguage = createContext<string | undefined>(undefined);
+
+// The language the top bar set for content; undefined until the site's
+// languages have loaded.
+export function useContentLanguage(): string | undefined {
+  return useContext(ContentLanguage);
+}
 
 // A screen renders its primary action through this, and the top bar shows it.
 export function PageAction({ children }: { children: ReactNode }) {
@@ -110,6 +117,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
 
   return (
     <ActionSlot.Provider value={actionSlot}>
+      <ContentLanguage.Provider value={lang ?? site.data?.languages[0]?.code}>
       <div className="shell">
         <Sidebar groups={groups} user={user} slim={sidebar === 'slim'} pathname={location.pathname} type={type} />
         <BaseDialog.Root open={drawerOpen} onOpenChange={(open: boolean) => setDrawerOpen(open)}>
@@ -147,6 +155,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
           <main className="shell-page">{children}</main>
         </div>
       </div>
+      </ContentLanguage.Provider>
     </ActionSlot.Provider>
   );
 }

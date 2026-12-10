@@ -22,13 +22,15 @@ export function SortHeader({
   children,
   sorted,
   onSort,
+  className,
 }: {
   children: ReactNode;
   sorted?: SortDirection;
   onSort: () => void;
+  className?: string;
 }) {
   return (
-    <th {...(sorted && { 'aria-sort': sorted })}>
+    <th className={className} {...(sorted && { 'aria-sort': sorted })}>
       <button type="button" className="ui-sort" onClick={onSort}>
         {children}
         {sorted === 'ascending' && <ArrowUp size={12} className="ui-icon" aria-hidden />}

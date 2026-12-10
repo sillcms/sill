@@ -1,0 +1,127 @@
+import { z } from 'zod';
+import type { EntrySort, EntryStatus } from './entries';
+
+// The kit's stage colours: idea amber, draft blue, review violet, published
+// green. Scheduled reads as waiting like review, private as set aside like an
+// idea, and trash is neutral.
+export type StageTone = 'idea' | 'draft' | 'review' | 'published' | 'trash';
+
+export const STAGES: Record<EntryStatus, { label: string; tone: StageTone }> = {
+  draft: { label: 'Draft', tone: 'draft' },
+  scheduled: { label: 'Scheduled', tone: 'review' },
+  published: { label: 'Published', tone: 'published' },
+  private: { label: 'Private', tone: 'idea' },
+  trash: { label: 'Trash', tone: 'trash' },
+};
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+// "2 min ago", "3 h ago", "Yesterday", then a date: "Dec 5", or "Dec 5, 2025"
+// in another year.
+export function relativeTime(iso: string, now: Date): string {
+  const then = new Date(iso);
+  const ago = now.getTime() - then.getTime();
+  if (ago < MINUTE) return 'Just now';
+  if (ago < HOUR) return `${Math.floor(ago / MINUTE)} min ago`;
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (ago < 24 * HOUR && then.getTime() >= startOfToday) return `${Math.floor(ago / HOUR)} h ago`;
+  if (then.getTime() >= startOfToday - 24 * HOUR) return 'Yesterday';
+  return then.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+}
+
+export type SortField = 'updated_at' | 'created_at' | 'title' | 'publish_date';
+
+export const SORT_FIELDS: Array<{ value: SortField; label: string }> = [
+  { value: 'updated_at', label: 'Updated' },
+  { value: 'created_at', label: 'Created' },
+  { value: 'title', label: 'Name' },
+  { value: 'publish_date', label: 'Publish date' },
+];
+
+export function splitSort(sort: EntrySort | undefined): { field: SortField; descending: boolean } {
+  const value = sort ?? '-updated_at';
+  const descending = value.startsWith('-');
+  const field = SORT_FIELDS.find((f) => f.value === value.replace(/^-/, ''))?.value ?? 'updated_at';
+  return { field, descending };
+}
+
+export function joinSort(field: SortField, descending: boolean): EntrySort {
+  switch (field) {
+    case 'updated_at':
+      return descending ? '-updated_at' : 'updated_at';
+    case 'created_at':
+      return descending ? '-created_at' : 'created_at';
+    case 'title':
+      return descending ? '-title' : 'title';
+    case 'publish_date':
+      return descending ? '-publish_date' : 'publish_date';
+  }
+}
+
+export const COLUMN_IDS = ['stage', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
+export type ColumnId = (typeof COLUMN_IDS)[number];
+
+export const COLUMN_LABELS: Record<ColumnId, string> = {
+  stage: 'Stage',
+  note: 'Revision note',
+  by: 'Updated by',
+  updated: 'Updated',
+  tags: 'Tags',
+  lang: 'Language',
+  published: 'Publish date',
+};
+
+const ColumnSchema = z.object({ id: z.enum(COLUMN_IDS), shown: z.boolean() });
+
+export type Column = z.infer<typeof ColumnSchema>;
+
+export const DEFAULT_COLUMNS: Column[] = COLUMN_IDS.map((id) => ({
+  id,
+  shown: id === 'stage' || id === 'note' || id === 'by' || id === 'updated',
+}));
+
+// Stored column choices, kept only when they still name every column once;
+// otherwise the defaults, so a column added later is never lost.
+export function parseColumns(stored: string | null): Column[] {
+  if (!stored) return DEFAULT_COLUMNS;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stored);
+  } catch {
+    return DEFAULT_COLUMNS;
+  }
+  const parsed = z.array(ColumnSchema).safeParse(raw);
+  if (!parsed.success) return DEFAULT_COLUMNS;
+  const ids = parsed.data.map((c) => c.id);
+  if (ids.length !== COLUMN_IDS.length || new Set(ids).size !== ids.length) return DEFAULT_COLUMNS;
+  return parsed.data;
+}
+
+export function moveColumn(columns: readonly Column[], id: ColumnId, by: -1 | 1): Column[] {
+  const from = columns.findIndex((c) => c.id === id);
+  const to = from + by;
+  const next = [...columns];
+  const moving = next[from];
+  if (from < 0 || to < 0 || to >= next.length || !moving) return next;
+  next.splice(from, 1);
+  next.splice(to, 0, moving);
+  return next;
+}
+
+// "48 entries", "1 entry".
+export function entryCount(total: number): string {
+  return `${total} ${total === 1 ? 'entry' : 'entries'}`;
+}
+
+// A new entry gets a placeholder slug the editor renames; the suffix keeps
+// two quick "New" clicks from colliding.
+export function untitledSlug(random: () => number = Math.random): string {
+  return `untitled-${Math.floor(random() * 36 ** 6)
+    .toString(36)
+    .padStart(6, '0')}`;
+}
