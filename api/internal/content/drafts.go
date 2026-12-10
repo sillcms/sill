@@ -262,12 +262,12 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 // foldDraftTx moves a working draft into the entry, keeping the replaced
 // content as a revision. It is used when the entry stops being public, after
 // which edits go to the entry directly.
-func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry) (Entry, error) {
+func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
 	d, ok, err := takeDraftTx(ctx, tx, e.ID)
 	if err != nil || !ok {
 		return e, err
 	}
-	if err := s.saveRevisionTx(ctx, tx, e, d.in, nil); err != nil {
+	if err := s.saveRevisionTx(ctx, tx, e, d.in, editor); err != nil {
 		return Entry{}, err
 	}
 	return applyTx(ctx, tx, e.ID, d.in)

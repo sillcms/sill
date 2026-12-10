@@ -9,6 +9,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/redirects"
 )
 
 const (
@@ -130,6 +131,11 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 // in the default language, since that makes it the group's source.
 func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Entry, error) {
+		// Language changes take this lock too, so the default language cannot
+		// move between the check below and the update.
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Entry{}, err
+		}
 		// The handler authorises on an earlier read that a concurrent publish
 		// or reassignment can make stale, so the locked row decides.
 		e, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))

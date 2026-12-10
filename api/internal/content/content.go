@@ -553,12 +553,21 @@ func ValidStatus(status string) bool {
 	return statuses[status]
 }
 
-// SetStatus publishes, schedules, unpublishes or trashes an entry.
+// SetStatus publishes, schedules, unpublishes or trashes an entry for an
+// internal caller; see SetStatusAs.
 func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requestedPublishAt ...*time.Time) (Entry, error) {
 	var publishAt *time.Time
 	if len(requestedPublishAt) > 0 {
 		publishAt = requestedPublishAt[0]
 	}
+	return s.SetStatusAs(ctx, id, status, publishAt, nil)
+}
+
+// SetStatusAs publishes, schedules, unpublishes or trashes an entry. u is
+// recorded as the editor of a working draft that taking the entry off the
+// public site folds into it, and of the source change that flags its
+// translations. It does not check u's permissions.
+func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
 	if !ValidStatus(status) {
 		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
@@ -568,7 +577,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 	if status == "scheduled" && !publishAt.After(time.Now()) {
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
-	return s.write(ctx, id, nil, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
@@ -578,7 +587,7 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.
-		return s.foldDraftTx(ctx, tx, e)
+		return s.foldDraftTx(ctx, tx, e, u)
 	})
 }
 

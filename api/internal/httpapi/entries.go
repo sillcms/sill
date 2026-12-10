@@ -246,7 +246,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatus(c.Context(), id, body.Status, body.PublishAt)
+		e, err := d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
 		if err != nil {
 			return err
 		}
