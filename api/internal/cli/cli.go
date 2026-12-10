@@ -53,9 +53,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	case "users":
-		if len(args) >= 2 && args[1] == "list" {
+		switch {
+		case len(args) >= 2 && args[1] == "list":
 			err = listUsers(args[2:], stdout, stderr)
-		} else {
+		case len(args) >= 2 && args[1] == "import":
+			err = importUsersCommand(args[2:], stdout, stderr)
+		default:
 			printMainUsage(stderr)
 			return 2
 		}
@@ -100,6 +103,7 @@ Commands:
   user create --email <email> --name <name> --role <administrator|editor|author|contributor>
   user reset-link [--admin-url <url>] <email>
   users list
+  users import <wp-users.json>
   user set-role <email> <role>
   entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]
   entries export [--lang <code>]
