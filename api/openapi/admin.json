@@ -5464,7 +5464,7 @@
       "post": {
         "operationId": "startExport",
         "summary": "Start a content export",
-        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. The file is JSON lines in the format `sill entries import` reads. 422 when nothing matches, and for wxr, which is not available yet. Needs exports:manage (administrators).",
+        "description": "Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts only with include_drafts. json writes JSON lines in the format `sill entries import` reads; with include_media it writes a zip of entries.jsonl and media.jsonl. wxr writes WordPress eXtended RSS 1.2 with entry bodies as HTML, and with include_media adds each live media item as an attachment. include_media adds media records only, not the files. 422 when nothing matches. Needs exports:manage (administrators).",
         "tags": [
           "exports"
         ],
@@ -5584,9 +5584,20 @@
         ],
         "responses": {
           "200": {
-            "description": "JSON lines, one entry per line",
+            "description": "JSON lines with one entry per line, a zip of entries.jsonl and media.jsonl, or a WXR file, as the run's format and include_media chose",
             "content": {
               "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/xml": {
                 "schema": {
                   "type": "string"
                 }
@@ -9541,6 +9552,10 @@
           },
           "include_drafts": {
             "type": "boolean"
+          },
+          "include_media": {
+            "type": "boolean",
+            "description": "Add the records of all live media items (not the files)"
           }
         }
       },
@@ -9580,7 +9595,8 @@
             "required": [
               "types",
               "langs",
-              "include_drafts"
+              "include_drafts",
+              "include_media"
             ],
             "properties": {
               "types": {
@@ -9602,6 +9618,9 @@
                 "description": "Language codes; empty means every language"
               },
               "include_drafts": {
+                "type": "boolean"
+              },
+              "include_media": {
                 "type": "boolean"
               }
             }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path"
 	"slices"
 	"time"
 
@@ -42,11 +43,13 @@ func (e ValidationError) Error() string { return e.Msg }
 func (e ValidationError) ValidationField() string { return e.Field }
 
 // Filters choose the entries an export holds. Empty Types or Langs mean all.
-// Trashed entries are never exported.
+// Trashed entries are never exported. IncludeMedia adds the record of every
+// live media item, not the files.
 type Filters struct {
 	Types         []string `json:"types"`
 	Langs         []string `json:"langs"`
 	IncludeDrafts bool     `json:"include_drafts"`
+	IncludeMedia  bool     `json:"include_media"`
 }
 
 type Input struct {
@@ -191,6 +194,20 @@ func (s *Store) Create(ctx context.Context, userID uuid.UUID, in Input) (Run, er
 	})
 }
 
+// File returns the download name and content type of a run's file: JSON
+// lines, a zip of entries.jsonl and media.jsonl for json with media, or WXR.
+func (r Run) File() (name, contentType string) {
+	name = "export-" + r.CreatedAt.UTC().Format("20060102-150405")
+	switch path.Ext(r.fileKey) {
+	case ".xml":
+		return name + ".xml", "application/xml"
+	case ".zip":
+		return name + ".zip", "application/zip"
+	default:
+		return name + ".jsonl", "application/x-ndjson"
+	}
+}
+
 // Open returns a downloadable run's file. The caller closes the reader.
 func (s *Store) Open(ctx context.Context, id uuid.UUID) (Run, io.ReadCloser, error) {
 	r, err := s.Get(ctx, id)
@@ -212,9 +229,7 @@ func (s *Store) Open(ctx context.Context, id uuid.UUID) (Run, io.ReadCloser, err
 
 func (in *Input) validate() error {
 	switch in.Format {
-	case "json":
-	case "wxr":
-		return ValidationError{Msg: "wxr exports are not available yet; use json", Field: "format"}
+	case "json", "wxr":
 	default:
 		return ValidationError{Msg: "format must be json or wxr", Field: "format"}
 	}
