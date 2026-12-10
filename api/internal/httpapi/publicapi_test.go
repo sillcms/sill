@@ -447,7 +447,7 @@ func TestPublicAPIOmitsInactiveLanguageTranslations(t *testing.T) {
 	if got := decodePublicAPIBody(t, raw)["data"].(map[string]any)["translations"].([]any); len(got) != 0 {
 		t.Errorf("detail translations = %v, want none", got)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang="+lang, "", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?resolve_media=true&lang="+lang, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, body %s", status, raw)
 	}
@@ -504,6 +504,28 @@ func TestPublicAPIMediaTextKeepsDecorativeImageAltEmpty(t *testing.T) {
 	}
 	entry := decodePublicAPIBody(t, raw)["data"].(map[string]any)
 	image := entry["body"].([]any)[0].(map[string]any)
+	assertDecorativeLibraryImage(t, image)
+
+	// The static export builds entry pages from the list and asks it for the
+	// same media text and placeholders.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?resolve_media=true&lang="+lang, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d, body %s", status, raw)
+	}
+	var listed map[string]any
+	for _, item := range decodePublicAPIBody(t, raw)["data"].([]any) {
+		if item.(map[string]any)["slug"] == "decorative-media" {
+			listed = item.(map[string]any)
+		}
+	}
+	if listed == nil {
+		t.Fatalf("list has no decorative-media entry: %s", raw)
+	}
+	assertDecorativeLibraryImage(t, listed["body"].([]any)[0].(map[string]any))
+}
+
+func assertDecorativeLibraryImage(t *testing.T, image map[string]any) {
+	t.Helper()
 	if image["alt"] != "" {
 		t.Fatalf("decorative image alt = %v, want empty", image["alt"])
 	}

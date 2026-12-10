@@ -9,12 +9,16 @@ import (
 )
 
 // An image is read at up to placeholderSamples points per side and averaged
-// into up to placeholderGrid cells per side before it is encoded.
+// into up to placeholderGrid cells per side before it is encoded. Images whose
+// decoded pixels would take more than placeholderMaxBytes get no placeholder:
+// the decoders expand the whole image in memory, and a small, highly
+// compressed PNG can still describe tens of millions of pixels.
 const (
-	placeholderGrid    = 32
-	placeholderSamples = 256
-	blurhashX          = 4
-	blurhashY          = 3
+	placeholderGrid     = 32
+	placeholderSamples  = 256
+	placeholderMaxBytes = 64 << 20
+	blurhashX           = 4
+	blurhashY           = 3
 )
 
 // placeholder computes the blurhash and dominant colour ("#rrggbb") of a JPEG
@@ -25,8 +29,19 @@ func placeholder(data []byte, mime string) (hash, dominant string) {
 	if mime != "image/jpeg" && mime != "image/png" {
 		return "", ""
 	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 ||
+		int64(cfg.Width)*int64(cfg.Height)*decodedBytesPerPixel(cfg.ColorModel) > placeholderMaxBytes {
+		return "", ""
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
+		return "", ""
+	}
+	// Every pixel is checked, not only the sampled ones, so a transparent
+	// area between sample points still skips the placeholder. The standard
+	// decoders all return image types with an Opaque method.
+	if o, ok := img.(interface{ Opaque() bool }); !ok || !o.Opaque() {
 		return "", ""
 	}
 	grid, gw, gh, dominantColor, ok := sampleImage(img)
@@ -36,8 +51,27 @@ func placeholder(data []byte, mime string) (hash, dominant string) {
 	return blurhash(grid, gw, gh), dominantColor
 }
 
-// sampleImage reads at most placeholderSamples points per side, so the cost
-// stays flat for large uploads, and averages them into a grid of at most
+// decodedBytesPerPixel is how many bytes the standard decoders use per pixel
+// for model, rounded up. YCbCr counts as 4:4:4, the largest JPEG layout.
+func decodedBytesPerPixel(model color.Model) int64 {
+	if _, ok := model.(color.Palette); ok {
+		return 1
+	}
+	switch model {
+	case color.GrayModel, color.AlphaModel:
+		return 1
+	case color.Gray16Model, color.Alpha16Model:
+		return 2
+	case color.YCbCrModel:
+		return 3
+	case color.RGBA64Model, color.NRGBA64Model:
+		return 8
+	}
+	return 4
+}
+
+// sampleImage reads at most placeholderSamples points per side, so the
+// sampling cost stays flat once an image is decoded, and averages them into a grid of at most
 // placeholderGrid cells per side. The dominant colour is the mean of the
 // fullest bucket when each channel is cut to its top four bits.
 func sampleImage(img image.Image) (grid [][3]float64, gw, gh int, dominant string, ok bool) {
@@ -60,9 +94,6 @@ func sampleImage(img image.Image) (grid [][3]float64, gw, gh int, dominant strin
 		for sx := range sw {
 			x := b.Min.X + sx*w/sw
 			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-			if c.A != 0xff {
-				return nil, 0, 0, "", false
-			}
 			cell := (sy*gh/sh)*gw + sx*gw/sw
 			grid[cell][0] += float64(c.R)
 			grid[cell][1] += float64(c.G)

@@ -89,7 +89,12 @@ function mockCMS(): Server {
     if (path === `${apiPrefix}/settings`) return json(res, { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } } } });
     if (path === `${apiPrefix}/entries`) {
       const type = url.searchParams.get("type") ?? "";
-      const data = [home, entry].filter((candidate) => !type || candidate.type === type);
+      // Like the real API, the list fills body images from the media library
+      // only when asked to.
+      const resolved = url.searchParams.get("resolve_media") === "true";
+      const data = [home, entry]
+        .filter((candidate) => !type || candidate.type === type)
+        .map((candidate) => (resolved ? candidate : { ...candidate, body: candidate.body.map((block) => ({ ...block, dominant_color: undefined })) }));
       return json(res, { data, next_cursor: null, counts: { en: 1 } });
     }
     if (path.startsWith(`${apiPrefix}/entries/`)) {

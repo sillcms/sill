@@ -7,7 +7,6 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"strings"
 	"testing"
 )
 
@@ -33,12 +32,45 @@ func filled(w, h int, at func(x, y int) color.NRGBA) *image.NRGBA {
 func TestPlaceholderSolidColour(t *testing.T) {
 	red := filled(40, 30, func(int, int) color.NRGBA { return color.NRGBA{255, 0, 0, 255} })
 	hash, dominant := placeholder(encodePNG(t, red), "image/png")
-	// 4x3 components ("L"), then the DC colour 0xff0000 after the AC scale.
-	dc := string(encode83(nil, 0xff0000, 4))
-	if len(hash) != 28 || hash[0] != 'L' || hash[2:6] != dc || dominant != "#ff0000" {
-		t.Fatalf("placeholder = %q %q, want L?%s... #ff0000", hash, dominant, dc)
+	// Fixed vectors come from a separate port of the woltapp reference encoder
+	// run on the same 32x30 grid, so they do not reuse encode83 or blurhash.
+	want := "LATI:j|cfQ|c|co1fQo1fQfQfQfQ"
+	if hash != want || dominant != "#ff0000" {
+		t.Fatalf("placeholder = %q %q, want %q #ff0000", hash, dominant, want)
 	}
 }
+
+func TestPlaceholderSkipsTransparencyBetweenSamples(t *testing.T) {
+	// At 1024 wide only every fourth column is sampled; (1,0) is not.
+	img := filled(1024, 300, func(x, y int) color.NRGBA {
+		if x == 1 && y == 0 {
+			return color.NRGBA{}
+		}
+		return color.NRGBA{10, 20, 30, 255}
+	})
+	if hash, dominant := placeholder(encodePNG(t, img), "image/png"); hash != "" || dominant != "" {
+		t.Fatalf("placeholder = %q %q, want none for an unsampled transparent pixel", hash, dominant)
+	}
+}
+
+func TestPlaceholderSkipsImagesTooLargeToDecode(t *testing.T) {
+	// A uniform 12000x3333 PNG compresses to a small upload but decodes to
+	// about 160 MB of RGBA, over the placeholder budget.
+	big := image.NewGray(image.Rect(0, 0, 12000, 3333))
+	data := encodePNG(t, &rgbView{big})
+	if len(data) > 1<<20 {
+		t.Fatalf("test PNG is %d bytes, want a small upload", len(data))
+	}
+	if hash, dominant := placeholder(data, "image/png"); hash != "" || dominant != "" {
+		t.Fatalf("placeholder = %q %q, want none above the decode budget", hash, dominant)
+	}
+}
+
+// rgbView makes png.Encode write an 8-bit RGB PNG from a cheap gray buffer.
+type rgbView struct{ *image.Gray }
+
+func (rgbView) ColorModel() color.Model { return color.RGBAModel }
+func (v rgbView) Opaque() bool          { return true }
 
 func TestPlaceholderDominantColourIsTheLargestArea(t *testing.T) {
 	// Three quarters blue, one quarter white: the mean would be a pale blue.
@@ -52,9 +84,8 @@ func TestPlaceholderDominantColourIsTheLargestArea(t *testing.T) {
 	if dominant != "#0000c8" {
 		t.Fatalf("dominant = %q, want #0000c8", dominant)
 	}
-	flat, _ := placeholder(encodePNG(t, filled(64, 64, func(int, int) color.NRGBA { return color.NRGBA{0, 0, 200, 255} })), "image/png")
-	if len(hash) != 28 || strings.IndexByte(base83Chars, hash[1]) <= strings.IndexByte(base83Chars, flat[1]) {
-		t.Fatalf("hash = %q, want a larger AC scale than the flat image's %q", hash, flat)
+	if want := "L=F$Z304?ZM~ogWCj[azfQfQfQfQ"; hash != want {
+		t.Fatalf("hash = %q, want %q", hash, want)
 	}
 }
 

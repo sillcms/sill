@@ -36,6 +36,16 @@
           },
           {
             "$ref": "#/components/parameters/CursorQuery"
+          },
+          {
+            "name": "resolve_media",
+            "in": "query",
+            "required": false,
+            "description": "When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {

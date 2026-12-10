@@ -461,6 +461,8 @@ export interface operations {
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];
+                /** @description When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query. */
+                resolve_media?: boolean;
             };
             header?: never;
             path?: never;
