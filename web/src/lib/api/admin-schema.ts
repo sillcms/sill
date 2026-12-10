@@ -163,6 +163,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/translation/up-to-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a translation as up to date with its source
+         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.
+         */
+        post: operations["markTranslationUpToDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/revisions": {
         parameters: {
             query?: never;
@@ -1034,6 +1054,26 @@ export interface paths {
         patch: operations["updateLanguage"];
         trace?: never;
     };
+    "/api/v1/admin/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Translation groups with every language's state
+         * @description Lists translation groups that have an entry outside the trash, most recently edited first (working drafts included), each with every active language's state, so one request fills an overview page. Filters combine with AND. A type other than post or page, a missing that is not an active language or a source_changed that is not boolean is a 422.
+         */
+        get: operations["translationOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/translations/summary": {
         parameters: {
             query?: never;
@@ -1530,7 +1570,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List users */
+        /**
+         * List users
+         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.
+         */
         get: operations["listUsers"];
         put?: never;
         /** Create a user */
@@ -1555,7 +1598,11 @@ export interface paths {
         delete: operations["deleteUser"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a user's role, publishing permission or both in one save
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.
+         */
+        patch: operations["updateUser"];
         trace?: never;
     };
     "/api/v1/admin/users/{id}/role": {
@@ -1569,6 +1616,63 @@ export interface paths {
         /** Change a user's role */
         put: operations["setUserRole"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate a user
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
+         */
+        post: operations["deactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a deactivated user sign in again
+         * @description Revoked sessions and tokens stay revoked.
+         */
+        post: operations["reactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email the user a password reset link */
+        post: operations["sendUserPasswordReset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2512,6 +2616,8 @@ export interface components {
         };
         TranslationProgress: {
             lang: string;
+            /** @description The language's display name. */
+            name: string;
             /** @description True when an entry exists in this language, including one the caller cannot access. */
             entry_exists: boolean;
             /**
@@ -2519,6 +2625,35 @@ export interface components {
              * @description Present when an entry exists in this language and the caller may access it.
              */
             entry_id?: string;
+            /** @description Present with entry_id; a published entry's working draft title when it has one. */
+            title?: string;
+            /**
+             * @description The entry's publication status; present with entry_id.
+             * @enum {string}
+             */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /**
+             * Format: date-time
+             * @description Present with entry_id; the later of the entry's and its working draft's update time.
+             */
+            updated_at?: string;
+            /** @description Present with entry_id: the user who last edited the working draft, else who made the latest recorded content change, else the author. */
+            translator?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /**
+             * Format: date-time
+             * @description Present when source_changed: when the latest source change that flagged this entry was made. Absent for a translation flagged before the server recorded flagging changes, until the source changes again.
+             */
+            source_changed_at?: string;
+            /** @description Present when source_changed: the user who made that source change; absent when it had no user, or when source_changed_at is absent. */
+            source_changed_by?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
             /**
              * @description Present for languages without an entry and entries the caller may access; omitted for an inaccessible entry.
              * @enum {string}
@@ -2526,6 +2661,17 @@ export interface components {
             translation_status?: "not_started" | "in_progress" | "needs_review" | "done";
             /** @description Present with translation_status; omitted for an inaccessible entry. */
             source_changed?: boolean;
+        };
+        TranslationGroupOverview: {
+            /** Format: uuid */
+            translation_group: string;
+            /**
+             * @description The default-language entry's type, or the oldest entry's when the group has none.
+             * @enum {string}
+             */
+            type: "post" | "page";
+            /** @description Every active language, default first. */
+            languages: components["schemas"]["TranslationProgress"][];
         };
         Translation: {
             lang: string;
@@ -2918,6 +3064,23 @@ export interface components {
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
+        DirectoryUser: components["schemas"]["User"] & {
+            /** @description Whether the user can publish now: their role allows it and publishing was not withdrawn */
+            can_publish: boolean;
+            /** Format: date-time */
+            deactivated_at: string | null;
+            /**
+             * Format: date-time
+             * @description Latest admin session activity or successful sign-in
+             */
+            last_active_at: string | null;
+        };
+        Person: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            role: components["schemas"]["Role"];
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -3394,6 +3557,17 @@ export interface components {
         };
     };
     responses: {
+        /** @description The user as the directory shows them */
+        DirectoryUser: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["DirectoryUser"];
+                };
+            };
+        };
         /** @description Malformed request, such as invalid JSON or an invalid id */
         BadRequest: {
             headers: {
@@ -4010,6 +4184,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    markTranslationUpToDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -6128,6 +6332,42 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    translationOverview: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                type?: components["parameters"]["TypeQuery"];
+                /** @description Language code: lists only groups with no entry outside the trash in this language */
+                missing?: string;
+                /** @description true lists only groups with a translation whose source changed; false excludes them */
+                source_changed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationGroupOverview"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     translationSummary: {
         parameters: {
             query?: never;
@@ -7154,6 +7394,11 @@ export interface operations {
     listUsers: {
         parameters: {
             query?: {
+                /** @description Case-insensitive substring of the name or email (name only in the people search) */
+                q?: string;
+                role?: components["schemas"]["Role"];
+                /** @description Directory only; omit for both */
+                status?: "active" | "deactivated";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -7171,13 +7416,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["User"][];
+                        data: components["schemas"]["DirectoryUser"][] | components["schemas"]["Person"][];
+                        /** Format: int64 */
+                        total: number;
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -7247,6 +7495,33 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    updateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    role?: components["schemas"]["Role"];
+                    can_publish?: boolean;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setUserRole: {
         parameters: {
             query?: never;
@@ -7282,6 +7557,80 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    deactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendUserPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The email is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listAllTokens: {

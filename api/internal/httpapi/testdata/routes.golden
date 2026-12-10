@@ -53,6 +53,7 @@ GET /api/v1/admin/entries/:id/terms 2
 GET /api/v1/admin/settings 2
 GET /api/v1/admin/languages 2
 GET /api/v1/admin/translations/summary 2
+GET /api/v1/admin/translations 2
 GET /api/v1/admin/integrations 2
 GET /api/v1/admin/backups 2
 GET /api/v1/admin/backups/status 2
@@ -138,6 +139,7 @@ POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/languages 3
+POST /api/v1/admin/entries/:id/translation/up-to-date 2
 POST /api/v1/admin/backups 3
 POST /api/v1/admin/backups/drills 3
 POST /api/v1/admin/backups/:id/restore 2
@@ -147,6 +149,9 @@ POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/deploys 3
 POST /api/v1/admin/users 3
+POST /api/v1/admin/users/:id/deactivate 2
+POST /api/v1/admin/users/:id/reactivate 2
+POST /api/v1/admin/users/:id/password-reset 2
 POST /api/v1/admin/tokens 3
 POST /api/v1/admin/tokens/:id/rotate 3
 PUT / 2
@@ -222,6 +227,7 @@ PATCH /api/v1/admin/session 1
 PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/languages/:code 2
+PATCH /api/v1/admin/users/:id 2
 PATCH /api/v1/admin/tokens/:id 2
 QUERY / 2
 QUERY /mcp 1

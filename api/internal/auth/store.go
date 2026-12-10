@@ -26,6 +26,9 @@ type User struct {
 	// ReadOnly is set for a token whose access is read: it may only make
 	// requests that change nothing.
 	ReadOnly bool `json:"-"`
+	// PublishingWithdrawn takes both publish capabilities from an author or
+	// editor whose role would otherwise grant them.
+	PublishingWithdrawn bool `json:"-"`
 }
 
 type Token struct {
@@ -86,13 +89,13 @@ func (s *Store) EnableSessionRotation(secret string) error {
 	return nil
 }
 
-const userCols = `id, email, name, role, created_at, updated_at`
+const userCols = `id, email, name, role, created_at, updated_at, NOT can_publish`
 const tokenCols = `id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	var role string
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	u.Role = Role(role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
@@ -149,43 +152,8 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 
 // UpdateUserRole changes a user's role and signs out their browser sessions.
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
-	if !role.Valid() {
-		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
-	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
-		var previous Role
-		if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
-			return User{}, ErrNotFound
-		} else if err != nil {
-			return User{}, err
-		}
-		if role != RoleAdministrator {
-			if err := keepAnAdministrator(ctx, tx, id); err != nil {
-				return User{}, err
-			}
-		}
-		u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
-			WHERE id = $1 RETURNING `+userCols, id, string(role)))
-		if err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if !u.Has(CapEntriesPublishOwn) {
-			if err := unscheduleEntries(ctx, tx, id); err != nil {
-				return User{}, err
-			}
-		}
-		if roleRank(role) < roleRank(previous) {
-			if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
-				return User{}, err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
-				return User{}, err
-			}
-		}
-		return u, nil
+		return updateUserTx(ctx, tx, id, UserChange{Role: &role})
 	})
 }
 
@@ -233,11 +201,11 @@ func unscheduleEntries(ctx context.Context, tx pgx.Tx, authorID uuid.UUID) error
 	return err
 }
 
-// keepAnAdministrator refuses a change that would take away the last
+// keepAnAdministrator refuses a change that would take away the last active
 // administrator. Locking every administrator row makes concurrent demotions
 // wait for each other, so two of them cannot both see a second admin.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
 	if err != nil {
 		return err
 	}
@@ -245,12 +213,15 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 	others, isAdmin := 0, false
 	for rows.Next() {
 		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var active bool
+		if err := rows.Scan(&id, &active); err != nil {
 			return err
 		}
-		if id == leaving {
+		switch {
+		case !active:
+		case id == leaving:
 			isAdmin = true
-		} else {
+		default:
 			others++
 		}
 	}
@@ -258,7 +229,7 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 		return err
 	}
 	if isAdmin && others == 0 {
-		return ValidationError{Msg: "at least one administrator must remain"}
+		return ValidationError{Msg: "at least one active administrator must remain"}
 	}
 	return nil
 }
@@ -312,9 +283,10 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	row := s.pool.QueryRow(ctx, `WITH t AS (
 		SELECT t.token_hash,
 			t.id, t.user_id, t.name, t.token_prefix, t.token_last4, t.access, t.scopes, t.last_used_at, t.expires_at, t.created_at,
-			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated
+			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated,
+			NOT u.can_publish AS withdrawn
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1
+		WHERE t.token_hash = $1 AND u.deactivated_at IS NULL
 			AND (t.expires_at IS NULL OR t.expires_at > now())
 			AND ($2::bigint = 0 OR t.created_at > now() - $2::bigint * interval '1 microsecond')
 	), touched AS (
@@ -323,7 +295,7 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 			AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
 	)
 	SELECT token_hash, id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at,
-		uid, email, uname, role, ucreated, uupdated FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
+		uid, email, uname, role, ucreated, uupdated, withdrawn FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
 
 	var storedHash []byte
 	var tok Token
@@ -331,7 +303,7 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	var role, access string
 	err := row.Scan(&storedHash,
 		&tok.ID, &tok.UserID, &tok.Name, &tok.Prefix, &tok.Last4, &access, &tok.Scopes, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
 	}
