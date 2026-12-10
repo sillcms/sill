@@ -61,6 +61,9 @@ GET /api/v1/admin/backups/drills/:id 2
 GET /api/v1/admin/backups/:id 2
 GET /api/v1/admin/backups/:id/download 2
 GET /api/v1/admin/backups/:id/restore-preview 2
+GET /api/v1/admin/exports 2
+GET /api/v1/admin/exports/:id 2
+GET /api/v1/admin/exports/:id/download 2
 GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
@@ -138,6 +141,7 @@ POST /api/v1/admin/languages 3
 POST /api/v1/admin/backups 3
 POST /api/v1/admin/backups/drills 3
 POST /api/v1/admin/backups/:id/restore 2
+POST /api/v1/admin/exports 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2

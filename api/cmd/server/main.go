@@ -24,6 +24,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/exports"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
 	"gocms/api/internal/integrations"
@@ -53,6 +54,9 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("config", err)
+	}
+	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
 	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
 	if err != nil {
@@ -117,6 +121,11 @@ func main() {
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
+	exportDriver, err := storage.NewLocal(cfg.ExportDir)
+	if err != nil {
+		fatal("export storage", err)
+	}
+	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
 	mailer, adminURL := newMailer()
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
@@ -126,11 +135,12 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), backups.MaintenancePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			"deploy":        {MaxWorkers: 1},
 			scheduler.Queue: {MaxWorkers: 1},
 			"webhooks":      {MaxWorkers: 4},
+			exports.Queue:   {MaxWorkers: 1},
 			backups.Queue:   {MaxWorkers: 1},
 		},
 		Workers: workers,
@@ -141,6 +151,8 @@ func main() {
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
+	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
+	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -259,7 +271,7 @@ func main() {
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
-		Store:            content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
+		Store:            contentStore,
 		Redirects:        redirectStore,
 		Auth:             authStore,
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
@@ -278,6 +290,7 @@ func main() {
 		Languages:        languages.NewStore(pool, notifier),
 		Integrations:     integrations.NewStore(pool),
 		Backups:          backupStore,
+		Exports:          exports.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 	})

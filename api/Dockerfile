@@ -11,10 +11,10 @@ FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69
 RUN apk add --no-cache ca-certificates postgresql17-client \
   && addgroup -S cms \
   && adduser -S -G cms -H -h /nonexistent cms \
-  && mkdir -p /data/media /data/backups \
-  && chown cms:cms /data/media /data/backups
+  && mkdir -p /data/media /data/site /data/backups /var/lib/cms/exports \
+  && chown cms:cms /data/media /data/site /data/backups /var/lib/cms/exports
 COPY --from=build /out/cms-server /usr/local/bin/cms-server
-ENV MEDIA_DIR=/data/media BACKUP_DIR=/data/backups
+ENV MEDIA_DIR=/data/media EXPORT_DIR=/var/lib/cms/exports BACKUP_DIR=/data/backups
 USER cms
 EXPOSE 8080 8795
 ENTRYPOINT ["cms-server"]

@@ -16,6 +16,7 @@ import (
 	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/exports"
 	"gocms/api/internal/health"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
@@ -47,6 +48,7 @@ type Deps struct {
 	Languages     *languages.Store
 	Integrations  *integrations.Store
 	Backups       *backups.Store
+	Exports       *exports.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
 	// SettingsCache is the in-memory settings snapshot the purge listener
@@ -141,6 +143,7 @@ func New(d Deps) *fiber.App {
 	registerLanguageRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
 	registerBackupRoutes(adm, d)
+	registerExportRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerDeployRoutes(adm, d)
