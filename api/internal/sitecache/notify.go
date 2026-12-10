@@ -270,8 +270,10 @@ func (l *NotifyListener) purgeDurableWithRetry(ctx context.Context, applier purg
 			err = errRedisChangedDuringPurge
 		}
 		if err == nil {
-			l.PurgeGate.trust()
-			return nil
+			err = l.trustIfRedisStable(failures)
+			if err == nil {
+				return nil
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -343,8 +345,22 @@ func (l *NotifyListener) reconcileDurable(ctx context.Context, applier purgeGene
 	if l.failureCount() != failures {
 		return errRedisChangedDuringPurge
 	}
+	if err := l.trustIfRedisStable(failures); err != nil {
+		return err
+	}
 	l.reconciledFailures = failures
+	return nil
+}
+
+// trustIfRedisStable rechecks the failure count after opening the gate: the
+// count is incremented before a failure closes the gate, so a count that still
+// matches cannot have been overwritten by the opening store.
+func (l *NotifyListener) trustIfRedisStable(failures uint64) error {
 	l.PurgeGate.trust()
+	if l.failureCount() != failures {
+		l.PurgeGate.block()
+		return errRedisChangedDuringPurge
+	}
 	return nil
 }
 
