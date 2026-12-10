@@ -122,13 +122,13 @@ func (s *staticFiles) serve(c fiber.Ctx, requestPath string, head bool, notFound
 		}
 		data, readErr := os.ReadFile(file)
 		if readErr == nil {
-			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers)
+			return writeStaticFile(c, fiber.StatusOK, file, data, head, headers, strings.HasPrefix(requestPath, "/_astro/"))
 		}
 	}
 	recordStaticNotFound(notFound, notFoundHit(c, requestPath))
 	if file := s.resolveOne("404.html"); file != "" {
 		if data, readErr := os.ReadFile(file); readErr == nil {
-			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers)
+			return writeStaticFile(c, fiber.StatusNotFound, file, data, head, headers, false)
 		}
 	}
 	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
@@ -147,12 +147,18 @@ func recordStaticNotFound(notFound NotFoundRecorder, hit redirects.NotFoundHit) 
 	cancel()
 }
 
-func writeStaticFile(c fiber.Ctx, status int, file string, data []byte, head bool, headers [][2]string) error {
+// Files under /_astro/ carry a content hash in their names, including the
+// images Astro converts during the build, so they never change.
+func writeStaticFile(c fiber.Ctx, status int, file string, data []byte, head bool, headers [][2]string, hashed bool) error {
 	sum := sha256.Sum256(data)
 	etag := `"` + hex.EncodeToString(sum[:]) + `"`
 	contentType := staticContentType(file, data)
 	c.Set(fiber.HeaderContentType, contentType)
-	c.Set(fiber.HeaderCacheControl, "public, max-age=60")
+	if hashed {
+		c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	} else {
+		c.Set(fiber.HeaderCacheControl, "public, max-age=60")
+	}
 	c.Set(fiber.HeaderETag, etag)
 	applySiteHeaders(c, headers, contentType)
 	if status == fiber.StatusOK && matchesETag(c.Get(fiber.HeaderIfNoneMatch), etag) {

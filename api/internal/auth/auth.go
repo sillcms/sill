@@ -65,11 +65,14 @@ const (
 	CapSettingsManage    Capability = "settings:manage"
 	CapWebhooksManage    Capability = "webhooks:manage"
 	CapIntegrationsRead  Capability = "integrations:read"
+	CapBackupsManage     Capability = "backups:manage"
+	CapExportsManage     Capability = "exports:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
 // authors publish their own work, editors publish everyone's work, and
-// administrators also manage users, tokens, deploys and webhooks.
+// administrators also manage users, tokens, deploys, webhooks, content
+// exports and backups.
 var RoleCapabilities = map[Role]map[Capability]bool{
 	RoleContributor: capabilitySet(
 		CapEntriesRead,
@@ -129,6 +132,8 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapSettingsManage,
 		CapWebhooksManage,
 		CapIntegrationsRead,
+		CapBackupsManage,
+		CapExportsManage,
 	),
 }
 

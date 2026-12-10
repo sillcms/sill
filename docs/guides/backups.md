@@ -4,6 +4,14 @@ A CMS backup has two parts: a PostgreSQL database dump and the uploaded media fi
 
 The scripts use `pg_dump`, `pg_restore` and `psql`. Install PostgreSQL client tools of the same major version as the server or newer. The scripts read database URLs from the environment. Those URLs contain passwords, and the scripts never print them or put them on a command line, where they would be visible in the process list.
 
+## Back up from the admin API
+
+Administrators can take, download, drill and restore backups through the admin API (`/api/v1/admin/backups`, see the [API reference](../reference/api.md)). The API server runs `pg_dump` and `pg_restore` itself; the Docker image includes them. Backup files go to `BACKUP_DIR` (`/data/backups` in the image, a `backups` volume in compose), which is never served publicly, and are deleted after `BACKUP_RETENTION`. Set `BACKUP_INTERVAL`, for example `24h`, for scheduled backups.
+
+These backups hold the database only, like the scripts below. A drill restores a backup into a scratch database on the same server, so the database user needs `CREATEDB`; it also checks that every media file the backup lists can still be read. A restore over the live site needs the confirmation phrase from its preview. It turns on maintenance mode, stops writes (API writes answer `503`, other job queues pause, and it waits for running jobs and open transactions), signs everyone out, backs up the current site first and runs in one transaction, so a failed restore leaves the site unchanged. If the server stops mid-restore, the next start or the hourly backup job lifts the write stop and puts maintenance mode back. It refuses a backup whose applied migrations differ from the site's.
+
+When several API servers run, stop all but one before restoring. The server running the restore waits for every write it already accepted, but another server can accept a request just before the restore starts and save it a moment later, and the restore would discard that change.
+
 ## Run a backup
 
 Export `DATABASE_URL` for the database being backed up. For the compose deployment, derive it from `POSTGRES_PASSWORD` without executing the rest of `.env`:

@@ -237,11 +237,6 @@ func TestMediaTagFromImageHref(t *testing.T) {
 		"https://cdn.example.com/2026/12/" + id + ".webp":  "media:" + id,
 		"http://localhost:8080/media/2026/12/" + id + ".j": "media:" + id,
 		"/media/2026/12/photo.png":                         "",
-		"/media/2026/12/" + id + "-640w.jpg":               "media:" + id,
-		"/media/2026/12/" + id + "-w.jpg":                  "",
-		"/media/2026/12/" + id + "-640.jpg":                "",
-		"/media/2026/12/" + id + "-64x0w.jpg":              "",
-		"/media/2026/12/" + id + "-640w-1.jpg":             "",
 		"/_astro/hero.png":                                 "",
 	} {
 		if got := mediaTag(href); got != want {

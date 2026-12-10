@@ -18,11 +18,13 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/exports"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
 	"gocms/api/internal/integrations"
@@ -35,6 +37,7 @@ import (
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 )
@@ -51,6 +54,9 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("config", err)
+	}
+	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
 	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
 	if err != nil {
@@ -112,22 +118,30 @@ func main() {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
-	river.AddWorker(workers, media.NewSizesWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
 	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
+	exportDriver, err := storage.NewLocal(cfg.ExportDir)
+	if err != nil {
+		fatal("export storage", err)
+	}
+	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
 	mailer, adminURL := newMailer()
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, mailer, adminURL))
 	}
+	backupDriver, err := storage.NewLocal(cfg.BackupDir)
+	if err != nil {
+		fatal("backup storage", err)
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			"deploy":        {MaxWorkers: 1},
 			scheduler.Queue: {MaxWorkers: 1},
 			"webhooks":      {MaxWorkers: 4},
-			// One at a time: a decoded upload can take hundreds of megabytes.
-			media.SizesQueue: {MaxWorkers: 1},
+			exports.Queue:   {MaxWorkers: 1},
+			backups.Queue:   {MaxWorkers: 1},
 		},
 		Workers: workers,
 	})
@@ -137,9 +151,21 @@ func main() {
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
+	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
+	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
+	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
+		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
+		Media: mediaDriver, Maintenance: settingsStore,
+	})
+	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
+	river.AddWorker(workers, backups.NewRunWorker(backupStore))
+	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
+	if err := backupStore.Recover(ctx); err != nil {
+		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
+	}
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -190,7 +216,6 @@ func main() {
 	}()
 
 	mediaStore := media.NewStore(pool, mediaDriver, notifier)
-	mediaStore.SetSizeJobs(jobs)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{
 		Origin:         cfg.RenderOriginURL,
@@ -246,7 +271,7 @@ func main() {
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
-		Store:            content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
+		Store:            contentStore,
 		Redirects:        redirectStore,
 		Auth:             authStore,
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
@@ -264,6 +289,8 @@ func main() {
 		Settings:         settingsStore,
 		Languages:        languages.NewStore(pool, notifier),
 		Integrations:     integrations.NewStore(pool),
+		Backups:          backupStore,
+		Exports:          exports.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 	})

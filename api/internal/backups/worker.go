@@ -1,0 +1,500 @@
+package backups
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+
+	"gocms/api/internal/storage"
+)
+
+// BackupArgs is the River job that writes one backup.
+type BackupArgs struct {
+	BackupID uuid.UUID `json:"backup_id"`
+}
+
+func (BackupArgs) Kind() string { return "backup" }
+
+// A failed backup is not retried: the admin or the next scheduled run starts
+// a new one.
+func (BackupArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: Queue, MaxAttempts: 1}
+}
+
+// RunArgs is the River job that runs one restore drill or restore.
+type RunArgs struct {
+	RunID uuid.UUID `json:"run_id"`
+}
+
+func (RunArgs) Kind() string { return "backup_restore_run" }
+
+// A restore is never retried on its own: a second attempt would run after
+// the site changed under the first one.
+func (RunArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: Queue, MaxAttempts: 1}
+}
+
+const lockWaitFailed = "gave up waiting for another backup, drill or restore to finish"
+
+// stageError carries the failure reason shown to admins; the cause is logged.
+type stageError struct {
+	reason string
+	err    error
+}
+
+func (e stageError) Error() string { return e.reason + ": " + e.err.Error() }
+func (e stageError) Unwrap() error { return e.err }
+
+func reasonFor(err error, fallback string) string {
+	if te, ok := errors.AsType[*toolError](err); ok && te.noSpace() {
+		return "backup storage is full"
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		return "backup storage is full"
+	}
+	if se, ok := errors.AsType[stageError](err); ok {
+		return se.reason
+	}
+	return fallback
+}
+
+type BackupWorker struct {
+	river.WorkerDefaults[BackupArgs]
+	store *Store
+}
+
+func NewBackupWorker(s *Store) *BackupWorker { return &BackupWorker{store: s} }
+
+func (w *BackupWorker) Timeout(*river.Job[BackupArgs]) time.Duration { return 2 * time.Hour }
+
+func (w *BackupWorker) Work(ctx context.Context, job *river.Job[BackupArgs]) error {
+	release, err := w.store.lockOps(ctx)
+	if err != nil {
+		// The job is not retried, so the row must not stay queued.
+		_, _ = w.store.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
+			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.BackupID, lockWaitFailed)
+		return err
+	}
+	defer release()
+	return w.store.runBackup(ctx, job.Args.BackupID)
+}
+
+// runBackup writes backup id unless it already finished.
+func (s *Store) runBackup(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE backups SET status = 'running', started_at = now(), progress = 10, error = ''
+		WHERE id = $1 AND status IN ('queued', 'running')`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	key, size, versions, counts, err := s.dump(ctx, id)
+	if err != nil {
+		reason := reasonFor(err, "backup failed")
+		if _, uerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE backups
+			SET status = 'failed', error = $2, finished_at = now() WHERE id = $1`, id, reason); uerr != nil {
+			return fmt.Errorf("record backup failure: %w (after %w)", uerr, err)
+		}
+		return stageError{reason, err}
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE backups
+		SET status = 'succeeded', progress = 100, file_key = $2, size_bytes = $3, schema_versions = $4,
+			schema_version = coalesce((SELECT max(v) FROM unnest($4::bigint[]) v), 0), table_counts = $5,
+			finished_at = now(), expires_at = now() + make_interval(secs => $6)
+		WHERE id = $1`, id, key, size, versions, counts, s.cfg.Retention.Seconds())
+	return err
+}
+
+// dump runs pg_dump on a snapshot it also counts rows in, so a drill can
+// compare the restored tables with exactly what the dump holds.
+func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64, map[string]int64, error) {
+	tmp, err := os.CreateTemp("", "backup-*.dump")
+	if err != nil {
+		return "", 0, nil, nil, stageError{"could not prepare the backup file", err}
+	}
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+	var versions []int64
+	var counts map[string]int64
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var snapshot string
+		if err := tx.QueryRow(ctx, `SELECT pg_export_snapshot()`).Scan(&snapshot); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, appliedMigrationsSQL).Scan(&versions); err != nil {
+			return err
+		}
+		var err error
+		if counts, err = countRows(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE backups SET progress = 30 WHERE id = $1`, id); err != nil {
+			return err
+		}
+		_, err = runTool(ctx, pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "pg_dump",
+			"--format=custom", "--compress=6", "--no-password", "--snapshot="+snapshot, "--file="+tmp.Name())
+		if err != nil {
+			return stageError{"pg_dump could not back up the database", err}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", 0, nil, nil, err
+	}
+	info, err := tmp.Stat()
+	if err != nil {
+		return "", 0, nil, nil, stageError{"could not prepare the backup file", err}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE backups SET progress = 80 WHERE id = $1`, id); err != nil {
+		return "", 0, nil, nil, err
+	}
+	key := "backups/" + id.String() + ".dump"
+	if err := s.driver.Put(ctx, key, tmp, info.Size(), "application/octet-stream"); err != nil {
+		return "", 0, nil, nil, stageError{"could not store the backup file", err}
+	}
+	return key, info.Size(), versions, counts, nil
+}
+
+// countRows counts the rows of every table outside the system schemas. The
+// table names come from the catalog and are quoted, never from input.
+func countRows(ctx context.Context, q querier) (map[string]int64, error) {
+	rows, err := q.Query(ctx, `SELECT schemaname, tablename FROM pg_tables
+		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Schema, Table string }])
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64, len(names))
+	for _, n := range names {
+		var count int64
+		if err := q.QueryRow(ctx, `SELECT count(*) FROM `+pgx.Identifier{n.Schema, n.Table}.Sanitize()).Scan(&count); err != nil {
+			return nil, err
+		}
+		counts[n.Schema+"."+n.Table] = count
+	}
+	return counts, nil
+}
+
+type RunWorker struct {
+	river.WorkerDefaults[RunArgs]
+	store *Store
+}
+
+func NewRunWorker(s *Store) *RunWorker { return &RunWorker{store: s} }
+
+func (w *RunWorker) Timeout(*river.Job[RunArgs]) time.Duration { return 3 * time.Hour }
+
+func (w *RunWorker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
+	s := w.store
+	release, err := s.lockOps(ctx)
+	if err != nil {
+		// The job is not retried, so the row must not stay queued.
+		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
+			SET status = 'failed', result = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'queued'`, job.Args.RunID, lockWaitFailed)
+		return err
+	}
+	defer release()
+	var kind string
+	var backupID uuid.UUID
+	// Delete refuses a backup a queued run uses, so backup_id is set here.
+	err = s.pool.QueryRow(ctx, `UPDATE restore_drills SET status = 'running', started_at = now(), progress = 0
+		WHERE id = $1 AND status = 'queued' RETURNING kind, backup_id`, job.Args.RunID).Scan(&kind, &backupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if kind == "drill" {
+		err = s.drill(ctx, job.Args.RunID, backupID)
+	} else {
+		// restore finishes before finishRun, so its deferred maintenance
+		// switch has run when the run reads as finished.
+		err = s.restore(ctx, job.Args.RunID, backupID)
+		if err == nil {
+			return s.finishRun(ctx, job.Args.RunID, "passed", nil, 0, 0, nil, "")
+		}
+	}
+	if err != nil {
+		return s.finishRun(ctx, job.Args.RunID, "failed", nil, 0, 0, err, reasonFor(err, kind+" failed"))
+	}
+	return nil
+}
+
+func (s *Store) stage(ctx context.Context, id uuid.UUID, stage string, progress int) error {
+	_, err := s.pool.Exec(ctx, `UPDATE restore_drills SET stage = $2, progress = $3 WHERE id = $1`, id, stage, progress)
+	return err
+}
+
+// finishRun records the outcome and returns cause, so River records a failed
+// run's job as failed too, with the detail reason leaves out.
+func (s *Store) finishRun(ctx context.Context, id uuid.UUID, result string, problems []Problem, tables, files int, cause error, reason string) error {
+	status := "succeeded"
+	if result == "failed" {
+		status = "failed"
+	}
+	if problems == nil {
+		problems = []Problem{}
+	}
+	if _, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE restore_drills
+		SET status = $2, result = $3, problems = $4, tables_checked = $5, files_checked = $6, error = $7,
+			progress = 100, finished_at = now()
+		WHERE id = $1`, id, status, result, problems, tables, files, reason); err != nil {
+		return err
+	}
+	return cause
+}
+
+// fetch copies a backup's file to a temporary file pg_restore can read. The
+// caller removes it.
+func (s *Store) fetch(ctx context.Context, backupID uuid.UUID) (Backup, string, error) {
+	b, err := s.Get(ctx, backupID)
+	if err != nil {
+		return b, "", stageError{"the backup was deleted", err}
+	}
+	if !b.Downloadable {
+		return b, "", stageError{"the backup file is missing or has expired", ErrExpired}
+	}
+	src, err := s.driver.Open(ctx, b.fileKey)
+	if err != nil {
+		return b, "", stageError{"the backup file is missing or has expired", err}
+	}
+	defer func() { _ = src.Close() }()
+	tmp, err := os.CreateTemp("", "restore-*.dump")
+	if err != nil {
+		return b, "", stageError{"could not prepare the backup file", err}
+	}
+	defer func() { _ = tmp.Close() }()
+	if _, err := tmp.ReadFrom(src); err != nil {
+		_ = os.Remove(tmp.Name())
+		return b, "", stageError{"could not read the backup file", err}
+	}
+	return b, tmp.Name(), nil
+}
+
+// drill restores the backup into a scratch database, compares every table's
+// row count with the counts taken with the dump, and checks that each live
+// media file it lists can be read.
+func (s *Store) drill(ctx context.Context, id, backupID uuid.UUID) error {
+	if err := s.stage(ctx, id, "fetching the backup", 10); err != nil {
+		return err
+	}
+	b, path, err := s.fetch(ctx, backupID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(path) }()
+	var want map[string]int64
+	if err := s.pool.QueryRow(ctx, `SELECT table_counts FROM backups WHERE id = $1`, backupID).Scan(&want); err != nil {
+		return err
+	}
+
+	scratch := "cms_drill_" + hex.EncodeToString(id[:8])
+	if _, err := s.pool.Exec(ctx, `CREATE DATABASE `+pgx.Identifier{scratch}.Sanitize()); err != nil {
+		return stageError{"could not create a scratch database; the database user needs the CREATEDB privilege", err}
+	}
+	defer func() {
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		if _, err := s.pool.Exec(dropCtx, `DROP DATABASE IF EXISTS `+pgx.Identifier{scratch}.Sanitize()+` WITH (FORCE)`); err != nil {
+			slog.ErrorContext(ctx, "drop drill database failed", "event", "backups.drill_drop_failed", "run_id", id, "err", err)
+		}
+	}()
+	if err := s.stage(ctx, id, "restoring into a scratch database", 30); err != nil {
+		return err
+	}
+	if _, err := runTool(ctx, pgEnv(s.pool, scratch), "pg_restore", "--no-password", "--dbname="+scratch,
+		"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", path); err != nil {
+		return stageError{"the backup could not be restored", err}
+	}
+
+	if err := s.stage(ctx, id, "comparing tables", 70); err != nil {
+		return err
+	}
+	cc := s.pool.Config().ConnConfig.Copy()
+	cc.Database = scratch
+	conn, err := pgx.ConnectConfig(ctx, cc)
+	if err != nil {
+		return stageError{"could not open the scratch database", err}
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	got, err := countRows(ctx, conn)
+	if err != nil {
+		return stageError{"could not count the restored rows", err}
+	}
+	problems := []Problem{}
+	add := func(p Problem) {
+		if len(problems) < maxProblems {
+			problems = append(problems, p)
+		}
+	}
+	for _, table := range slices.Sorted(maps.Keys(want)) {
+		n := want[table]
+		restored, ok := got[table]
+		switch {
+		case !ok:
+			add(Problem{Kind: "table", Subject: table, Detail: "missing after the restore"})
+		case restored != n:
+			add(Problem{Kind: "table", Subject: table, Detail: "backup has " + strconv.FormatInt(n, 10) +
+				" rows, the restore has " + strconv.FormatInt(restored, 10)})
+		}
+	}
+	var versions []int64
+	if err := conn.QueryRow(ctx, appliedMigrationsSQL).Scan(&versions); err != nil {
+		return stageError{"could not read the restored schema version", err}
+	}
+	if !slices.Equal(versions, b.schemaVersions) {
+		add(Problem{Kind: "schema", Subject: "goose_db_version", Detail: "the restored migrations differ from the backup's"})
+	}
+
+	if err := s.stage(ctx, id, "reading media files", 85); err != nil {
+		return err
+	}
+	rows, err := conn.Query(ctx, `SELECT storage_key FROM media WHERE status = 'live' ORDER BY storage_key`)
+	if err != nil {
+		return stageError{"could not list the restored media", err}
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return stageError{"could not list the restored media", err}
+	}
+	for _, key := range keys {
+		if err := s.readable(ctx, key); err != nil {
+			add(Problem{Kind: "file", Subject: key, Detail: "could not be read"})
+		}
+	}
+	result := "passed"
+	if len(problems) > 0 {
+		result = "problems"
+	}
+	return s.finishRun(ctx, id, result, problems, len(want), len(keys), nil, "")
+}
+
+func (s *Store) readable(ctx context.Context, key string) error {
+	if sd, ok := s.cfg.Media.(storage.StatDriver); ok {
+		_, err := sd.Stat(ctx, key)
+		return err
+	}
+	f, err := s.cfg.Media.Open(ctx, key)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// restore replaces the site's database with the backup. Writes are fenced
+// off and everyone is signed out before the current site is backed up, so
+// nothing written after that backup is lost. pg_restore runs in one
+// transaction: when it fails the site is unchanged.
+func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID) error {
+	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
+		return err
+	}
+	b, path, err := s.fetch(ctx, backupID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(path) }()
+	problems, err := s.restoreProblems(ctx, s.pool, b, id)
+	if err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return stageError{"restore refused: " + problems[0], errors.New(problems[0])}
+	}
+	toc, err := runTool(ctx, os.Environ(), "pg_restore", "--list", path)
+	if err != nil {
+		return stageError{"the backup file could not be read", err}
+	}
+	listPath := path + ".list"
+	if err := os.WriteFile(listPath, []byte(restoreList(toc)), 0o600); err != nil {
+		return stageError{"could not prepare the restore", err}
+	}
+	defer func() { _ = os.Remove(listPath) }()
+
+	if err := s.stage(ctx, id, "turning on maintenance mode", 10); err != nil {
+		return err
+	}
+	// The setting to put back is stored before it changes, so Recover can put
+	// it back after a crash.
+	if _, err := s.pool.Exec(ctx, `UPDATE restore_drills
+		SET maintenance_before = coalesce((SELECT maintenance_mode FROM site_settings), false) WHERE id = $1`, id); err != nil {
+		return err
+	}
+	defer func() {
+		if err := s.unfence(context.WithoutCancel(ctx), id); err != nil {
+			slog.ErrorContext(ctx, "restore fence not lifted", "event", "backups.unfence_failed", "run_id", id, "err", err)
+		}
+	}()
+	if _, err := s.cfg.Maintenance.SetMaintenance(ctx, true); err != nil {
+		return stageError{"could not turn on maintenance mode", err}
+	}
+	if err := s.stage(ctx, id, "stopping writes", 12); err != nil {
+		return err
+	}
+	if err := s.fence(ctx, id); err != nil {
+		return err
+	}
+	if err := s.stage(ctx, id, "signing everyone out", 15); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions`); err != nil {
+		return stageError{"could not sign everyone out", err}
+	}
+
+	if err := s.stage(ctx, id, "backing up the current site", 20); err != nil {
+		return err
+	}
+	var preID uuid.UUID
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by)
+			SELECT $1, 'pre_restore', created_by FROM restore_drills WHERE id = $2 RETURNING id`, uuid.New(), id).Scan(&preID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE restore_drills SET pre_restore_backup = $2 WHERE id = $1`, id, preID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.runBackup(ctx, preID); err != nil {
+		return stageError{"could not back up the current site; nothing was restored", err}
+	}
+
+	if err := s.stage(ctx, id, "restoring", 60); err != nil {
+		return err
+	}
+	env := append(pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "PGOPTIONS=-c lock_timeout=60s")
+	if _, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+s.pool.Config().ConnConfig.Database,
+		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
+		"--use-list="+listPath, path); err != nil {
+		return stageError{"the restore failed; the site is unchanged", err}
+	}
+
+	if err := s.stage(ctx, id, "signing everyone out", 95); err != nil {
+		return err
+	}
+	// The restored sessions table holds the sessions of the backup's time.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions`); err != nil {
+		return stageError{"the backup was restored, but signing everyone out failed", err}
+	}
+	return nil
+}

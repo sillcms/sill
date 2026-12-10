@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,8 +52,8 @@ type Item struct {
 	SHA256     string     `json:"sha256"`
 	UploadedBy *uuid.UUID `json:"uploaded_by"`
 	CreatedAt  time.Time  `json:"created_at"`
+	FolderID   *uuid.UUID `json:"folder_id"`
 	URL        string     `json:"url"`
-	Sizes      []Size     `json:"sizes"`
 }
 
 // Text is the effective alt text and caption for one language. The fallback
@@ -70,10 +68,9 @@ type Text struct {
 }
 
 type Store struct {
-	pool     *pgxpool.Pool
-	driver   storage.Driver
-	notify   deploy.PublicChangeNotifier
-	sizeJobs JobInserter
+	pool   *pgxpool.Pool
+	driver storage.Driver
+	notify deploy.PublicChangeNotifier
 }
 
 func NewStore(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *Store {
@@ -121,7 +118,9 @@ func storageKey(id uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s%s", at.Year(), at.Month(), id, ext)
 }
 
-func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.Reader, max int64, user *auth.User) (Item, error) {
+// Create stores an upload in folderID, or at the library root when folderID is
+// nil.
+func (s *Store) Create(ctx context.Context, filename, alt, caption string, folderID *uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
 	alt = strings.TrimSpace(alt)
 	caption = strings.TrimSpace(caption)
 	if err := validateText(alt, caption); err != nil {
@@ -154,14 +153,11 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, StorageKey: key, Filename: filepath.Base(filename), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now, Sizes: []Size{}}
+	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now, FolderID: folderID}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now).Scan(&item.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now, folderID).Scan(&item.CreatedAt)
 		if err != nil {
-			return err
-		}
-		if err := s.enqueueSizes(ctx, tx, id, key, mime); err != nil {
-			return err
+			return mapFolderErr(err)
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
@@ -174,16 +170,12 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, r io.
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items, err := scanRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	return items, s.attachSizes(ctx, items)
+	return scanRows(rows)
 }
 
 // ListLocalized returns live media with alt text and captions resolved for
@@ -194,18 +186,14 @@ func (s *Store) ListLocalized(ctx context.Context, limit, offset int, lang strin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
-		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
 		WHERE m.status='live' ORDER BY m.created_at DESC,m.id DESC LIMIT $1 OFFSET $2`, limit, offset, lang, isDefault)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items, err := scanRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	return items, s.attachSizes(ctx, items)
+	return scanRows(rows)
 }
 
 func scanRows(rows pgx.Rows) ([]Item, error) {
@@ -222,18 +210,11 @@ func scanRows(rows pgx.Rows) ([]Item, error) {
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	var m Item
-	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at FROM media WHERE id=$1`, id), &m)
+	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id FROM media WHERE id=$1`, id), &m)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
-	if err != nil {
-		return Item{}, err
-	}
-	items := []Item{m}
-	if err := s.attachSizes(ctx, items); err != nil {
-		return Item{}, err
-	}
-	return items[0], nil
+	return m, err
 }
 
 // GetText returns the effective alt text and caption for lang.
@@ -357,49 +338,31 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	keys, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) ([]string, error) {
-		// Locking first means the sizes read next include any a running sizes
-		// job committed while this waited.
-		if _, err := tx.Exec(ctx, `SELECT FROM media WHERE id=$1 FOR UPDATE`, id); err != nil {
-			return nil, err
-		}
-		rows, err := tx.Query(ctx, `SELECT storage_key FROM media_sizes WHERE media_id=$1`, id)
-		if err != nil {
-			return nil, err
-		}
-		sizeKeys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return nil, err
-		}
+	key, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (string, error) {
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
-		var key, mime string
+		var key string
 		var owner *uuid.UUID
-		err = tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,mime,uploaded_by`, id).Scan(&key, &mime, &owner)
+		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrNotFound
+			return "", ErrNotFound
 		}
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		if !canManage(user, owner) {
-			return nil, ErrForbidden
+			return "", ErrForbidden
 		}
-		keys := append([]string{key}, sizeKeys...)
-		if resizable(mime) {
-			// A sizes job that failed part way leaves copies no row records.
-			for _, k := range possibleSizeKeys(key) {
-				if !slices.Contains(keys, k) {
-					keys = append(keys, k)
-				}
-			}
-		}
-		return keys, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		return err
 	}
-	return deleteObjects(ctx, s.driver, keys)
+	err = s.driver.Delete(ctx, key)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 func canManage(user *auth.User, owner *uuid.UUID) bool {
@@ -409,7 +372,7 @@ func canManage(user *auth.User, owner *uuid.UUID) bool {
 type scanner interface{ Scan(...any) error }
 
 func scan(row scanner, m *Item) error {
-	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID)
 	m.URL = "/media/" + m.StorageKey
 	return err
 }

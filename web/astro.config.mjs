@@ -39,6 +39,9 @@ export default defineConfig({
   site: siteURL.href,
   output,
   outDir,
+  // Static builds pass a directory that outlives each build's output, so
+  // images converted for one build are reused by the next.
+  ...(process.env.ASTRO_CACHE_DIR ? { cacheDir: process.env.ASTRO_CACHE_DIR } : {}),
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
   build: {

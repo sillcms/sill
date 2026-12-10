@@ -1,7 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import type { Entry, Language, SiteSettings } from "../../lib/cms";
-import { heroImageSrc, mediaAvailable, mediaOrigin } from "../../lib/media";
+import { heroImageSrc, imageQuality, mediaAvailable, mediaOrigin, responsiveImage } from "../../lib/media";
 import { isStaticOutput } from "../../lib/mode";
 import { entryPath } from "../../lib/paths";
 import "./archive.css";
@@ -32,6 +32,7 @@ const {
 } = Astro.props;
 const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 function excerpt(entry: Entry): string {
+  if (entry.excerpt?.trim()) return entry.excerpt;
   for (const block of entry.body) {
     const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
     if (text) return text.length > 180 ? `${text.slice(0, 177)}…` : text;
@@ -58,7 +59,7 @@ const cards = await Promise.all(posts.map(async (post) => {
         <li lang={post.lang}>
           <a class="business-card" href={entryPath(post, langs, settings)}>
             {image && (
-              <Image class="business-card-image" src={image} alt={post.title} width={640} height={360} />
+              <Image class="business-card-image" src={image} alt={post.title} {...responsiveImage({ width: 640, height: 360 })} format="webp" quality={imageQuality} />
             )}
             <div class="business-card-body">
               {post.published_at && (

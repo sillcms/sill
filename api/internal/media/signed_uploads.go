@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +36,7 @@ const pendingKeyPrefix = "pending/"
 const signedUploadTTL = 15 * time.Minute
 
 // CreateSignedUpload creates a pending row and signs one direct browser upload.
-func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, size, max int64, user *auth.User) (SignedUpload, error) {
+func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, folderID *uuid.UUID, size, max int64, user *auth.User) (SignedUpload, error) {
 	signer, ok := s.driver.(storage.UploadSigner)
 	if !ok {
 		return SignedUpload{}, ErrSignedUploadsUnsupported
@@ -59,10 +58,10 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	if err != nil {
 		return SignedUpload{}, err
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending')`,
-		id, key, filepath.Base(filename), contentType, size, user.ID, now)
+	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status,folder_id) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending',$8)`,
+		id, key, cleanFilename(filename, ext), contentType, size, user.ID, now, folderID)
 	if err != nil {
-		return SignedUpload{}, err
+		return SignedUpload{}, mapFolderErr(err)
 	}
 	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt}, nil
 }
@@ -79,8 +78,8 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		var item Item
 		var status string
-		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
-			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.Caption, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
+		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,status FROM media WHERE id=$1 FOR UPDATE`, id).
+			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.Caption, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &item.FolderID, &status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -166,13 +165,9 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		if result.RowsAffected() != 1 {
 			return Item{}, ErrNotFound
 		}
-		if err := s.enqueueSizes(ctx, tx, id, finalKey, item.MIME); err != nil {
-			return Item{}, err
-		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
 			return Item{}, err
 		}
-		item.Sizes = []Size{}
 		return item, nil
 	})
 	if err != nil {

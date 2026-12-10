@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heroImageSrc, mediaAvailable, mediaSrc } from "./media";
+import { heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
 
 test("media paths resolve against the media origin", () => {
   expect(mediaSrc("/media/2026/12/a.png", "http://api:8080")).toBe("http://api:8080/media/2026/12/a.png");
@@ -97,4 +97,29 @@ test("with a public media URL, a hero image on that origin is accepted", () => {
     expect(heroImageSrc(bad, media, site, pub)).toBe("");
   }
   expect(heroImageSrc("https://bucket.example/prefix/a.png", media, site)).toBe("");
+});
+
+test("srcset widths come from the fixed list, capped at twice the display width and the original", () => {
+  expect(responsiveImage({ width: 1200, height: 630 }, { width: 4000, height: 3000 })).toEqual({
+    width: 1080,
+    height: 810,
+    widths: [640, 750, 828, 960, 1080, 1280, 1600, 1920],
+    sizes: "(min-width: 1080px) 1080px, 100vw",
+  });
+  expect(responsiveImage({ width: 1517, height: 1000 }, { width: 1517, height: 1000 }).widths).toEqual([640, 750, 828, 960, 1080, 1280]);
+  expect(responsiveImage({ width: 640, height: 360 }).widths).toEqual([640, 750, 828, 960, 1080, 1280]);
+  for (const box of [{ width: 1200, height: 630 }, { width: 700, height: 500 }, { width: 3000, height: 2000 }]) {
+    const image = responsiveImage(box, box);
+    expect([...image.widths, image.width].every((width) => imageWidths.includes(width))).toBe(true);
+  }
+});
+
+test("a small original is never enlarged", () => {
+  expect(responsiveImage({ width: 300, height: 200 }, { width: 300, height: 200 })).toEqual({
+    width: 300,
+    height: 200,
+    widths: [300],
+    sizes: "(min-width: 300px) 300px, 100vw",
+  });
+  expect(responsiveImage({ width: 500, height: 250 }, { width: 3000, height: 1500 }).width).toBe(500);
 });

@@ -65,7 +65,7 @@ func TestStaticPublisherSuccessSetsEnvironmentAndSwitchesCurrent(t *testing.T) {
 	outputDir := t.TempDir()
 	script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
-printf '%s|%s' "$OUTPUT" "$CMS_API_URL" > "$ASTRO_OUT_DIR/env.txt"
+printf '%s|%s|%s' "$OUTPUT" "$CMS_API_URL" "$ASTRO_CACHE_DIR" > "$ASTRO_OUT_DIR/env.txt"
 printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 echo build-ok
 `)
@@ -80,7 +80,8 @@ echo build-ok
 	if err != nil {
 		t.Fatalf("read env output: %v", err)
 	}
-	if got, want := string(env), "static|http://api.test"; got != want {
+	// The image cache sits outside builds/, so the next build reuses it.
+	if got, want := string(env), "static|http://api.test|"+filepath.Join(outputDir, "astro-cache"); got != want {
 		t.Fatalf("build environment = %q, want %q", got, want)
 	}
 	if names := staticBuildDirNames(t, outputDir); len(names) != 1 {

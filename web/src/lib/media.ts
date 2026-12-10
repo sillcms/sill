@@ -10,6 +10,36 @@ export const mediaOrigin: string =
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
 
+// The only widths the front door lets the image endpoint make (plus any width
+// below the first, for a small original), so each image has a fixed set of copies.
+export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
+export const imageQuality = 85;
+
+export type ImageBox = { width: number; height: number };
+export type ResponsiveImage = ImageBox & { widths: number[]; sizes: string };
+
+// The size of an image whose dimensions may be missing, such as a cover.
+export function knownBox(image?: { width?: number; height?: number } | null): ImageBox | undefined {
+  return image?.width && image.height ? { width: image.width, height: image.height } : undefined;
+}
+
+// Image props for a picture shown at most display.width CSS pixels wide: srcset
+// widths from imageWidths up to twice that, never wider than the original, and
+// a fallback at the widest of them that fits the display, in the original's shape.
+export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
+  const shape = original ?? display;
+  const limit = Math.min(display.width * 2, original?.width ?? Infinity);
+  const fitting = imageWidths.filter((width) => width <= Math.min(display.width, limit));
+  const width = fitting.at(-1) ?? Math.min(display.width, limit);
+  const wider = imageWidths.filter((candidate) => candidate <= limit);
+  return {
+    width,
+    height: Math.round((width * shape.height) / shape.width),
+    widths: wider.length ? wider : [width],
+    sizes: `(min-width: ${width}px) ${width}px, 100vw`,
+  };
+}
+
 // Returns "" for anything Astro cannot render as an image: only http(s) URLs
 // and site paths work. The API marks CMS media with a /media/ path but uses its
 // own site origin, so absolute /media/ URLs are read from the media origin too;

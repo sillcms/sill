@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -129,6 +130,7 @@ type frontDoor struct {
 	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
+	mediaPublicBase  string
 	static           *staticFiles
 	group            renderGroup
 	publicAPIRate    int
@@ -233,7 +235,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
-		now: now, media: cfg.Media, static: static,
+		now: now, media: cfg.Media, mediaPublicBase: publicMediaBase(cfg.Media), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
@@ -439,6 +441,17 @@ type mediaPublicURLer interface {
 	PublicURL(key string) string
 }
 
+// publicMediaBase is the URL every public media object URL starts with, or ""
+// when media has no public origin.
+func publicMediaBase(driver storage.Driver) string {
+	public, ok := driver.(mediaPublicURLer)
+	if !ok {
+		return ""
+	}
+	const probe = "probe"
+	return strings.TrimSuffix(public.PublicURL(probe), probe)
+}
+
 type mediaStream struct {
 	reader *bufio.Reader
 	closer io.Closer
@@ -642,7 +655,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 }
 
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()))
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.mediaPublicBase)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
@@ -684,20 +697,21 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 }
 
 // Each transform costs the renderer a decode and resize, so only the
-// parameters Astro's <Image> and <Picture> emit are passed on, with bounded
-// values. Widths are a range, not a fixed list: the constrained layout adds an
-// image's own width and twice it to the srcset, and media uploads may be
-// 12000 px on a side.
-const maxImageDimension = 24000
+// parameters the site's images use are passed on: widths from the srcset list
+// in web/src/lib/media.ts, or narrower than all of them for a small original,
+// and the one quality the site asks for.
+var imageWidths = []int{640, 750, 828, 960, 1080, 1280, 1600, 1920}
+
+const maxImageHeight = 4000
 
 var imageFormats = map[string]bool{"avif": true, "webp": true, "png": true, "jpeg": true}
-var imageQualities = map[string]bool{"low": true, "mid": true, "high": true, "max": true}
+var imageQualities = map[string]bool{"85": true}
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
-func canonicalImageQuery(raw string) (string, bool) {
+func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values.Get("href")) == 0 {
+	if err != nil || !imageHref(values.Get("href"), publicBase) {
 		return "", false
 	}
 	for name, list := range values {
@@ -707,12 +721,16 @@ func canonicalImageQuery(raw string) (string, bool) {
 		value := list[0]
 		switch name {
 		case "href":
-		case "w", "h":
-			if !imageNumber(value, maxImageDimension) {
+		case "w":
+			if !imageWidth(value) {
+				return "", false
+			}
+		case "h":
+			if !imageNumber(value, maxImageHeight) {
 				return "", false
 			}
 		case "q":
-			if !imageQualities[value] && !imageNumber(value, 100) {
+			if !imageQualities[value] {
 				return "", false
 			}
 		case "f":
@@ -724,6 +742,40 @@ func canonicalImageQuery(raw string) (string, bool) {
 		}
 	}
 	return values.Encode(), true
+}
+
+func imageWidth(value string) bool {
+	if !imageNumber(value, imageWidths[len(imageWidths)-1]) {
+		return false
+	}
+	n, _ := strconv.Atoi(value)
+	return n < imageWidths[0] || slices.Contains(imageWidths, n)
+}
+
+// imageHref accepts only an uploaded media file: /media/.../<uuid>.<ext> on
+// any host, or a file under the public media origin. The renderer's
+// remotePatterns fix which host it fetches /media/ from; that host is a web
+// build setting the front door does not share.
+func imageHref(href, publicBase string) bool {
+	u, err := url.Parse(href)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(href, "\\\x00") {
+		return false
+	}
+	switch {
+	case u.Scheme == "http" || u.Scheme == "https":
+		if u.Host == "" {
+			return false
+		}
+	case u.Scheme != "" || u.Host != "" || !strings.HasPrefix(href, "/"):
+		return false
+	}
+	if pathpkg.Clean(u.Path) != u.Path || mediaTag(href) == "" {
+		return false
+	}
+	if strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/") {
+		return true
+	}
+	return publicBase != "" && strings.HasPrefix(href, publicBase)
 }
 
 // imageNumber accepts a decimal 1..max written without leading zeros.
@@ -740,29 +792,11 @@ func mediaTag(href string) string {
 		return ""
 	}
 	name := pathpkg.Base(u.Path)
-	stem := strings.TrimSuffix(name, pathpkg.Ext(name))
-	// Resized copies are named <uuid>-<width>w.<ext>.
-	if i := strings.LastIndexByte(stem, '-'); i >= 0 && resizedSuffix(stem[i+1:]) {
-		stem = stem[:i]
-	}
-	id, err := uuid.Parse(stem)
+	id, err := uuid.Parse(strings.TrimSuffix(name, pathpkg.Ext(name)))
 	if err != nil {
 		return ""
 	}
 	return "media:" + id.String()
-}
-
-func resizedSuffix(s string) bool {
-	digits, ok := strings.CutSuffix(s, "w")
-	if !ok || digits == "" {
-		return false
-	}
-	for _, r := range digits {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // requestContext is cancellation-aware when the host supports it. Fiber v3's

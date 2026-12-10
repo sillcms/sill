@@ -94,6 +94,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 		"OUTPUT":        "static",
 		"CMS_API_URL":   apiURL,
 		"ASTRO_OUT_DIR": buildDir,
+		// Outside builds/, so the images Astro converted for one build are
+		// reused by the next instead of encoded again.
+		"ASTRO_CACHE_DIR": filepath.Join(outputDir, "astro-cache"),
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -234,7 +237,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out

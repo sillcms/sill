@@ -1,0 +1,226 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { join } from "node:path";
+import { deflateSync } from "node:zlib";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { imageWidths } from "../src/lib/media";
+
+const webRoot = new URL("..", import.meta.url).pathname;
+const apiPrefix = "/api/public/v1";
+const coverKey = "/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png";
+const bodyKey = "/media/2026/12/1c7a9b5f-7e2d-4d9f-8b62-4a3b2e8d0f21.png";
+
+function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type: string, data: Uint8Array): Buffer {
+  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), 8 + data.length);
+  return out;
+}
+
+// A plain RGB PNG, so the test needs no image library of its own.
+function png(width: number, height: number): Buffer {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) rows.set([x % 256, y % 256, 128], y * (width * 3 + 1) + 1 + x * 3);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}
+
+const files = new Map([
+  [coverKey, png(2400, 1200)],
+  [bodyKey, png(900, 600)],
+]);
+
+const entry = {
+  id: "00000000-0000-4000-8000-000000000002",
+  type: "post",
+  slug: "hello",
+  lang: "en",
+  translation_group: "00000000-0000-4000-8000-000000000012",
+  title: "Fixture post",
+  cover: { id: "0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10", url: coverKey, mime: "image/png", width: 2400, height: 1200, alt: "Cover photo" },
+  body: [
+    { _type: "block", _key: "p", style: "normal", children: [{ _type: "span", text: "Fixture post body" }], markDefs: [] },
+    { _type: "image", _key: "i", src: bodyKey, width: 900, height: 600, alt: "Body photo" },
+  ],
+  seo: {},
+  published_at: "2026-01-02T00:00:00Z",
+  updated_at: "2026-01-02T00:00:00Z",
+  translations: [],
+  terms: [],
+};
+const home = { ...entry, id: "00000000-0000-4000-8000-000000000001", type: "page", slug: "home", title: "Fixture home", cover: null, body: [] };
+
+function json(res: import("node:http").ServerResponse, data: unknown, status = 200) {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
+}
+
+function mockCMS(): Server {
+  return createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://cms.test");
+    const path = url.pathname;
+    const file = files.get(path);
+    if (file) {
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable" });
+      return res.end(req.method === "HEAD" ? undefined : file);
+    }
+    if (path === `${apiPrefix}/languages`) return json(res, { data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] });
+    if (path === `${apiPrefix}/settings`) return json(res, { data: { languages: { en: { site_name: "Fixture", home: { type: "page", slug: "home" } } } } });
+    if (path === `${apiPrefix}/entries`) {
+      const type = url.searchParams.get("type") ?? "";
+      const data = [home, entry].filter((candidate) => !type || candidate.type === type);
+      return json(res, { data, next_cursor: null, counts: { en: 1 } });
+    }
+    if (path.startsWith(`${apiPrefix}/entries/`)) {
+      const [type, , slug] = path.slice(`${apiPrefix}/entries/`.length).split("/").map(decodeURIComponent);
+      const found = [home, entry].find((candidate) => candidate.type === type && candidate.slug === slug);
+      return found ? json(res, { data: found }) : json(res, { error: "not found" }, 404);
+    }
+    if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
+    if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
+    return json(res, { error: "not found" }, 404);
+  });
+}
+
+function walkFiles(dir: string, suffix: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...walkFiles(full, suffix));
+    else if (full.endsWith(suffix)) out.push(full);
+  }
+  return out;
+}
+
+async function build(output: "server" | "static", outDir: string, cacheDir: string): Promise<number> {
+  const started = performance.now();
+  const child = spawn("bun", ["run", "build"], {
+    cwd: webRoot,
+    env: {
+      ...process.env,
+      OUTPUT: output,
+      ASTRO_OUT_DIR: outDir,
+      ASTRO_CACHE_DIR: cacheDir,
+      ASTRO_TELEMETRY_DISABLED: "1",
+      CMS_API_URL: apiURL,
+      CMS_MEDIA_URL: apiURL,
+      SITE_URL: "https://images.test/",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  child.stdout.on("data", (data) => (log += data));
+  child.stderr.on("data", (data) => (log += data));
+  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  if (status !== 0) throw new Error(`${output} build failed\n${log}`);
+  return performance.now() - started;
+}
+
+function imageTag(html: string, alt: string): string {
+  const tag = html.match(new RegExp(`<img[^>]*alt="${alt}"[^>]*>`))?.[0];
+  if (!tag) throw new Error(`no <img alt="${alt}">`);
+  return tag;
+}
+
+function srcset(tag: string): { url: string; width: number }[] {
+  const value = tag.match(/srcset="([^"]*)"/)?.[1] ?? "";
+  return value.split(",").map((item) => {
+    const [url = "", descriptor = ""] = item.trim().split(/\s+/);
+    return { url: url.replaceAll("&#38;", "&").replaceAll("&amp;", "&"), width: Number(descriptor.replace("w", "")) };
+  });
+}
+
+let api: Server;
+let apiURL = "";
+let work = "";
+
+beforeAll(async () => {
+  work = mkdtempSync(join(webRoot, ".images-"));
+  api = mockCMS();
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  const address = api.address();
+  if (!address || typeof address === "string") throw new Error("mock CMS did not bind");
+  apiURL = `http://127.0.0.1:${address.port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => api.close(() => resolve()));
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("a static build converts every srcset width to a WebP file and never points at /_image", async () => {
+  const cacheDir = join(work, "cache");
+  const cold = await build("static", join(work, "static-1"), cacheDir);
+  const staticOut = join(work, "static-2");
+  const warm = await build("static", staticOut, cacheDir);
+  console.log(`static build with 2 images: ${Math.round(cold)} ms cold, ${Math.round(warm)} ms with the image cache`);
+
+  const pages = walkFiles(staticOut, ".html");
+  expect(pages.filter((file) => readFileSync(file, "utf8").includes("/_image"))).toEqual([]);
+  const post = readFileSync(join(staticOut, "blog", "hello", "index.html"), "utf8");
+  const cover = srcset(imageTag(post, "Cover photo"));
+  expect(cover.map((item) => item.width)).toEqual(imageWidths);
+  const body = srcset(imageTag(post, "Body photo"));
+  expect(body.map((item) => item.width)).toEqual([640, 750, 828]);
+  for (const { url } of [...cover, ...body]) {
+    expect(url).toMatch(/^\/_astro\/.+\.webp$/);
+    const file = join(staticOut, url);
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file).subarray(8, 12).toString("ascii")).toBe("WEBP");
+  }
+  expect(existsSync(join(cacheDir, "assets"))).toBe(true);
+}, 240_000);
+
+test("a server build asks the image endpoint only for listed widths at quality 85 in WebP", async () => {
+  const serverOut = join(work, "server");
+  await build("server", serverOut, join(work, "server-cache"));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const renderer = spawn("node", [join(serverOut, "server", "entry.mjs")], {
+    cwd: webRoot,
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port), CMS_API_URL: apiURL, SITE_URL: "https://images.test/" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let html = "";
+  try {
+    for (let attempt = 0; attempt < 100 && !html; attempt++) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/blog/hello/`);
+        if (response.ok) html = await response.text();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  } finally {
+    renderer.kill();
+  }
+  for (const { url, width } of srcset(imageTag(html, "Cover photo"))) {
+    const query = new URL(url, "https://images.test").searchParams;
+    expect(new URL(url, "https://images.test").pathname).toBe("/_image/");
+    expect(query.get("href")).toBe(apiURL + coverKey);
+    expect(query.get("w")).toBe(String(width));
+    expect(query.get("q")).toBe("85");
+    expect(query.get("f")).toBe("webp");
+    expect(imageWidths).toContain(width);
+  }
+}, 240_000);
