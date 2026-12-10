@@ -1,0 +1,17 @@
+{
+  "skill": "reviewing-changes",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Review pull request 250, the CDN purge by URL change, before it lands." },
+    { "kind": "should-trigger", "prompt": "Devin finished the notifications task on branch devin/notifications-api. Review it against main." },
+    { "kind": "should-trigger", "prompt": "Check the diff between main and HEAD for bugs and AGENTS.md violations, and give me a verdict." },
+    { "kind": "should-trigger", "prompt": "Does the branch in this worktree do what issue 97 asks? List any spec gaps." },
+    { "kind": "should-trigger", "prompt": "Give PR 229 a second-model review; Codex wrote it." },
+    { "kind": "should-ignore", "prompt": "Tear PR 250 apart: I want every way it can fail under concurrency and bad input.", "instead": "adversarial-reviewer" },
+    { "kind": "should-ignore", "prompt": "Devin and Codex both built issue 5. Compare the two branches and tell me which to land.", "instead": "judging-alternatives" },
+    { "kind": "should-ignore", "prompt": "Write the pull request description for the responsive images branch.", "instead": "writing-prs" },
+    { "kind": "should-ignore", "prompt": "Fix the failing redirects test on main." },
+    { "kind": "edge", "trigger": false, "prompt": "Is the naming in this diff nice? Just style comments please.", "why": "the skill excludes style feedback" },
+    { "kind": "edge", "trigger": true, "prompt": "Before I merge PR 249, does anything in it break the deploy notifier rule?", "why": "a pre-merge check against an AGENTS.md rule is ordinary review" },
+    { "kind": "edge", "trigger": false, "prompt": "Review the README for accuracy against the current CLI flags.", "instead": "writing-cms-docs", "why": "reviewing documentation is docs work, not change review" }
+  ]
+}

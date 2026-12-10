@@ -183,6 +183,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/{id}/translation/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paragraph progress and changed places in the source for a translation
+         * @description Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. The source is read with its working draft, as the side-by-side pane shows it. title_changed, seo_changed, excerpt_changed, cover_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry and to its source entry (403 otherwise). No default-language entry in the group: 422.
+         */
+        get: operations["getTranslationProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/revisions": {
         parameters: {
             query?: never;
@@ -1255,7 +1275,7 @@ export interface paths {
         };
         /**
          * Preview a restore
-         * @description Changes nothing. can_restore is false while problems is not empty: the backup did not finish or expired, its schema differs from the site's, pg_dump cannot run, or another restore is queued or running. impact counts what was created, edited and published after the backup, which the restore undoes. confirm_phrase is the text the restore request must carry. Needs backups:manage (administrators).
+         * @description Changes nothing. can_restore is false while problems is not empty: the backup did not finish or expired, its schema differs from the site's, pg_dump cannot run, another restore is queued or running, or another API server is running (its heartbeat is under 30 seconds old). impact counts what was created, edited and published after the backup, which the restore undoes. confirm_phrase is the text the restore request must carry. Needs backups:manage (administrators).
          */
         get: operations["previewRestore"];
         put?: never;
@@ -1277,7 +1297,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a backup over the site
-         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise). The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
+         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -2681,6 +2701,38 @@ export interface components {
             reviewer_id?: string | null;
             /** Format: date-time */
             due_at?: string | null;
+        };
+        TranslationAlignment: {
+            /**
+             * Format: uuid
+             * @description The default-language entry in the translation group.
+             */
+            source_entry_id: string;
+            /** @description The source entry's version now. */
+            source_version: number;
+            /** @description The source's text blocks. */
+            paragraphs_total: number;
+            /** @description Source text blocks whose block at the same position in the translation is a text block with text that is not empty and not a copy of the source's. */
+            paragraphs_translated: number;
+            /** @description The source version the translation was last brought up to date with; null when none was recorded. */
+            recorded_source_version: number | null;
+            /** @description The source title differs from the recorded one; false when none was recorded. */
+            title_changed: boolean;
+            /** @description The source SEO fields differ from the recorded ones; false when none was recorded. */
+            seo_changed: boolean;
+            /** @description The source excerpt differs from the recorded one; false when none was recorded. */
+            excerpt_changed: boolean;
+            /** @description The source cover differs from the recorded one; false when none was recorded. */
+            cover_changed: boolean;
+            /** @description Places where the source body differs from the recorded one; null when none was recorded. */
+            changed_blocks: {
+                /** @enum {string} */
+                change: "changed" | "added" | "removed";
+                /** @description Position in the current source body; absent for removed. */
+                index?: number;
+                /** @description Position in the recorded source body; absent for added. */
+                recorded_index?: number;
+            }[] | null;
         };
         TranslationProgress: {
             lang: string;
@@ -4324,6 +4376,36 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getTranslationProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationAlignment"];
                     };
                 };
             };
@@ -6853,6 +6935,8 @@ export interface operations {
             content: {
                 "application/json": {
                     confirm: string;
+                    /** @description Restore even while other API servers are running. Their writes in the moments before the restore starts can be lost. */
+                    force?: boolean;
                 };
             };
         };
