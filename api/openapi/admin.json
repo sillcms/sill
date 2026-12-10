@@ -1305,7 +1305,7 @@
         "tags": [
           "media"
         ],
-        "description": "limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.",
+        "description": "limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1332,6 +1332,25 @@
             "description": "A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "image lists image files only; document lists every other file. Omitted lists both.",
+            "schema": {
+              "type": "string",
+              "enum": ["image", "document"]
+            }
+          },
+          {
+            "name": "missing_alt",
+            "in": "query",
+            "required": false,
+            "description": "true lists only images whose alt text in lang is empty.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1976,6 +1995,59 @@
         }
       }
     },
+    "/api/v1/admin/media/{id}/usage": {
+      "get": {
+        "operationId": "getMediaUsage",
+        "summary": "List the entries that use a file",
+        "tags": [
+          "media"
+        ],
+        "description": "Saved entries that show the file as their cover, in their body or as their share image, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Unsaved drafts are not read.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MediaUse"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/media/{id}/translations/{lang}": {
       "get": {
         "operationId": "getMediaTranslation",
@@ -2110,7 +2182,7 @@
     "/api/v1/admin/media/{id}": {
       "patch": {
         "operationId": "updateMediaText",
-        "summary": "Change default-language alt text, caption or folder",
+        "summary": "Change default-language alt text, caption, folder or focal point",
         "tags": [
           "media"
         ],
@@ -2141,6 +2213,26 @@
                     ],
                     "format": "uuid",
                     "description": "Moves the file into this folder; null moves it to the library root."
+                  },
+                  "focal_point": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The point kept in view when the image is cropped; null resets it to the centre.",
+                    "required": ["x", "y"],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
                   }
                 }
               }
@@ -2185,7 +2277,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required."
+        "description": "Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required."
       },
       "get": {
         "operationId": "getMedia",
@@ -11684,6 +11776,37 @@
           "reason"
         ]
       },
+      "MediaUse": {
+        "type": "object",
+        "required": ["entry_id", "title", "type", "lang", "status", "slot", "updated_at"],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "scheduled", "published", "private", "trash"]
+          },
+          "slot": {
+            "type": "string",
+            "enum": ["cover", "body", "share image"]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Media": {
         "type": "object",
         "properties": {
@@ -11742,6 +11865,20 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "focal_x": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre."
+          },
+          "focal_y": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre."
           }
         },
         "required": [
@@ -11757,6 +11894,8 @@
           "uploaded_by",
           "created_at",
           "folder_id",
+          "focal_x",
+          "focal_y",
           "url"
         ]
       },

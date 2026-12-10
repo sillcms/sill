@@ -210,7 +210,7 @@ export interface components {
             /** Format: uri */
             url: string;
             title: string;
-            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color when the file has them. */
+            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them. */
             body: Record<string, never>[];
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
@@ -234,6 +234,10 @@ export interface components {
                 blurhash?: string;
                 /** @description Dominant colour of the image as #rrggbb. Absent when blurhash is. */
                 dominant_color?: string;
+                /** @description Across, from 0 at the left to 1 at the right, of the point to keep in view when a theme crops the image. Absent, with focal_y, when it is the centre. */
+                focal_x?: number;
+                /** @description Down, from 0 at the top to 1 at the bottom. Absent when focal_x is. */
+                focal_y?: number;
             } | null;
             /** Format: date-time */
             published_at: string | null;

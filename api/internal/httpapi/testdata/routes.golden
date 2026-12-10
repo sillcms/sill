@@ -46,6 +46,7 @@ GET /api/v1/admin/media 2
 GET /api/v1/admin/media/folders 2
 GET /api/v1/admin/media/folders/:id 2
 GET /api/v1/admin/media/:id 2
+GET /api/v1/admin/media/:id/usage 2
 GET /api/v1/admin/media/:id/translations/:lang 2
 GET /api/v1/admin/menus 2
 GET /api/v1/admin/menus/:id 2

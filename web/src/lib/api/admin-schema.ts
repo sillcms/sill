@@ -344,7 +344,7 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
@@ -462,6 +462,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries that use a file
+         * @description Saved entries that show the file as their cover, in their body or as their share image, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Unsaved drafts are not read.
+         */
+        get: operations["getMediaUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}/translations/{lang}": {
         parameters: {
             query?: never;
@@ -502,8 +522,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text, caption or folder
-         * @description Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required.
+         * Change default-language alt text, caption, folder or focal point
+         * @description Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -3106,6 +3126,19 @@ export interface components {
             /** @enum {string} */
             reason: "close_match" | "similar_words";
         };
+        MediaUse: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            type: string;
+            lang: string;
+            /** @enum {string} */
+            status: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @enum {string} */
+            slot: "cover" | "body" | "share image";
+            /** Format: date-time */
+            updated_at: string;
+        };
         Media: {
             /** Format: uuid */
             id: string;
@@ -3125,6 +3158,10 @@ export interface components {
             caption: string;
             /** Format: uuid */
             folder_id: string | null;
+            /** @description Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre. */
+            focal_x: number | null;
+            /** @description Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre. */
+            focal_y: number | null;
         };
         MediaDetail: components["schemas"]["Media"] & {
             /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
@@ -4690,6 +4727,10 @@ export interface operations {
                 q?: string;
                 /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
                 folder_id?: string;
+                /** @description image lists image files only; document lists every other file. Omitted lists both. */
+                type?: "image" | "document";
+                /** @description true lists only images whose alt text in lang is empty. */
+                missing_alt?: boolean;
             };
             header?: never;
             path?: never;
@@ -5033,6 +5074,35 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    getMediaUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaUse"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getMediaTranslation: {
         parameters: {
             query?: never;
@@ -5175,6 +5245,11 @@ export interface operations {
                      * @description Moves the file into this folder; null moves it to the library root.
                      */
                     folder_id?: string | null;
+                    /** @description The point kept in view when the image is cropped; null resets it to the centre. */
+                    focal_point?: {
+                        x: number;
+                        y: number;
+                    } | null;
                 };
             };
         };

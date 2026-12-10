@@ -77,6 +77,13 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 }
 
 const ActionSlot = createContext<HTMLElement | null>(null);
+const ContentLanguage = createContext<string | undefined>(undefined);
+
+// The content language the top bar shows; undefined until the site's
+// languages have loaded.
+export function useContentLanguage(): string | undefined {
+  return useContext(ContentLanguage);
+}
 
 // A screen renders its primary action through this, and the top bar shows it.
 export function PageAction({ children }: { children: ReactNode }) {
@@ -98,6 +105,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
   const type = entryId ? entry.data?.type : location.search.type;
+  const shownLang = lang ?? counts.data?.lang ?? site.data?.languages[0]?.code;
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -136,7 +144,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
             <div className="shell-tools">
               <Notifications />
               <LanguageMenu
-                value={lang ?? counts.data?.lang ?? site.data?.languages[0]?.code ?? ''}
+                value={shownLang ?? ''}
                 languages={site.data?.languages}
                 onChange={setLang}
               />
@@ -144,7 +152,9 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
             </div>
             <RouteProgress />
           </header>
-          <main className="shell-page">{children}</main>
+          <main className="shell-page">
+            <ContentLanguage.Provider value={shownLang}>{children}</ContentLanguage.Provider>
+          </main>
         </div>
       </div>
     </ActionSlot.Provider>

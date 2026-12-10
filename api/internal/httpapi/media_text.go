@@ -12,9 +12,9 @@ import (
 const mediaURLPrefix = "/media/"
 
 // resolveEntryMedia fills empty embedded image text from the media library
-// for each entry's language, and adds each image's blurhash and dominant
-// colour. All images in one language are loaded in a single ANY query, so the
-// cost does not grow with the number of images.
+// for each entry's language, and adds each image's blurhash, dominant colour
+// and focal point. All images in one language are loaded in a single ANY
+// query, so the cost does not grow with the number of images.
 func resolveEntryMedia(ctx context.Context, store *media.Store, entries []content.Entry, lang string, langs []content.Language) error {
 	if store == nil {
 		return nil
@@ -122,6 +122,11 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 		}
 		if text.DominantColor != "" {
 			block["dominant_color"] = text.DominantColor
+			changed = true
+		}
+		if text.FocalX != nil && text.FocalY != nil {
+			block["focal_x"] = *text.FocalX
+			block["focal_y"] = *text.FocalY
 			changed = true
 		}
 	}

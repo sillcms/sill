@@ -19,7 +19,7 @@ export type Entry = {
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
-export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;
