@@ -6,12 +6,12 @@ The endpoint is private. Do not expose the admin API port on the public internet
 
 ## Get a token
 
-Create a user with `cms user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
+Create a user with `sill user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
 
 Set it in the shell that starts the MCP client:
 
 ```sh
-export GOCMS_TOKEN='cms_replace_with_the_printed_token'
+export SILL_TOKEN='cms_replace_with_the_printed_token'
 ```
 
 ## Connect Claude Code
@@ -19,8 +19,8 @@ export GOCMS_TOKEN='cms_replace_with_the_printed_token'
 Register the server with an authorization header:
 
 ```sh
-claude mcp add --transport http gocms http://localhost:8795/mcp \
-  --header "Authorization: Bearer $GOCMS_TOKEN"
+claude mcp add --transport http sill http://localhost:8795/mcp \
+  --header "Authorization: Bearer $SILL_TOKEN"
 ```
 
 Check the registration with `claude mcp list`. Inside Claude Code, use `/mcp` to inspect the connection and available tools.
@@ -30,9 +30,9 @@ Check the registration with `claude mcp list`. Inside Claude Code, use `/mcp` to
 Codex reads the token value from the environment variable whose name is stored in its configuration:
 
 ```sh
-codex mcp add gocms \
+codex mcp add sill \
   --url http://localhost:8795/mcp \
-  --bearer-token-env-var GOCMS_TOKEN
+  --bearer-token-env-var SILL_TOKEN
 ```
 
 Check the registration with `codex mcp list`. Inside Codex, use `/mcp` to inspect the connection and available tools.
@@ -77,7 +77,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 const client = new Client({ name: "retitle-drafts", version: "1.0.0" });
 await client.connect(
   new StreamableHTTPClientTransport(new URL("http://localhost:8795/mcp"), {
-    requestInit: { headers: { Authorization: `Bearer ${process.env.GOCMS_TOKEN}` } },
+    requestInit: { headers: { Authorization: `Bearer ${process.env.SILL_TOKEN}` } },
   }),
 );
 

@@ -86,7 +86,7 @@ func Load() (Config, error) {
 		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
 		SessionEncryptionKey:   logging.Secret(os.Getenv("SESSION_ENCRYPTION_KEY")),
 		TOTPEncryptionKey:      logging.Secret(os.Getenv("TOTP_ENCRYPTION_KEY")),
-		TOTPIssuer:             getenv("TOTP_ISSUER", "Go CMS"),
+		TOTPIssuer:             getenv("TOTP_ISSUER", "Sill"),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
