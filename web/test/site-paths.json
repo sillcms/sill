@@ -1,0 +1,37 @@
+{
+  "languages": [
+    { "code": "en", "url_prefix": "", "is_default": true, "direction": "ltr" },
+    { "code": "de", "url_prefix": "de", "is_default": false, "direction": "ltr" },
+    { "code": "pt-br", "url_prefix": "pt/br", "is_default": false, "direction": "ltr" }
+  ],
+  "entries": [
+    { "type": "page", "slug": "home", "lang": "en", "path": "/" },
+    { "type": "page", "slug": "home", "lang": "de", "path": "/de/" },
+    { "type": "page", "slug": "about", "lang": "en", "path": "/about/" },
+    { "type": "page", "slug": "ueber-uns", "lang": "de", "path": "/de/ueber-uns/" },
+    { "type": "post", "slug": "hello", "lang": "en", "path": "/blog/hello/" },
+    { "type": "post", "slug": "ola", "lang": "pt-br", "path": "/pt/br/blog/ola/" }
+  ],
+  "terms": [
+    { "taxonomy": "category", "slug": "news", "lang": "en", "path": "/category/news/" },
+    { "taxonomy": "tag", "slug": "go", "lang": "de", "path": "/de/tag/go/" }
+  ],
+  "homes": [
+    { "lang": "en", "path": "/" },
+    { "lang": "pt-br", "path": "/pt/br/" }
+  ],
+  "blogs": [
+    { "lang": "en", "path": "/blog/" },
+    { "lang": "de", "path": "/de/blog/" }
+  ],
+  "paged": [
+    { "base": "/blog/", "page": 1, "path": "/blog/" },
+    { "base": "/de/tag/go/", "page": 3, "path": "/de/tag/go/page/3/" }
+  ],
+  "feeds": [{ "lang": "de", "path": "/rss-de.xml" }],
+  "mirrors": [
+    { "path": "/", "mirror": "/index.md" },
+    { "path": "/de/blog/hallo/", "mirror": "/de/blog/hallo.md" },
+    { "path": "/index/", "mirror": "" }
+  ]
+}

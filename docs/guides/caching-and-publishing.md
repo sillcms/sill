@@ -177,8 +177,47 @@ CDN_TAG_HEADER=Surrogate-Key
 ```
 
 Any other CDN or caching proxy that accepts a tag purge as a JSON array over HTTP works the same way.
-The driver purges by tag only: it does not turn tags into URLs, so a CDN that can purge only by URL
-is not covered yet (sillcms/sill#206).
+
+#### Purging by URL
+
+For a CDN that can purge only by URL, set `CDN_PURGE_MODE=urls` and `SITE_URL` to the public site
+address. The driver then turns the drained tags into absolute page URLs under `SITE_URL` and sends
+them as `{"<CDN_PURGE_FIELD>": ["https://...", ...]}`, with the field defaulting to `files` and at
+most `CDN_PURGE_BATCH` (default 30) URLs per request. The front door sends no tag header in this
+mode. The URLs follow the Astro routes, whose path rules have a Go copy in the `redirects` package;
+a test pins both to the same cases in `web/test/site-paths.json`.
+
+| Tag | URLs purged |
+|---|---|
+| `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
+| `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
+| `list:page:<lang>` | the language sitemaps and the agent indexes |
+| `term:<id>` | every page of the term archive and the language sitemaps |
+| `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
+| `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
+
+Media, public API, redirect and `every-publish` tags have no URL form. Those responses, and the
+`/_image/` variants of a changed image, stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs
+out. So does the old address of a deleted entry.
+
+A publish can expand to many URLs: every page shows the language's navigation, so publishing or
+unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands
+to more than `CDN_PURGE_MAX_URLS` (default 1000) URLs, the driver sends one request to
+`CDN_PURGE_ALL_URL` with `CDN_PURGE_ALL_BODY` as its body, using the same method and auth header.
+Without `CDN_PURGE_ALL_URL` it purges the first `CDN_PURGE_MAX_URLS` URLs and logs
+`deploy.cdn_purge_capped`; the rest expire with their `s-maxage`.
+
+Cloudflare purge by URL, for example on a plan without purge by tag:
+
+```
+PUBLISHERS=cache,cdn
+SITE_URL=https://www.example.com
+CDN_PURGE_MODE=urls
+CDN_PURGE_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_AUTH=Bearer <api-token>
+CDN_PURGE_ALL_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_ALL_BODY={"purge_everything":true}
+```
 
 ## Redirects and not-found paths
 

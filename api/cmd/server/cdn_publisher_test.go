@@ -9,9 +9,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/testdb"
 )
 
 // purgedTags publishes entry:1 through the last publisher and returns the tags
@@ -76,5 +79,39 @@ func TestCDNTagHeaderOnlyWithCDNPublisher(t *testing.T) {
 	cfg.Publishers = []string{"cache"}
 	if got := cdnTagHeader(cfg); got != "" {
 		t.Fatalf("cdnTagHeader without the cdn publisher = %q, want empty", got)
+	}
+	cfg.Publishers, cfg.CDNPurgeMode = []string{"cache", "cdn"}, "urls"
+	if got := cdnTagHeader(cfg); got != "" {
+		t.Fatalf("cdnTagHeader in URL mode = %q, want empty", got)
+	}
+}
+
+func TestCDNPublisherPurgesEntryURLsInURLMode(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at)
+		VALUES ($1, 'post', 'hello', 'en', $1, 'published', 'Hello', now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string][]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		got = append(got, body["files"]...)
+	}))
+	defer server.Close()
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
+	}, pool, deploy.Settings{}, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:" + id.String()}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	slices.Sort(got)
+	if want := []string{"https://www.example.com/blog/hello.md", "https://www.example.com/blog/hello/"}; !slices.Equal(got, want) {
+		t.Fatalf("purged URLs = %v, want %v", got, want)
 	}
 }

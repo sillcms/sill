@@ -8,6 +8,7 @@ import (
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/purgeurls"
 	"gocms/api/internal/sitecache"
 )
 
@@ -33,18 +34,27 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 	}
 	if slices.Contains(cfg.Publishers, "cdn") {
 		// Last, so the CDN refetches only after a static build has switched over.
-		publishers = append(publishers, cdnPublisher(cfg, staticActive))
+		publishers = append(publishers, cdnPublisher(cfg, pool, staticActive))
 	}
 	return publishers
 }
 
-// cdnPublisher purges the same tags the front door's own cache drops. Static
-// files carry only the site tag, and a static publish rebuilds every page.
-func cdnPublisher(cfg config.Config, staticActive func(context.Context) (bool, error)) deploy.Publisher {
-	cdn := deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+// cdnPublisher purges the same tags the front door's own cache drops, or the
+// URLs of the pages carrying them. Static files carry only the site tag, and a
+// static publish rebuilds every page.
+func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error)) deploy.Publisher {
+	settings := deploy.CDNPurgeSettings{
 		URL: cfg.CDNPurgeURL, Method: cfg.CDNPurgeMethod,
 		AuthHeader: cfg.CDNPurgeAuthHeader, Auth: cfg.CDNPurgeAuth, Field: cfg.CDNPurgeField,
-	})
+		Batch: cfg.CDNPurgeBatch,
+	}
+	if cfg.CDNPurgeMode == "urls" {
+		settings.MaxURLs, settings.PurgeAllURL, settings.PurgeAllBody = cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllURL, cfg.CDNPurgeAllBody
+		settings.URLs = func(ctx context.Context, tags []string) ([]string, error) {
+			return purgeurls.Expand(ctx, pool, cfg.SiteURL, tags)
+		}
+	}
+	cdn := deploy.NewCDNPurgePublisher(settings)
 	static := slices.Contains(cfg.Publishers, "static")
 	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
 		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)
@@ -65,9 +75,9 @@ func cdnPublisher(cfg config.Config, staticActive func(context.Context) (bool, e
 }
 
 // cdnTagHeader names the response header that carries page tags to the CDN, so
-// the cdn publisher can purge by tag; without that publisher no header is sent.
+// the cdn publisher can purge by tag; without a tag purge no header is sent.
 func cdnTagHeader(cfg config.Config) string {
-	if !slices.Contains(cfg.Publishers, "cdn") {
+	if !slices.Contains(cfg.Publishers, "cdn") || cfg.CDNPurgeMode == "urls" {
 		return ""
 	}
 	return cfg.CDNTagHeader
