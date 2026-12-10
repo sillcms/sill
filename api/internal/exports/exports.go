@@ -43,8 +43,9 @@ func (e ValidationError) Error() string { return e.Msg }
 func (e ValidationError) ValidationField() string { return e.Field }
 
 // Filters choose the entries an export holds. Empty Types or Langs mean all.
-// Trashed entries are never exported. IncludeMedia adds the record of every
-// live media item, not the files.
+// Trashed entries are never exported. IncludeDrafts also adds private
+// entries, which are not public either. IncludeMedia makes the file a zip that
+// also holds the media files the exported entries use.
 type Filters struct {
 	Types         []string `json:"types"`
 	Langs         []string `json:"langs"`
@@ -195,7 +196,7 @@ func (s *Store) Create(ctx context.Context, userID uuid.UUID, in Input) (Run, er
 }
 
 // File returns the download name and content type of a run's file: JSON
-// lines, a zip of entries.jsonl and media.jsonl for json with media, or WXR.
+// lines, WXR, or a zip of either with media files and a manifest.
 func (r Run) File() (name, contentType string) {
 	name = "export-" + r.CreatedAt.UTC().Format("20060102-150405")
 	switch path.Ext(r.fileKey) {
@@ -256,7 +257,7 @@ func sortedSet(values []string) []string {
 }
 
 // matchSQL is the filter count uses; keep must agree with it.
-const matchSQL = `status <> 'trash' AND ($1 OR status <> 'draft')
+const matchSQL = `status <> 'trash' AND ($1 OR status NOT IN ('draft', 'private'))
 	AND (cardinality($2::text[]) = 0 OR type = ANY($2))
 	AND (cardinality($3::text[]) = 0 OR lang = ANY($3))`
 
@@ -283,7 +284,7 @@ func count(ctx context.Context, tx pgx.Tx, f Filters) (Counts, int, error) {
 }
 
 func (f Filters) keep(status, typ, lang string) bool {
-	return status != "trash" && (f.IncludeDrafts || status != "draft") &&
+	return status != "trash" && (f.IncludeDrafts || (status != "draft" && status != "private")) &&
 		(len(f.Types) == 0 || slices.Contains(f.Types, typ)) &&
 		(len(f.Langs) == 0 || slices.Contains(f.Langs, lang))
 }

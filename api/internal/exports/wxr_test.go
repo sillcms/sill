@@ -1,8 +1,16 @@
 package exports
 
 import (
+	"encoding/json"
+	"encoding/xml"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"gocms/api/internal/content"
 )
 
 func TestBodyHTML(t *testing.T) {
@@ -39,5 +47,143 @@ func TestWXRTextDropsCharactersXMLForbids(t *testing.T) {
 	tag(&b, "title", "a\x00b\x1bc\td")
 	if got := b.String(); got != "<title>abc\td</title>\n" {
 		t.Fatalf("tag = %q", got)
+	}
+}
+
+type parsedItem struct {
+	Title    string `xml:"title"`
+	Creator  string `xml:"http://purl.org/dc/elements/1.1/ creator"`
+	GUID     string `xml:"guid"`
+	Content  string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
+	Excerpt  string `xml:"http://wordpress.org/export/1.2/excerpt/ encoded"`
+	Date     string `xml:"http://wordpress.org/export/1.2/ post_date"`
+	DateGMT  string `xml:"http://wordpress.org/export/1.2/ post_date_gmt"`
+	Status   string `xml:"http://wordpress.org/export/1.2/ status"`
+	Category []struct {
+		Domain   string `xml:"domain,attr"`
+		Nicename string `xml:"nicename,attr"`
+		Name     string `xml:",chardata"`
+	} `xml:"category"`
+	PostMeta []struct {
+		Key   string `xml:"http://wordpress.org/export/1.2/ meta_key"`
+		Value string `xml:"http://wordpress.org/export/1.2/ meta_value"`
+	} `xml:"http://wordpress.org/export/1.2/ postmeta"`
+}
+
+type parsedWXR struct {
+	Authors []struct {
+		Login string `xml:"http://wordpress.org/export/1.2/ author_login"`
+		Email string `xml:"http://wordpress.org/export/1.2/ author_email"`
+		Name  string `xml:"http://wordpress.org/export/1.2/ author_display_name"`
+	} `xml:"channel>author"`
+	Terms []struct {
+		Taxonomy string `xml:"http://wordpress.org/export/1.2/ term_taxonomy"`
+		Slug     string `xml:"http://wordpress.org/export/1.2/ term_slug"`
+		Parent   string `xml:"http://wordpress.org/export/1.2/ term_parent"`
+		Name     string `xml:"http://wordpress.org/export/1.2/ term_name"`
+	} `xml:"channel>term"`
+	Items []parsedItem `xml:"channel>item"`
+}
+
+func parseWXR(t *testing.T, file string) parsedWXR {
+	t.Helper()
+	var doc parsedWXR
+	if err := xml.Unmarshal([]byte(file), &doc); err != nil {
+		t.Fatalf("not well-formed XML: %v\n%s", err, file)
+	}
+	return doc
+}
+
+func (it parsedItem) meta() map[string]string {
+	m := map[string]string{}
+	for _, pm := range it.PostMeta {
+		m[pm.Key] = pm.Value
+	}
+	return m
+}
+
+func TestWXREscapesTextAndSplitsCDATA(t *testing.T) {
+	site := wxrSite{url: "https://s.example", loc: time.UTC}
+	tricky := `Tom & "Jerry" <b>'s ]]> end` + "\x01"
+	e := content.Entry{ID: uuid.New(), Type: "post", Slug: "s", Lang: "en", Status: "published",
+		Title: tricky, Excerpt: "a]]>b]]>c", Body: json.RawMessage(`[{"_type":"code","code":"x ]]> y"}]`),
+		CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	tg := wxrTerm{ID: uuid.New(), Taxonomy: "tag", Slug: "t", Name: "A ]]> & B"}
+	file := wxrHeader(site, nil, []wxrTerm{tg}) + wxrEntry(site, e, 1, []wxrTerm{tg}, 0) + wxrFooter
+	doc := parseWXR(t, file)
+	it := doc.Items[0]
+	want := strings.TrimSuffix(tricky, "\x01")
+	if it.Title != want || it.Excerpt != "a]]>b]]>c" || it.Content != "<pre><code>x ]]&gt; y</code></pre>" {
+		t.Fatalf("item = %+v", it)
+	}
+	if len(it.Category) != 1 || it.Category[0].Name != "A ]]> & B" || it.Category[0].Domain != "post_tag" || doc.Terms[0].Name != "A ]]> & B" {
+		t.Fatalf("terms = %+v / %+v", it.Category, doc.Terms)
+	}
+}
+
+func TestWXRDatesAndGUID(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no time zone data:", err)
+	}
+	site := wxrSite{url: "https://s.example", loc: loc}
+	published := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	pub := content.Entry{ID: uuid.New(), Status: "published", PublishedAt: &published, CreatedAt: published, UpdatedAt: published, Body: json.RawMessage(`[]`)}
+	draft := content.Entry{ID: uuid.New(), Status: "draft", CreatedAt: published, UpdatedAt: published, Body: json.RawMessage(`[]`)}
+	doc := parseWXR(t, wxrHeader(site, nil, nil)+wxrEntry(site, pub, 1, nil, 0)+wxrEntry(site, draft, 2, nil, 0)+wxrFooter)
+	p, d := doc.Items[0], doc.Items[1]
+	if p.Date != "2026-06-01 12:00:00" || p.DateGMT != "2026-06-01 09:00:00" {
+		t.Fatalf("published dates = %q / %q, want local 12:00 and GMT 09:00", p.Date, p.DateGMT)
+	}
+	if d.Date != "2026-06-01 12:00:00" || d.DateGMT != "0000-00-00 00:00:00" || d.Status != "draft" {
+		t.Fatalf("draft dates = %q / %q, want a floating GMT date", d.Date, d.DateGMT)
+	}
+	if p.GUID != "https://s.example/?sill_id="+pub.ID.String() || p.GUID == d.GUID {
+		t.Fatalf("guids = %q, %q", p.GUID, d.GUID)
+	}
+}
+
+func TestWXRAuthorsTermsAndSEO(t *testing.T) {
+	site := wxrSite{url: "https://s.example", loc: time.UTC}
+	parent := wxrTerm{ID: uuid.New(), Taxonomy: "category", Slug: "news", Name: "News"}
+	child := wxrTerm{ID: uuid.New(), ParentID: &parent.ID, Taxonomy: "category", Slug: "local", Name: "Local"}
+	ordered := orderTerms([]wxrTerm{child, parent})
+	if ordered[0].ID != parent.ID {
+		t.Fatalf("orderTerms put %s first, want the parent", ordered[0].Slug)
+	}
+	author := wxrAuthor{ID: uuid.New(), Name: "Ada <Admin>"}
+	e := content.Entry{ID: uuid.New(), AuthorID: &author.ID, Status: "published", Body: json.RawMessage(`[]`),
+		SEO: json.RawMessage(`{"title":"T","description":"D","robots":"noindex, follow","canonical":"/a","og_image":"/media/o.png"}`)}
+	doc := parseWXR(t, wxrHeader(site, []wxrAuthor{author}, ordered)+wxrEntry(site, e, 1, []wxrTerm{child}, 7)+wxrFooter)
+	if len(doc.Authors) != 1 || doc.Authors[0].Login != author.ID.String() || doc.Authors[0].Name != "Ada <Admin>" || doc.Authors[0].Email != "" {
+		t.Fatalf("authors = %+v, want the user id as login and no email", doc.Authors)
+	}
+	if doc.Items[0].Creator != author.ID.String() {
+		t.Fatalf("dc:creator = %q", doc.Items[0].Creator)
+	}
+	if len(doc.Terms) != 2 || doc.Terms[1].Slug != "local" || doc.Terms[1].Parent != "news" || doc.Terms[0].Taxonomy != "category" {
+		t.Fatalf("terms = %+v", doc.Terms)
+	}
+	m := doc.Items[0].meta()
+	for k, want := range map[string]string{
+		"_yoast_wpseo_title": "T", "_yoast_wpseo_metadesc": "D", "_yoast_wpseo_canonical": "https://s.example/a",
+		"_yoast_wpseo_opengraph-image": "https://s.example/media/o.png", "_yoast_wpseo_meta-robots-noindex": "1", "_thumbnail_id": "7",
+	} {
+		if m[k] != want {
+			t.Errorf("meta %s = %q, want %q", k, m[k], want)
+		}
+	}
+	if _, ok := m["_yoast_wpseo_meta-robots-nofollow"]; ok {
+		t.Error("nofollow set for robots without it")
+	}
+}
+
+func TestMediaKeys(t *testing.T) {
+	e := content.Entry{
+		Body: json.RawMessage(`[{"_type":"image","src":"/media/2026/a.png?w=2"},{"_type":"gallery","images":[{"src":"/media/b.jpg"},{"src":"https://x.example/c.png"}]}]`),
+		SEO:  json.RawMessage(`{"og_image":"/media/o.png"}`),
+	}
+	if got := mediaKeys(e); !slices.Equal(got, []string{"2026/a.png", "b.jpg", "o.png"}) {
+		t.Fatalf("mediaKeys = %v", got)
 	}
 }

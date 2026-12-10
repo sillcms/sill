@@ -1,10 +1,7 @@
 package exports
 
 import (
-	"archive/zip"
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,13 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/content"
-	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
 )
 
@@ -93,17 +88,20 @@ func (w *Worker) write(ctx context.Context, id, format string, f Filters, progre
 	ext, contentType := ".jsonl", "application/x-ndjson"
 	var written int
 	switch {
-	case format == "wxr":
-		ext, contentType = ".xml", "application/xml"
-		written, err = w.writeWXR(ctx, tmp, f.IncludeMedia, keep, progress)
 	case f.IncludeMedia:
 		ext, contentType = ".zip", "application/zip"
-		written, err = w.writeZip(ctx, tmp, keep, progress)
+		written, err = w.writeBundle(ctx, tmp, format, f, keep, progress)
+	case format == "wxr":
+		ext, contentType = ".xml", "application/xml"
+		written, err = w.writeWXR(ctx, tmp, f, keep, nil, progress)
 	default:
 		written, err = w.content.ExportJSONL(ctx, "", tmp, keep, progress)
 	}
 	if err != nil {
-		return "", 0, 0, stageError{"could not read entries", err}
+		if _, ok := errors.AsType[stageError](err); !ok {
+			err = stageError{"could not read entries", err}
+		}
+		return "", 0, 0, err
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -117,101 +115,6 @@ func (w *Worker) write(ctx context.Context, id, format string, f Filters, progre
 		return "", 0, 0, stageError{"could not store the export file", err}
 	}
 	return key, size, written, nil
-}
-
-// writeZip keeps entries.jsonl in the format `sill entries import` reads, so
-// media records go in a file of their own.
-func (w *Worker) writeZip(ctx context.Context, out io.Writer, keep func(content.Entry) bool, progress func(int) error) (int, error) {
-	zw := zip.NewWriter(out)
-	entries, err := zw.Create("entries.jsonl")
-	if err != nil {
-		return 0, err
-	}
-	written, err := w.content.ExportJSONL(ctx, "", entries, keep, progress)
-	if err != nil {
-		return 0, err
-	}
-	mediaFile, err := zw.Create("media.jsonl")
-	if err != nil {
-		return 0, err
-	}
-	encoder := json.NewEncoder(mediaFile)
-	if err := w.eachMedia(ctx, func(m media.Item) error { return encoder.Encode(m) }); err != nil {
-		return 0, err
-	}
-	return written, zw.Close()
-}
-
-// writeWXR numbers media first, so an entry's cover can point at its
-// attachment's post id.
-func (w *Worker) writeWXR(ctx context.Context, out io.Writer, withMedia bool, keep func(content.Entry) bool, progress func(int) error) (int, error) {
-	bw := bufio.NewWriter(out)
-	if _, err := bw.WriteString(wxrHeader(w.siteURL)); err != nil {
-		return 0, err
-	}
-	postID := 0
-	mediaIDs := map[uuid.UUID]int{}
-	if withMedia {
-		err := w.eachMedia(ctx, func(m media.Item) error {
-			postID++
-			mediaIDs[m.ID] = postID
-			_, err := bw.WriteString(wxrAttachment(m, postID, w.siteURL))
-			return err
-		})
-		if err != nil {
-			return 0, err
-		}
-	}
-	written := 0
-	for after := uuid.Nil; ; {
-		batch, err := w.content.ExportPage(ctx, "", after, 100)
-		if err != nil {
-			return written, err
-		}
-		for _, e := range batch {
-			if !keep(e) {
-				continue
-			}
-			postID++
-			if _, err := bw.WriteString(wxrEntry(e, postID, mediaIDs, w.siteURL)); err != nil {
-				return written, err
-			}
-			written++
-		}
-		if err := progress(written); err != nil {
-			return written, err
-		}
-		if len(batch) < 100 {
-			break
-		}
-		after = batch[len(batch)-1].ID
-	}
-	if _, err := bw.WriteString(wxrFooter); err != nil {
-		return written, err
-	}
-	return written, bw.Flush()
-}
-
-// eachMedia calls fn for every live media item, oldest first.
-func (w *Worker) eachMedia(ctx context.Context, fn func(media.Item) error) error {
-	rows, err := w.pool.Query(ctx, `SELECT id, storage_key, filename, mime, size, width, height, alt, caption, sha256,
-		uploaded_by, created_at, folder_id FROM media WHERE status = 'live' ORDER BY created_at, id`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var m media.Item
-		if err := rows.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption,
-			&m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID); err != nil {
-			return err
-		}
-		m.URL = "/media/" + m.StorageKey
-		if err := fn(m); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }
 
 // fail records the reason and returns err so River retries; after the last

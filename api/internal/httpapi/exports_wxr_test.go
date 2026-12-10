@@ -3,18 +3,23 @@ package httpapi_test
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/exports"
+	"gocms/api/internal/storage"
 )
 
 type wxrFile struct {
@@ -43,78 +48,23 @@ func startExport(t *testing.T, app *fiber.App, body string) exports.Run {
 	return dataOf[exports.Run](t, out)
 }
 
-func TestExportWXRWithMedia(t *testing.T) {
-	app, pool, driver := newExportApp(t)
-	cover, pending := uuid.New(), uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, alt, status)
-		VALUES ($1, $2, 'c.png', 'image/png', 1, '', 'A cover', 'live'), ($3, $4, 'p.png', 'image/png', 1, '', '', 'pending')`,
-		cover, "2026/c-"+cover.String()+".png", pending, "2026/p-"+pending.String()+".png"); err != nil {
+// putMedia stores a live media file and its record and returns its id and key.
+func putMedia(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, name, data string) (uuid.UUID, string) {
+	t.Helper()
+	id := uuid.New()
+	key := "2026/" + id.String() + "-" + name
+	if err := driver.Put(t.Context(), key, strings.NewReader(data), int64(len(data)), "image/png"); err != nil {
 		t.Fatal(err)
 	}
-	createEntryWithStatus(t, app, `{"type":"post","slug":"wxr-one","lang":"en","title":"One & <Two>","excerpt":"Ends ]]> here","cover_media_id":"`+cover.String()+`",
-		"body":[{"_type":"block","style":"h2","children":[{"_type":"span","text":"Hi ]]> there","marks":["strong"]}]},
-			{"_type":"block","listItem":"bullet","children":[{"_type":"span","text":"a"}]},
-			{"_type":"block","listItem":"bullet","children":[{"_type":"span","text":"b"}]},
-			{"_type":"image","src":"/media/x.png","alt":"X","width":2,"height":1}]}`, "published")
-	createEntryWithStatus(t, app, `{"type":"page","slug":"wxr-draft","lang":"en","title":"Draft"}`, "draft")
-
-	run := startExport(t, app, `{"format":"wxr","include_media":true}`)
-	if run.Format != "wxr" || !run.Filters.IncludeMedia || run.Total != 1 {
-		t.Fatalf("new run = %+v, want wxr with media and 1 entry", run)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, alt, status)
+		VALUES ($1, $2, $3, 'image/png', $4, '', 'Alt '||$3, 'live')`, id, key, name, len(data)); err != nil {
+		t.Fatal(err)
 	}
-	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
-		t.Fatalf("run export job: %v", err)
-	}
-	resp, file := download(t, app, run.ID.String(), adminToken)
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/xml" ||
-		!strings.HasSuffix(resp.Header.Get("Content-Disposition"), `.xml"`) {
-		t.Fatalf("download = %d %v", resp.StatusCode, resp.Header)
-	}
-	var doc wxrFile
-	if err := xml.Unmarshal(file, &doc); err != nil {
-		t.Fatalf("export is not well-formed XML: %v\n%s", err, file)
-	}
-	if len(doc.Items) != 2 {
-		t.Fatalf("items = %d, want the live attachment and the published post:\n%s", len(doc.Items), file)
-	}
-	att, post := doc.Items[0], doc.Items[1]
-	if att.Type != "attachment" || att.URL != "https://site.example/media/2026/c-"+cover.String()+".png" {
-		t.Fatalf("attachment = %+v", att)
-	}
-	if post.Type != "post" || post.Name != "wxr-one" || post.Status != "publish" || post.Title != "One & <Two>" || post.Excerpt != "Ends ]]> here" {
-		t.Fatalf("post = %+v", post)
-	}
-	wantHTML := `<h2><strong>Hi ]]&gt; there</strong></h2><ul><li>a</li><li>b</li></ul>` +
-		`<figure><img src="https://site.example/media/x.png" alt="X" width="2" height="1"></figure>`
-	if post.Content != wantHTML {
-		t.Fatalf("content = %q\nwant      %q", post.Content, wantHTML)
-	}
-	meta := map[string]string{}
-	for _, m := range post.PostMeta {
-		meta[m.Key] = m.Value
-	}
-	if meta["_thumbnail_id"] != "1" || att.PostID != 1 || meta["_sill_lang"] != "en" {
-		t.Fatalf("post meta = %v, want the cover to point at attachment 1", meta)
-	}
+	return id, key
 }
 
-func TestExportJSONWithMediaIsZip(t *testing.T) {
-	app, pool, driver := newExportApp(t)
-	cover := uuid.New()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256)
-		VALUES ($1, $2, 'c.png', 'image/png', 1, '')`, cover, "2026/c-"+cover.String()+".png"); err != nil {
-		t.Fatal(err)
-	}
-	createEntryWithStatus(t, app, `{"type":"post","slug":"zip-one","lang":"en","title":"One"}`, "published")
-
-	run := startExport(t, app, `{"format":"json","include_media":true}`)
-	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
-		t.Fatalf("run export job: %v", err)
-	}
-	resp, file := download(t, app, run.ID.String(), adminToken)
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
-		t.Fatalf("download = %d %v", resp.StatusCode, resp.Header)
-	}
+func unzip(t *testing.T, file []byte) map[string][]byte {
+	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
 	if err != nil {
 		t.Fatal(err)
@@ -130,13 +80,119 @@ func TestExportJSONWithMediaIsZip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
+	return files
+}
+
+// checkManifest checks manifest.json lists every other file with its real
+// digest, and returns the listed paths sorted.
+func checkManifest(t *testing.T, files map[string][]byte) []string {
+	t.Helper()
+	var m exports.Manifest
+	if err := json.Unmarshal(files["manifest.json"], &m); err != nil {
+		t.Fatalf("manifest.json = %s (%v)", files["manifest.json"], err)
 	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"entries.jsonl", "media.jsonl"}) {
-		t.Fatalf("zip holds %v", names)
+	var paths []string
+	for _, f := range m.Files {
+		sum := sha256.Sum256(files[f.Path])
+		if f.SHA256 != hex.EncodeToString(sum[:]) || f.Size != int64(len(files[f.Path])) {
+			t.Errorf("manifest %s = %s/%d, file is %x/%d", f.Path, f.SHA256, f.Size, sum, len(files[f.Path]))
+		}
+		paths = append(paths, f.Path)
+	}
+	slices.Sort(paths)
+	if len(paths) != len(files)-1 {
+		t.Errorf("manifest lists %v, zip holds %d files besides it", paths, len(files)-1)
+	}
+	return paths
+}
+
+func TestExportWXRWithMediaIsZip(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	cover, coverKey := putMedia(t, pool, driver, "c.png", "cover bytes")
+	_, bodyKey := putMedia(t, pool, driver, "b.png", "body bytes")
+	putMedia(t, pool, driver, "unused.png", "not exported")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"wxr-one","lang":"en","title":"One & <Two>","excerpt":"Ends ]]> here","cover_media_id":"`+cover.String()+`",
+		"body":[{"_type":"block","style":"h2","children":[{"_type":"span","text":"Hi ]]> there","marks":["strong"]}]},
+			{"_type":"block","listItem":"bullet","children":[{"_type":"span","text":"a"}]},
+			{"_type":"block","listItem":"bullet","children":[{"_type":"span","text":"b"}]},
+			{"_type":"image","src":"/media/`+bodyKey+`","alt":"X","width":2,"height":1}]}`, "published")
+	createEntryWithStatus(t, app, `{"type":"page","slug":"wxr-draft","lang":"en","title":"Draft"}`, "draft")
+
+	run := startExport(t, app, `{"format":"wxr","include_media":true}`)
+	if run.Format != "wxr" || !run.Filters.IncludeMedia || run.Total != 1 {
+		t.Fatalf("new run = %+v, want wxr with media and 1 entry", run)
+	}
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" ||
+		!strings.HasSuffix(resp.Header.Get("Content-Disposition"), `.zip"`) {
+		t.Fatalf("download = %d %v", resp.StatusCode, resp.Header)
+	}
+	files := unzip(t, file)
+	paths := checkManifest(t, files)
+	want := []string{"export.xml", "media/" + coverKey, "media/" + bodyKey}
+	slices.Sort(want)
+	if !slices.Equal(paths, want) {
+		t.Fatalf("zip holds %v, want %v: only the media the entry uses", paths, want)
+	}
+	if string(files["media/"+coverKey]) != "cover bytes" {
+		t.Fatalf("cover file = %q", files["media/"+coverKey])
+	}
+	var doc wxrFile
+	if err := xml.Unmarshal(files["export.xml"], &doc); err != nil {
+		t.Fatalf("export is not well-formed XML: %v\n%s", err, files["export.xml"])
+	}
+	if len(doc.Items) != 3 {
+		t.Fatalf("items = %d, want two attachments and the published post:\n%s", len(doc.Items), files["export.xml"])
+	}
+	post := doc.Items[2]
+	if post.Type != "post" || post.Name != "wxr-one" || post.Status != "publish" || post.Title != "One & <Two>" || post.Excerpt != "Ends ]]> here" {
+		t.Fatalf("post = %+v", post)
+	}
+	wantHTML := `<h2><strong>Hi ]]&gt; there</strong></h2><ul><li>a</li><li>b</li></ul>` +
+		`<figure><img src="https://site.example/media/` + bodyKey + `" alt="X" width="2" height="1"></figure>`
+	if post.Content != wantHTML {
+		t.Fatalf("content = %q\nwant      %q", post.Content, wantHTML)
+	}
+	meta := map[string]string{}
+	for _, m := range post.PostMeta {
+		meta[m.Key] = m.Value
+	}
+	var att = doc.Items[0]
+	if doc.Items[1].URL == "https://site.example/media/"+coverKey {
+		att = doc.Items[1]
+	}
+	attMeta := map[string]string{}
+	for _, m := range att.PostMeta {
+		attMeta[m.Key] = m.Value
+	}
+	if att.Type != "attachment" || att.URL != "https://site.example/media/"+coverKey || attMeta["_wp_attached_file"] != coverKey {
+		t.Fatalf("cover attachment = %+v", att)
+	}
+	if meta["_thumbnail_id"] != strconv.Itoa(att.PostID) || meta["_sill_lang"] != "en" {
+		t.Fatalf("post meta = %v, want the cover to point at attachment %d", meta, att.PostID)
+	}
+}
+
+func TestExportJSONWithMediaIsZip(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	cover, coverKey := putMedia(t, pool, driver, "c.png", "cover bytes")
+	putMedia(t, pool, driver, "unused.png", "not exported")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"zip-one","lang":"en","title":"One","cover_media_id":"`+cover.String()+`"}`, "published")
+
+	run := startExport(t, app, `{"format":"json","include_media":true}`)
+	if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+		t.Fatalf("run export job: %v", err)
+	}
+	resp, file := download(t, app, run.ID.String(), adminToken)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("download = %d %v", resp.StatusCode, resp.Header)
+	}
+	files := unzip(t, file)
+	if paths := checkManifest(t, files); !slices.Equal(paths, []string{"entries.jsonl", "media.jsonl", "media/" + coverKey}) {
+		t.Fatalf("zip holds %v", paths)
 	}
 	if !bytes.Contains(files["entries.jsonl"], []byte(`"slug":"zip-one"`)) {
 		t.Fatalf("entries.jsonl = %s", files["entries.jsonl"])
@@ -146,6 +202,70 @@ func TestExportJSONWithMediaIsZip(t *testing.T) {
 		URL string    `json:"url"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(files["media.jsonl"]), &m); err != nil || m.ID != cover {
-		t.Fatalf("media.jsonl = %s (%v)", files["media.jsonl"], err)
+		t.Fatalf("media.jsonl = %s (%v), want only the cover", files["media.jsonl"], err)
+	}
+}
+
+func TestExportWXRFiltersLanguagesAndPrivate(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	createEntryWithStatus(t, app, `{"type":"post","slug":"en-pub","lang":"en","title":"EN"}`, "published")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"en-private","lang":"en","title":"Private"}`, "private")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"de-pub","lang":"de","title":"DE"}`, "published")
+	parent, enCat, deCat := uuid.New(), uuid.New(), uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group, parent_id) VALUES
+		($1, 'category', 'en', 'news', 'News', $1, NULL), ($2, 'category', 'en', 'local', 'Local', $2, $1),
+		($3, 'tag', 'de', 'nur-de', 'Nur DE', $3, NULL)`, parent, enCat, deCat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entry_terms (entry_id, term_id)
+		SELECT id, $1::uuid FROM entries WHERE slug = 'en-pub' UNION ALL SELECT id, $2::uuid FROM entries WHERE slug = 'de-pub'`, enCat, deCat); err != nil {
+		t.Fatal(err)
+	}
+
+	export := func(body string) (wxrFile, string) {
+		run := startExport(t, app, body)
+		if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+			t.Fatalf("run export job: %v", err)
+		}
+		resp, file := download(t, app, run.ID.String(), adminToken)
+		if resp.Header.Get("Content-Type") != "application/xml" {
+			t.Fatalf("download = %d %v", resp.StatusCode, resp.Header)
+		}
+		var doc wxrFile
+		if err := xml.Unmarshal(file, &doc); err != nil {
+			t.Fatalf("export is not well-formed XML: %v\n%s", err, file)
+		}
+		return doc, string(file)
+	}
+	slugs := func(doc wxrFile) []string {
+		var out []string
+		for _, it := range doc.Items {
+			out = append(out, it.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	doc, file := export(`{"format":"wxr","langs":["en"]}`)
+	if got := slugs(doc); !slices.Equal(got, []string{"en-pub"}) {
+		t.Fatalf("en export holds %v, want only the public English entry", got)
+	}
+	if !strings.Contains(file, "<wp:term_slug><![CDATA[news]]></wp:term_slug>") ||
+		!strings.Contains(file, "<wp:term_parent><![CDATA[news]]></wp:term_parent>") || strings.Contains(file, "nur-de") {
+		t.Fatalf("en export terms wrong, want local under news and no German tag:\n%s", file)
+	}
+	if !strings.Contains(file, `<category domain="category" nicename="local"><![CDATA[Local]]></category>`) {
+		t.Fatalf("en-pub has no category:\n%s", file)
+	}
+	if !strings.Contains(file, "<wp:author>") || strings.Contains(file, "@") {
+		t.Fatalf("want the entry's author without an email address:\n%s", file)
+	}
+
+	doc, _ = export(`{"format":"wxr","include_drafts":true}`)
+	if got := slugs(doc); !slices.Equal(got, []string{"de-pub", "en-private", "en-pub"}) {
+		t.Fatalf("export with include_drafts holds %v, want the private entry too", got)
 	}
 }
