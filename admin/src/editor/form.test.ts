@@ -42,3 +42,11 @@ test('the schema follows the server limits', () => {
   expect(EntryFormSchema.safeParse({ ...ok, seo: { ...ok.seo, canonical: '//evil.example' } }).success).toBe(false);
   expect(EntryFormSchema.safeParse({ ...ok, seo: { ...ok.seo, og_image: 'https://cdn.example/a.png' } }).success).toBe(true);
 });
+
+test('the cover goes out as set, and null clears it', () => {
+  const values = formValues({ ...entry, cover_media_id: 'm1' } as Entry);
+  expect(toInput(entry, values).cover_media_id).toBe('m1');
+  values.cover_media_id = null;
+  expect(toInput(entry, values).cover_media_id).toBeNull();
+  expect(formValues(entry).cover_media_id).toBeNull();
+});

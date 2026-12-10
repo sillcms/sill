@@ -1,163 +1,156 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Image as ImageIcon } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import { ApiError } from '../api';
 import {
   type Entry,
   entryKeys,
-  type EntryStatus,
   restoreRevision,
   revisionQuery,
   revisionsQuery,
-  setStatus,
   settingsQuery,
   translationsQuery,
 } from '../entries';
 import { languageList, languagesQuery } from '../languages';
-import { invalidateEntryWrites, shellKeys } from '../nav';
+import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';
 import { createTranslation, entryTranslationsQuery, STATUS_LABELS } from '../translations';
+import { Button } from '../ui/Button';
+import { Switch } from '../ui/Choice';
 import type { EntryFormValues } from './form';
+import { MediaPicker } from './MediaPicker';
+import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
 
-const errorText = (err: unknown) => (err instanceof ApiError ? err.message : err ? 'Could not reach the server.' : '');
-
-// The site has no time zone setting yet, so schedules use the browser's.
-const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-// A datetime-local value ("2026-12-08T09:30") for a moment, in local time.
-function localInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function PublishingPanel({ entry, onWritten }: { entry: Entry; onWritten: (entry: Entry) => void }) {
-  const queryClient = useQueryClient();
-  const [status, setStatusValue] = useState<EntryStatus>(entry.status);
-  const [when, setWhen] = useState(entry.publish_at ? localInput(new Date(entry.publish_at)) : '');
-  const [problem, setProblem] = useState('');
-  const change = useMutation({
-    mutationFn: () => setStatus(entry.id, status, status === 'scheduled' ? new Date(when).toISOString() : undefined),
-    meta: { errorToast: false },
-    onSuccess: (saved) => {
-      setProblem('');
-      void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
-      onWritten(saved);
-    },
-  });
-
-  return (
-    <section className="panel" aria-labelledby="publishing-title">
-      <h2 id="publishing-title">Publishing</h2>
-      <p>
-        Now: <strong>{entry.status}</strong>
-        {entry.status === 'scheduled' && entry.publish_at && <> for {new Date(entry.publish_at).toLocaleString()}</>}
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (status === 'scheduled' && (!when || new Date(when).getTime() <= Date.now())) {
-            setProblem('Pick a time in the future.');
-            return;
-          }
-          change.mutate();
-        }}
-        noValidate
-      >
-        <label htmlFor="status">Status</label>
-        <select id="status" value={status} onChange={(e) => setStatusValue(e.target.value as EntryStatus)}>
-          <option value="draft">Draft</option>
-          <option value="published">Published</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="private">Private</option>
-          <option value="trash">Trash</option>
-        </select>
-        {status === 'scheduled' && (
-          <>
-            <label htmlFor="publish-at">Publish at</label>
-            <input
-              id="publish-at"
-              type="datetime-local"
-              value={when}
-              min={localInput(new Date())}
-              onChange={(e) => setWhen(e.target.value)}
-              aria-describedby="publish-at-zone"
-            />
-            <p id="publish-at-zone" className="hint">
-              Time zone: {timeZone} (this browser; the site has no time zone setting yet).
-            </p>
-          </>
-        )}
-        <p role="alert" className="form-error">
-          {problem || errorText(change.error)}
-        </p>
-        <button type="submit" disabled={change.isPending}>
-          {change.isPending ? 'Applying…' : 'Apply status'}
-        </button>
-      </form>
-    </section>
-  );
-}
 
 const SEO_LIMITS = { title: 60, description: 160 } as const;
 
+// The SEO tab: search title and description with counters, the search result
+// they make, the share image and a switch for noindex. Canonical and a typed
+// share image address sit under "More search settings".
 export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: string }) {
   const {
     register,
     watch,
+    setValue,
     formState: { errors },
   } = useFormContext<EntryFormValues>();
   const settings = useQuery(settingsQuery);
+  const site = useQuery(siteQuery);
+  const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
-  const title = watch('seo.title');
-  const description = watch('seo.description');
-  const counter = (value: string, limit: number, id: string) => (
-    <span id={id} className={value.length > limit ? 'counter over' : 'counter'}>
-      {value.length} / {limit}
-    </span>
-  );
+  const [title, description, robots, ogImage, slug] = watch(['seo.title', 'seo.description', 'seo.robots', 'seo.og_image', 'slug']);
+  const titleCount = seoCount(title.length, SEO_LIMITS.title, 'title');
+  const descriptionCount = seoCount(description.length, SEO_LIMITS.description, 'description');
   const urlField = (name: 'canonical' | 'og_image', label: string, help: string) => (
-    <>
-      <label htmlFor={`seo-${name}`}>{label}</label>
+    <div className="ui-field">
+      <label className="ui-label" htmlFor={`seo-${name}`}>
+        {label}
+      </label>
       <input
         id={`seo-${name}`}
+        className="ui-inp"
         {...register(`seo.${name}`)}
         aria-invalid={errors.seo?.[name] ? true : undefined}
         aria-describedby={`seo-${name}-help${errors.seo?.[name] ? ` seo-${name}-error` : ''}`}
       />
-      <p id={`seo-${name}-help`} className="hint">
+      <span id={`seo-${name}-help`} className="ui-help">
         {help}
-      </p>
+      </span>
       {errors.seo?.[name] && (
-        <p id={`seo-${name}-error`} className="form-error">
+        <span id={`seo-${name}-error`} className="ed-error">
           {errors.seo[name].message}
-        </p>
+        </span>
       )}
-    </>
+    </div>
   );
 
   return (
-    <section className="panel" aria-labelledby="seo-title">
-      <h2 id="seo-title">SEO</h2>
-      <label htmlFor="seo-title-input">Title</label>
-      <input id="seo-title-input" placeholder={defaultTitle} {...register('seo.title')} aria-describedby="seo-title-count" />
-      {counter(title || '', SEO_LIMITS.title, 'seo-title-count')}
-      <label htmlFor="seo-description">Description</label>
-      <textarea
-        id="seo-description"
-        rows={3}
-        placeholder={tagline}
-        {...register('seo.description')}
-        aria-describedby="seo-description-count"
-      />
-      {counter(description || '', SEO_LIMITS.description, 'seo-description-count')}
-      {urlField('canonical', 'Canonical URL', 'Empty uses the page address.')}
-      <label htmlFor="seo-robots">Robots</label>
-      <input id="seo-robots" placeholder="index, follow" {...register('seo.robots')} />
-      {urlField('og_image', 'Social image', 'A site path or an absolute http(s) address.')}
-      <p className="hint">Empty fields use the site defaults shown as placeholders.</p>
-    </section>
+    <div className="ed-tab">
+      <div className="ui-field">
+        <label className="ui-label" htmlFor="seo-title-input">
+          Search title
+        </label>
+        <input
+          id="seo-title-input"
+          className="ui-inp"
+          placeholder={defaultTitle}
+          {...register('seo.title')}
+          aria-describedby="seo-title-count"
+        />
+        <span id="seo-title-count" className="ui-help ed-count" data-tone={titleCount.tone}>
+          {titleCount.text}
+        </span>
+      </div>
+      <div className="ui-field">
+        <label className="ui-label" htmlFor="seo-description">
+          Description
+        </label>
+        <textarea
+          id="seo-description"
+          className="ui-inp ed-ta"
+          rows={3}
+          placeholder={tagline}
+          {...register('seo.description')}
+          aria-describedby="seo-description-count"
+        />
+        <span id="seo-description-count" className="ui-help ed-count" data-tone={descriptionCount.tone}>
+          {descriptionCount.text}
+        </span>
+      </div>
+      <div className="ed-col">
+        <div className="ui-label" id="search-preview-label">
+          Search preview
+        </div>
+        <div className="ed-serp" aria-labelledby="search-preview-label" role="group">
+          <span className="ed-serp-path">{searchPath(site.data?.site_url, slug)}</span>
+          <span className="ed-serp-title">{title || defaultTitle || 'Untitled'}</span>
+          <span className="ed-serp-desc">{description || tagline}</span>
+        </div>
+      </div>
+      <div className="ed-col ed-col-tight">
+        <div className="ui-label">Share image</div>
+        {ogImage ? (
+          <div className="ed-share">
+            <img src={ogImage} alt="" />
+            <div className="ed-row">
+              <Button size="sm" onClick={() => setPicking(true)}>
+                Change
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setValue('seo.og_image', '', { shouldDirty: true })}>
+                Remove
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="ed-drop" onClick={() => setPicking(true)}>
+            <ImageIcon size={16} aria-hidden />
+            Choose from media
+          </button>
+        )}
+      </div>
+      <Switch
+        checked={hiddenFromSearch(robots)}
+        onCheckedChange={(hide) => setValue('seo.robots', withNoindex(robots, hide), { shouldDirty: true })}
+      >
+        Hide from search engines
+      </Switch>
+      <details className="ed-more">
+        <summary>More search settings</summary>
+        <div className="ed-tab-inner">
+          {urlField('canonical', 'Canonical URL', 'Empty uses the page address.')}
+          {urlField('og_image', 'Share image address', 'A site path or an absolute http(s) address.')}
+          <div className="ui-field">
+            <label className="ui-label" htmlFor="seo-robots">
+              Robots
+            </label>
+            <input id="seo-robots" className="ui-inp" placeholder="index, follow" {...register('seo.robots')} />
+          </div>
+        </div>
+      </details>
+      <MediaPicker open={picking} onOpenChange={setPicking} title="Share image" onPick={(m) => setValue('seo.og_image', m.url, { shouldDirty: true })} />
+    </div>
   );
 }
 
@@ -262,20 +255,20 @@ export function RevisionsPanel({
       ) : list.data.length === 0 ? (
         <p>No revisions yet. Saving with Ctrl+S (⌘S) makes one.</p>
       ) : (
-        <ol className="timeline">
+        <ol className="timeline ed-revs">
           {list.data.map((r) => (
             <li key={r.id}>
               <button
                 type="button"
-                className="link-button"
+                className="ed-rev"
                 aria-pressed={selected === r.id}
                 onClick={() => setSelected(selected === r.id ? null : r.id)}
               >
-                {new Date(r.created_at).toLocaleString()}
-              </button>{' '}
-              <span className="hint">
-                {r.status} · {r.title}
-              </span>
+                <span className="ed-rev-t">{new Date(r.created_at).toLocaleString()}</span>
+                <span className="ed-rev-s">
+                  {r.status} · {r.title}
+                </span>
+              </button>
             </li>
           ))}
         </ol>

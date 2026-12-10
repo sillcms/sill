@@ -316,8 +316,15 @@
   margin-left: auto;
 }
 
-.shell-action {
+.shell-action,
+.shell-status,
+.shell-crumb-slot {
   display: contents;
+}
+
+/* Empty unless a screen fills it; the editor's phone header lives here. */
+.shell-lead:empty {
+  display: none;
 }
 
 .shell-pip {

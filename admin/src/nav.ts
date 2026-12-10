@@ -78,15 +78,16 @@ const SECTION_LABELS: Record<string, string> = {
 
 export type Crumb = { label: string; to?: string };
 
-// Breadcrumbs after the site: the section, then "Edit" on a page below it.
-export function crumbs(groups: readonly NavGroup[], pathname: string, type: unknown): Crumb[] {
+// Breadcrumbs after the site: the section, then `here` (the entry's title in
+// the editor) or "Edit" on a page below it.
+export function crumbs(groups: readonly NavGroup[], pathname: string, type: unknown, here?: string): Crumb[] {
   const item = activeItem(groups, pathname, type);
   const [section, ...rest] = pathname.split('/').filter(Boolean);
   if (section === undefined) return [{ label: 'Home' }];
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
-  return [{ label, to }, { label: 'Edit' }];
+  return [{ label, to }, { label: here || 'Edit' }];
 }
 
 // The entry editor's URL has no type, so the shell reads it from the loaded entry.

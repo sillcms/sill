@@ -138,3 +138,13 @@ export function entryInput(entry: Entry): EntryInput {
     translation_group: entry.translation_group,
   };
 }
+
+// Copies a published entry's working draft into the live entry.
+export function publishDraft(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/draft/publish`, { method: 'POST' }).then((r) => r.data);
+}
+
+// Drops a published entry's working draft; the live entry is unchanged.
+export function discardDraft(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/draft`, { method: 'DELETE' }).then((r) => r.data);
+}

@@ -1,0 +1,871 @@
+/* Entry editor, after the Dark-Editor and Editor-Phone boards. */
+
+/* The editor fills the page area edge to edge; the panel docks on the right. */
+.shell-page:has(> .ed) {
+  max-width: none;
+  padding: 0;
+}
+
+.ed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  min-height: calc(100dvh - 57px);
+}
+
+.ed-main {
+  flex: 999 1 560px;
+  min-width: 0;
+  padding: 36px 48px 64px;
+}
+
+.ed-doc {
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.ed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ed-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ed-col-tight {
+  gap: 6px;
+}
+
+.ed-more-btn {
+  color: var(--ink);
+}
+
+.ed-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ed-muted {
+  color: var(--mut);
+}
+
+.ed-note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.ed-error {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--err);
+}
+
+.ed-error:empty {
+  display: none;
+}
+
+/* Title: borderless serif, one line that wraps as it grows. */
+.ed-title {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 40px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+}
+
+.ed-title::placeholder {
+  color: var(--icon);
+}
+
+.ed-title:focus {
+  outline: none;
+}
+
+.ed-title:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* Details */
+.ed-details-toggle {
+  display: none;
+}
+
+.ed-fgrid {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  margin: 0;
+}
+
+.ed-fgrid dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+
+.ed-fgrid dt svg {
+  flex: none;
+}
+
+.ed-fgrid dd {
+  margin: 0;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--fill);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-sizing: border-box;
+}
+
+.ed-fgrid dd:focus-within {
+  border-color: var(--line3);
+}
+
+.ed-fgrid dd[data-invalid] {
+  border-color: var(--err);
+}
+
+.ed-slug {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.ed-slug:focus {
+  outline: none;
+}
+
+.ed-dd-button {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  line-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-dd-button.ed-col-tight {
+  gap: 6px;
+}
+
+.ed-more-btn {
+  color: var(--ink);
+}
+
+.ed-grow {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-cover-thumb {
+  width: 28px;
+  height: 20px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--muted);
+}
+
+.ed-x,
+.ed-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 24px;
+  justify-content: center;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mut);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ed-x:hover,
+.ed-add:hover {
+  background: var(--muted);
+  color: var(--ink);
+}
+
+.ed-tag-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 240px;
+}
+
+.ed-tag-pop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-tag-pop p {
+  margin: 4px;
+  font-size: var(--text-sm);
+}
+
+.ed-hr {
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--line);
+}
+
+/* Body: serif, no frame; the formatting bar floats in only while writing. */
+.ed .body-editor {
+  border: 0;
+  background: transparent;
+}
+
+.ed .body-editor > .hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ed .pt-editor {
+  min-height: 12rem;
+  padding: 0;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.65;
+}
+
+.ed .pt-editor:focus {
+  outline: none;
+}
+
+.ed .pt-editor > * {
+  margin: 0;
+}
+
+.ed .pt-editor > * + * {
+  margin-top: 16px;
+}
+
+.ed .pt-editor > :is(h2, h3, h4) {
+  margin-top: 24px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.ed .pt-editor > h2 {
+  font-size: 20px;
+}
+
+.ed .pt-editor > h3 {
+  font-size: 18px;
+}
+
+.ed .pt-editor > :last-child:has(> br.ProseMirror-trailingBreak:only-child) {
+  position: relative;
+}
+
+.ed .pt-editor > :last-child:has(> br.ProseMirror-trailingBreak:only-child)::before {
+  content: 'Write the next paragraph, or type / for blocks';
+  position: absolute;
+  inset: 0 auto auto 0;
+  color: var(--mut);
+  pointer-events: none;
+}
+
+.ed .toolbar {
+  position: fixed;
+  z-index: 20;
+  bottom: 20px;
+  left: 50%;
+  translate: -50% 0;
+  max-width: calc(100vw - 24px);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: var(--float);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s;
+}
+
+.ed .body-editor:focus-within .toolbar {
+  opacity: 1;
+  visibility: visible;
+}
+
+.ed .toolbar select {
+  height: 30px;
+}
+
+/* Side panel */
+/* 342 px is the board's panel: its four tabs set that width. */
+.ed-side {
+  flex: 0 1 342px;
+  max-width: 360px;
+  min-width: 0;
+  box-sizing: border-box;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.ed[data-panel='closed'] .ed-side {
+  display: none;
+}
+
+.ed-side-tabs {
+  position: relative;
+}
+
+.ed-side .ui-ptabs {
+  min-height: 45px;
+  align-items: flex-start;
+  padding-right: 44px;
+  box-sizing: border-box;
+}
+
+.ed-side .ui-ptab {
+  font-size: 14px;
+  color: var(--sub);
+}
+
+.ed-side .ui-ptab[data-active] {
+  color: var(--ink);
+}
+
+.ed-side-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.ed-phone,
+.ed-phone-lead,
+.ed-phone-stage,
+.ed-phone-bar {
+  display: none;
+}
+
+.ed-side-body > [role='tabpanel'] {
+  padding: 18px;
+}
+
+.ed-tab,
+.ed-tab-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ed-tab .ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ed-ta {
+  height: auto;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.ed-count[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.ed-count[data-tone='over'] {
+  color: var(--err);
+}
+
+.ed-serp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+
+.ed-serp-path {
+  font-size: var(--text-xs);
+  color: var(--sub);
+}
+
+.ed-serp-title {
+  font-size: 17px;
+  line-height: 1.3;
+  color: var(--info);
+}
+
+.ed-serp-desc {
+  font-size: var(--text-sm);
+  color: var(--sub);
+}
+
+.ed-drop {
+  height: 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--line3);
+  border-radius: var(--r-lg);
+  background: var(--fill);
+  color: var(--sub);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.ed-share {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-share img {
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+/* "Hide from search engines": label left, switch right, as on the board. */
+.ed-tab > .ui-switch-label {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ed-more summary {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--sub);
+  cursor: pointer;
+}
+
+.ed-more[open] summary {
+  margin-bottom: 14px;
+}
+
+.ed-side-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.ed-side .panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+}
+
+.ed-side .panel h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The tab names these two panels already. */
+.ed-side :is(#revisions-title, #language-title) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ed-side .panel :is(ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-side .panel p {
+  margin: 0;
+}
+
+.ed-side .panel button:not([class*='ui-'], .ed-rev, .outline-button) {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.ed-revs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ed-rev {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-rev:hover {
+  background: var(--muted);
+}
+
+.ed-rev[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--muted);
+}
+
+.ed-rev-t {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.ed-rev-s {
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.ed-side .outline-button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ed-side .outline-level {
+  color: var(--mut);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* Top bar pieces, portalled into the shell */
+.ed-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+.ed-save[data-tone='err'] {
+  color: var(--err);
+}
+
+.ed-save-xs {
+  gap: 4px;
+  font-size: var(--text-xs);
+}
+
+.ed-crumb-stage {
+  margin-left: 4px;
+}
+
+.ui-stage-trash {
+  background: var(--muted);
+  border-color: var(--line);
+  color: var(--sub);
+}
+
+.ui-stage-trash::before {
+  background: var(--icon);
+}
+
+.ed-split {
+  display: inline-flex;
+}
+
+.ed-split > .ui-btn:first-child {
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+
+.ed-split .ed-split-more {
+  padding: 0 9px;
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  border-left-color: var(--pri-line);
+}
+
+/* Media picker */
+.ed-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.ed-media-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--sub);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.ed-media-item img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
+.ed-media-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Phone, after Editor-Phone */
+@media (max-width: 767px) {
+  .shell:has(.ed) :is(.shell-menu, .shell-title, .shell-bell, .shell-lang, .shell-status) {
+    display: none;
+  }
+
+  .shell:has(.ed) .shell-top {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+
+  .shell:has(.ed) .shell-lead {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ed-phone-lead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ed-phone-title {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ed-phone-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
+
+  .ed-phone-stage {
+    display: inline-flex;
+  }
+
+  .ed-top-preview,
+  .ed-top-publish,
+  .ed-panel-open,
+  .ed-desk,
+  .ed-hr {
+    display: none;
+  }
+
+  .ed-more-btn {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .ed-phone {
+    display: inline-block;
+  }
+
+  .ed {
+    min-height: calc(100dvh - 53px);
+  }
+
+  .ed-main {
+    padding: 20px 18px 120px;
+  }
+
+  .ed-doc {
+    gap: 16px;
+  }
+
+  .ed-title {
+    font-size: 30px;
+  }
+
+  .ed-details-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--fill);
+    color: var(--ink);
+    font: inherit;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+
+  .ed-details-toggle > .ed-row {
+    font-size: var(--text-sm);
+    line-height: 1.45;
+  }
+
+  .ed-details[data-open] .ed-chev {
+    rotate: 180deg;
+  }
+
+  .ed-fgrid {
+    display: none;
+    grid-template-columns: 110px minmax(0, 1fr);
+    margin-top: 10px;
+  }
+
+  .ed-details[data-open] .ed-fgrid {
+    display: grid;
+  }
+
+  .ed .pt-editor {
+    font-size: 18px;
+  }
+
+  .ed .pt-editor > :last-child:has(> br.ProseMirror-trailingBreak:only-child)::before {
+    content: 'Type / for blocks';
+  }
+
+  .ed .toolbar {
+    bottom: 84px;
+  }
+
+  /* The panel opens from the More menu as a full-screen sheet. */
+  .ed-side,
+  .ed[data-panel='closed'] .ed-side {
+    display: none;
+  }
+
+  .ed-side[data-sheet] {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    max-width: none;
+    border: 0;
+    overflow-y: auto;
+  }
+
+  .ed-phone-bar {
+    display: flex;
+    gap: 8px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px 12px 22px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+
+  .ed-phone-bar > .ui-btn {
+    flex: 1;
+  }
+
+  .ed-phone-bar > .ed-phone-primary {
+    flex: 1.4;
+  }
+}

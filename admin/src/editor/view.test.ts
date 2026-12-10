@@ -1,0 +1,102 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  canPublish,
+  entryStage,
+  fileName,
+  hiddenFromSearch,
+  primaryAction,
+  publishDateText,
+  saveStateText,
+  searchPath,
+  seoCount,
+  withNoindex,
+} from './view';
+
+const idle = { saving: false, dirty: false, conflict: false, failed: false, versioned: true };
+
+describe('saveStateText', () => {
+  test('reads saved once nothing is pending', () => {
+    expect(saveStateText(idle)).toBe('Saved to draft');
+  });
+  test('a conflict outranks a save in flight', () => {
+    expect(saveStateText({ ...idle, conflict: true, saving: true })).toBe('Not saved: changed elsewhere');
+  });
+  test('saving, failed and dirty in that order', () => {
+    expect(saveStateText({ ...idle, saving: true, dirty: true })).toBe('Saving…');
+    expect(saveStateText({ ...idle, failed: true, dirty: true })).toBe('Autosave failed');
+    expect(saveStateText({ ...idle, dirty: true })).toBe('Unsaved changes');
+  });
+  test('without versions only Ctrl+S saves', () => {
+    expect(saveStateText({ ...idle, dirty: true, versioned: false })).toBe('Unsaved: Ctrl+S saves');
+  });
+});
+
+describe('seoCount', () => {
+  test('matches the board for a short description', () => {
+    expect(seoCount(88, 160, 'description')).toEqual({ text: '88 of 160 characters · could say more', tone: 'warn' });
+  });
+  test('a title of 31 is fine', () => {
+    expect(seoCount(31, 60, 'title')).toEqual({ text: '31 of 60 characters', tone: 'ok' });
+  });
+  test('over the limit and empty', () => {
+    expect(seoCount(61, 60, 'title').tone).toBe('over');
+    expect(seoCount(0, 160, 'description').tone).toBe('ok');
+  });
+});
+
+test('searchPath shows the host and slug', () => {
+  expect(searchPath('https://cafelune.example/', 'winter-menu')).toBe('cafelune.example › winter-menu');
+  expect(searchPath(undefined, 'a')).toBe('your-site › a');
+  expect(searchPath('not a url', '')).toBe('your-site');
+});
+
+describe('robots', () => {
+  test('noindex is found among other directives', () => {
+    expect(hiddenFromSearch('noindex, follow')).toBe(true);
+    expect(hiddenFromSearch('index, follow')).toBe(false);
+    expect(hiddenFromSearch('')).toBe(false);
+  });
+  test('toggling keeps the other directives', () => {
+    expect(withNoindex('nofollow', true)).toBe('noindex, nofollow');
+    expect(withNoindex('noindex, nofollow', false)).toBe('nofollow');
+    expect(withNoindex('noindex', false)).toBe('');
+  });
+});
+
+describe('canPublish', () => {
+  const own = { author_id: 'u1' };
+  test('follows the API roles', () => {
+    expect(canPublish(own, { id: 'u2', role: 'editor' })).toBe(true);
+    expect(canPublish(own, { id: 'u1', role: 'author' })).toBe(true);
+    expect(canPublish(own, { id: 'u2', role: 'author' })).toBe(false);
+    expect(canPublish(own, { id: 'u1', role: 'contributor' })).toBe(false);
+  });
+});
+
+describe('primaryAction', () => {
+  test('a published entry publishes its working draft, only when it has one', () => {
+    expect(primaryAction({ status: 'published', has_draft: true })).toEqual({ kind: 'publish-draft', label: 'Publish changes', disabled: false });
+    expect(primaryAction({ status: 'published' })).toEqual({ kind: 'publish-draft', label: 'Publish changes', disabled: true });
+  });
+  test('drafts publish and scheduled entries publish now', () => {
+    expect(primaryAction({ status: 'draft' }).label).toBe('Publish');
+    expect(primaryAction({ status: 'scheduled' }).label).toBe('Publish now');
+  });
+});
+
+test('entryStage maps every status', () => {
+  expect(entryStage('scheduled')).toEqual({ tone: 'review', label: 'Scheduled' });
+  expect(entryStage('trash').tone).toBe('trash');
+});
+
+test('publishDateText', () => {
+  const format = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+  expect(publishDateText({ status: 'draft' }, format)).toBe('Not scheduled');
+  expect(publishDateText({ status: 'scheduled', publish_at: '2026-12-24T10:00:00Z' }, format)).toBe('Scheduled for 24 Dec 2026');
+  expect(publishDateText({ status: 'published', published_at: '2026-12-01T10:00:00Z' }, format)).toBe('Published 1 Dec 2026');
+});
+
+test('fileName takes the last path part', () => {
+  expect(fileName('/media/2026/12/braise-pot.webp?v=2')).toBe('braise-pot.webp');
+  expect(fileName('https://cdn.example/a%20b.png')).toBe('a b.png');
+});

@@ -1,0 +1,118 @@
+import type { Entry, EntryStatus } from '../entries';
+
+// The stage badge for a CMS status. The boards' Idea and Review stages have no
+// status behind them, so their colours stand in for Private and Scheduled, as
+// on the entry list.
+export type StageTone = 'draft' | 'published' | 'review' | 'idea' | 'trash';
+
+const STAGES: Record<EntryStatus, { tone: StageTone; label: string }> = {
+  draft: { tone: 'draft', label: 'Draft' },
+  published: { tone: 'published', label: 'Published' },
+  scheduled: { tone: 'review', label: 'Scheduled' },
+  private: { tone: 'idea', label: 'Private' },
+  trash: { tone: 'trash', label: 'Trash' },
+};
+
+export function entryStage(status: EntryStatus): { tone: StageTone; label: string } {
+  return STAGES[status];
+}
+
+export type SaveState = {
+  saving: boolean;
+  dirty: boolean;
+  conflict: boolean;
+  failed: boolean;
+  versioned: boolean;
+};
+
+// The short line next to the top bar's actions. A saved edit of a published
+// entry sits in its working draft, so "Saved to draft" holds for every status.
+export function saveStateText(s: SaveState): string {
+  if (s.conflict) return 'Not saved: changed elsewhere';
+  if (s.saving) return 'Saving…';
+  if (s.failed) return 'Autosave failed';
+  if (s.dirty) return s.versioned ? 'Unsaved changes' : 'Unsaved: Ctrl+S saves';
+  return 'Saved to draft';
+}
+
+// Search engines cut titles near 60 characters and descriptions near 160; much
+// shorter than that wastes the space the result has.
+const SHORT = { title: 30, description: 120 } as const;
+
+export type CountTone = 'ok' | 'warn' | 'over';
+
+export function seoCount(length: number, max: number, kind: 'title' | 'description'): { text: string; tone: CountTone } {
+  const base = `${length} of ${max} characters`;
+  if (length > max) return { text: `${base} · too long`, tone: 'over' };
+  if (length > 0 && length < SHORT[kind]) return { text: `${base} · could say more`, tone: 'warn' };
+  return { text: base, tone: 'ok' };
+}
+
+// "cafelune.example › winter-menu": the host and the slug, as a search result
+// shows them. Public paths are configurable, so no type folder is guessed.
+export function searchPath(siteUrl: string | undefined, slug: string): string {
+  let host = 'your-site';
+  if (siteUrl) {
+    try {
+      host = new URL(siteUrl).host || host;
+    } catch {
+      // A site URL that does not parse still leaves a readable preview.
+    }
+  }
+  return slug ? `${host} › ${slug}` : host;
+}
+
+const NOINDEX = /(^|,)\s*noindex\s*(?=,|$)/i;
+
+export function hiddenFromSearch(robots: string): boolean {
+  return NOINDEX.test(robots);
+}
+
+// Adds or removes noindex and keeps any other directive the editor set.
+export function withNoindex(robots: string, hide: boolean): string {
+  const parts = robots
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p !== '' && p.toLowerCase() !== 'noindex');
+  if (hide) parts.unshift('noindex');
+  return parts.join(', ');
+}
+
+type Who = { id: string; role: string };
+
+// Mirrors the API: authors publish their own entries, editors and
+// administrators everyone's, contributors nothing.
+export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean {
+  if (user.role === 'editor' || user.role === 'administrator') return true;
+  return user.role === 'author' && entry.author_id === user.id;
+}
+
+export type PrimaryAction =
+  | { kind: 'publish'; label: string }
+  | { kind: 'publish-draft'; label: string; disabled: boolean };
+
+// The split button's main action for the entry's state.
+export function primaryAction(entry: Pick<Entry, 'status' | 'has_draft'>): PrimaryAction {
+  if (entry.status === 'published') return { kind: 'publish-draft', label: 'Publish changes', disabled: !entry.has_draft };
+  if (entry.status === 'scheduled') return { kind: 'publish', label: 'Publish now' };
+  return { kind: 'publish', label: 'Publish' };
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export function publishDateText(entry: Pick<Entry, 'status' | 'publish_at' | 'published_at'>, format = dateFormat): string {
+  if (entry.status === 'scheduled' && entry.publish_at) return `Scheduled for ${format.format(new Date(entry.publish_at))}`;
+  if (entry.published_at && entry.status !== 'draft') return `Published ${format.format(new Date(entry.published_at))}`;
+  return 'Not scheduled';
+}
+
+// The cover's file name, from the end of its URL.
+export function fileName(url: string): string {
+  const path = url.split(/[?#]/)[0] ?? '';
+  const last = path.split('/').filter(Boolean).pop() ?? '';
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
