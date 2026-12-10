@@ -34,15 +34,26 @@ type Message struct {
 const sendTimeout = 30 * time.Second
 
 // SMTP sends mail through one SMTP server. With ImplicitTLS it speaks TLS
-// from the first byte (usually port 465); otherwise it upgrades with
-// STARTTLS whenever the server offers it. net/smtp refuses to send the
-// password over an unencrypted connection to anything but localhost.
+// from the first byte (usually port 465); otherwise it requires STARTTLS,
+// except on a loopback host such as a local Mailpit, because mail carries
+// sign-in and reset links even when no password is sent.
 type SMTP struct {
 	Addr        string
 	Username    string
 	Password    logging.Secret
 	From        string
 	ImplicitTLS bool
+
+	// dial replaces the plain TCP dial in tests.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *SMTP) Send(ctx context.Context, m Message) error {
@@ -65,7 +76,11 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 		d := &tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
 		conn, err = d.DialContext(ctx, "tcp", s.Addr)
 	} else {
-		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", s.Addr)
+		dial := s.dial
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		conn, err = dial(ctx, "tcp", s.Addr)
 	}
 	if err != nil {
 		return fmt.Errorf("smtp dial: %w", err)
@@ -86,6 +101,8 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 			if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 				return fmt.Errorf("smtp starttls: %w", err)
 			}
+		} else if !isLoopback(host) {
+			return errors.New("smtp server does not offer STARTTLS")
 		}
 	}
 	if s.Username != "" {
@@ -109,7 +126,10 @@ func (s *SMTP) Send(ctx context.Context, m Message) error {
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("smtp data end: %w", err)
 	}
-	return c.Quit()
+	// The server has accepted the message; a failed QUIT must not cause a
+	// retry that delivers it again.
+	_ = c.Quit()
+	return nil
 }
 
 // Log writes each message, body included, to the log instead of sending it.

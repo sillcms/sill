@@ -2,6 +2,7 @@ package email
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"strings"
 	"testing"
@@ -45,9 +46,10 @@ func TestFormatRejectsHeaderInjection(t *testing.T) {
 	}
 }
 
-// fakeSMTP accepts one plain SMTP session and reports the commands and the
-// message data it received.
-func fakeSMTP(t *testing.T) (string, <-chan []string) {
+// fakeSMTP accepts one plain SMTP session without STARTTLS and reports the
+// commands and the message data it received. With dropQuit it closes the
+// connection on QUIT instead of answering.
+func fakeSMTP(t *testing.T, dropQuit bool) (string, <-chan []string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -86,7 +88,9 @@ func fakeSMTP(t *testing.T) (string, <-chan []string) {
 				inData = true
 				write("354 go ahead")
 			case line == "QUIT":
-				write("221 bye")
+				if !dropQuit {
+					write("221 bye")
+				}
 				return
 			default:
 				write("250 ok")
@@ -97,7 +101,7 @@ func fakeSMTP(t *testing.T) (string, <-chan []string) {
 }
 
 func TestSMTPSend(t *testing.T) {
-	addr, got := fakeSMTP(t)
+	addr, got := fakeSMTP(t, false)
 	s := &SMTP{Addr: addr, From: "Site <noreply@example.test>"}
 	if err := s.Send(t.Context(), Message{To: "ana@example.test", Subject: "Hello", Text: "Body text"}); err != nil {
 		t.Fatalf("Send: %v", err)
@@ -107,5 +111,34 @@ func TestSMTPSend(t *testing.T) {
 		if !strings.Contains(session, want) {
 			t.Errorf("session lacks %q:\n%s", want, session)
 		}
+	}
+}
+
+func TestSMTPSendRefusesPlaintextToRemoteHost(t *testing.T) {
+	addr, got := fakeSMTP(t, false)
+	s := &SMTP{
+		Addr: "mail.example.test:25",
+		From: "noreply@example.test",
+		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}
+	if err := s.Send(t.Context(), Message{To: "ana@example.test", Subject: "Reset", Text: "secret link"}); err == nil {
+		t.Fatal("Send succeeded without STARTTLS on a remote host, want an error")
+	}
+	session := strings.Join(<-got, "\n")
+	if strings.Contains(session, "secret link") || strings.Contains(session, "MAIL FROM") {
+		t.Errorf("message went out in plaintext:\n%s", session)
+	}
+}
+
+func TestSMTPSendIgnoresQuitFailureAfterAcceptance(t *testing.T) {
+	addr, got := fakeSMTP(t, true)
+	s := &SMTP{Addr: addr, From: "noreply@example.test"}
+	if err := s.Send(t.Context(), Message{To: "ana@example.test", Subject: "Hello", Text: "Body text"}); err != nil {
+		t.Fatalf("Send = %v after the server accepted the message, want nil", err)
+	}
+	if session := strings.Join(<-got, "\n"); !strings.Contains(session, "QUIT") {
+		t.Errorf("session lacks QUIT:\n%s", session)
 	}
 }

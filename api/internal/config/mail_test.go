@@ -17,12 +17,13 @@ func TestLoadMailSettings(t *testing.T) {
 	t.Setenv("SMTP_PORT", "465")
 	t.Setenv("SMTP_TLS", "tls")
 	t.Setenv("MAIL_FROM", "Site <noreply@example.test>")
+	t.Setenv("ADMIN_URL", "https://admin.example.test")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("Load smtp: %v", err)
 	}
-	if cfg.SMTPHost != "smtp.example.test" || cfg.SMTPPort != 465 || cfg.SMTPTLS != "tls" {
-		t.Fatalf("smtp settings = %q %d %q", cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPTLS)
+	if cfg.SMTPHost != "smtp.example.test" || cfg.SMTPPort != 465 || cfg.SMTPTLS != "tls" || cfg.AdminURL != "https://admin.example.test" {
+		t.Fatalf("smtp settings = %q %d %q %q", cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPTLS, cfg.AdminURL)
 	}
 }
 
@@ -37,6 +38,7 @@ func TestLoadRejectsBadMailSettings(t *testing.T) {
 		{"bad tls mode", map[string]string{"MAIL_DRIVER": "smtp", "SMTP_HOST": "mail", "MAIL_FROM": "a@example.test", "SMTP_TLS": "none"}},
 		{"bad port", map[string]string{"SMTP_PORT": "70000"}},
 		{"log driver in production", map[string]string{"MAIL_DRIVER": "log", "MAIL_FROM": "a@example.test"}},
+		{"smtp in production without admin url", map[string]string{"MAIL_DRIVER": "smtp", "SMTP_HOST": "mail", "MAIL_FROM": "a@example.test"}},
 		{"relative admin url", map[string]string{"ADMIN_URL": "/admin"}},
 	}
 	for _, tc := range cases {

@@ -48,10 +48,10 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>` |
 | `SMTP_HOST` | required for `smtp` | SMTP server host |
 | `SMTP_PORT` | `587` | SMTP server port |
-| `SMTP_TLS` | `starttls` | `starttls` upgrades the connection when the server offers it (usually port 587); `tls` speaks TLS from the start (usually port 465). The password is never sent over an unencrypted connection, except to `localhost` |
+| `SMTP_TLS` | `starttls` | `starttls` upgrades the connection with STARTTLS (usually port 587) and refuses to send when the server does not offer it, unless `SMTP_HOST` is a loopback address such as `localhost`; `tls` speaks TLS from the start (usually port 465) |
 | `SMTP_USERNAME` | empty | SMTP user name; empty skips authentication |
 | `SMTP_PASSWORD` | empty | SMTP password |
-| `ADMIN_URL` | `http://localhost:5173` | Absolute `http(s)` URL of the admin app, used for links in email |
+| `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
 | `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
