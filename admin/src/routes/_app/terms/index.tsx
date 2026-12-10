@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
+import { GitMerge, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { Dialog } from '../../../editor/Dialog';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
 import { slugify } from '../../../slug';
@@ -24,6 +24,16 @@ import {
   updateTerm,
 } from '../../../terms';
 import { showToast } from '../../../toast';
+import { Badge, FilterPill } from '../../../ui/Badge';
+import { Button, IconButton } from '../../../ui/Button';
+import { Field, Input, Textarea } from '../../../ui/Field';
+import { Menu as ActionMenu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../../ui/Menu';
+import { Dialog, DialogClose } from '../../../ui/Overlay';
+import { EmptyState, LoadError, NewAction, Page, PageHeader, SearchBox, SkeletonRows, Toolbar } from '../../../ui/Page';
+import { Select } from '../../../ui/Select';
+import { Pagination, Table } from '../../../ui/Table';
+import { Tabs } from '../../../ui/Tabs';
+import '../../../screens.css';
 
 const TermSearch = z.object({
   taxonomy: z.enum(TAXONOMIES).default('category').catch('category'),
@@ -51,7 +61,7 @@ type Open = { kind: 'create' } | { kind: 'edit' | 'merge' | 'delete'; term: Admi
 function TermsPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { data, isPending, isError, isPlaceholderData } = useQuery({
+  const { data, isPending, isError, isPlaceholderData, refetch } = useQuery({
     ...termListQuery(search),
     placeholderData: keepPreviousData,
   });
@@ -67,139 +77,159 @@ function TermsPage() {
     void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
   }
 
-  return (
-    <section className="entries">
-      <h1>Categories and tags</h1>
-      <nav className="tabs" aria-label="Taxonomy">
-        {TAXONOMIES.map((t) => (
-          <Link
-            key={t}
-            from={Route.fullPath}
-            to="."
-            search={(prev) => ({ ...prev, taxonomy: t, page: 1 })}
-            aria-current={t === search.taxonomy ? 'page' : undefined}
-          >
-            {LABELS[t].plural}
-          </Link>
-        ))}
-      </nav>
-      <form className="filters" role="search" aria-label={`Filter ${label.plural.toLowerCase()}`} onSubmit={(e) => e.preventDefault()}>
-        <label>
-          Language
-          <select value={search.lang ?? ''} onChange={(e) => setFilter({ lang: e.target.value || undefined })}>
-            <option value="">All languages</option>
-            {languages.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Search
-          <input
-            type="search"
-            maxLength={200}
-            defaultValue={search.q ?? ''}
-            key={search.q ?? ''}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setFilter({ q: e.currentTarget.value.trim() || undefined });
-            }}
-            onBlur={(e) => {
-              const q = e.currentTarget.value.trim() || undefined;
-              if (q !== search.q) setFilter({ q });
-            }}
-          />
-        </label>
-        <button type="button" onClick={() => setOpen({ kind: 'create' })}>
-          New {label.one}
-        </button>
-      </form>
+  const langOptions = [{ value: '', label: 'All languages' }, ...languages.map((l) => ({ value: l, label: l }))];
+  const close = () => setOpen(null);
 
-      {isPending ? (
-        <p>Loading…</p>
-      ) : isError ? (
-        <p role="alert">Could not load {label.plural.toLowerCase()}.</p>
-      ) : (
-        <table aria-busy={isPlaceholderData}>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Slug</th>
-              <th scope="col">Language</th>
-              <th scope="col">Entries</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tree.length === 0 && (
-              <tr>
-                <td colSpan={5}>No {label.plural.toLowerCase()} match.</td>
-              </tr>
-            )}
-            {tree.map(({ term, depth }) => (
-              <tr key={term.id}>
-                <td className={`depth-${Math.min(depth, 3)}`}>
-                  {depth > 0 && <span aria-hidden="true">— </span>}
-                  {term.name}
-                </td>
-                <td>{term.slug}</td>
-                <td>{term.lang}</td>
-                <td>{term.entry_count}</td>
-                <td className="row-actions">
-                  <button type="button" onClick={() => setOpen({ kind: 'edit', term })}>
-                    Edit
-                  </button>
-                  <button type="button" onClick={() => setOpen({ kind: 'merge', term })}>
-                    Merge
-                  </button>
-                  <button type="button" onClick={() => setOpen({ kind: 'delete', term })}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
+  return (
+    <Page>
+      <NewAction label={`New ${label.one}`} onClick={() => setOpen({ kind: 'create' })} />
+      <PageHeader
+        title="Categories and tags"
+        sub={data ? `${data.total} ${data.total === 1 ? label.one : label.plural.toLowerCase()}` : undefined}
+      />
+      <Tabs
+        label="Taxonomy"
+        value={search.taxonomy}
+        onValueChange={(t) =>
+          void navigate({ search: (prev) => ({ ...prev, taxonomy: TermSearch.shape.taxonomy.parse(t), page: 1 }) })
+        }
+        tabs={TAXONOMIES.map((t) => ({ value: t, label: LABELS[t].plural }))}
+      />
+      <Toolbar>
+        <SearchBox
+          label={`Search ${label.plural.toLowerCase()}`}
+          placeholder="Search name or slug"
+          value={search.q}
+          onCommit={(q) => setFilter({ q })}
+        />
+        <ActionMenu
+          label="Language"
+          trigger={<FilterPill label="Language" {...(search.lang && { value: search.lang })} />}
+        >
+          <MenuRadioGroup label="Language" value={search.lang ?? ''} onValueChange={(v) => setFilter({ lang: v || undefined })}>
+            {langOptions.map((o) => (
+              <MenuRadioItem key={o.value} value={o.value}>
+                {o.label}
+              </MenuRadioItem>
             ))}
-          </tbody>
-        </table>
+          </MenuRadioGroup>
+        </ActionMenu>
+      </Toolbar>
+
+      {isError && !data ? (
+        <div className="ui-tbl-wrap">
+          <LoadError what={label.plural.toLowerCase()} onRetry={() => void refetch()} />
+        </div>
+      ) : (
+        <div className="pg-tbl pg-wide pg-stack">
+          <Table label={label.plural}>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Slug</th>
+                <th scope="col">Language</th>
+                <th scope="col" className="ui-num">
+                  Entries
+                </th>
+                <th scope="col" className="pg-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody aria-busy={isPlaceholderData}>
+              {isPending && <SkeletonRows cols={5} />}
+              {tree.map(({ term, depth }) => (
+                <tr key={term.id}>
+                  <td className={`tm-d${Math.min(depth, 3)}`}>
+                    {depth > 0 && (
+                      <span aria-hidden="true" className="pg-mut">
+                        —{' '}
+                      </span>
+                    )}
+                    {term.name}
+                  </td>
+                  <td>
+                    <span className="pg-mono">{term.slug}</span>
+                  </td>
+                  <td>
+                    <Badge>{term.lang.toUpperCase()}</Badge>
+                  </td>
+                  <td className="ui-num" data-label="Entries">{term.entry_count}</td>
+                  <td className="pg-act">
+                    <ActionMenu
+                      label={`Actions for ${term.name}`}
+                      trigger={
+                        <IconButton label={`Actions for ${term.name}`}>
+                          <MoreHorizontal size={16} aria-hidden />
+                        </IconButton>
+                      }
+                    >
+                      <MenuItem
+                        icon={<Pencil size={16} className="ui-icon" aria-hidden />}
+                        onClick={() => setOpen({ kind: 'edit', term })}
+                      >
+                        Edit
+                      </MenuItem>
+                      <MenuItem
+                        icon={<GitMerge size={16} className="ui-icon" aria-hidden />}
+                        onClick={() => setOpen({ kind: 'merge', term })}
+                      >
+                        Merge…
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem
+                        danger
+                        icon={<Trash2 size={16} className="ui-icon" aria-hidden />}
+                        onClick={() => setOpen({ kind: 'delete', term })}
+                      >
+                        Delete…
+                      </MenuItem>
+                    </ActionMenu>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {!isPending && tree.length === 0 && <EmptyState title={`No ${label.plural.toLowerCase()} match.`} />}
+        </div>
       )}
 
-      <nav className="pager" aria-label="Pages">
-        <Link from={Route.fullPath} to="." search={(prev) => ({ ...prev, page: prev.page - 1 })} disabled={search.page === 1}>
-          Previous
-        </Link>
-        <span>Page {search.page}</span>
-        <Link
-          from={Route.fullPath}
-          to="."
-          search={(prev) => ({ ...prev, page: prev.page + 1 })}
-          disabled={isPlaceholderData || !data || search.page * TERM_PAGE_SIZE >= data.total}
-        >
-          Next
-        </Link>
-      </nav>
+      {data ? (
+        <Pagination
+          compact
+          page={search.page}
+          perPage={TERM_PAGE_SIZE}
+          total={data.total}
+          onPageChange={(page) => void navigate({ search: (prev) => ({ ...prev, page }) })}
+        />
+      ) : null}
 
-      <Dialog
-        open={open?.kind === 'create' || open?.kind === 'edit'}
-        title={open?.kind === 'edit' ? `Edit ${label.one}` : `New ${label.one}`}
-        onClose={() => setOpen(null)}
-      >
-        {(open?.kind === 'create' || open?.kind === 'edit') && (
-          <TermForm
-            taxonomy={search.taxonomy}
-            term={open.kind === 'edit' ? open.term : undefined}
-            languages={languages}
-            defaultLang={search.lang ?? defaultLanguage(known.data) ?? languages[0] ?? ''}
-            onDone={() => setOpen(null)}
-          />
-        )}
-      </Dialog>
-      <Dialog open={open?.kind === 'merge'} title={`Merge ${label.one}`} onClose={() => setOpen(null)}>
-        {open?.kind === 'merge' && <MergeForm term={open.term} onDone={() => setOpen(null)} />}
-      </Dialog>
-      <Dialog open={open?.kind === 'delete'} role="alertdialog" title={`Delete ${label.one}`} onClose={() => setOpen(null)}>
-        {open?.kind === 'delete' && <DeleteConfirm term={open.term} onDone={() => setOpen(null)} />}
-      </Dialog>
-    </section>
+      {(open?.kind === 'create' || open?.kind === 'edit') && (
+        <TermForm
+          taxonomy={search.taxonomy}
+          term={open.kind === 'edit' ? open.term : undefined}
+          title={open.kind === 'edit' ? `Edit ${label.one}` : `New ${label.one}`}
+          languages={languages}
+          defaultLang={search.lang ?? defaultLanguage(known.data) ?? languages[0] ?? ''}
+          onDone={close}
+        />
+      )}
+      {open?.kind === 'merge' && <MergeForm term={open.term} title={`Merge ${label.one}`} onDone={close} />}
+      {open?.kind === 'delete' && <DeleteConfirm term={open.term} title={`Delete ${label.one}`} onDone={close} />}
+    </Page>
+  );
+}
+
+function FormFooter({ form, label, busy }: { form: string; label: string; busy: boolean }) {
+  return (
+    <>
+      <DialogClose>
+        <Button>Cancel</Button>
+      </DialogClose>
+      <Button type="submit" form={form} variant="primary" disabled={busy}>
+        {label}
+      </Button>
+    </>
   );
 }
 
@@ -222,12 +252,14 @@ function redirectNote(redirect: TermRedirect | null | undefined): string {
 function TermForm({
   taxonomy,
   term,
+  title,
   languages,
   defaultLang,
   onDone,
 }: {
   taxonomy: Taxonomy;
   term: AdminTerm | undefined;
+  title: string;
   languages: string[];
   defaultLang: string;
   onDone: () => void;
@@ -236,6 +268,7 @@ function TermForm({
   const id = useId();
   const {
     register,
+    control,
     handleSubmit,
     setError,
     setValue,
@@ -277,91 +310,85 @@ function TermForm({
     onError: (err) => applyServerErrors(err, setError, termFields),
   });
 
-  const field = (name: (typeof termFields)[number]) => ({
-    id: `${id}-${name}`,
-    'aria-invalid': errors[name] ? true : undefined,
-    'aria-describedby': errors[name] ? `${id}-${name}-error` : undefined,
-  });
-  const fieldError = (name: (typeof termFields)[number]) =>
-    errors[name] && (
-      <p id={`${id}-${name}-error`} className="form-error">
-        {errors[name].message}
-      </p>
-    );
-
   return (
-    <form noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
-      <div role="alert" className="form-error">
-        {errors.root?.server?.message}
-      </div>
-      <label htmlFor={`${id}-name`}>Name</label>
-      <input
-        {...field('name')}
-        {...register('name', {
-          onChange: (e) => {
-            const next = slugify(e.target.value);
-            if (!term && !dirtyFields.slug && next) setValue('slug', next);
-          },
-        })}
-      />
-      {fieldError('name')}
-      <label htmlFor={`${id}-slug`}>Slug</label>
-      <input {...field('slug')} {...register('slug')} />
-      {fieldError('slug')}
-      <label htmlFor={`${id}-lang`}>Language</label>
-      <input {...field('lang')} list={`${id}-langs`} {...register('lang')} />
-      <datalist id={`${id}-langs`}>
-        {languages.map((l) => (
-          <option key={l} value={l} />
-        ))}
-      </datalist>
-      {fieldError('lang')}
-      {needsParents && !parents.isSuccess && (
-        <p className={parents.isError ? 'form-error' : 'hint'}>
-          {parents.isError ? 'Could not load the categories to choose a parent from.' : 'Loading parent categories…'}
-        </p>
-      )}
-      {/* The select mounts only with its options, or it would show the saved parent as top level. */}
-      {needsParents && parents.isSuccess && (
-        <>
-          <label htmlFor={`${id}-parent_id`}>Parent</label>
-          <select {...field('parent_id')} {...register('parent_id')}>
-            <option value="">None (top level)</option>
-            {(parents.data ?? [])
-              .filter((p) => p.id !== term?.id)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-          </select>
-          {fieldError('parent_id')}
-        </>
-      )}
-      <label htmlFor={`${id}-description`}>Description</label>
-      <textarea rows={3} {...field('description')} {...register('description')} />
-      {fieldError('description')}
-      <div className="dialog-actions">
-        <button type="submit" disabled={save.isPending || (needsParents && !parents.isSuccess)}>
-          {term ? 'Save' : 'Create'}
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      title={title}
+      footer={
+        <FormFooter form={id} label={term ? 'Save' : 'Create'} busy={save.isPending || (needsParents && !parents.isSuccess)} />
+      }
+    >
+      <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
+        {errors.root?.server?.message && (
+          <p role="alert" className="pg-alert">
+            {errors.root.server.message}
+          </p>
+        )}
+        <Field label="Name" error={errors.name?.message}>
+          <Input
+            {...register('name', {
+              onChange: (e) => {
+                const next = slugify(e.target.value);
+                if (!term && !dirtyFields.slug && next) setValue('slug', next);
+              },
+            })}
+          />
+        </Field>
+        <div className="pg-grid">
+          <Field label="Slug" error={errors.slug?.message}>
+            <Input className="pg-mono" {...register('slug')} />
+          </Field>
+          <Field label="Language" error={errors.lang?.message}>
+            <Input list={`${id}-langs`} {...register('lang')} />
+          </Field>
+        </div>
+        <datalist id={`${id}-langs`}>
+          {languages.map((l) => (
+            <option key={l} value={l} />
+          ))}
+        </datalist>
+        {needsParents && !parents.isSuccess && (
+          <p className={parents.isError ? 'pg-alert' : 'pg-note'}>
+            {parents.isError ? 'Could not load the categories to choose a parent from.' : 'Loading parent categories…'}
+          </p>
+        )}
+        {/* The select mounts only with its options, or it would show the saved parent as top level. */}
+        {needsParents && parents.isSuccess && (
+          <Controller
+            control={control}
+            name="parent_id"
+            render={({ field }) => (
+              <Select
+                label="Parent"
+                value={field.value}
+                onValueChange={field.onChange}
+                {...(errors.parent_id?.message && { description: errors.parent_id.message })}
+                options={[
+                  { value: '', label: 'None (top level)' },
+                  ...(parents.data ?? []).filter((p) => p.id !== term?.id).map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
+            )}
+          />
+        )}
+        <Field label="Description" error={errors.description?.message}>
+          <Textarea rows={3} {...register('description')} />
+        </Field>
+      </form>
+    </Dialog>
   );
 }
 
 const MergeSchema = z.object({ into_id: z.string().min(1, 'Choose where to merge it.') });
 type MergeValues = z.infer<typeof MergeSchema>;
 
-function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
+function MergeForm({ term, title, onDone }: { term: AdminTerm; title: string; onDone: () => void }) {
   const queryClient = useQueryClient();
   const id = useId();
   const targets = useQuery(everyTermQuery(term.taxonomy, term.lang));
   const {
-    register,
+    control,
     handleSubmit,
     setError,
     formState: { errors },
@@ -378,52 +405,44 @@ function MergeForm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
   });
 
   return (
-    <form noValidate onSubmit={handleSubmit((values) => merge.mutate(values))}>
-      <p>
-        Moves every entry from “{term.name}” to the term you choose, then deletes “{term.name}”.
-      </p>
-      <div role="alert" className="form-error">
-        {errors.root?.server?.message}
-      </div>
-      {!targets.isSuccess && (
-        <p className={targets.isError ? 'form-error' : 'hint'}>
-          {targets.isError ? 'Could not load the terms to merge into.' : 'Loading terms…'}
-        </p>
-      )}
-      <label htmlFor={`${id}-into`}>Merge into</label>
-      <select
-        id={`${id}-into`}
-        aria-invalid={errors.into_id ? true : undefined}
-        aria-describedby={errors.into_id ? `${id}-into-error` : undefined}
-        {...register('into_id')}
-      >
-        <option value="">Choose…</option>
-        {(targets.data ?? [])
-          .filter((t) => t.id !== term.id)
-          .map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-      </select>
-      {errors.into_id && (
-        <p id={`${id}-into-error`} className="form-error">
-          {errors.into_id.message}
-        </p>
-      )}
-      <div className="dialog-actions">
-        <button type="submit" disabled={merge.isPending || !targets.isSuccess}>
-          Merge
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      title={title}
+      description={`Moves every entry from “${term.name}” to the term you choose, then deletes “${term.name}”.`}
+      footer={<FormFooter form={id} label="Merge" busy={merge.isPending || !targets.isSuccess} />}
+    >
+      <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => merge.mutate(values))}>
+        {errors.root?.server?.message && (
+          <p role="alert" className="pg-alert">
+            {errors.root.server.message}
+          </p>
+        )}
+        {!targets.isSuccess && (
+          <p className={targets.isError ? 'pg-alert' : 'pg-note'}>
+            {targets.isError ? 'Could not load the terms to merge into.' : 'Loading terms…'}
+          </p>
+        )}
+        <Controller
+          control={control}
+          name="into_id"
+          render={({ field }) => (
+            <Select
+              label="Merge into"
+              placeholder="Choose…"
+              value={field.value}
+              onValueChange={field.onChange}
+              {...(errors.into_id?.message && { description: errors.into_id.message })}
+              options={(targets.data ?? []).filter((t) => t.id !== term.id).map((t) => ({ value: t.id, label: t.name }))}
+            />
+          )}
+        />
+      </form>
+    </Dialog>
   );
 }
 
-function DeleteConfirm({ term, onDone }: { term: AdminTerm; onDone: () => void }) {
+function DeleteConfirm({ term, title, onDone }: { term: AdminTerm; title: string; onDone: () => void }) {
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: () => deleteTerm(term.id),
@@ -434,19 +453,22 @@ function DeleteConfirm({ term, onDone }: { term: AdminTerm; onDone: () => void }
     },
   });
   return (
-    <>
-      <p>
-        Delete “{term.name}”? {term.entry_count} entries lose it
-        {term.taxonomy === 'category' ? ', and its child categories move to the top level' : ''}.
-      </p>
-      <div className="dialog-actions">
-        <button type="button" disabled={remove.isPending} onClick={() => remove.mutate()}>
-          Delete
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      size="sm"
+      title={title}
+      description={`Delete “${term.name}”? ${term.entry_count} entries lose it${term.taxonomy === 'category' ? ', and its child categories move to the top level' : ''}.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Delete
+          </Button>
+        </>
+      }
+    />
   );
 }

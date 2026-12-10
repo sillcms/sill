@@ -1,0 +1,454 @@
+/* Screen frame from the Main board: header, toolbar, table or cards. Sizes
+   match the entry list, measured against the board. */
+
+.pg {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.pg-h {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-12);
+}
+
+.pg-h-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pg-h h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.pg-h p {
+  margin: 2px 0 0;
+  color: var(--mut);
+  font-size: var(--text-base);
+}
+
+.pg-h-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  flex: none;
+}
+
+.pg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.pg-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pg-search {
+  flex: 1 1 240px;
+  max-width: 340px;
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+
+.pg-search .ui-icon {
+  color: var(--mut);
+  flex: none;
+}
+
+.pg-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-base);
+}
+
+.pg-search input::placeholder {
+  color: var(--mut);
+}
+
+.pg-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.pg-search:focus-within {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* Cards: the Kit-Forms panels. */
+
+.pg-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.pg-card-h {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-12);
+  padding: var(--sp-16) var(--sp-16) 0;
+}
+
+.pg-card-ht {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pg-card-h h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pg-card-h p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.pg-card-a {
+  display: flex;
+  gap: var(--sp-8);
+  flex: none;
+}
+
+.pg-card-b {
+  padding: var(--sp-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.pg-card-f {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  padding: var(--sp-12) var(--sp-16);
+  border-top: 1px solid var(--line2);
+}
+
+/* Two fields side by side on desktop, stacked on a phone. */
+.pg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-16);
+}
+
+.pg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.pg-end {
+  justify-content: flex-end;
+}
+
+/* Empty, error and loading states inside the table frame. */
+
+.pg-empty {
+  padding: 40px var(--sp-16);
+  text-align: center;
+  color: var(--mut);
+  font-size: var(--text-base);
+}
+
+.pg-tbl .pg-empty {
+  border: 0;
+}
+
+.pg-empty-t {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.pg-empty-b {
+  margin-top: var(--sp-8);
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-8);
+}
+
+.pg-skel {
+  display: block;
+  height: 10px;
+  max-width: 160px;
+  border-radius: var(--r-sm);
+  background: var(--muted);
+}
+
+/* Tables on these screens: 40 px rows, wide tables scroll inside the frame. */
+
+.pg-tbl .ui-tbl td {
+  height: 40px;
+  font-size: var(--text-base);
+  color: var(--ink);
+}
+
+.pg-tbl .ui-tbl[aria-busy='true'] tbody {
+  opacity: 0.6;
+}
+
+.pg-tbl .pg-act {
+  width: 44px;
+  padding: 0 8px;
+  text-align: right;
+}
+
+.pg-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.pg-mut {
+  color: var(--mut);
+}
+
+.pg-sub {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.pg-wide .ui-tbl {
+  min-width: 640px;
+}
+
+.pg-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+
+.pg-alert {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--err-bd);
+  border-radius: var(--r-md);
+  background: var(--err-bg);
+  color: var(--err);
+  font-size: var(--text-sm);
+}
+
+.pg-ok {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--ok-bd);
+  border-radius: var(--r-md);
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: var(--text-sm);
+}
+
+/* Definition list of roles or scopes under a table. */
+.pg-dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--sp-6) var(--sp-16);
+  font-size: var(--text-sm);
+}
+
+.pg-dl dt {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.pg-dl dd {
+  margin: 0;
+  color: var(--mut);
+}
+
+
+.pg-dl-row {
+  display: contents;
+}
+
+/* A person in a table cell: avatar, name, then email under it. */
+.pg-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pg-person-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pg-role {
+  width: 220px;
+}
+
+.pg-role .ui-field {
+  gap: 0;
+}
+
+.pg-role .ui-selb {
+  height: 32px;
+}
+
+.ui-ib.pg-new-icon {
+  display: none;
+}
+
+/* Phone: the top bar already shows the screen title (Shell-Phone), so the h1
+   stays for screen readers only; the line under it still shows. */
+@media (max-width: 767px) {
+  .pg {
+    gap: var(--sp-12);
+  }
+
+  .pg-h p {
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+
+  .ui-btn.pg-new-full {
+    display: none;
+  }
+
+  .ui-ib.pg-new-icon {
+    display: inline-flex;
+  }
+
+  .pg-h h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .pg-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .pg-dl {
+    grid-template-columns: 1fr;
+  }
+
+  .pg-dl dd {
+    margin-bottom: var(--sp-6);
+  }
+}
+
+/* Phone: a list table becomes Shell-Phone rows. The first cell is the title,
+   the actions cell sits at its right, the other cells wrap under it, each with
+   its column name from data-label where the value alone is unclear. */
+@media (max-width: 767px) {
+  .pg-stack .ui-tbl-wrap {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+  }
+
+  .pg-stack .ui-tbl {
+    min-width: 0;
+  }
+
+  .pg-stack .ui-tbl thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .pg-stack .ui-tbl,
+  .pg-stack .ui-tbl tbody {
+    display: block;
+  }
+
+  .pg-stack .ui-tbl tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-4) var(--sp-8);
+    padding: var(--sp-12) 0;
+    border-top: 1px solid var(--line2);
+  }
+
+  .pg-stack .ui-tbl tbody tr:first-child {
+    border-top: 0;
+  }
+
+  .pg-stack .ui-tbl td {
+    display: block;
+    height: auto;
+    padding: 0;
+    border: 0;
+    order: 2;
+    font-size: var(--text-sm);
+    color: var(--mut);
+    text-align: left;
+  }
+
+  /* A zero-height full-width item after the actions cell starts the second line. */
+  .pg-stack .ui-tbl tbody tr::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .pg-stack .ui-tbl td:first-child {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: var(--text-base);
+    color: var(--ink);
+  }
+
+  .pg-stack .ui-tbl td.pg-act {
+    order: 1;
+    width: auto;
+    margin-left: auto;
+  }
+
+  .pg-stack .ui-tbl td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--mut);
+  }
+
+  .pg-stack .ui-tbl td:empty {
+    display: none;
+  }
+}

@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
+import { createFileRoute, useBlocker } from '@tanstack/react-router';
+import { Ban, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { Dialog } from '../../editor/Dialog';
 import { ApiError } from '../../api';
 import { applyServerErrors } from '../../form-errors';
 import {
@@ -23,6 +23,18 @@ import {
   saveRedirect,
 } from '../../redirects';
 import { showToast } from '../../toast';
+import { Badge, FilterPill } from '../../ui/Badge';
+import { Button, IconButton } from '../../ui/Button';
+import { Checkbox } from '../../ui/Choice';
+import { Field, Input } from '../../ui/Field';
+import { rangeText } from '../../ui/helpers';
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../ui/Menu';
+import { Dialog, DialogClose } from '../../ui/Overlay';
+import { EmptyState, NewAction, Page, PageHeader, PrevNext, SearchBox, SkeletonRows, Toolbar } from '../../ui/Page';
+import { Select } from '../../ui/Select';
+import { Table } from '../../ui/Table';
+import { Tabs } from '../../ui/Tabs';
+import '../../screens.css';
 
 const RedirectSearch = z.object({
   tab: z.enum(['redirects', 'not-found']).default('redirects').catch('redirects'),
@@ -54,37 +66,50 @@ const STATUS_LABELS: Record<Redirect['status'], string> = {
   410: '410 Gone',
   451: '451 Unavailable for legal reasons',
 };
+const STATUS_OPTIONS = REDIRECT_STATUSES.map((s) => ({ value: String(s), label: STATUS_LABELS[s] }));
+const MATCH_LABELS: Record<Redirect['match_kind'], string> = { exact: 'Exact', pattern: 'Pattern' };
 
 type FormTarget = { id?: string; values: RedirectFormValues };
 
 function RedirectsPage() {
   const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const counts = useQuery(redirectCountsQuery);
   const [editing, setEditing] = useState<FormTarget | null>(null);
+  const create = (path = '') => setEditing({ values: { source_path: path, target: '', status: 301 } });
 
   return (
-    <section className="redirects">
-      <h1>Redirects</h1>
-      <nav className="filters" aria-label="Redirect views">
-        <Link from={Route.fullPath} to="." search={{ tab: 'redirects', page: 1 }} aria-current={search.tab === 'redirects' ? 'page' : undefined}>
-          Redirects{counts.data ? ` (${counts.data.redirects})` : ''}
-        </Link>
-        <Link from={Route.fullPath} to="." search={{ tab: 'not-found', page: 1 }} aria-current={search.tab === 'not-found' ? 'page' : undefined}>
-          404 log{counts.data?.not_found_new ? ` (${counts.data.not_found_new} new)` : ''}
-        </Link>
-        <button type="button" onClick={() => setEditing({ values: { source_path: '', target: '', status: 301 } })}>
-          New redirect
-        </button>
-      </nav>
+    <Page className="rd">
+      <NewAction label="New redirect" onClick={() => create()} />
+      <PageHeader
+        title="Redirects"
+        sub="Send visitors from an old address to a new one, and see which missing pages they hit."
+      />
+      <Tabs
+        label="Redirect views"
+        value={search.tab}
+        onValueChange={(tab) => {
+          const next = RedirectSearch.shape.tab.parse(tab);
+          void navigate({ search: { tab: next, page: 1 } });
+        }}
+        tabs={[
+          { value: 'redirects', label: 'Redirects', ...(counts.data && { count: counts.data.redirects }) },
+          {
+            value: 'not-found',
+            label: '404 log',
+            ...(counts.data?.not_found_new ? { count: counts.data.not_found_new } : {}),
+          },
+        ]}
+      />
 
       {search.tab === 'redirects' ? (
         <RedirectList search={search} onEdit={setEditing} />
       ) : (
-        <NotFoundList search={search} onCreate={(path) => setEditing({ values: { source_path: path, target: '', status: 301 } })} />
+        <NotFoundList search={search} onCreate={create} />
       )}
 
       {editing && <RedirectForm target={editing} onDone={() => setEditing(null)} />}
-    </section>
+    </Page>
   );
 }
 
@@ -92,47 +117,22 @@ function loadError(error: Error | null, fallback: string): string {
   return error instanceof ApiError && error.status === 403 ? 'Your role cannot manage redirects.' : fallback;
 }
 
-function SearchBox({ value, onChange }: { value: string | undefined; onChange: (q: string | undefined) => void }) {
-  return (
-    <label>
-      Search
-      <input
-        type="search"
-        defaultValue={value ?? ''}
-        key={value ?? ''}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') onChange(e.currentTarget.value.trim() || undefined);
-        }}
-        onBlur={(e) => {
-          const q = e.currentTarget.value.trim() || undefined;
-          if (q !== value) onChange(q);
-        }}
-      />
-    </label>
-  );
-}
-
-function Pager({ page, hasNext }: { page: number; hasNext: boolean }) {
-  return (
-    <nav className="pager" aria-label="Pages">
-      <Link from={Route.fullPath} to="." search={(prev) => ({ ...prev, page: prev.page - 1 })} disabled={page === 1}>
-        Previous
-      </Link>
-      <span>Page {page}</span>
-      <Link from={Route.fullPath} to="." search={(prev) => ({ ...prev, page: prev.page + 1 })} disabled={!hasNext}>
-        Next
-      </Link>
-    </nav>
-  );
-}
-
 function useSetFilter() {
   const navigate = Route.useNavigate();
   return (patch: Partial<Search>) => void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
 }
 
+function usePager() {
+  const navigate = Route.useNavigate();
+  return {
+    onPrev: () => void navigate({ search: (prev) => ({ ...prev, page: prev.page - 1 }) }),
+    onNext: () => void navigate({ search: (prev) => ({ ...prev, page: prev.page + 1 }) }),
+  };
+}
+
 function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarget) => void }) {
   const setFilter = useSetFilter();
+  const pager = usePager();
   const queryClient = useQueryClient();
   const { data, error, isPending, isError, isPlaceholderData } = useQuery({
     ...redirectListQuery(search),
@@ -148,114 +148,152 @@ function RedirectList({ search, onEdit }: { search: Search; onEdit: (t: FormTarg
     },
   });
   const rows = data?.data ?? [];
+  const total = data?.totals.total ?? 0;
 
   return (
     <>
-      <form className="filters" role="search" aria-label="Filter redirects" onSubmit={(e) => e.preventDefault()}>
-        <label>
-          Match
-          <select value={search.match ?? ''} onChange={(e) => setFilter({ match: RedirectSearch.shape.match.parse(e.target.value || undefined) })}>
-            <option value="">Exact and pattern</option>
-            {MATCH_KINDS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Status
-          <select
-            value={search.type ?? ''}
-            onChange={(e) => setFilter({ type: RedirectSearch.shape.type.parse(e.target.value ? Number(e.target.value) : undefined) })}
+      <Toolbar>
+        <SearchBox label="Search redirects" placeholder="Search from or to" value={search.q} onCommit={(q) => setFilter({ q })} />
+        <Menu
+          label="Match"
+          trigger={<FilterPill label="Match" {...(search.match && { value: MATCH_LABELS[search.match] })} />}
+        >
+          <MenuRadioGroup
+            label="Match"
+            value={search.match ?? ''}
+            onValueChange={(v) => setFilter({ match: RedirectSearch.shape.match.parse(v || undefined) })}
           >
-            <option value="">Any status</option>
+            <MenuRadioItem value="">Exact and pattern</MenuRadioItem>
+            {MATCH_KINDS.map((m) => (
+              <MenuRadioItem key={m} value={m}>
+                {MATCH_LABELS[m]}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </Menu>
+        <Menu label="Status" trigger={<FilterPill label="Status" {...(search.type && { value: String(search.type) })} />}>
+          <MenuRadioGroup
+            label="Status"
+            value={search.type ? String(search.type) : ''}
+            onValueChange={(v) => setFilter({ type: RedirectSearch.shape.type.parse(v ? Number(v) : undefined) })}
+          >
+            <MenuRadioItem value="">Any status</MenuRadioItem>
             {REDIRECT_STATUSES.map((s) => (
-              <option key={s} value={s}>
+              <MenuRadioItem key={s} value={String(s)}>
                 {STATUS_LABELS[s]}
-              </option>
+              </MenuRadioItem>
             ))}
-          </select>
-        </label>
-        <SearchBox value={search.q} onChange={(q) => setFilter({ q })} />
-      </form>
+          </MenuRadioGroup>
+        </Menu>
+      </Toolbar>
 
-      {isPending ? (
-        <p>Loading…</p>
-      ) : isError ? (
-        <p role="alert">{loadError(error, 'Could not load redirects.')}</p>
+      {isError && !data ? (
+        <div className="ui-tbl-wrap">
+          <div className="pg-empty" role="alert">
+            <p className="pg-empty-t">{loadError(error, 'Could not load redirects.')}</p>
+          </div>
+        </div>
       ) : (
-        <table aria-busy={isPlaceholderData}>
-          <thead>
-            <tr>
-              <th scope="col">From</th>
-              <th scope="col">To</th>
-              <th scope="col">Status</th>
-              <th scope="col">Hits (30 days)</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+        <div className="pg-tbl pg-wide pg-stack">
+          <Table label="Redirects">
+            <thead>
               <tr>
-                <td colSpan={5}>No redirects match.</td>
+                <th scope="col">From</th>
+                <th scope="col">To</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="ui-num">
+                  Hits (30 days)
+                </th>
+                <th scope="col" className="pg-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
               </tr>
-            )}
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <code>{r.source_path}</code>
-                  <div className="hint">
-                    {r.match_kind}
-                    {r.entry_id && ' · auto: created when an entry moved'}
-                  </div>
-                </td>
-                <td>
-                  <code>{r.target}</code>
-                </td>
-                <td>{r.status}</td>
-                <td>{r.hits_30d}</td>
-                <td className="row-actions">
-                  <button
-                    type="button"
-                    onClick={() => onEdit({ id: r.id, values: { source_path: r.source_path, target: r.target, status: r.status } })}
-                  >
-                    Edit
-                  </button>
-                  <button type="button" onClick={() => setDeleting(r)}>
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody aria-busy={isPlaceholderData}>
+              {isPending && <SkeletonRows cols={5} />}
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <span className="pg-mono rd-path">{r.source_path}</span>
+                    <span className="pg-sub">
+                      {MATCH_LABELS[r.match_kind]}
+                      {r.entry_id && ' · auto: created when an entry moved'}
+                    </span>
+                  </td>
+                  <td data-label="To">
+                    <span className="pg-mono rd-path">{r.target}</span>
+                  </td>
+                  <td>
+                    <Badge tone={r.status >= 400 ? 'warn' : 'default'}>{r.status}</Badge>
+                  </td>
+                  <td className="ui-num" data-label="Hits (30 days)">{r.hits_30d}</td>
+                  <td className="pg-act">
+                    <Menu
+                      label={`Actions for ${r.source_path}`}
+                      trigger={
+                        <IconButton label={`Actions for ${r.source_path}`}>
+                          <MoreHorizontal size={16} aria-hidden />
+                        </IconButton>
+                      }
+                    >
+                      <MenuItem
+                        icon={<Pencil size={16} className="ui-icon" aria-hidden />}
+                        onClick={() =>
+                          onEdit({ id: r.id, values: { source_path: r.source_path, target: r.target, status: r.status } })
+                        }
+                      >
+                        Edit
+                      </MenuItem>
+                      <MenuSeparator />
+                      <MenuItem danger icon={<Trash2 size={16} className="ui-icon" aria-hidden />} onClick={() => setDeleting(r)}>
+                        Delete…
+                      </MenuItem>
+                    </Menu>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {!isPending && rows.length === 0 && <EmptyState title="No redirects match." />}
+        </div>
       )}
-      <Pager page={search.page} hasNext={!isPlaceholderData && !!data && search.page * PAGE_SIZE < data.totals.total} />
+      <PrevNext
+        label={data ? rangeText(search.page, PAGE_SIZE, total) : `Page ${search.page}`}
+        prevDisabled={search.page === 1}
+        nextDisabled={isPlaceholderData || !data || search.page * PAGE_SIZE >= total}
+        {...pager}
+      />
 
-      <Dialog open={deleting !== null} role="alertdialog" title="Delete redirect?" onClose={() => setDeleting(null)}>
-        {deleting && (
-          <>
-            <p>
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+        size="sm"
+        title="Delete redirect?"
+        description={
+          deleting && (
+            <>
               Visitors to <code>{deleting.source_path}</code> will no longer be sent to <code>{deleting.target}</code>.
-            </p>
-            <div className="dialog-actions">
-              <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(deleting)}>
-                Delete
-              </button>
-              <button type="button" className="secondary" onClick={() => setDeleting(null)}>
-                Cancel
-              </button>
-            </div>
+            </>
+          )
+        }
+        footer={
+          <>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button variant="danger" disabled={remove.isPending} onClick={() => deleting && remove.mutate(deleting)}>
+              Delete
+            </Button>
           </>
-        )}
-      </Dialog>
+        }
+      />
     </>
   );
 }
 
 function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: string) => void }) {
   const setFilter = useSetFilter();
+  const pager = usePager();
   const queryClient = useQueryClient();
   const { data, error, isPending, isError, isPlaceholderData } = useQuery({
     ...notFoundListQuery(search),
@@ -276,114 +314,136 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
 
   return (
     <>
-      <form className="filters" role="search" aria-label="Filter the 404 log" onSubmit={(e) => e.preventDefault()}>
-        <SearchBox value={search.q} onChange={(q) => setFilter({ q })} />
-        <label>
-          <input type="checkbox" checked={search.new ?? false} onChange={(e) => setFilter({ new: e.target.checked || undefined })} />
-          New only
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={search.ignored ?? false}
-            onChange={(e) => setFilter({ ignored: e.target.checked || undefined })}
-          />
-          Ignored instead
-        </label>
-        <label>
-          <input type="checkbox" checked={search.bots ?? false} onChange={(e) => setFilter({ bots: e.target.checked || undefined })} />
-          Include crawler-only paths
-        </label>
-        <button type="button" className="secondary" disabled={markSeen.isPending} onClick={() => setConfirm('seen')}>
+      <Toolbar>
+        <SearchBox label="Search the 404 log" placeholder="Search paths" value={search.q} onCommit={(q) => setFilter({ q })} />
+        <div className="rd-checks">
+          <Checkbox checked={search.new ?? false} onCheckedChange={(on) => setFilter({ new: on || undefined })}>
+            New only
+          </Checkbox>
+          <Checkbox checked={search.ignored ?? false} onCheckedChange={(on) => setFilter({ ignored: on || undefined })}>
+            Ignored instead
+          </Checkbox>
+          <Checkbox checked={search.bots ?? false} onCheckedChange={(on) => setFilter({ bots: on || undefined })}>
+            Include crawler-only paths
+          </Checkbox>
+        </div>
+        <span className="pg-grow" />
+        <Button size="sm" disabled={markSeen.isPending} onClick={() => setConfirm('seen')}>
           Mark all as seen
-        </button>
-      </form>
+        </Button>
+      </Toolbar>
 
-      {isPending ? (
-        <p>Loading…</p>
-      ) : isError ? (
-        <p role="alert">{loadError(error, 'Could not load the 404 log.')}</p>
+      {isError && !data ? (
+        <div className="ui-tbl-wrap">
+          <div className="pg-empty" role="alert">
+            <p className="pg-empty-t">{loadError(error, 'Could not load the 404 log.')}</p>
+          </div>
+        </div>
       ) : (
-        <table aria-busy={isPlaceholderData}>
-          <thead>
-            <tr>
-              <th scope="col">Path</th>
-              <th scope="col">Hits</th>
-              <th scope="col">Hits (30 days)</th>
-              <th scope="col">Last seen</th>
-              <th scope="col">Referrer</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+        <div className="pg-tbl pg-wide pg-stack">
+          <Table label="404 log">
+            <thead>
               <tr>
-                <td colSpan={6}>No missing pages match.</td>
+                <th scope="col">Path</th>
+                <th scope="col" className="ui-num">
+                  Hits
+                </th>
+                <th scope="col" className="ui-num">
+                  Hits (30 days)
+                </th>
+                <th scope="col">Last seen</th>
+                <th scope="col">Referrer</th>
+                <th scope="col" className="pg-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
               </tr>
-            )}
-            {rows.map((nf) => (
-              <tr key={nf.path}>
-                <td>
-                  <code>{nf.path}</code>
-                  <div className="hint">
-                    {nf.seen_at === null ? 'new' : 'seen'}
-                    {nf.bot && ' · crawlers only'}
-                    {nf.ignored_at && ' · ignored'}
-                  </div>
-                </td>
-                <td>{nf.hits}</td>
-                <td>{nf.hits_30d}</td>
-                <td>{new Date(nf.last_seen).toLocaleString()}</td>
-                <td>{nf.referrer || '—'}</td>
-                <td className="row-actions">
-                  <button type="button" onClick={() => onCreate(nf.path)}>
-                    Create redirect
-                  </button>
-                  {!nf.ignored_at && (
-                    <button type="button" disabled={ignore.isPending} onClick={() => setConfirm({ ignore: nf.path })}>
-                      Ignore
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody aria-busy={isPlaceholderData}>
+              {isPending && <SkeletonRows cols={6} />}
+              {rows.map((nf) => (
+                <tr key={nf.path}>
+                  <td>
+                    <span className="pg-mono rd-path">{nf.path}</span>
+                    <span className="pg-sub">
+                      {nf.seen_at === null ? (
+                        <Badge tone="info">New</Badge>
+                      ) : (
+                        'Seen'
+                      )}
+                      {nf.bot && ' · crawlers only'}
+                      {nf.ignored_at && ' · ignored'}
+                    </span>
+                  </td>
+                  <td className="ui-num" data-label="Hits">{nf.hits}</td>
+                  <td className="ui-num" data-label="30 days">{nf.hits_30d}</td>
+                  <td className="pg-mut" data-label="Last seen">{new Date(nf.last_seen).toLocaleString()}</td>
+                  <td className="pg-mut rd-ref" data-label="From">{nf.referrer || '—'}</td>
+                  <td className="pg-act">
+                    <Menu
+                      label={`Actions for ${nf.path}`}
+                      trigger={
+                        <IconButton label={`Actions for ${nf.path}`}>
+                          <MoreHorizontal size={16} aria-hidden />
+                        </IconButton>
+                      }
+                    >
+                      <MenuItem icon={<Plus size={16} className="ui-icon" aria-hidden />} onClick={() => onCreate(nf.path)}>
+                        Create redirect
+                      </MenuItem>
+                      {!nf.ignored_at && (
+                        <MenuItem
+                          icon={<Ban size={16} className="ui-icon" aria-hidden />}
+                          disabled={ignore.isPending}
+                          onClick={() => setConfirm({ ignore: nf.path })}
+                        >
+                          Ignore…
+                        </MenuItem>
+                      )}
+                    </Menu>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {!isPending && rows.length === 0 && <EmptyState title="No missing pages match." />}
+        </div>
       )}
-      <Pager page={search.page} hasNext={!isPlaceholderData && rows.length === PAGE_SIZE} />
+      <PrevNext
+        label={`Page ${search.page}`}
+        prevDisabled={search.page === 1}
+        nextDisabled={isPlaceholderData || rows.length < PAGE_SIZE}
+        {...pager}
+      />
 
       <Dialog
         open={confirm !== null}
-        role="alertdialog"
+        onOpenChange={(open) => !open && setConfirm(null)}
+        size="sm"
         title={confirm === 'seen' ? 'Mark every 404 as seen?' : 'Ignore this path?'}
-        onClose={() => setConfirm(null)}
-      >
-        {confirm !== null && (
+        description={
+          confirm === 'seen' ? (
+            'Every new path in the log, including those outside the current filter, stops counting as new. This cannot be undone.'
+          ) : (
+            <>
+              <code>{confirm?.ignore}</code> leaves the list and the new count. There is no way to unignore it yet.
+            </>
+          )
+        }
+        footer={
           <>
-            <p>
-              {confirm === 'seen' ? (
-                'Every new path in the log, including those outside the current filter, stops counting as new. This cannot be undone.'
-              ) : (
-                <>
-                  <code>{confirm.ignore}</code> leaves the list and the new count. There is no way to unignore it yet.
-                </>
-              )}
-            </p>
-            <div className="dialog-actions">
-              <button
-                type="button"
-                disabled={ignore.isPending || markSeen.isPending}
-                onClick={() => (confirm === 'seen' ? markSeen.mutate() : ignore.mutate(confirm.ignore))}
-              >
-                {confirm === 'seen' ? 'Mark all as seen' : 'Ignore'}
-              </button>
-              <button type="button" className="secondary" onClick={() => setConfirm(null)}>
-                Cancel
-              </button>
-            </div>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              disabled={ignore.isPending || markSeen.isPending}
+              onClick={() => confirm && (confirm === 'seen' ? markSeen.mutate() : ignore.mutate(confirm.ignore))}
+            >
+              {confirm === 'seen' ? 'Mark all as seen' : 'Ignore'}
+            </Button>
           </>
-        )}
-      </Dialog>
+        }
+      />
     </>
   );
 }
@@ -400,6 +460,7 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
   const queryClient = useQueryClient();
   const {
     register,
+    control,
     handleSubmit,
     setError,
     watch,
@@ -428,86 +489,79 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
     withResolver: true,
   });
   const requestClose = () => (isDirty ? setConfirmDiscard(true) : onDone());
+  const formId = 'redirect-form';
 
   return (
-    <Dialog open title={target.id ? 'Edit redirect' : 'New redirect'} onClose={requestClose}>
-      <form onSubmit={handleSubmit((values) => save.mutate(values))} noValidate>
-        <div role="alert" className="form-error">
-          {errors.root?.server?.message}
-        </div>
-        <label htmlFor="redirect-source">From</label>
-        <input
-          id="redirect-source"
-          placeholder="/old-path or /blog/:slug"
-          {...register('source_path')}
-          aria-invalid={errors.source_path ? true : undefined}
-          aria-describedby="redirect-source-error"
-        />
-        <p id="redirect-source-error" className="form-error">
-          {errors.source_path?.message}
-        </p>
-        {isPatternSource(watch('source_path')) && (
-          <p className="hint">This is a pattern: :name segments and a final /* also match other paths.</p>
-        )}
-        <label htmlFor="redirect-target">To</label>
-        <input
-          id="redirect-target"
-          placeholder="/new-path or https://example.com/"
-          {...register('target')}
-          aria-invalid={errors.target ? true : undefined}
-          aria-describedby="redirect-target-error"
-        />
-        <p id="redirect-target-error" className="form-error">
-          {errors.target?.message}
-        </p>
-        <label htmlFor="redirect-status">Status</label>
-        <select
-          id="redirect-status"
-          {...register('status', { valueAsNumber: true })}
-          aria-invalid={errors.status ? true : undefined}
-          aria-describedby="redirect-status-error"
-        >
-          {REDIRECT_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {STATUS_LABELS[s]}
-            </option>
-          ))}
-        </select>
-        <p id="redirect-status-error" className="form-error">
-          {errors.status?.message}
-        </p>
-        {confirmDiscard ? (
-          <div role="alert" className="dialog-actions">
+    <Dialog
+      open
+      onOpenChange={(open) => !open && requestClose()}
+      title={target.id ? 'Edit redirect' : 'New redirect'}
+      footer={
+        confirmDiscard ? (
+          <div role="alert" className="pg-row rd-discard">
             <span>Discard your changes?</span>
-            <button type="button" onClick={onDone}>
+            <Button onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+            <Button variant="danger" onClick={onDone}>
               Discard
-            </button>
-            <button type="button" className="secondary" onClick={() => setConfirmDiscard(false)}>
-              Keep editing
-            </button>
+            </Button>
           </div>
         ) : (
-          <div className="dialog-actions">
-            <button type="submit" disabled={save.isPending}>
+          <>
+            <Button onClick={requestClose}>Cancel</Button>
+            <Button type="submit" form={formId} variant="primary" disabled={save.isPending}>
               {save.isPending ? 'Saving…' : 'Save'}
-            </button>
-            <button type="button" className="secondary" onClick={requestClose}>
-              Cancel
-            </button>
-          </div>
+            </Button>
+          </>
+        )
+      }
+    >
+      <form id={formId} className="rd-form" onSubmit={handleSubmit((values) => save.mutate(values))} noValidate>
+        {errors.root?.server?.message && (
+          <p role="alert" className="pg-alert">
+            {errors.root.server.message}
+          </p>
         )}
+        <Field
+          label="From"
+          error={errors.source_path?.message}
+          {...(isPatternSource(watch('source_path')) && {
+            description: 'This is a pattern: :name segments and a final /* also match other paths.',
+          })}
+        >
+          <Input placeholder="/old-path or /blog/:slug" {...register('source_path')} />
+        </Field>
+        <Field label="To" error={errors.target?.message}>
+          <Input placeholder="/new-path or https://example.com/" {...register('target')} />
+        </Field>
+        <Controller
+          control={control}
+          name="status"
+          render={({ field }) => (
+            <Select
+              label="Status"
+              options={STATUS_OPTIONS}
+              value={String(field.value)}
+              onValueChange={(v) => field.onChange(Number(v))}
+              {...(errors.status?.message && { description: errors.status.message })}
+            />
+          )}
+        />
       </form>
-      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
-        <p>{save.isPending ? 'A save is still running.' : 'This redirect has changes that are not saved yet.'}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => blocker.reset?.()}>
-            Stay
-          </button>
-          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
-            Leave
-          </button>
-        </div>
-      </Dialog>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => !open && blocker.reset?.()}
+        size="sm"
+        title="Leave without saving?"
+        description={save.isPending ? 'A save is still running.' : 'This redirect has changes that are not saved yet.'}
+        footer={
+          <>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+          </>
+        }
+      />
     </Dialog>
   );
 }
