@@ -102,8 +102,13 @@ export function startTwoFactorEnrollment(password: string) {
   }).then((r) => r.data);
 }
 
-export function logout() {
-  return api<void>('/session', { method: 'DELETE' });
+// A 401 means the cookie session is already gone, which is the state sign-out asks for.
+export async function logout() {
+  try {
+    await api<void>('/session', { method: 'DELETE' });
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401)) throw err;
+  }
 }
 
 export function resetPassword(token: string, password: string) {

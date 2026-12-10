@@ -1,9 +1,22 @@
 /// <reference types="bun" />
 import { afterEach, expect, test } from 'bun:test';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { logout } from './api';
 import { leaveAfterSignOut } from './auth';
 
-afterEach(() => Reflect.deleteProperty(globalThis, 'document'));
+const realFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  Reflect.deleteProperty(globalThis, 'document');
+});
+
+function fakeSignOutStatus(status: number) {
+  globalThis.fetch = Object.assign(
+    async () => new Response(JSON.stringify({ detail: 'sign-out failed' }), { status, headers: { 'Content-Type': 'application/json' } }),
+    { preconnect: realFetch.preconnect },
+  );
+}
 
 test('sign-out leaves past an unsaved-changes guard that would say Stay', async () => {
   const root = createRootRoute();
@@ -28,4 +41,24 @@ test('sign-out leaves past an unsaved-changes guard that would say Stay', async 
   expect(asked).toBe(0);
   expect(history.location.pathname).toBe('/login');
   expect(cleared).toBe(true);
+});
+
+test('a 401 from DELETE /session means the session is already signed out', async () => {
+  fakeSignOutStatus(401);
+  await expect(logout()).resolves.toBeUndefined();
+});
+
+test('a server failure from DELETE /session stays retryable', async () => {
+  fakeSignOutStatus(500);
+  await expect(logout()).rejects.toMatchObject({ status: 500 });
+});
+
+test('a network failure from DELETE /session stays retryable', async () => {
+  globalThis.fetch = Object.assign(
+    async () => {
+      throw new TypeError('network down');
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  await expect(logout()).rejects.toBeInstanceOf(TypeError);
 });
