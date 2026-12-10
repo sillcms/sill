@@ -1,6 +1,6 @@
 # API reference
 
-The admin JSON API listens on `LISTEN_ADDR` (default `:8795`). Admin routes take a user token created with `cms user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`. The renderer and other content consumers use the anonymous public content API documented in [public-api.md](public-api.md).
+The admin JSON API listens on `LISTEN_ADDR` (default `:8795`). Admin routes take a user token created with `sill user create` or `POST /api/v1/admin/tokens`, sent as `Authorization: Bearer cms_...`. The renderer and other content consumers use the anonymous public content API documented in [public-api.md](public-api.md).
 
 ## Versioning
 
@@ -203,7 +203,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/translations/summary` | editor | Per language: `total` translation groups and the counts `not_started`, `in_progress`, `needs_review`, `done` and `source_changed`; trashed entries are not counted |
 | `GET /api/v1/admin/translations` | editor | Translation groups with an entry outside the trash, most recently edited first (working drafts included): `translation_group`, `type` and `languages`, every active language's state as in `GET /entries/:id/translations`. Filters: `type`, `missing=<code>` (no entry outside the trash in that active language), `source_changed=true\|false`; `limit` default 50, max 100, and `offset` |
 | `GET /api/v1/admin/integrations` | editor | Integration directory: every provider (`provider`, `name`, `category`, `description`) with `status` (`connected`, `attention` or `not_connected`), `summary`, `last_checked_at` and `stale` (a connected or attention status not checked in 24 hours). Filters `status` and `category` narrow `items`; `counts` per status always cover every provider. Status only, never credentials. Needs `integrations:read` |
-| `GET/POST /api/v1/admin/exports` | administrator | Export run history, newest first (`limit` default 50, max 100, and `offset`); or start one from `{"format","types","langs","include_drafts"}`. Only `json` is available: the file is JSON lines in the format `cms entries import` reads. Trashed entries are never exported, drafts only with `include_drafts`. Starting counts the matching entries per type and per language (`total`, `counts`) and answers `202`; `422` when nothing matches. Needs `exports:manage` |
+| `GET/POST /api/v1/admin/exports` | administrator | Export run history, newest first (`limit` default 50, max 100, and `offset`); or start one from `{"format","types","langs","include_drafts"}`. Only `json` is available: the file is JSON lines in the format `sill entries import` reads. Trashed entries are never exported, drafts only with `include_drafts`. Starting counts the matching entries per type and per language (`total`, `counts`) and answers `202`; `422` when nothing matches. Needs `exports:manage` |
 | `GET /api/v1/admin/exports/:id` | administrator | One run: `status` (`queued`, `running`, `succeeded`, `failed`), `progress` (entries written), `error` (why the last attempt failed), `expires_at` and `downloadable` |
 | `GET /api/v1/admin/exports/:id/download` | administrator | The export file as an attachment; `409` until the run has succeeded, `410` once it has expired (seven days after it finished). Files live in `EXPORT_DIR` |
 | `GET/POST /api/v1/admin/backups` | administrator | List database backups newest first (`kind` `manual`, `scheduled` or `pre_restore`, `status`, `progress`, `size_bytes`, `expires_at`, `downloadable`; `limit` default 50, max 100, and `offset`), or queue a manual backup (`202`). `409` while a backup is queued or running, or when `pg_dump` cannot run on the API server. Needs `backups:manage` |
@@ -253,7 +253,7 @@ SEO defaults per type sit beside the archive templates: `seo_templates.post`, `s
 
 Each language's term is its own row, so title, description and robots are set per language. Admin term responses (`GET /api/v1/admin/terms`, `GET/PUT /api/v1/admin/terms/:id` and create) add `search_appearance`: `own_title` and `own_description` are true when the term sets that field to non-blank text instead of using the templates, and `noindex` is true when the term's own `seo.robots` contains `noindex` (the taxonomy default is not included).
 
-Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `cms entries import` check every
+Entry create, update and autosave (`PUT ...?autosave=1`), the MCP entry tools and `sill entries import` check every
 body block against the server's block schemas. A block whose `_type` is not listed below is rejected. On every block
 except `image`, `children`, when present, must be an array of spans (`_type`, when present, is `span`) with string `text` and
 string-array `marks`, and `markDefs`, when present, an array of objects with string `_key`, `_type` and optional string `href`. Fields not named

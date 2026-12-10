@@ -63,7 +63,7 @@ func (s *Store) ConfigureTwoFactor(secret, issuer string) error {
 	}
 	issuer = strings.TrimSpace(issuer)
 	if issuer == "" {
-		issuer = "Go CMS"
+		issuer = "Sill"
 	}
 	s.totpCipher = cipher
 	s.totpIssuer = issuer
