@@ -1,6 +1,8 @@
 package sitecache
 
 import (
+	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +14,8 @@ import (
 func twoRedisInstances(t *testing.T) (*RedisStore, *RedisStore) {
 	t.Helper()
 	server := miniredis.RunT(t)
-	ctx := t.Context()
 	open := func() *RedisStore {
-		store, err := OpenStore(ctx, "redis", 0, "redis://"+server.Addr())
+		store, err := OpenStore("redis", 0, "redis://"+server.Addr())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,8 +110,131 @@ func TestRedisStoreRenderThatRacedAPurgeIsStale(t *testing.T) {
 }
 
 func TestOpenStoreRedisURLErrorHidesPassword(t *testing.T) {
-	_, err := OpenStore(t.Context(), "redis", 0, "redis://:hunter2@host:notaport")
+	_, err := OpenStore("redis", 0, "redis://:hunter2@host:notaport")
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("OpenStore error = %v, want an error without the password", err)
+	}
+}
+
+func TestRedisStorePurgeStateNeverExpires(t *testing.T) {
+	server := miniredis.RunT(t)
+	store, err := NewRedisStore("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1", "site"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PurgeTags(ctx, []string{"entry:1"}); err != nil {
+		t.Fatal(err)
+	}
+	// volatile-lru evicts only keys with an expiry; the purge state has none.
+	for _, key := range []string{"gen", "purges"} {
+		if ttl := server.TTL(redisPrefix + key); ttl != 0 {
+			t.Fatalf("%s has expiry %v, want none so eviction cannot drop it", key, ttl)
+		}
+	}
+	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
+		t.Fatal("entry read fresh after its tag was purged")
+	}
+}
+
+func TestRedisStorePurgeFloorCoversDroppedRecords(t *testing.T) {
+	server := miniredis.RunT(t)
+	store, err := NewRedisStore("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	store.purgeLimit = 2
+	ctx := t.Context()
+	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"entry:1", "entry:2", "entry:3", "entry:4"} {
+		if err := store.PurgeTags(ctx, []string{tag}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if members, _ := server.ZMembers(redisPrefix + "purges"); len(members) != 2 {
+		t.Fatalf("purge records = %v, want the newest 2", members)
+	}
+	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
+		t.Fatal("entry read fresh after its purge record was dropped")
+	}
+	generation, _ := store.Generation(ctx)
+	if err := store.Set(ctx, "/two/", Entry{Body: []byte("2"), Tags: []string{"entry:1"}, Generation: generation}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := store.Get(ctx, "/two/"); got.Purged {
+		t.Fatal("entry rendered after the floor read as purged")
+	}
+}
+
+// silentServer accepts connections and never answers, like a hung Redis.
+func silentServer(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	return listener.Addr().String()
+}
+
+func TestRedisStoreHungServerIsAMissWithinTheBudget(t *testing.T) {
+	store, err := OpenStore("redis", 0, "redis://"+silentServer(t))
+	if err != nil {
+		t.Fatalf("OpenStore = %v, want no error: a cache outage must not stop startup", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+
+	start := time.Now()
+	if _, ok, err := store.Get(ctx, "/one/"); err == nil || ok {
+		t.Fatalf("get = ok %v err %v, want an error", ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > redisOpTimeout+300*time.Millisecond {
+		t.Fatalf("get took %v, want at most about %v", elapsed, redisOpTimeout)
+	}
+
+	// Calls right after a failure skip Redis instead of waiting again.
+	start = time.Now()
+	if _, err := store.Generation(ctx); !errors.Is(err, errRedisPaused) {
+		t.Fatalf("generation err = %v, want errRedisPaused", err)
+	}
+	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1")}); !errors.Is(err, errRedisPaused) {
+		t.Fatalf("set err = %v, want errRedisPaused", err)
+	}
+	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
+		t.Fatalf("paused calls took %v, want no wait", elapsed)
+	}
+}
+
+func TestRedisStoreUnreachableServerDoesNotStopStartup(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+	store, err := OpenStore("redis", 0, "redis://"+addr)
+	if err != nil {
+		t.Fatalf("OpenStore = %v, want no error", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, ok, err := store.Get(t.Context(), "/one/"); err == nil || ok {
+		t.Fatalf("get = ok %v err %v, want an error the front door treats as a miss", ok, err)
 	}
 }

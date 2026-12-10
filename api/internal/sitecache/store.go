@@ -42,8 +42,8 @@ func (e Entry) clone() Entry {
 // memory-only internals so the Redis driver implements the same contract.
 type Store interface {
 	Get(ctx context.Context, key string) (Entry, bool, error)
-	// Generation is read before a render and stored on its Entry, so Set can
-	// tell a render that raced a purge of one of its tags.
+	// Generation is read before a render and stored on its Entry, so the
+	// store can tell a render that raced a purge of one of its tags.
 	Generation(ctx context.Context) (uint64, error)
 	Set(ctx context.Context, key string, entry Entry) error
 	PurgeTags(ctx context.Context, tags []string) error
@@ -52,7 +52,7 @@ type Store interface {
 }
 
 // OpenStore selects a cache driver. redisURL is used only by "redis".
-func OpenStore(ctx context.Context, driver string, maxMB int, redisURL string) (Store, error) {
+func OpenStore(driver string, maxMB int, redisURL string) (Store, error) {
 	switch driver {
 	case "", "memory":
 		if maxMB <= 0 {
@@ -60,7 +60,7 @@ func OpenStore(ctx context.Context, driver string, maxMB int, redisURL string) (
 		}
 		return NewMemoryStore(int64(maxMB) << 20), nil
 	case "redis":
-		return NewRedisStore(ctx, redisURL)
+		return NewRedisStore(redisURL)
 	case "off":
 		return OffStore{}, nil
 	default:

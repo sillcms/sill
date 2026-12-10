@@ -36,7 +36,7 @@ type Config struct {
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
-	PageCacheRedisURL      string
+	PageCacheRedisURL      logging.Secret
 	Publishers             []string
 	CDNPurgeURL            logging.Secret
 	CDNPurgeMethod         string
@@ -107,7 +107,7 @@ func Load() (Config, error) {
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
-		PageCacheRedisURL:      os.Getenv("PAGE_CACHE_REDIS_URL"),
+		PageCacheRedisURL:      logging.Secret(os.Getenv("PAGE_CACHE_REDIS_URL")),
 		Publishers:             []string{"cache"},
 		CDNPurgeURL:            logging.Secret(os.Getenv("CDN_PURGE_URL")),
 		CDNPurgeMethod:         strings.ToUpper(getenv("CDN_PURGE_METHOD", "POST")),

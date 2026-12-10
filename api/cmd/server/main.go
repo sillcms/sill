@@ -225,7 +225,7 @@ func main() {
 		publicSettings = settingsCache
 	}
 
-	cacheStore, err := sitecache.OpenStore(ctx, cfg.PageCache, cfg.PageCacheMaxMB, cfg.PageCacheRedisURL)
+	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB, string(cfg.PageCacheRedisURL))
 	if err != nil {
 		fatal("page cache", err)
 	}

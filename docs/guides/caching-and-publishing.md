@@ -45,10 +45,18 @@ so a page another instance rendered with the old settings in the meantime is pur
 
 The Redis driver keeps each page, fresh or purged, for 24 hours so it can still be served when the
 renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
-eviction policy of `volatile-lru`. Every page and tag key it writes has an expiry; the purge
-counter does not, and `volatile-lru` never evicts it. It does not support Redis Cluster. A Redis
-read that fails or times out (half a second per try) counts as a miss and the page is rendered; the
-API refuses to start when Redis does not answer at startup.
+eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
+last purge of each tag and a floor) has none, so `volatile-lru` never evicts it. A purge records
+only its tags, and a read compares the page with them, so purging `site` costs the same as purging
+one entry. The driver keeps purge records for the 100,000 most recently purged tags; dropping older
+ones raises the floor, so pages rendered before it read as purged and are rendered again. It does
+not support Redis Cluster.
+
+Redis never holds a visitor for long. Each Redis call has half a second in total, without retries,
+and a call that fails or times out counts as a miss and the page is rendered. After a failure the
+instance skips Redis for a second, so a down server does not add a timeout to every request. The API
+starts even when Redis is down. A purge that fails is retried until Redis takes it, so a page purged
+during an outage is not served as fresh once Redis is back.
 
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`

@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/gob"
 	"errors"
-	"fmt"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -17,155 +18,213 @@ const (
 	// redisRetention bounds how long an entry, fresh or purged, stays in Redis
 	// for stale-if-error. Redis's own maxmemory policy bounds the size.
 	redisRetention = 24 * time.Hour
-	// redisPurgeMemory is how long a tag's purge generation is kept. It only
-	// has to outlive a render that started before the purge.
-	redisPurgeMemory = time.Hour
+	// redisPurgeLimit bounds how many tags keep a purge record. Past it the
+	// oldest records are dropped and the floor rises to cover them.
+	redisPurgeLimit = 100_000
+	// redisOpTimeout is the whole budget of one cache call, connection wait
+	// and dial included. Retries are off, so it is not per attempt.
+	redisOpTimeout = 500 * time.Millisecond
+	// redisPause is how long every call skips Redis after one fails, so an
+	// unreachable server costs one timeout per pause, not one per call.
+	redisPause = time.Second
 )
+
+// errRedisPaused is returned while calls skip Redis after a failure. The front
+// door treats it like any other cache error: as a miss.
+var errRedisPaused = errors.New("page cache redis is paused after a failure")
 
 // RedisStore is the shared page cache driver: every instance pointing at one
 // Redis (or Valkey) server reads and writes the same entries. Keys:
 //
 //	sill:pagecache:gen      purge generation counter
-//	sill:pagecache:e:<key>  hash: d = gob-encoded Entry, p = 1 once purged
-//	sill:pagecache:t:<tag>  set of entry keys carrying the tag
-//	sill:pagecache:x:<tag>  generation of the tag's last purge
+//	sill:pagecache:purges   sorted set: tag scored by the generation of its last purge
+//	sill:pagecache:floor    entries rendered before this generation count as purged
+//	sill:pagecache:e:<key>  hash: d = gob-encoded Entry, g = render generation,
+//	                        t = tags, one per line, p = 1 if stored purged
 //
-// Only gen has no expiry: if it were evicted and restarted at 0, every render
-// would look older than the remembered purges and be stored as purged, which
-// is why the docs ask for volatile-lru. The scripts build key names at run
-// time, so Redis Cluster is not supported.
+// A read compares the entry's generation with its tags' purge records, so a
+// purge touches only its tags and never walks the cached pages. gen, purges
+// and floor have no expiry, so the volatile-lru policy the docs ask for never
+// evicts them; only entries, which expire, are evicted. The scripts span keys
+// in different slots, so Redis Cluster is not supported.
 type RedisStore struct {
 	client *redis.Client
+	// purgeLimit is redisPurgeLimit; tests lower it.
+	purgeLimit int
+	// pausedUntil is the UnixNano time until which calls skip Redis.
+	pausedUntil atomic.Int64
 }
 
-// NewRedisStore connects to rawURL (redis:// or rediss://) and checks it answers.
-func NewRedisStore(ctx context.Context, rawURL string) (*RedisStore, error) {
+// NewRedisStore builds a client for rawURL (redis:// or rediss://). It does not
+// connect: an unreachable server makes every read a miss instead of stopping
+// the API from starting.
+func NewRedisStore(rawURL string) (*RedisStore, error) {
 	options, err := redis.ParseURL(rawURL)
 	if err != nil {
 		// The parse error can quote the URL, password included.
 		return nil, errors.New("PAGE_CACHE_REDIS_URL is not a valid redis:// or rediss:// URL")
 	}
-	// A slow Redis must not hold visitors for long: a failed read is a miss.
-	options.DialTimeout = time.Second
-	options.ReadTimeout = 500 * time.Millisecond
-	options.WriteTimeout = 500 * time.Millisecond
-	client := redis.NewClient(options)
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := client.Ping(pingCtx).Err(); err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("page cache redis ping: %w", err)
+	// A slow Redis must not hold visitors: each call gets one attempt within
+	// redisOpTimeout, and a failed read is a miss.
+	options.ContextTimeoutEnabled = true
+	options.MaxRetries = -1
+	options.DialerRetries = 1
+	options.DialTimeout = redisOpTimeout
+	options.ReadTimeout = redisOpTimeout
+	options.WriteTimeout = redisOpTimeout
+	options.PoolTimeout = redisOpTimeout
+	return &RedisStore{client: redis.NewClient(options), purgeLimit: redisPurgeLimit}, nil
+}
+
+// call runs op within redisOpTimeout and pauses Redis use for redisPause when
+// it fails. A miss (redis.Nil) and the caller's own cancellation do not pause.
+func (s *RedisStore) call(ctx context.Context, op func(context.Context) error) error {
+	if time.Now().UnixNano() < s.pausedUntil.Load() {
+		return errRedisPaused
 	}
-	return &RedisStore{client: client}, nil
+	opCtx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	err := op(opCtx)
+	if err != nil && !errors.Is(err, redis.Nil) && ctx.Err() == nil {
+		s.pausedUntil.Store(time.Now().Add(redisPause).UnixNano())
+	}
+	return err
 }
 
 func (s *RedisStore) Generation(ctx context.Context) (uint64, error) {
-	n, err := s.client.Get(ctx, redisPrefix+"gen").Uint64()
+	var n uint64
+	err := s.call(ctx, func(ctx context.Context) error {
+		var err error
+		n, err = s.client.Get(ctx, redisPrefix+"gen").Uint64()
+		return err
+	})
 	if errors.Is(err, redis.Nil) {
 		return 0, nil
 	}
 	return n, err
 }
 
+// redisGet returns an entry's data and whether it is purged: stored purged, or
+// rendered before the floor or before the last purge of one of its tags. An
+// entry with no g field counts as generation 0, which errs on purged.
+var redisGet = redis.NewScript(`
+local v = redis.call('HMGET', KEYS[1], 'd', 'p', 'g', 't')
+if not v[1] then return false end
+local purged = 0
+if v[2] == '1' then purged = 1 end
+local generation = tonumber(v[3] or '0') or 0
+if purged == 0 and generation < (tonumber(redis.call('GET', KEYS[3]) or '0') or 0) then
+  purged = 1
+end
+if purged == 0 and v[4] then
+  for tag in string.gmatch(v[4], '[^\n]+') do
+    local score = redis.call('ZSCORE', KEYS[2], tag)
+    if score and tonumber(score) > generation then
+      purged = 1
+      break
+    end
+  end
+end
+return {v[1], purged}
+`)
+
 func (s *RedisStore) Get(ctx context.Context, key string) (Entry, bool, error) {
-	values, err := s.client.HMGet(ctx, redisPrefix+"e:"+key, "d", "p").Result()
+	var values []any
+	err := s.call(ctx, func(ctx context.Context) error {
+		var err error
+		values, err = redisGet.Run(ctx, s.client,
+			[]string{redisPrefix + "e:" + key, redisPrefix + "purges", redisPrefix + "floor"}).Slice()
+		return err
+	})
+	if errors.Is(err, redis.Nil) {
+		return Entry{}, false, nil
+	}
 	if err != nil {
 		return Entry{}, false, err
 	}
 	data, ok := values[0].(string)
-	if !ok {
+	if !ok || len(values) < 2 {
 		return Entry{}, false, nil
 	}
 	var entry Entry
-	if err := gob.NewDecoder(bytes.NewReader([]byte(data))).Decode(&entry); err != nil {
+	if err := gob.NewDecoder(strings.NewReader(data)).Decode(&entry); err != nil {
 		return Entry{}, false, err
 	}
-	if purged, _ := values[1].(string); purged == "1" {
+	if purged, _ := values[1].(int64); purged == 1 {
 		entry.Purged = true
 		entry.Tags = nil
 	}
 	return entry, true, nil
 }
 
-// redisSet stores an entry and indexes its tags, unless one of them was purged
-// after the render started: then it is kept only as a purged copy, as in
-// MemoryStore.Set. A key's old tag memberships are left behind; a later purge
-// of one of them marks the newer copy stale too, which costs one extra render.
-var redisSet = redis.NewScript(`
-local prefix, generation, retention = ARGV[1], tonumber(ARGV[2]), ARGV[3]
-local purged = 0
-if ARGV[4] == '1' then purged = 1 end
-for i = 6, #ARGV do
-  if tonumber(redis.call('GET', prefix .. 'x:' .. ARGV[i]) or '0') > generation then
-    purged = 1
-    break
-  end
-end
-redis.call('DEL', KEYS[1])
-redis.call('HSET', KEYS[1], 'd', ARGV[5], 'p', purged)
-redis.call('EXPIRE', KEYS[1], retention)
-if purged == 0 then
-  for i = 6, #ARGV do
-    local tag = prefix .. 't:' .. ARGV[i]
-    redis.call('SADD', tag, KEYS[1])
-    redis.call('EXPIRE', tag, retention)
-  end
-end
-return purged
-`)
-
+// Set stores an entry with its render generation and tags. Whether a purge
+// raced the render is decided when the entry is read, not here.
 func (s *RedisStore) Set(ctx context.Context, key string, entry Entry) error {
-	tags := entry.Tags
-	purged := "0"
-	if entry.Purged {
-		purged = "1"
-	}
 	var data bytes.Buffer
 	if err := gob.NewEncoder(&data).Encode(entry); err != nil {
 		return err
 	}
-	args := make([]any, 0, 5+len(tags))
-	args = append(args, redisPrefix, strconv.FormatUint(entry.Generation, 10),
-		int64(redisRetention/time.Second), purged, data.Bytes())
-	for _, tag := range tags {
-		args = append(args, tag)
+	purged := 0
+	if entry.Purged {
+		purged = 1
 	}
-	return redisSet.Run(ctx, s.client, []string{redisPrefix + "e:" + key}, args...).Err()
+	redisKey := redisPrefix + "e:" + key
+	return s.call(ctx, func(ctx context.Context) error {
+		_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Del(ctx, redisKey)
+			pipe.HSet(ctx, redisKey, "d", data.Bytes(), "p", purged,
+				"g", strconv.FormatUint(entry.Generation, 10), "t", strings.Join(entry.Tags, "\n"))
+			pipe.Expire(ctx, redisKey, redisRetention)
+			return nil
+		})
+		return err
+	})
 }
 
+// redisPurge records the purge of each tag at a new generation. Past
+// redisPurgeLimit records it drops the oldest and raises the floor to the
+// newest generation it dropped, so entries those records covered still read
+// as purged.
 var redisPurge = redis.NewScript(`
-local prefix, memory = ARGV[1], ARGV[2]
-local generation = redis.call('INCR', prefix .. 'gen')
-for i = 3, #ARGV do
-  redis.call('SET', prefix .. 'x:' .. ARGV[i], generation, 'EX', memory)
-  local tag = prefix .. 't:' .. ARGV[i]
-  for _, key in ipairs(redis.call('SMEMBERS', tag)) do
-    if redis.call('EXISTS', key) == 1 then
-      redis.call('HSET', key, 'p', 1)
-    end
+local generation = redis.call('INCR', KEYS[1])
+for i = 2, #ARGV do
+  redis.call('ZADD', KEYS[2], generation, ARGV[i])
+end
+local over = redis.call('ZCARD', KEYS[2]) - tonumber(ARGV[1])
+if over > 0 then
+  local last = redis.call('ZRANGE', KEYS[2], over - 1, over - 1, 'WITHSCORES')
+  redis.call('ZREMRANGEBYRANK', KEYS[2], 0, over - 1)
+  local floor = tonumber(last[2])
+  if floor > (tonumber(redis.call('GET', KEYS[3]) or '0') or 0) then
+    redis.call('SET', KEYS[3], floor)
   end
-  redis.call('DEL', tag)
 end
 return generation
 `)
 
-// PurgeTags marks every entry carrying one of tags as purged. Each instance's
-// NotifyListener runs it for every broadcast, so one publish purges the shared
-// store once per instance. That is deliberate: each instance purges only after
-// reloading its own settings, so a page another instance rendered with old
-// settings in between is purged again.
+// PurgeTags marks every entry carrying one of tags as purged. Its cost grows
+// with the number of tags, not with the number of cached pages. Each
+// instance's NotifyListener runs it for every broadcast, so one publish purges
+// the shared store once per instance. That is deliberate: each instance purges
+// only after reloading its own settings, so a page another instance rendered
+// with old settings in between is purged again.
 func (s *RedisStore) PurgeTags(ctx context.Context, tags []string) error {
-	args := make([]any, 0, 2+len(tags))
-	args = append(args, redisPrefix, int64(redisPurgeMemory/time.Second))
+	args := make([]any, 0, 1+len(tags))
+	args = append(args, s.purgeLimit)
 	for _, tag := range tags {
 		args = append(args, tag)
 	}
-	return redisPurge.Run(ctx, s.client, nil, args...).Err()
+	keys := []string{redisPrefix + "gen", redisPrefix + "purges", redisPrefix + "floor"}
+	return s.call(ctx, func(ctx context.Context) error {
+		return redisPurge.Run(ctx, s.client, keys, args...).Err()
+	})
 }
 
 // Delete drops a key outright, stale copy included.
 func (s *RedisStore) Delete(ctx context.Context, key string) error {
-	return s.client.Del(ctx, redisPrefix+"e:"+key).Err()
+	return s.call(ctx, func(ctx context.Context) error {
+		return s.client.Del(ctx, redisPrefix+"e:"+key).Err()
+	})
 }
 
 func (s *RedisStore) Close() error { return s.client.Close() }

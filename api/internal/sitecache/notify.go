@@ -156,13 +156,41 @@ func (l *NotifyListener) runOnce(ctx context.Context) error {
 				l.OnError(err)
 			}
 		}
-		if err := l.Store.PurgeTags(ctx, message.Tags); err != nil && !errors.Is(err, context.Canceled) {
+		if err := purgeWithRetry(ctx, l.Store, message.Tags, l.OnError); err != nil {
 			return err
 		}
 		if l.Redirects != nil && reloadsRedirects(message.Tags) {
 			if err := l.Redirects.Reload(ctx); err != nil && !errors.Is(err, context.Canceled) && l.OnError != nil {
 				l.OnError(err)
 			}
+		}
+	}
+}
+
+// purgeRetryWaits space out retries of a failed purge; the last one repeats.
+var purgeRetryWaits = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond, 2 * time.Second}
+
+// purgeWithRetry runs the purge until it succeeds or ctx ends. A notification
+// is delivered once, so giving up on a purge that failed (a shared cache server
+// that is down) would leave its pages fresh once the server is back. Later
+// notifications wait in the PostgreSQL connection meanwhile. It reports only
+// the first failure of a run to onError.
+func purgeWithRetry(ctx context.Context, store Store, tags []string, onError func(error)) error {
+	for attempt := 0; ; attempt++ {
+		err := store.PurgeTags(ctx, tags)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if attempt == 0 && onError != nil {
+			onError(err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(purgeRetryWaits[min(attempt, len(purgeRetryWaits)-1)]):
 		}
 	}
 }
