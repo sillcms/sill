@@ -318,3 +318,34 @@ func TestTokenExpiryWorker(t *testing.T) {
 		t.Fatalf("deactivated user unread = %d %v, want 0", n, err)
 	}
 }
+
+func TestTokenExpiryWorkerEmailsOwnerOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs := &recordingJobs{}
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	owner := newUser(t, pool)
+	soon := time.Now().Add(3 * 24 * time.Hour)
+	if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, "deploy bot", &soon); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	w := NewTokenExpiryWorker(s)
+	for range 2 {
+		if err := w.Work(ctx, &river.Job[TokenExpiryArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+			t.Fatalf("work: %v", err)
+		}
+	}
+	ids := outboxIDs(jobs)
+	if len(ids) != 1 {
+		t.Fatalf("two sweeps queued %d emails, want 1", len(ids))
+	}
+	var to, subject, body string
+	if err := pool.QueryRow(ctx, `SELECT to_address, subject, body FROM email_outbox WHERE id = $1`, ids[0]).Scan(&to, &subject, &body); err != nil {
+		t.Fatalf("load outbox: %v", err)
+	}
+	if to != owner.Email || !strings.Contains(subject, `"deploy bot"`) || !strings.Contains(body, "https://admin.example.test/tokens") {
+		t.Fatalf("email = %q %q %q, want the owner told about the deploy bot token with a link to /tokens", to, subject, body)
+	}
+}
