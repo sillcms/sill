@@ -144,7 +144,7 @@ function imageTag(html: string, alt: string): string {
 }
 
 function attribute(tag: string, name: string): string {
-  return (tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1] ?? "").replaceAll("&#38;", "&").replaceAll("&amp;", "&");
+  return (tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1] ?? "").replace(/&(?:#38|amp);/g, "&");
 }
 
 function webpSize(data: Uint8Array): [number, number] {
@@ -171,7 +171,7 @@ function srcset(tag: string): { url: string; width: number }[] {
   const value = tag.match(/srcset="([^"]*)"/)?.[1] ?? "";
   return value.split(",").map((item) => {
     const [url = "", descriptor = ""] = item.trim().split(/\s+/);
-    return { url: url.replaceAll("&#38;", "&").replaceAll("&amp;", "&"), width: Number(descriptor.replace("w", "")) };
+    return { url: url.replace(/&(?:#38|amp);/g, "&"), width: Number(descriptor.replace("w", "")) };
   });
 }
 
