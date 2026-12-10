@@ -44,7 +44,7 @@ test('the schema follows the server limits', () => {
 });
 
 test('the cover goes out as set, and null clears it', () => {
-  const values = formValues({ ...entry, cover_media_id: 'm1' } as Entry);
+  const values = formValues({ ...entry, cover_media_id: 'm1' });
   expect(toInput(entry, values).cover_media_id).toBe('m1');
   values.cover_media_id = null;
   expect(toInput(entry, values).cover_media_id).toBeNull();
