@@ -208,9 +208,9 @@ button.secondary {
   color: var(--ink);
 }
 
-input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [class*='ui-']),
+input:where(:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [class*='ui-'])),
 select,
-textarea:not([class*='ui-']) {
+textarea:where(:not([class*='ui-'])) {
   font: inherit;
   font-size: var(--text-base);
   height: 36px;
@@ -222,7 +222,7 @@ textarea:not([class*='ui-']) {
   color: var(--ink);
 }
 
-textarea:not([class*='ui-']) {
+textarea:where(:not([class*='ui-'])) {
   height: auto;
   padding: 8px 10px;
   line-height: 1.5;
@@ -758,6 +758,7 @@ textarea[aria-invalid='true'] {
   align-items: center;
   justify-content: center;
   width: 100%;
+  height: auto;
   aspect-ratio: 1;
   padding: 0;
   overflow: hidden;
