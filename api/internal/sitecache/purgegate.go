@@ -7,8 +7,14 @@ import (
 )
 
 // purgeGateBlocked is higher than every PostgreSQL generation, so no cached
-// entry passes it. Zero is the trusted state.
-const purgeGateBlocked = math.MaxUint64
+// entry passes it. The gate's state uses the top bit for that blocked state;
+// PostgreSQL generations are signed bigints, so the low bits can remember the
+// minimum while the gate is blocked.
+const (
+	purgeGateBlocked    = math.MaxUint64
+	purgeGateBlockedBit = uint64(1) << 63
+	purgeGenerationMask = purgeGateBlockedBit - 1
+)
 
 // PurgeGate is the in-memory invalidation barrier shared by the purge
 // listener and the front door. A hit whose render generation is below the
@@ -22,13 +28,21 @@ type PurgeGate struct {
 // reconciles the durable purge generations once.
 func NewPurgeGate() *PurgeGate {
 	gate := &PurgeGate{}
-	gate.state.Store(purgeGateBlocked)
+	gate.state.Store(purgeGateBlockedBit)
 	return gate
 }
 
 // block stops every hit until trust is restored after reconciliation.
 func (g *PurgeGate) block() {
-	g.state.Store(purgeGateBlocked)
+	for {
+		current := g.state.Load()
+		if current&purgeGateBlockedBit != 0 {
+			return
+		}
+		if g.state.CompareAndSwap(current, current|purgeGateBlockedBit) {
+			return
+		}
+	}
 }
 
 // require raises the minimum render generation a hit may have. A blocked gate
@@ -36,22 +50,37 @@ func (g *PurgeGate) block() {
 func (g *PurgeGate) require(generation uint64) {
 	for {
 		current := g.state.Load()
-		if current == purgeGateBlocked || current >= generation {
+		if current&purgeGenerationMask >= generation {
 			return
 		}
-		if g.state.CompareAndSwap(current, generation) {
+		if g.state.CompareAndSwap(current, (current&purgeGateBlockedBit)|generation) {
 			return
 		}
 	}
 }
 
-// trust lets the store's own per-tag purge generations decide freshness again.
-func (g *PurgeGate) trust() {
-	g.state.Store(0)
+// trust opens the gate with generation as its minimum render generation. The
+// minimum never moves down, so a store that loses its purge state cannot make
+// an older render fresh again.
+func (g *PurgeGate) trust(generation uint64) {
+	for {
+		current := g.state.Load()
+		minimum := current & purgeGenerationMask
+		if minimum < generation {
+			minimum = generation
+		}
+		if current == minimum || g.state.CompareAndSwap(current, minimum) {
+			return
+		}
+	}
 }
 
 func (g *PurgeGate) minimum() uint64 {
-	return g.state.Load()
+	state := g.state.Load()
+	if state&purgeGateBlockedBit != 0 {
+		return purgeGateBlocked
+	}
+	return state
 }
 
 // generationGuardStore applies the listener's in-memory purge barrier to a

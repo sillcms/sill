@@ -308,17 +308,24 @@ func TestRedisPurgeWithoutListenerIsReconciledAtStartup(t *testing.T) {
 	if err := publisher.Publish(ctx, deploy.PublishEvent{Tags: []string{tag}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
+	generation, err := deploy.LatestPurgeGeneration(ctx, pool)
+	if err != nil {
+		t.Fatalf("read published generation: %v", err)
+	}
 
 	listenerCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	listener := &NotifyListener{Pool: pool, Store: cache, Channel: channel, PurgeGate: cache.PurgeGate()}
 	go func() { _ = listener.Run(listenerCtx) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for cache.PurgeGate().minimum() != 0 {
+	for cache.PurgeGate().minimum() == purgeGateBlocked {
 		if time.Now().After(deadline) {
 			t.Fatal("listener did not finish the startup reconciliation")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if got := cache.PurgeGate().minimum(); got != generation {
+		t.Fatalf("gate minimum = %d after reconciliation, want the durable generation %d", got, generation)
 	}
 	entry, ok, err := cache.Get(ctx, "/withdrawn/")
 	if err != nil || !ok {
