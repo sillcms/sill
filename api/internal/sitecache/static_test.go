@@ -368,3 +368,18 @@ func TestStaticNegotiatesMarkdownMirror(t *testing.T) {
 		t.Fatalf("AGENTS.md with markdown Accept = %d %q %q, want the markdown file", status, header.Get("Content-Type"), body)
 	}
 }
+
+func TestStaticBuiltImagesAreCachedLong(t *testing.T) {
+	files := staticFixtureFiles()
+	files["_astro/photo.Bx3k9_Zz.webp"] = "RIFF\x00\x00\x00\x00WEBPVP8 "
+	outputDir, _ := staticSite(t, files)
+	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
+
+	status, header, _ := request(t, app, http.MethodGet, "/_astro/photo.Bx3k9_Zz.webp", nil)
+	if status != http.StatusOK || header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("built image = %d Cache-Control %q, want 200 immutable", status, header.Get("Cache-Control"))
+	}
+	if _, header, _ := request(t, app, http.MethodGet, "/about/", nil); header.Get("Cache-Control") != "public, max-age=60" {
+		t.Fatalf("page Cache-Control = %q, want the short page lifetime", header.Get("Cache-Control"))
+	}
+}

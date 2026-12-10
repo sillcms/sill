@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -86,6 +87,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + id
 	buildDir := filepath.Join(buildsDir, name)
 
+	imageCache := filepath.Join(outputDir, "astro-cache")
 	buildCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
@@ -94,6 +96,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 		"OUTPUT":        "static",
 		"CMS_API_URL":   apiURL,
 		"ASTRO_OUT_DIR": buildDir,
+		// Outside builds/, so the images Astro converted for one build are
+		// reused by the next instead of encoded again.
+		"ASTRO_CACHE_DIR": imageCache,
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -143,7 +148,33 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	if err := pruneStaticBuilds(buildsDir, 3); err != nil {
 		slog.Warn("prune static builds", "err", err)
 	}
+	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
+		slog.Warn("prune static image cache", "err", err)
+	}
 	return nil
+}
+
+// pruneImageCache removes converted images the latest build no longer uses,
+// such as copies of deleted media. Astro names a cached copy, and its .json
+// metadata, after the file it writes to _astro/.
+func pruneImageCache(cacheDir, assetsDir string) error {
+	entries, err := os.ReadDir(cacheDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if _, err := os.Stat(filepath.Join(assetsDir, name)); errors.Is(err, fs.ErrNotExist) {
+			if err := os.RemoveAll(filepath.Join(cacheDir, entry.Name())); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // The build runs third-party npm code, so it gets an allow-list of exact names
@@ -234,7 +265,7 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out
