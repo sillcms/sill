@@ -164,44 +164,6 @@ a:hover {
   color: var(--mut);
 }
 
-.shell-header {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-  min-height: 56px;
-  padding: 8px 20px;
-  box-sizing: border-box;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
-}
-
-.brand {
-  font-weight: 600;
-}
-
-.shell-nav {
-  flex: 1;
-}
-
-.shell-user {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.role {
-  color: var(--mut);
-}
-
-.shell-main {
-  padding: 24px 28px 40px;
-}
-
-.shell-nav a {
-  color: var(--ink2);
-  margin-inline-end: 1rem;
-}
-
 button.secondary {
   border-color: var(--line);
   background: var(--bg);
