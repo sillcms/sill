@@ -1,0 +1,153 @@
+package content_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"gocms/api/internal/content"
+	"gocms/api/internal/testdb"
+)
+
+func TestListPage(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de') ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	ann, bob := uuid.New(), uuid.New()
+	for _, u := range []struct {
+		id          uuid.UUID
+		name, shown string
+	}{{ann, "Ann", "Ann A."}, {bob, "Bob", ""}} {
+		if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, name, display_name, role) VALUES ($1, $2, $3, $4, 'author')`,
+			u.id, u.id.String()+"@example.test", u.name, u.shown); err != nil {
+			t.Fatal(err)
+		}
+	}
+	march := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	ids := map[string]uuid.UUID{}
+	insert := func(slug, lang, status string, author *uuid.UUID, title string, updated time.Time, published, publishAt *time.Time) {
+		t.Helper()
+		ids[slug] = uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title, author_id,
+			updated_at, created_at, published_at, publish_at) VALUES ($1, 'post', $2, $3, $4, $5, $6, $7, $8, $8, $9, $10)`,
+			ids[slug], slug, lang, uuid.New(), status, title, author, updated, published, publishAt); err != nil {
+			t.Fatalf("insert %s: %v", slug, err)
+		}
+	}
+	at := func(month time.Month, day int) *time.Time {
+		v := time.Date(2026, month, day, 12, 0, 0, 0, time.UTC)
+		return &v
+	}
+	insert("a1", "en", "draft", &ann, "Charlie", *at(1, 10), nil, nil)
+	insert("a2", "en", "published", &ann, "Alpha", *at(2, 10), at(3, 5), nil)
+	insert("a3", "en", "scheduled", &ann, "Bravo", *at(3, 10), nil, at(3, 31))
+	insert("b1", "en", "draft", &bob, "Delta", *at(4, 10), nil, nil)
+	insert("orphan", "en", "draft", nil, "Echo", *at(5, 10), nil, nil)
+	insert("de1", "de", "draft", &bob, "Foxtrot", *at(6, 10), nil, nil)
+
+	tag, category := uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group) VALUES
+		($1, 'tag', 'en', 'go', 'Go', $1), ($2, 'category', 'en', 'news', 'News', $2)`, tag, category); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $3), ($2, $3), ($1, $4)`,
+		ids["a1"], ids["b1"], tag, category); err != nil {
+		t.Fatal(err)
+	}
+
+	slugs := func(list []content.Entry) []string {
+		var out []string
+		for _, e := range list {
+			out = append(out, e.Slug)
+		}
+		return out
+	}
+	en := content.ListFilter{Lang: "en"}
+	tests := []struct {
+		name string
+		f    content.ListFilter
+		want []string // in order
+	}{
+		{"default sort is newest edit first", en, []string{"orphan", "b1", "a3", "a2", "a1"}},
+		{"oldest edit first", content.ListFilter{Lang: "en", Sort: "updated_at"}, []string{"a1", "a2", "a3", "b1", "orphan"}},
+		{"title", content.ListFilter{Lang: "en", Sort: "title"}, []string{"a2", "a3", "a1", "b1", "orphan"}},
+		{"publish date, unpublished last", content.ListFilter{Author: &ann, Sort: "-publish_date"}, []string{"a3", "a2", "a1"}},
+		{"author", content.ListFilter{Lang: "en", Author: &bob}, []string{"b1"}},
+		{"author spans languages without lang", content.ListFilter{Author: &bob}, []string{"de1", "b1"}},
+		{"tag", content.ListFilter{Tag: &tag}, []string{"b1", "a1"}},
+		{"updated range", content.ListFilter{Lang: "en", UpdatedFrom: at(2, 10), UpdatedTo: at(4, 10)}, []string{"a3", "a2"}},
+		{"publish month matches published and scheduled", content.ListFilter{PublishMonth: &march}, []string{"a3", "a2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			list, err := store.ListAll(ctx, tt.f)
+			if err != nil {
+				t.Fatalf("ListAll: %v", err)
+			}
+			if got := slugs(list); !slices.Equal(got, tt.want) {
+				t.Fatalf("slugs = %v, want %v", got, tt.want)
+			}
+		})
+	}
+
+	page, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Status: "draft", Author: &ann, Limit: 1})
+	if err != nil {
+		t.Fatalf("ListPage: %v", err)
+	}
+	if got := slugs(page.Data); !slices.Equal(got, []string{"a1"}) {
+		t.Fatalf("page slugs = %v, want [a1]", got)
+	}
+	if page.Total != 1 {
+		t.Errorf("total = %d, want 1", page.Total)
+	}
+	wantStatus := map[string]int64{"draft": 1, "published": 1, "scheduled": 1, "private": 0, "trash": 0}
+	for status, n := range wantStatus {
+		if page.StatusCounts[status] != n {
+			t.Errorf("status_counts = %v, want %v", page.StatusCounts, wantStatus)
+			break
+		}
+	}
+	// Drafts in English by any author: Ann 1, Bob 1, and one without an author.
+	if len(page.AuthorCounts) != 3 {
+		t.Fatalf("author_counts = %+v, want three authors", page.AuthorCounts)
+	}
+	byName := map[string]content.AuthorCount{}
+	for _, a := range page.AuthorCounts {
+		byName[a.Name] = a
+	}
+	if a := byName["Ann A."]; a.ID == nil || *a.ID != ann || a.Count != 1 {
+		t.Errorf("Ann's count = %+v, want display name, her id and 1", a)
+	}
+	if a := byName["Bob"]; a.ID == nil || *a.ID != bob || a.Count != 1 {
+		t.Errorf("Bob's count = %+v, want his name, id and 1", a)
+	}
+	if a := byName[""]; a.ID != nil || a.Count != 1 {
+		t.Errorf("authorless count = %+v, want nil id and 1", a)
+	}
+	row := page.Data[0]
+	if row.Author == nil || row.Author.Name != "Ann A." {
+		t.Errorf("author = %+v, want Ann A.", row.Author)
+	}
+	if len(row.Tags) != 1 || row.Tags[0].ID != tag || row.Tags[0].Name != "Go" {
+		t.Errorf("tags = %+v, want only the Go tag", row.Tags)
+	}
+
+	unfiltered, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Limit: 2})
+	if err != nil {
+		t.Fatalf("ListPage: %v", err)
+	}
+	if len(unfiltered.Data) != 2 || unfiltered.Total != 5 {
+		t.Errorf("got %d rows of total %d, want 2 of 5", len(unfiltered.Data), unfiltered.Total)
+	}
+
+	var v content.ValidationError
+	if _, err := store.ListPage(ctx, content.ListFilter{Sort: "title; DROP TABLE entries"}); !errors.As(err, &v) || v.Field != "sort" {
+		t.Errorf("unknown sort = %v, want ValidationError on sort", err)
+	}
+}

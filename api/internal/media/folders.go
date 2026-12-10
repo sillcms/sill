@@ -1,0 +1,467 @@
+package media
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
+)
+
+var (
+	ErrFolderNotFound = db.NotFound("folder not found")
+	ErrFolderNotEmpty = db.Conflict("folder is not empty")
+	ErrFolderExists   = db.Conflict("a folder with this name already exists here")
+)
+
+const (
+	maxFolderNameRunes = 100
+	maxFilenameRunes   = 100
+	// MaxMoveIDs caps one bulk move, like the admin list page size.
+	MaxMoveIDs = 100
+)
+
+// Folder is one media library folder with the counts the library needs for its
+// folder tiles and empty states. Counts cover direct children only.
+type Folder struct {
+	ID          uuid.UUID  `json:"id"`
+	Name        string     `json:"name"`
+	ParentID    *uuid.UUID `json:"parent_id"`
+	FileCount   int64      `json:"file_count"`
+	FolderCount int64      `json:"folder_count"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// FolderRef names one folder in a breadcrumb.
+type FolderRef struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+// FolderDetail is a folder with its path from the library root, the folder
+// itself last.
+type FolderDetail struct {
+	Folder
+	Breadcrumb []FolderRef `json:"breadcrumb"`
+}
+
+// FolderInput creates a folder. ParentID nil creates it at the library root.
+type FolderInput struct {
+	Name     string     `json:"name"`
+	ParentID *uuid.UUID `json:"parent_id"`
+}
+
+// FolderPatch renames or moves a folder. SetParent tells a move to the root
+// (ParentID nil) from leaving the parent unchanged.
+type FolderPatch struct {
+	Name      *string
+	SetParent bool
+	ParentID  *uuid.UUID
+}
+
+// ListFilter selects media for the admin library. With InFolder false every
+// live file is listed; with InFolder true only the files directly in FolderID,
+// or at the root when FolderID is nil. A non-empty Q matches as in Search.
+type ListFilter struct {
+	InFolder bool
+	FolderID *uuid.UUID
+	Lang     string
+	Q        string
+	Limit    int
+	Offset   int
+}
+
+// Page is one page of media with totals for the whole filtered set.
+type Page struct {
+	Items      []Item `json:"data"`
+	Total      int64  `json:"total"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+// Detail is one file with the uploader's name for the file detail panel.
+type Detail struct {
+	Item
+	UploadedByName *string `json:"uploaded_by_name"`
+}
+
+// cleanFilename turns an uploaded name into a lowercase, hyphenated slug with
+// the extension of the sniffed type, so "Winter Soup (1).JPG" becomes
+// "winter-soup-1.jpg". Letters outside ASCII are kept. Storage keys are built
+// from the media id, so equal names never collide.
+func cleanFilename(name, ext string) string {
+	base := filepath.Base(strings.ReplaceAll(name, `\`, "/"))
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	var b strings.Builder
+	hyphen := false
+	runes := 0
+	for _, r := range strings.ToLower(base) {
+		if runes >= maxFilenameRunes {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			runes++
+			hyphen = false
+			continue
+		}
+		if b.Len() > 0 && !hyphen {
+			b.WriteByte('-')
+			runes++
+			hyphen = true
+		}
+	}
+	slug := strings.TrimRight(b.String(), "-")
+	if slug == "" {
+		slug = "file"
+	}
+	return slug + ext
+}
+
+func mapFolderErr(err error) error {
+	if db.IsForeignKeyViolation(err) && db.Constraint(err) == "media_folder_id_fkey" {
+		return ValidationError{Msg: "folder not found", Field: "folder_id"}
+	}
+	return err
+}
+
+func validateFolderName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ValidationError{Msg: "name is required", Field: "name"}
+	}
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", ValidationError{Msg: "name is not a valid folder name", Field: "name"}
+	}
+	if utf8.RuneCountInString(name) > maxFolderNameRunes {
+		return "", ValidationError{Msg: "name is too long", Field: "name"}
+	}
+	return name, nil
+}
+
+func mapFolderWriteErr(err error) error {
+	switch {
+	case db.IsUniqueViolation(err):
+		return ErrFolderExists
+	case db.IsForeignKeyViolation(err) && db.Constraint(err) == "media_folders_parent_id_fkey":
+		return ValidationError{Msg: "parent folder not found", Field: "parent_id"}
+	}
+	return err
+}
+
+const folderColumns = `f.id,f.name,f.parent_id,f.created_at,f.updated_at,
+	(SELECT count(*) FROM media m WHERE m.folder_id=f.id AND m.status='live'),
+	(SELECT count(*) FROM media_folders c WHERE c.parent_id=f.id)`
+
+func scanFolder(row scanner, f *Folder) error {
+	return row.Scan(&f.ID, &f.Name, &f.ParentID, &f.CreatedAt, &f.UpdatedAt, &f.FileCount, &f.FolderCount)
+}
+
+// ListFolders returns the folders directly under parentID, or at the root when
+// parentID is nil, ordered by name, with the total number of such folders.
+func (s *Store) ListFolders(ctx context.Context, parentID *uuid.UUID, limit, offset int) ([]Folder, int64, error) {
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM media_folders
+		WHERE ($1::uuid IS NULL AND parent_id IS NULL) OR parent_id=$1`, parentID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+folderColumns+` FROM media_folders f
+		WHERE ($1::uuid IS NULL AND f.parent_id IS NULL) OR f.parent_id=$1
+		ORDER BY lower(f.name),f.id LIMIT $2 OFFSET $3`, parentID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	list := []Folder{}
+	for rows.Next() {
+		var f Folder
+		if err := scanFolder(rows, &f); err != nil {
+			return nil, 0, err
+		}
+		list = append(list, f)
+	}
+	return list, total, rows.Err()
+}
+
+// GetFolder returns one folder with its breadcrumb.
+func (s *Store) GetFolder(ctx context.Context, id uuid.UUID) (FolderDetail, error) {
+	var d FolderDetail
+	err := scanFolder(s.pool.QueryRow(ctx, `SELECT `+folderColumns+` FROM media_folders f WHERE f.id=$1`, id), &d.Folder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FolderDetail{}, ErrFolderNotFound
+	}
+	if err != nil {
+		return FolderDetail{}, err
+	}
+	rows, err := s.pool.Query(ctx, `WITH RECURSIVE path AS (
+			SELECT id,name,parent_id,0 AS depth FROM media_folders WHERE id=$1
+			UNION ALL
+			SELECT p.id,p.name,p.parent_id,path.depth+1 FROM media_folders p JOIN path ON p.id=path.parent_id
+		)
+		SELECT id,name FROM path ORDER BY depth DESC`, id)
+	if err != nil {
+		return FolderDetail{}, err
+	}
+	d.Breadcrumb, err = pgx.CollectRows(rows, pgx.RowToStructByPos[FolderRef])
+	if err != nil {
+		return FolderDetail{}, err
+	}
+	return d, nil
+}
+
+// CreateFolder adds a folder. Folder names are unique among siblings, ignoring
+// case.
+func (s *Store) CreateFolder(ctx context.Context, in FolderInput) (FolderDetail, error) {
+	name, err := validateFolderName(in.Name)
+	if err != nil {
+		return FolderDetail{}, err
+	}
+	id := uuid.New()
+	if _, err := s.pool.Exec(ctx, `INSERT INTO media_folders (id,name,parent_id) VALUES ($1,$2,$3)`, id, name, in.ParentID); err != nil {
+		return FolderDetail{}, mapFolderWriteErr(err)
+	}
+	return s.GetFolder(ctx, id)
+}
+
+// UpdateFolder renames a folder or moves it under another parent. A folder
+// cannot move into itself or one of its descendants.
+func (s *Store) UpdateFolder(ctx context.Context, id uuid.UUID, p FolderPatch) (FolderDetail, error) {
+	if p.Name == nil && !p.SetParent {
+		return FolderDetail{}, ValidationError{Msg: "name or parent_id is required"}
+	}
+	var name *string
+	if p.Name != nil {
+		n, err := validateFolderName(*p.Name)
+		if err != nil {
+			return FolderDetail{}, err
+		}
+		name = &n
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if p.SetParent && p.ParentID != nil {
+			// Two concurrent moves could each pass the cycle check and together
+			// form a loop, so folder moves take turns.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('media_folders.move'))`); err != nil {
+				return err
+			}
+			var cycle bool
+			err := tx.QueryRow(ctx, `WITH RECURSIVE up AS (
+					SELECT id,parent_id FROM media_folders WHERE id=$1
+					UNION ALL
+					SELECT f.id,f.parent_id FROM media_folders f JOIN up ON f.id=up.parent_id
+				)
+				SELECT EXISTS (SELECT 1 FROM up WHERE id=$2)`, *p.ParentID, id).Scan(&cycle)
+			if err != nil {
+				return err
+			}
+			if cycle {
+				return ValidationError{Msg: "a folder cannot move into itself or its subfolders", Field: "parent_id"}
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE media_folders SET name=COALESCE($2,name),
+			parent_id=CASE WHEN $3 THEN $4 ELSE parent_id END,updated_at=now() WHERE id=$1`, id, name, p.SetParent, p.ParentID)
+		if err != nil {
+			return mapFolderWriteErr(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrFolderNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return FolderDetail{}, err
+	}
+	return s.GetFolder(ctx, id)
+}
+
+// DeleteFolder removes a folder that holds no files and no subfolders.
+// Pending signed uploads count as files, so their completion cannot land in a
+// deleted folder.
+func (s *Store) DeleteFolder(ctx context.Context, id uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM media_folders WHERE id=$1`, id)
+	if db.IsForeignKeyViolation(err) {
+		return ErrFolderNotEmpty
+	}
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrFolderNotFound
+	}
+	return nil
+}
+
+// Move puts the given live files into folderID, or at the root when folderID
+// is nil. Every file must exist and be manageable by user, or nothing moves.
+// Folders are admin-only organization, so a move does not change the public
+// site.
+func (s *Store) Move(ctx context.Context, ids []uuid.UUID, folderID *uuid.UUID, user *auth.User) error {
+	if len(ids) == 0 {
+		return ValidationError{Msg: "ids is required", Field: "ids"}
+	}
+	if len(ids) > MaxMoveIDs {
+		return ValidationError{Msg: "too many ids", Field: "ids"}
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return moveTx(ctx, tx, ids, folderID, user)
+	})
+}
+
+func moveTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, folderID *uuid.UUID, user *auth.User) error {
+	// Locking in id order keeps overlapping bulk moves from deadlocking.
+	rows, err := tx.Query(ctx, `SELECT uploaded_by FROM media WHERE id = ANY($1) AND status='live' ORDER BY id FOR UPDATE`, ids)
+	if err != nil {
+		return err
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[*uuid.UUID])
+	if err != nil {
+		return err
+	}
+	if len(owners) != countUnique(ids) {
+		return ErrNotFound
+	}
+	for _, owner := range owners {
+		if !canManage(user, owner) {
+			return ErrForbidden
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE media SET folder_id=$2 WHERE id = ANY($1)`, ids, folderID)
+	return mapFolderErr(err)
+}
+
+// Patch is a change to a file's default-language text, its folder, or both.
+// SetFolder tells a move to the root (FolderID nil) from leaving the folder
+// unchanged.
+type Patch struct {
+	Alt       *string
+	Caption   *string
+	SetFolder bool
+	FolderID  *uuid.UUID
+}
+
+// Update applies p in one transaction, so a rejected folder leaves the text
+// unchanged too.
+func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.User) (Item, error) {
+	if p.Alt == nil && p.Caption == nil && !p.SetFolder {
+		return Item{}, ValidationError{Msg: "alt, caption or folder_id is required"}
+	}
+	current, err := s.Get(ctx, id)
+	if err != nil {
+		return Item{}, err
+	}
+	if !canManage(user, current.UploadedBy) {
+		return Item{}, ErrForbidden
+	}
+	changeText := p.Alt != nil || p.Caption != nil
+	if p.Alt != nil {
+		if alt := strings.TrimSpace(*p.Alt); alt != current.Alt {
+			if err := validateAlt(alt); err != nil {
+				return Item{}, err
+			}
+			current.Alt = alt
+		}
+	}
+	if p.Caption != nil {
+		if caption := strings.TrimSpace(*p.Caption); caption != current.Caption {
+			if err := validateCaption(caption); err != nil {
+				return Item{}, err
+			}
+			current.Caption = caption
+		}
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if p.SetFolder {
+			if err := moveTx(ctx, tx, []uuid.UUID{id}, p.FolderID, user); err != nil {
+				return err
+			}
+		}
+		if !changeText {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2,caption=$3 WHERE id=$1`, id, current.Alt, current.Caption); err != nil {
+			return err
+		}
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	})
+	if err != nil {
+		return Item{}, err
+	}
+	if p.SetFolder {
+		current.FolderID = p.FolderID
+	}
+	return current, nil
+}
+
+func countUnique(ids []uuid.UUID) int {
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		seen[id] = struct{}{}
+	}
+	return len(seen)
+}
+
+// ListPage returns one page of the admin library with alt text and captions
+// resolved for f.Lang, and the count and byte total of every file that matches
+// f.
+func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
+	if err := checkQuery(f.Q); err != nil {
+		return Page{}, err
+	}
+	pattern := ""
+	if f.Q != "" {
+		pattern = "%" + likeEscaper.Replace(f.Q) + "%"
+	}
+	lang, isDefault := "", true
+	if f.Lang != "" {
+		var err error
+		if lang, isDefault, err = s.language(ctx, f.Lang); err != nil {
+			return Page{}, err
+		}
+	}
+	const from = `FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
+		WHERE m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)
+		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)`
+	page := Page{}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
+		f.InFolder, f.FolderID, lang, isDefault, pattern).Scan(&page.Total, &page.TotalBytes); err != nil {
+		return Page{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id
+		`+from+` ORDER BY m.created_at DESC,m.id DESC LIMIT $6 OFFSET $7`,
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Limit, f.Offset)
+	if err != nil {
+		return Page{}, err
+	}
+	defer rows.Close()
+	if page.Items, err = scanRows(rows); err != nil {
+		return Page{}, err
+	}
+	return page, nil
+}
+
+// GetDetail returns one file with its uploader's display name, or account name
+// when no display name is set.
+func (s *Store) GetDetail(ctx context.Context, id uuid.UUID) (Detail, error) {
+	var d Detail
+	err := s.pool.QueryRow(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,m.alt,m.caption,m.sha256,m.uploaded_by,m.created_at,m.folder_id,
+			COALESCE(NULLIF(u.display_name,''),u.name)
+		FROM media m LEFT JOIN users u ON u.id=m.uploaded_by WHERE m.id=$1 AND m.status='live'`, id).
+		Scan(&d.ID, &d.StorageKey, &d.Filename, &d.MIME, &d.Size, &d.Width, &d.Height, &d.Alt, &d.Caption, &d.SHA256, &d.UploadedBy, &d.CreatedAt, &d.FolderID, &d.UploadedByName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	}
+	if err != nil {
+		return Detail{}, err
+	}
+	d.URL = "/media/" + d.StorageKey
+	return d, nil
+}
