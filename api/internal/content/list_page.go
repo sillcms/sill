@@ -8,8 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// listWhere is every admin list filter except status ($4) and the chosen
-// author ($9), which ListPage counts by. Its parameters are ListFilter.args.
+// listWhere is every admin list filter except status ($4), the chosen author
+// ($9) and the tag ($10), which ListPage counts by. Its parameters are
+// ListFilter.args.
 const listWhere = `($1::uuid IS NULL OR author_id = $1)
 	AND ($2 = '' OR type = $2) AND ($3 = '' OR lang = $3)
 	AND ($5 = '' OR title ILIKE $5 OR slug ILIKE $5)
@@ -18,13 +19,18 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 		WHERE d.entry_id = entries.id AND d.publish_at IS NOT NULL) = $7)
 	AND ($8::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_assignments a
 		WHERE a.entry_id = entries.id AND (a.editor_id = $8 OR a.reviewer_id = $8)))
-	AND ($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
-		WHERE et.entry_id = entries.id AND et.term_id = $10))
 	AND ($11::timestamptz IS NULL OR updated_at >= $11)
 	AND ($12::timestamptz IS NULL OR updated_at < $12)
 	AND ($13::timestamptz IS NULL OR (coalesce(published_at, publish_at) >= $13
 		AND coalesce(published_at, publish_at) < $14))
 	AND ($15::boolean IS NULL OR (body @> '[{"_type":"importedHtml"}]') = $15)`
+
+// listTagged is the tag filter ($10).
+const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
+	WHERE et.entry_id = entries.id AND et.term_id = $10))`
+
+// maxTagCounts caps EntryPage.TagCounts: a site can have thousands of tags.
+const maxTagCounts = 100
 
 // ListSorts are the sort values an admin entry list accepts; a leading - sorts
 // newest or last first. publish_date is the published date, or the scheduled
@@ -67,59 +73,130 @@ type AuthorCount struct {
 	Count int64      `json:"count"`
 }
 
+// TagCount is how many listed entries carry one tag.
+type TagCount struct {
+	ID    uuid.UUID `json:"id"`
+	Name  string    `json:"name"`
+	Count int64     `json:"count"`
+}
+
+// UpdatedBy is who last changed an entry. Agent is the API token or OAuth app
+// they used, empty for a change made in the admin. ID is nil once the user
+// is deleted.
+type UpdatedBy struct {
+	ID        *uuid.UUID `json:"id"`
+	Name      string     `json:"name"`
+	Agent     string     `json:"agent,omitempty"`
+	AvatarURL *string    `json:"avatar_url,omitempty"`
+}
+
 // EntryPage is one page of an admin entry list with the counts its filter
-// controls need. StatusCounts ignores the status filter and AuthorCounts the
-// author filter, so each shows what choosing another value would list.
+// controls need. StatusCounts ignores the status filter, AuthorCounts the
+// author filter and TagCounts the tag filter, so each shows what choosing
+// another value would list. TagCounts holds the 100 most used tags.
 type EntryPage struct {
 	Data         []Entry          `json:"data"`
 	Total        int64            `json:"total"`
 	StatusCounts map[string]int64 `json:"status_counts"`
 	AuthorCounts []AuthorCount    `json:"author_counts"`
+	TagCounts    []TagCount       `json:"tag_counts"`
 }
 
-// ListPage is ListAll with the total, the status and author counts, and each
-// entry's tags.
+// ListPage is ListAll with the total, the status, author and tag counts, and
+// each entry's tags, revision note and last editor.
 func (s *Store) ListPage(ctx context.Context, f ListFilter) (EntryPage, error) {
 	list, err := s.ListAll(ctx, f)
 	if err != nil {
 		return EntryPage{}, err
 	}
-	page := EntryPage{Data: list, StatusCounts: make(map[string]int64, len(statuses)), AuthorCounts: []AuthorCount{}}
+	page := EntryPage{Data: list, StatusCounts: make(map[string]int64, len(statuses)), AuthorCounts: []AuthorCount{}, TagCounts: []TagCount{}}
 	for status := range statuses {
 		page.StatusCounts[status] = 0
 	}
 	rows, err := s.pool.Query(ctx, `WITH base AS MATERIALIZED (
-			SELECT status, author_id, ($4 = '' OR status = $4) AS status_ok, ($9::uuid IS NULL OR author_id = $9) AS author_ok
+			SELECT id, status, author_id, ($4 = '' OR status = $4) AS status_ok, ($9::uuid IS NULL OR author_id = $9) AS author_ok,
+				`+listTagged+` AS tag_ok
 			FROM entries WHERE `+listWhere+`)
-		SELECT status AS stage, NULL::uuid AS author, ''::text AS name, count(*) AS n FROM base WHERE author_ok GROUP BY status
+		SELECT 'stage' AS kind, status AS stage, NULL::uuid AS id, ''::text AS name, count(*) AS n
+		FROM base WHERE author_ok AND tag_ok GROUP BY status
 		UNION ALL
-		SELECT NULL, b.author_id, coalesce(nullif(u.display_name, ''), u.name, ''), count(*)
+		SELECT 'author', NULL, b.author_id, coalesce(nullif(u.display_name, ''), u.name, ''), count(*)
 		FROM base b LEFT JOIN users u ON u.id = b.author_id
-		WHERE b.status_ok GROUP BY b.author_id, u.display_name, u.name
+		WHERE b.status_ok AND b.tag_ok GROUP BY b.author_id, u.display_name, u.name
+		UNION ALL
+		SELECT 'tag', NULL, t.id, t.name, count(*)
+		FROM base b JOIN entry_terms et ON et.entry_id = b.id JOIN terms t ON t.id = et.term_id AND t.taxonomy = 'tag'
+		WHERE b.status_ok AND b.author_ok GROUP BY t.id, t.name
 		ORDER BY n DESC, name`, f.args()...)
 	if err != nil {
 		return EntryPage{}, err
 	}
 	for rows.Next() {
+		var kind string
 		var stage *string
 		var a AuthorCount
-		if err := rows.Scan(&stage, &a.ID, &a.Name, &a.Count); err != nil {
+		if err := rows.Scan(&kind, &stage, &a.ID, &a.Name, &a.Count); err != nil {
 			rows.Close()
 			return EntryPage{}, err
 		}
-		if stage != nil {
+		switch {
+		case kind == "stage" && stage != nil:
 			page.StatusCounts[*stage] = a.Count
 			if f.Status == "" || f.Status == *stage {
 				page.Total += a.Count
 			}
-			continue
+		case kind == "author":
+			page.AuthorCounts = append(page.AuthorCounts, a)
+		case kind == "tag" && a.ID != nil && len(page.TagCounts) < maxTagCounts:
+			page.TagCounts = append(page.TagCounts, TagCount{ID: *a.ID, Name: a.Name, Count: a.Count})
 		}
-		page.AuthorCounts = append(page.AuthorCounts, a)
 	}
 	if err := rows.Err(); err != nil {
 		return EntryPage{}, err
 	}
-	return page, s.entryTags(ctx, page.Data)
+	if err := s.entryTags(ctx, page.Data); err != nil {
+		return EntryPage{}, err
+	}
+	return page, s.lastChanges(ctx, page.Data)
+}
+
+// lastChanges copies each entry's revision note and last editor into list.
+func (s *Store) lastChanges(ctx context.Context, list []Entry) error {
+	if len(list) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(list))
+	at := make(map[uuid.UUID]int, len(list))
+	for i, e := range list {
+		ids[i] = e.ID
+		at[e.ID] = i
+	}
+	rows, err := s.pool.Query(ctx, `SELECT e.id, e.revision_note, e.updated_by, e.updated_by_agent,
+			coalesce(nullif(u.display_name, ''), u.name, ''), m.storage_key
+		FROM entries e LEFT JOIN users u ON u.id = e.updated_by LEFT JOIN media m ON m.id = u.avatar_media_id
+		WHERE e.id = ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	var entryID uuid.UUID
+	var note, agent, name string
+	var userID *uuid.UUID
+	var avatar *string
+	_, err = pgx.ForEachRow(rows, []any{&entryID, &note, &userID, &agent, &name, &avatar}, func() error {
+		i := at[entryID]
+		list[i].RevisionNote = note
+		if userID == nil && agent == "" {
+			return nil
+		}
+		by := &UpdatedBy{ID: userID, Name: name, Agent: agent}
+		if avatar != nil {
+			url := "/media/" + *avatar
+			by.AvatarURL = &url
+		}
+		list[i].UpdatedBy = by
+		return nil
+	})
+	return err
 }
 
 // entryTags copies each entry's tags into list, in name order.

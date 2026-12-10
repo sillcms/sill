@@ -2,7 +2,17 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { entryKeys } from './entries';
-import { type AdminSite, activeItem, contentLanguage, crumbs, entryIdFromPath, invalidateEntryWrites, navGroups, shellKeys } from './nav';
+import {
+  type AdminSite,
+  activeItem,
+  contentLanguage,
+  crumbs,
+  entryIdFromPath,
+  invalidateEntryWrites,
+  navGroups,
+  shellKeys,
+  shellLanguage,
+} from './nav';
 
 const counts = { lang: 'en', pages: 12, posts: 48, assigned_to_me: null, open_comments: null };
 
@@ -96,7 +106,7 @@ describe('entryIdFromPath', () => {
 describe('invalidateEntryWrites', () => {
   test('invalidates entry lists and shell counts in every language, not the shell site', () => {
     const client = new QueryClient();
-    const listKey = entryKeys.list({ page: 1 });
+    const listKey = entryKeys.list({ page: 1, perPage: 25 });
     client.setQueryData(listKey, []);
     client.setQueryData(shellKeys.counts('en'), counts);
     client.setQueryData(shellKeys.counts('de'), counts);
@@ -129,5 +139,14 @@ describe('contentLanguage', () => {
     expect(contentLanguage('de', site)).toBeUndefined();
     expect(contentLanguage('', site)).toBeUndefined();
     expect(contentLanguage('fr', undefined)).toBeUndefined();
+  });
+
+  test('shellLanguage falls back to the counts language when the site request failed', () => {
+    expect(shellLanguage('fr', undefined, 'en')).toBe('en');
+  });
+
+  test('shellLanguage keeps a valid stored language, then the site default', () => {
+    expect(shellLanguage('fr', site, 'en')).toBe('fr');
+    expect(shellLanguage('de', site, undefined)).toBe('en');
   });
 });

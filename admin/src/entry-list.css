@@ -1,0 +1,432 @@
+/* The entry list: Main, Entries-View and Dark-Entries boards on desktop,
+   Shell-Phone below 768 px. */
+
+.el {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.el-ph h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.el-ph p {
+  margin: 2px 0 0;
+  color: var(--mut);
+  font-size: var(--text-base);
+}
+
+.el-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.el-pills {
+  display: flex;
+  gap: var(--sp-8);
+}
+
+.el-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.el-search {
+  flex: 1 1 240px;
+  max-width: 340px;
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+
+.el-search .ui-icon {
+  color: var(--mut);
+  flex: none;
+}
+
+.el-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-base);
+}
+
+.el-search input::placeholder {
+  color: var(--mut);
+}
+
+.el-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.el-search:focus-within {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.el-selbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 40px;
+  padding: 0 var(--sp-8) 0 var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--muted);
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+/* Table */
+
+.el-tbl .ui-tbl {
+  min-width: 820px;
+}
+
+.el-tbl .ui-tbl td {
+  height: 40px;
+}
+
+.el-tbl .el-ck {
+  width: 40px;
+  padding-left: 14px;
+}
+
+.el-tbl .el-act {
+  width: 44px;
+  padding: 0 8px;
+}
+
+.el-tbl .ui-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.el-end {
+  text-align: right;
+}
+
+.el-name-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.el-name-link:hover .el-title {
+  text-decoration: underline;
+}
+
+.el-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.el-slug {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--mut);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.el-note {
+  max-width: 260px;
+  color: var(--sub);
+}
+
+.el-lang {
+  color: var(--sub);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.el-time {
+  color: var(--mut);
+}
+
+.el-tbl[aria-busy='true'] .ui-tbl,
+.el-cards[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.el-person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  white-space: nowrap;
+}
+
+.ui-stage-trash {
+  background: var(--fill);
+  border-color: var(--line3);
+  color: var(--sub);
+  --dot: var(--mut);
+}
+
+.el-compact .ui-tbl td {
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.el-compact .el-slug {
+  display: none;
+}
+
+/* Loading */
+
+.el-bone {
+  display: block;
+  width: 72px;
+  height: 10px;
+  border-radius: var(--r-sm);
+  background: var(--muted);
+}
+
+.el-bone-ck {
+  width: 16px;
+  height: 16px;
+}
+
+.el-bone-title {
+  width: 180px;
+  height: 12px;
+}
+
+.el-bone-slug {
+  width: 140px;
+  margin-top: 6px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .el-bone {
+    animation: el-pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes el-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Empty and error */
+
+.el-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-48) var(--sp-16);
+  color: var(--sub);
+  text-align: center;
+}
+
+.el-state p {
+  margin: 0;
+}
+
+/* View menu */
+
+.el-view {
+  width: 320px;
+  padding: var(--sp-8);
+}
+
+.el-view-sort {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-6);
+  padding: 0 6px 8px;
+}
+
+.el-view-sort .ui-field {
+  flex: 1;
+  gap: 0;
+}
+
+/* The select's label is the "Sort by" heading of the board. */
+.el-view-sort .ui-label {
+  padding: 6px 2px 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--mut);
+}
+
+.el-view-sort .ui-selb {
+  width: 100%;
+  height: 32px;
+}
+
+.el-view-sort .ui-seg {
+  align-self: flex-end;
+}
+
+.el-cols {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.el-col {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: 34px;
+  padding: 0 6px;
+  font-size: var(--text-base);
+}
+
+.el-col > .ui-icon {
+  color: var(--mut);
+  flex: none;
+}
+
+.el-col-fixed {
+  font-size: var(--text-xs);
+  color: var(--mut);
+  padding-right: 52px;
+}
+
+.el-move {
+  display: inline-flex;
+}
+
+.el-move .ui-ib {
+  width: 26px;
+  height: 26px;
+}
+
+.el-view-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: 4px 6px;
+  font-size: var(--text-sm);
+}
+
+.el-view-help {
+  margin: 0;
+  padding: 6px 6px 2px;
+}
+
+.el-menu-note {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+/* Kit classes set display, so these need the extra class to win. */
+.ui-ib.el-new-icon {
+  display: none;
+}
+
+/* Phone: cards like Shell-Phone, the title in the top bar, "+" for New. */
+
+.el-cards {
+  margin: 0 calc(-1 * var(--sp-16));
+  padding: 0;
+  list-style: none;
+}
+
+.el-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: 12px 16px;
+  border-top: 1px solid var(--line2);
+  color: inherit;
+  text-decoration: none;
+}
+
+.el-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.el-card-top .el-title {
+  min-width: 0;
+}
+
+.el-card-time {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+.el-card-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .el {
+    gap: var(--sp-8);
+  }
+
+  .el-ph {
+    display: none;
+  }
+
+  .el-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .el-pills {
+    gap: var(--sp-6);
+    overflow: hidden;
+  }
+
+  .el-grow {
+    display: none;
+  }
+
+  .ui-btn.el-new-full {
+    display: none;
+  }
+
+  .ui-ib.el-new-icon {
+    display: inline-flex;
+  }
+
+  .el-cards {
+    margin-top: var(--sp-4);
+  }
+
+  .el .ui-pager {
+    padding-top: var(--sp-8);
+  }
+}

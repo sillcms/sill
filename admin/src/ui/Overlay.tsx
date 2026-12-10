@@ -2,6 +2,7 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import type { ReactElement, ReactNode } from 'react';
+import { cx } from './cx';
 
 export type DialogSize = 'sm' | 'md' | 'lg';
 
@@ -56,12 +57,16 @@ export function Popover({
   label,
   open,
   onOpenChange,
+  align = 'start',
+  className,
   children,
 }: {
   trigger: ReactElement;
   label: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  align?: 'start' | 'end';
+  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -71,8 +76,8 @@ export function Popover({
     >
       <BasePopover.Trigger render={trigger} />
       <BasePopover.Portal>
-        <BasePopover.Positioner sideOffset={6} align="start">
-          <BasePopover.Popup className="ui-pop" aria-label={label}>
+        <BasePopover.Positioner sideOffset={6} align={align}>
+          <BasePopover.Popup className={cx('ui-pop', className)} aria-label={label}>
             {children}
           </BasePopover.Popup>
         </BasePopover.Positioner>
