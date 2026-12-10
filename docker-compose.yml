@@ -81,10 +81,13 @@ services:
       MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:-}
       MEDIA_S3_PATH_STYLE: ${MEDIA_S3_PATH_STYLE:-false}
       MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
+      BACKUP_INTERVAL: ${BACKUP_INTERVAL:-}
+      BACKUP_RETENTION: ${BACKUP_RETENTION:-}
       # Static builds run in this container and read media from its own front door.
       CMS_MEDIA_URL: http://127.0.0.1:8080
     volumes:
       - media:/data/media
+      - backups:/data/backups
       - exports:/var/lib/cms/exports
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8795}:8795"
@@ -116,5 +119,6 @@ services:
 volumes:
   pgdata:
   media:
+  backups:
   exports:
   s3-test:
