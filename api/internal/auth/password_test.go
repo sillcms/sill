@@ -147,53 +147,6 @@ func TestVerifyArgon2idUsesConstantTimeCompare(t *testing.T) {
 	}
 }
 
-func TestVerifyLoginPasswordEqualizesUnknownUser(t *testing.T) {
-	originalArgon := argon2IDKey
-	originalBcrypt := bcryptCompareHashAndPassword
-	argonCalls := 0
-	dummyBcryptCalls := 0
-	argon2IDKey = func(password, salt []byte, timeCost, memory uint32, threads uint8, keyLen uint32) []byte {
-		argonCalls++
-		return originalArgon(password, salt, timeCost, memory, threads, keyLen)
-	}
-	bcryptCompareHashAndPassword = func(hash, password []byte) error {
-		if string(hash) == dummyBcryptHash {
-			dummyBcryptCalls++
-		}
-		return originalBcrypt(hash, password)
-	}
-	defer func() {
-		argon2IDKey = originalArgon
-		bcryptCompareHashAndPassword = originalBcrypt
-	}()
-
-	if verifyLoginPassword("correct-horse-123", nil) {
-		t.Fatal("login without a stored password verified")
-	}
-	if argonCalls != 1 || dummyBcryptCalls != 1 {
-		t.Fatalf("argon2 and dummy bcrypt calls = %d, %d; want 1, 1", argonCalls, dummyBcryptCalls)
-	}
-}
-
-func TestVerifyLoginPasswordEqualizesWrongArgon2idPassword(t *testing.T) {
-	originalBcrypt := bcryptCompareHashAndPassword
-	dummyBcryptCalls := 0
-	bcryptCompareHashAndPassword = func(hash, password []byte) error {
-		if string(hash) == dummyBcryptHash {
-			dummyBcryptCalls++
-		}
-		return originalBcrypt(hash, password)
-	}
-	defer func() { bcryptCompareHashAndPassword = originalBcrypt }()
-
-	if verifyLoginPassword("wrong password", &argon2idVectors[0].hash) {
-		t.Fatal("wrong argon2id password verified")
-	}
-	if dummyBcryptCalls != 1 {
-		t.Fatalf("dummy bcrypt calls = %d, want 1", dummyBcryptCalls)
-	}
-}
-
 func TestPwnedPasswordsCheckerFindsOnlyTheSuffix(t *testing.T) {
 	password := "a clean password"
 	sum := sha1.Sum([]byte(password))

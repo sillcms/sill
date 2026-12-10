@@ -1,7 +1,7 @@
 // Trigger evals for the agent skills in skills/: does a prompt load the skill it should, and leave alone
 // the ones it should not? Each skill's cases live in skills/<name>/evals/triggers.json.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -46,6 +46,8 @@ export interface RunResult extends RunStats {
   instead?: string;
   expected: boolean;
   pass: boolean;
+  // A capped should-ignore run that did not load the skill proves only that the cap came first.
+  inconclusive: boolean;
   // Why an errored run errored, when the transcript does not say: a timeout or the end of stderr.
   detail?: string;
 }
@@ -186,6 +188,7 @@ export function parseRun(stream: string, skills: string[]): RunStats {
 
 export function grade(skill: string, c: Case, stats: RunStats): RunResult {
   const want = expected(c);
+  const pass = !stats.error && stats.loaded.includes(skill) === want;
   return {
     skill,
     kind: c.kind,
@@ -193,7 +196,8 @@ export function grade(skill: string, c: Case, stats: RunStats): RunResult {
     ...(c.instead === undefined ? {} : { instead: c.instead }),
     expected: want,
     ...stats,
-    pass: !stats.error && stats.loaded.includes(skill) === want,
+    pass,
+    inconclusive: pass && c.kind === "should-ignore" && stats.capped,
   };
 }
 
@@ -201,17 +205,21 @@ function mean(xs: number[]): number {
   return xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
-// One line per skill: pass rate by kind over the runs that finished, errored runs apart, how often the
-// named neighbour took a should-not-trigger prompt (not graded), then the mean cost of a run, so a skill
-// that keeps its score while costing twice as much shows up. Failures are grouped by prompt, so a flaky
-// prompt (1/3) reads differently from one that always misroutes (3/3).
+// One line per skill: pass rate by kind over the conclusive runs that finished, errored and
+// inconclusive runs apart, how often the named neighbour took a should-not-trigger prompt (not graded),
+// then the mean cost of a run, so a skill that keeps its score while costing twice as much shows up.
+// Failures are grouped by prompt, so a flaky prompt (1/3) reads differently from one that always
+// misroutes (3/3).
 export function summarize(results: RunResult[]): string {
   const lines = [
-    "skill | trigger | ignore | edge | total | errored | neighbour | turns | tokens in/out | cost/run",
-    "--- | --- | --- | --- | --- | --- | --- | --- | --- | ---",
+    "skill | trigger | ignore | edge | total | errored | inconclusive | neighbour | turns | tokens in/out | cost/run",
+    "--- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---",
   ];
   const done = results.filter((r) => !r.error);
-  const rate = (rs: RunResult[]) => (rs.length === 0 ? "-" : `${rs.filter((r) => r.pass).length}/${rs.length}`);
+  const rate = (rs: RunResult[]) => {
+    const conclusive = rs.filter((r) => !r.inconclusive);
+    return conclusive.length === 0 ? "-" : `${conclusive.filter((r) => r.pass).length}/${conclusive.length}`;
+  };
   for (const skill of [...new Set(results.map((r) => r.skill))]) {
     const all = results.filter((r) => r.skill === skill);
     const rs = done.filter((r) => r.skill === skill);
@@ -227,6 +235,7 @@ export function summarize(results: RunResult[]): string {
         by("edge"),
         rate(rs),
         String(all.length - rs.length),
+        String(rs.filter((r) => r.inconclusive).length),
         neighbour,
         mean(rs.map((r) => r.turns)).toFixed(1),
         `${Math.round(mean(rs.map((r) => r.inputTokens)))}/${Math.round(mean(rs.map((r) => r.outputTokens)))}`,
@@ -234,8 +243,11 @@ export function summarize(results: RunResult[]): string {
       ].join(" | "),
     );
   }
+  if (results.some((r) => r.inconclusive)) {
+    lines.push("", "inconclusive runs hit the turn cap on a should-ignore prompt; rerun them with a higher --max-turns before trusting the ignore rate");
+  }
   const groups = new Map<string, RunResult[]>();
-  for (const r of done) {
+  for (const r of done.filter((x) => !x.inconclusive)) {
     const key = `${r.skill}\n${r.prompt}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
@@ -293,14 +305,27 @@ interface Options {
   only: string[];
   model: string | null;
   maxTurns: number;
+  maxBudgetUsd: number;
   timeoutSec: number;
   out: string | null;
+  overwrite: boolean;
   check: boolean;
   yes: boolean;
 }
 
 export function parseArgs(argv: string[]): Options {
-  const o: Options = { runs: 3, only: [], model: null, maxTurns: 2, timeoutSec: 300, out: null, check: false, yes: false };
+  const o: Options = {
+    runs: 3,
+    only: [],
+    model: null,
+    maxTurns: 2,
+    maxBudgetUsd: 0.5,
+    timeoutSec: 300,
+    out: null,
+    overwrite: false,
+    check: false,
+    yes: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -312,14 +337,17 @@ export function parseArgs(argv: string[]): Options {
     else if (a === "--skill") o.only.push(next());
     else if (a === "--model") o.model = next();
     else if (a === "--max-turns") o.maxTurns = Number(next());
+    else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(next());
     else if (a === "--timeout") o.timeoutSec = Number(next());
     else if (a === "--out") o.out = next();
+    else if (a === "--overwrite") o.overwrite = true;
     else if (a === "--check") o.check = true;
     else if (a === "--yes") o.yes = true;
     else throw new Error(`unknown argument ${a}`);
   }
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error("--runs must be a positive whole number");
   if (!Number.isInteger(o.maxTurns) || o.maxTurns < 1) throw new Error("--max-turns must be a positive whole number");
+  if (!Number.isFinite(o.maxBudgetUsd) || o.maxBudgetUsd <= 0) throw new Error("--max-budget-usd must be a positive number");
   if (!Number.isInteger(o.timeoutSec) || o.timeoutSec < 1) throw new Error("--timeout must be a positive whole number");
   return o;
 }
@@ -334,28 +362,78 @@ interface Finished {
   timedOut: boolean;
 }
 
-function runClaude(args: string[], cwd: string, timeoutMs: number, onStart: (child: ChildProcess) => void): Promise<Finished> {
+type Terminate = (force?: boolean) => void;
+
+const KILL_GRACE_MS = 2000;
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, signal);
+    return;
+  } catch {
+    // The group is gone after the leader exits; the direct child may still need the signal.
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // The child already exited.
+  }
+}
+
+function runClaude(args: string[], cwd: string, timeoutMs: number, onStart: (terminate: Terminate) => void): Promise<Finished> {
   return new Promise((done) => {
-    const child = spawn("claude", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
-    onStart(child);
+    const child = spawn("claude", args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let ended = false;
+    let finished = false;
+    let terminating = false;
+    let escalated = false;
+    let escalateTimer: NodeJS.Timeout | null = null;
+    const finish = () => {
+      if (finished || !ended || (terminating && !escalated)) return;
+      finished = true;
+      clearTimeout(timer);
+      if (escalateTimer) clearTimeout(escalateTimer);
+      done({ stdout, stderr, timedOut });
+    };
+    const escalate = () => {
+      if (escalated) return;
+      escalated = true;
+      signalGroup(child, "SIGKILL");
+      finish();
+    };
+    const terminate: Terminate = (force = false) => {
+      if (finished) return;
+      if (force) {
+        if (escalateTimer) clearTimeout(escalateTimer);
+        escalate();
+        return;
+      }
+      if (terminating) return;
+      terminating = true;
+      signalGroup(child, "SIGTERM");
+      escalateTimer = setTimeout(escalate, KILL_GRACE_MS);
+    };
     child.stdout?.setEncoding("utf8").on("data", (d: string) => (stdout += d));
     child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr = (stderr + d).slice(-2000)));
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      terminate();
     }, timeoutMs);
-    const finish = () => {
-      clearTimeout(timer);
-      done({ stdout, stderr, timedOut });
-    };
     child.on("error", (e) => {
       stderr += String(e);
+      ended = true;
       finish();
     });
-    child.on("close", finish);
+    child.on("close", () => {
+      ended = true;
+      finish();
+    });
+    onStart(terminate);
   });
 }
 
@@ -382,9 +460,18 @@ async function main(): Promise<void> {
   if (!o.yes) {
     console.error(
       `skill-evals: this would start ${total} paid claude -p runs (${chosen.length} skills, ${o.runs} per prompt), ` +
+        `worst case $${(total * o.maxBudgetUsd).toFixed(2)} at the $${o.maxBudgetUsd} per-run budget cap, ` +
         "roughly $0.10 to $0.40 each on Opus. Nothing ran. Pass --yes to start, or --check to validate the files.",
     );
     process.exit(2);
+  }
+
+  // Fail on a bad --out path now, not after the paid runs.
+  if (o.out) {
+    if (!o.overwrite && existsSync(o.out) && statSync(o.out).size > 0) {
+      throw new Error(`--out ${o.out} is not empty; pass --overwrite to replace it`);
+    }
+    writeFileSync(o.out, "");
   }
 
   const version = spawnSync("claude", ["--version"], { encoding: "utf8" });
@@ -394,26 +481,28 @@ async function main(): Promise<void> {
   if (git(root, "status", "--porcelain", "--", "skills") !== "") {
     console.error("skill-evals: warning: skills/ has uncommitted changes; the evals run against HEAD and do not see them");
   }
-  // Fail on a bad --out path now, not after the paid runs.
-  if (o.out) writeFileSync(o.out, "");
 
   const skills = skillNames(skillsDir);
   // A detached worktree of HEAD is the clean environment: no uncommitted work, no session history.
   // Edits and shell are off, so one worktree serves every run.
   const work = mkdtempSync(join(tmpdir(), "skill-evals-"));
   const tree = join(work, "repo");
-  execFileSync("git", ["-C", root, "worktree", "add", "--detach", tree, "HEAD"], { stdio: "ignore" });
   const results: RunResult[] = [];
   let stopped = "";
-  let current: ChildProcess | null = null;
+  let current: Terminate | null = null;
+  let interrupts = 0;
   const stop = (signal: string) => {
     stopped = `interrupted by ${signal}`;
-    current?.kill("SIGTERM");
+    interrupts++;
+    current?.(interrupts > 1);
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
   let errorsInARow = 0;
+  let worktreeAdded = false;
   try {
+    execFileSync("git", ["-C", root, "worktree", "add", "--detach", tree, "HEAD"], { stdio: "ignore" });
+    worktreeAdded = true;
     runs: for (const file of chosen) {
       for (const c of file.cases) {
         for (let n = 0; n < o.runs; n++) {
@@ -429,8 +518,11 @@ async function main(): Promise<void> {
             // under test and make results differ between machines. Installed plugins still load.
             "--setting-sources",
             "project",
+            "--strict-mcp-config",
             "--max-turns",
             String(o.maxTurns),
+            "--max-budget-usd",
+            String(o.maxBudgetUsd),
             // The subagent tool is Agent in current CLI versions and Task in older ones.
             "--disallowedTools",
             "Bash",
@@ -443,7 +535,7 @@ async function main(): Promise<void> {
             "WebSearch",
           ];
           if (o.model) args.push("--model", o.model);
-          const run = await runClaude(args, tree, o.timeoutSec * 1000, (child) => (current = child));
+          const run = await runClaude(args, tree, o.timeoutSec * 1000, (terminate) => (current = terminate));
           current = null;
           if (stopped) break runs;
           const r = grade(file.skill, c, parseRun(run.stdout, skills));
@@ -460,8 +552,16 @@ async function main(): Promise<void> {
       }
     }
   } finally {
-    execFileSync("git", ["-C", root, "worktree", "remove", "--force", tree], { stdio: "ignore" });
-    rmSync(work, { recursive: true, force: true });
+    try {
+      if (worktreeAdded) {
+        execFileSync("git", ["-C", root, "worktree", "remove", "--force", tree], { stdio: "ignore" });
+      } else {
+        // A failed add can leave a partial registration; a failed remove then only means there was none.
+        spawnSync("git", ["-C", root, "worktree", "remove", "--force", tree], { stdio: "ignore" });
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
   const models = [...new Set(results.map((r) => r.model).filter((m) => m !== ""))].join(", ") || "unknown";
   console.log(`model ${models} · ${claudeVersion} · commit ${commit.slice(0, 12)} · ${results.length} of ${total} runs\n`);
