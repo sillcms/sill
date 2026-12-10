@@ -33,7 +33,11 @@ prefixes. Add a body when the why is not obvious.
 - **Body:** the Changes, Testing and Docs sections and one `Closes #N` line per issue it finishes, as the
   [writing-prs skill](skills/writing-prs/SKILL.md) describes; the pull request template starts it.
 - **Screenshots:** a change to `admin/` or `web/` shows each affected screen at desktop and mobile
-  size, before and after; `scripts/pr-screenshots.sh` captures and publishes them and prints the tables.
+  size: before and after for a changed screen, after only for a new one, with alt text and extra
+  states in a collapsed `<details>`, as the [tanstack-admin](skills/tanstack-admin/SKILL.md) and
+  [building-cms-site](skills/building-cms-site/SKILL.md) skills describe. `scripts/pr-screenshots.sh`
+  captures them, publishes them to the public `pr-screenshots` branch and prints the tables; from a
+  fork, run it with `--dry-run` and drag the images into the pull request.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
   `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
   that issue's number; it skips Dependabot's version-bump pull requests. The `link-check` job (`scripts/link-check.sh`) seeds content in two
