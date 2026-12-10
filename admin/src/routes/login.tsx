@@ -6,14 +6,21 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   ApiError,
-  completeTwoFactorLogin,
   login,
   sessionQuery,
-  startTwoFactorEnrollment,
   type TwoFactorChallenge,
+  type TwoFactorEnrollment,
   type User,
 } from '../api';
-import { type CodeForm, CodeSchema, setupKey } from '../auth';
+import {
+  type CodeForm,
+  CodeSchema,
+  enrollMutation,
+  setupKey,
+  signInExpired,
+  signInTimedOut,
+  verifyMutation,
+} from '../auth';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
 import { Button } from '../ui/Button';
 
@@ -39,10 +46,12 @@ function LoginPage() {
   const navigate = useNavigate();
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const {
     register,
     handleSubmit,
     getValues,
+    setValue,
     formState: { errors },
   } = useForm<LoginForm>({
     resolver: zodResolver(LoginSchema),
@@ -54,6 +63,8 @@ function LoginPage() {
   };
   const signIn = useMutation({
     mutationFn: (values: LoginForm) => login(values.email, values.password),
+    // The variables hold the password; drop them as soon as the page unmounts.
+    gcTime: 0,
     meta: { errorToast: false },
     onSuccess: (result) => ('user' in result ? signedIn(result.user) : setChallenge(result.challenge)),
   });
@@ -68,13 +79,19 @@ function LoginPage() {
           signIn.reset();
           setChallenge(null);
         }}
+        onExpired={() => {
+          signIn.reset();
+          setValue('password', '');
+          setTimedOut(true);
+          setChallenge(null);
+        }}
       />
     );
   }
 
   // A failed sign-in marks both inputs: saying which one was wrong would
   // tell an attacker which emails have accounts.
-  const serverError = errorText(signIn.error);
+  const serverError = errorText(signIn.error) || (timedOut ? signInTimedOut : '');
   const emailInvalid = Boolean(serverError || errors.email);
   const passwordInvalid = Boolean(serverError || errors.password);
 
@@ -83,8 +100,14 @@ function LoginPage() {
       <form
         className="auth-card"
         onSubmit={handleSubmit(
-          (values) => signIn.mutate(values),
-          () => signIn.reset(),
+          (values) => {
+            setTimedOut(false);
+            signIn.mutate(values);
+          },
+          () => {
+            setTimedOut(false);
+            signIn.reset();
+          },
         )}
         aria-labelledby="login-title"
         noValidate
@@ -155,16 +178,18 @@ function TwoStep({
   password,
   onDone,
   onBack,
+  onExpired,
 }: {
   setup: boolean;
   password: string;
   onDone: (user: User) => void;
   onBack: () => void;
+  onExpired: () => void;
 }) {
-  const enrollment = useMutation({
-    mutationFn: () => startTwoFactorEnrollment(password),
-    meta: { errorToast: false },
-  });
+  const enrollment = useMutation(enrollMutation);
+  // The setup key and recovery codes live in component state only, so they go
+  // when the screen does; the mutation is reset as soon as they are copied.
+  const [enrolled, setEnrolled] = useState<TwoFactorEnrollment | null>(null);
   const {
     register,
     handleSubmit,
@@ -176,13 +201,13 @@ function TwoStep({
     defaultValues: { code: '', recovery: false },
   });
   const recovery = watch('recovery');
-  const verify = useMutation({
-    mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery),
-    meta: { errorToast: false },
-    onSuccess: onDone,
-  });
+  const verify = useMutation(verifyMutation);
+  const onError = (err: Error) => {
+    if (signInExpired(err)) onExpired();
+  };
 
-  // The server's 401 text is terse; a wrong code is the usual cause.
+  // The server's 401 text is terse; a wrong code is the usual cause, and an
+  // expired sign-in never gets here because it goes back to the password.
   const serverError =
     verify.error instanceof ApiError && verify.error.status === 401
       ? recovery
@@ -191,14 +216,20 @@ function TwoStep({
       : errorText(verify.error);
   const fieldError = errors.code?.message ?? '';
   const invalid = Boolean(serverError || fieldError);
-  const enrolled = enrollment.data;
 
   return (
     <AuthLayout>
       <form
         className="auth-card"
         onSubmit={handleSubmit(
-          (values) => verify.mutate(values),
+          (values) =>
+            verify.mutate(values, {
+              onSuccess: (user) => {
+                verify.reset();
+                onDone(user);
+              },
+              onError,
+            }),
           () => verify.reset(),
         )}
         aria-labelledby="two-step-title"
@@ -224,7 +255,15 @@ function TwoStep({
               size="lg"
               className="auth-submit"
               disabled={enrollment.isPending}
-              onClick={() => enrollment.mutate()}
+              onClick={() =>
+                enrollment.mutate(password, {
+                  onSuccess: (data) => {
+                    setEnrolled(data);
+                    enrollment.reset();
+                  },
+                  onError,
+                })
+              }
             >
               {enrollment.isPending ? 'Starting…' : 'Start setup'}
             </Button>

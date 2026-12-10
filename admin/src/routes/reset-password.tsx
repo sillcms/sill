@@ -144,6 +144,7 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
             minLength={requirements.min_length}
             {...register('password')}
             invalid={passwordInvalid}
+            toggleLabel="Show new password"
             aria-describedby={`${errors.password ? 'password-error' : 'password-hint'}${tokenError || serverError ? ' reset-error' : ''}`}
           />
           {errors.password ? (
@@ -164,6 +165,7 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
             required
             {...register('confirm')}
             invalid={confirmInvalid}
+            toggleLabel="Show repeated new password"
             aria-describedby={errors.confirm ? 'confirm-error' : undefined}
           />
           {errors.confirm && <AuthError id="confirm-error">{errors.confirm.message}</AuthError>}

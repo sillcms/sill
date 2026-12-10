@@ -1,4 +1,6 @@
+import { mutationOptions } from '@tanstack/react-query';
 import { z } from 'zod';
+import { ApiError, completeTwoFactorLogin, startTwoFactorEnrollment } from './api';
 
 // Lengths copy the two-step request body in api/openapi/admin.json.
 export const CodeSchema = z
@@ -23,3 +25,30 @@ export function setupKey(uri: string): string {
   }
   return secret.match(/.{1,4}/g)?.join(' ') ?? '';
 }
+
+// Codes, recovery codes and the password must not stay in the query client's
+// mutation cache once the screen is done with them: the default gcTime keeps a
+// finished mutation's variables and data for five minutes after unmount. The
+// password travels as a variable, not in a closure the options would keep.
+export const verifyMutation = mutationOptions({
+  mutationFn: (values: CodeForm) => completeTwoFactorLogin(values.code, values.recovery),
+  gcTime: 0,
+  meta: { errorToast: false },
+});
+
+export const enrollMutation = mutationOptions({
+  mutationFn: (password: string) => startTwoFactorEnrollment(password),
+  gcTime: 0,
+  meta: { errorToast: false },
+});
+
+// The two-step endpoints answer 401 both for a wrong code or password and for a
+// pending sign-in that expired or is missing; the problem's code is
+// "unauthorized" for all of them, so only the detail tells them apart.
+const wrongInputDetails = new Set(['invalid two-step verification code', 'invalid password']);
+
+export function signInExpired(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && !wrongInputDetails.has(String(err.problem.detail));
+}
+
+export const signInTimedOut = 'Your sign-in timed out. Enter your password again.';

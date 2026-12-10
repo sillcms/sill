@@ -1,7 +1,8 @@
 /// <reference types="bun" />
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { completeTwoFactorLogin, login, type TwoFactorChallenge } from './api';
-import { CodeSchema, setupKey } from './auth';
+import { completeTwoFactorLogin, login, startTwoFactorEnrollment, type TwoFactorChallenge } from './api';
+import { CodeSchema, enrollMutation, setupKey, signInExpired, verifyMutation } from './auth';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -61,5 +62,68 @@ describe('setupKey', () => {
   });
   test('an unreadable URI gives no key', () => {
     expect(setupKey('not a uri')).toBe('');
+  });
+});
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const cached = (client: QueryClient) => JSON.stringify(client.getMutationCache().getAll().map((m) => m.state));
+
+describe('two-step mutations keep no secret in the mutation cache', () => {
+  test('a recovery code is gone after success and after unmount', async () => {
+    fakeFetch(200, { data: { id: 'u1', email: 'a@example.com', name: 'A', role: 'admin' } });
+    const client = new QueryClient();
+    const observer = new MutationObserver(client, verifyMutation);
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.mutate({ code: 'abcdefghijkl', recovery: true });
+    expect(cached(client)).toContain('abcdefghijkl');
+    // What the screen does on success, before it navigates away.
+    observer.reset();
+    await tick();
+    expect(cached(client)).not.toContain('abcdefghijkl');
+
+    await observer.mutate({ code: 'mnopqrstuvwx', recovery: true });
+    unsubscribe();
+    await tick();
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  test('the password and recovery codes are gone after enrollment and after unmount', async () => {
+    fakeFetch(200, { data: { uri: 'otpauth://totp/Sill?secret=JBSWY3DPEHPK3PXP', recovery_codes: ['rc-secret-01'] } });
+    const client = new QueryClient();
+    const observer = new MutationObserver(client, enrollMutation);
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.mutate('hunter2-password');
+    observer.reset();
+    await tick();
+    expect(cached(client)).not.toContain('hunter2-password');
+    expect(cached(client)).not.toContain('rc-secret-01');
+
+    await observer.mutate('hunter2-password');
+    unsubscribe();
+    await tick();
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+  });
+});
+
+describe('signInExpired', () => {
+  const problem = (detail: string) => ({ type: 'about:blank', status: 401, detail, code: 'unauthorized' });
+
+  test('a 401 for a missing or expired pending sign-in is expiry', async () => {
+    fakeFetch(401, problem('unauthorized'));
+    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(true);
+    fakeFetch(401, problem('unauthorized'));
+    expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(true);
+  });
+
+  test('a wrong code or password is not expiry', async () => {
+    fakeFetch(401, problem('invalid two-step verification code'));
+    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(false);
+    fakeFetch(401, problem('invalid password'));
+    expect(signInExpired(await startTwoFactorEnrollment('pw').catch((e: unknown) => e))).toBe(false);
+  });
+
+  test('other errors are not expiry', async () => {
+    fakeFetch(429, { status: 429, detail: 'slow down', code: 'rate_limited' });
+    expect(signInExpired(await completeTwoFactorLogin('123456', false).catch((e: unknown) => e))).toBe(false);
   });
 });

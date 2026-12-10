@@ -34,8 +34,9 @@ export function AuthError({ id, children }: { id?: string; children: ReactNode }
 export function PasswordInput({
   invalid,
   className,
+  toggleLabel = 'Show password',
   ...props
-}: Omit<ComponentProps<'input'>, 'type'> & { invalid: boolean }) {
+}: Omit<ComponentProps<'input'>, 'type'> & { invalid: boolean; toggleLabel?: string }) {
   const [shown, setShown] = useState(false);
   return (
     <div className={cx('ui-inp auth-pw', className)} {...(invalid && { 'data-invalid': '' })}>
@@ -43,7 +44,7 @@ export function PasswordInput({
       <button
         type="button"
         className="ui-ib auth-eye"
-        aria-label="Show password"
+        aria-label={toggleLabel}
         aria-pressed={shown}
         onClick={() => setShown((s) => !s)}
       >
