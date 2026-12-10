@@ -35,8 +35,10 @@ prefixes. Add a body when the why is not obvious.
 - **Screenshots:** a change to `admin/` or `web/` shows each affected screen at desktop and mobile
   size: before and after for a changed screen, after only for a new one, with alt text and extra
   states in a collapsed `<details>`, as the [tanstack-admin](skills/tanstack-admin/SKILL.md) and
-  [building-cms-site](skills/building-cms-site/SKILL.md) skills describe. `scripts/pr-screenshots.sh`
-  captures them, publishes them to the public `pr-screenshots` branch and prints the tables; from a
+  [building-cms-site](skills/building-cms-site/SKILL.md) skills describe. When a screen has a Claude
+  design, show the design on the left and the built screen on the right, light and dark where the
+  design has both. `scripts/pr-screenshots.sh` captures them (`--color-scheme dark` for dark mode,
+  a `design=` file or URL per row for the design column), publishes them to the public `pr-screenshots` branch and prints the tables; from a
   fork, run it with `--dry-run` and drag the images into the pull request.
 - **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
   `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
