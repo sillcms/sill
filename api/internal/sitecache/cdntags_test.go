@@ -93,7 +93,7 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 		t.Fatalf("NewApp: %v", err)
 	}
 	cases := []struct{ path, want string }{
-		{"/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F" + id + ".png&w=100", "media:" + id},
+		{"/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F" + id + ".png&w=640&f=webp&q=85", "media:" + id},
 		{"/api/public/v1/entries?lang=en", "public-api"},
 		{"/media/2026/12/" + id + ".png", "media:" + id},
 		{"/robots.txt", "site"},

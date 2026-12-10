@@ -499,9 +499,9 @@ func TestImageEndpointCachesByFullURL(t *testing.T) {
 	})
 	app := newImageTestDoor(t, origin, nil)
 
-	_, firstHeader, first := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640", nil)
-	_, _, second := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640", nil)
-	_, _, differentWidth := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=750", nil)
+	_, firstHeader, first := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", nil)
+	_, _, second := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", nil)
+	_, _, differentWidth := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=750&f=webp&q=85", nil)
 	if string(first) != string(second) || string(first) == string(differentWidth) {
 		t.Fatalf("image bodies = %q, %q, %q", first, second, differentWidth)
 	}
@@ -511,7 +511,7 @@ func TestImageEndpointCachesByFullURL(t *testing.T) {
 	if got := firstHeader.Get("Cache-Control"); got != imageCacheControl {
 		t.Fatalf("Cache-Control = %q, want %q", got, imageCacheControl)
 	}
-	status, _, _ := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640", map[string]string{"If-None-Match": firstHeader.Get("ETag")})
+	status, _, _ := request(t, app, http.MethodGet, "/_image/?href=http%3A%2F%2Fmedia.internal%3A8080%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", map[string]string{"If-None-Match": firstHeader.Get("ETag")})
 	if status != http.StatusNotModified {
 		t.Fatalf("conditional image request = %d, want 304", status)
 	}
@@ -676,7 +676,7 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 	var renders atomic.Int64
 	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		renders.Add(1)
-		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Content-Type", "image/webp")
 		_, _ = io.WriteString(w, r.URL.RawQuery)
 	})
 	app := newImageTestDoor(t, origin, nil)
@@ -684,35 +684,45 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 	const file = "/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png"
 	const media = "http://media.internal:8080"
 	a := url.QueryEscape(media + file)
+	const rest = "&f=webp&q=85"
 	for _, query := range []string{
-		"href=" + a + "&w=640&z=1",
-		"w=640",
-		"href=" + a + "&w=0640",
-		"href=" + a + "&w=0",
-		"href=" + a + "&w=1921",
-		"href=" + a + "&w=24000",
-		"href=" + a + "&h=4001",
-		"href=" + a + "&h=-1",
-		"href=" + a + "&q=mid",
-		"href=" + a + "&q=90",
-		"href=" + a + "&f=gif",
-		"href=" + a + "&w=640&w=750",
-		"href=" + a + "&fit=cover",
+		"href=" + a + "&w=640" + rest + "&z=1",
+		"w=640" + rest,
+		"href=" + a + rest,
+		"href=" + a + "&w=640&q=85",
+		"href=" + a + "&w=640&f=webp",
+		// Only the listed widths, WebP and quality 85, with no height.
+		"href=" + a + "&w=0640" + rest,
+		"href=" + a + "&w=700" + rest,
+		"href=" + a + "&w=900" + rest,
+		"href=" + a + "&w=1200" + rest,
+		"href=" + a + "&w=2048" + rest,
+		"href=" + a + "&w=640&h=320" + rest,
+		"href=" + a + "&w=640&f=avif&q=85",
+		"href=" + a + "&w=640&f=png&q=85",
+		"href=" + a + "&w=640&f=webp&q=90",
+		"href=" + a + "&w=640&w=750" + rest,
+		"href=" + a + "&w=640&fit=cover" + rest,
 		// Only uploaded media files on this site's own media origins.
-		"href=" + url.QueryEscape(media+"/media/a.png") + "&w=640",
-		"href=" + url.QueryEscape("https://site.test/_astro/hero.png") + "&w=640",
-		"href=" + url.QueryEscape(media+"/media/../admin/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640",
-		"href=" + url.QueryEscape(media+"/media/pending/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640",
-		"href=" + url.QueryEscape(file) + "&w=640",
-		"href=" + url.QueryEscape("https://evil.example"+file) + "&w=640",
-		"href=" + url.QueryEscape("http://media.internal:9090"+file) + "&w=640",
-		"href=" + url.QueryEscape("https://media.internal:8080"+file) + "&w=640",
-		"href=" + url.QueryEscape("http://169.254.169.254"+file) + "&w=640",
-		"href=" + url.QueryEscape("//media.internal:8080"+file) + "&w=640",
-		"href=" + url.QueryEscape("file://"+file) + "&w=640",
-		"href=" + url.QueryEscape("http://user@media.internal:8080"+file) + "&w=640",
-		"href=" + url.QueryEscape(media+file+"?x=1") + "&w=640",
-		"href=" + url.QueryEscape(media+"/\\evil.example"+file) + "&w=640",
+		"href=" + url.QueryEscape(media+"/media/a.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape("https://site.test/_astro/hero.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape("/hero.svg") + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+"/media/../admin/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+"/media/%2e%2e/admin/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+"/media/2026/%2E%2E/%2e%2e/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+"/media/pending/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png") + "&w=640" + rest,
+		"href=" + url.QueryEscape(file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("https://evil.example"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("http://media.internal:9090"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("http://media.internal"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("https://media.internal:8080"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("https://site.test:8443"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("http://169.254.169.254"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("//media.internal:8080"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("file://"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape("http://user@media.internal:8080"+file) + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+file+"?x=1") + "&w=640" + rest,
+		"href=" + url.QueryEscape(media+"/\\evil.example"+file) + "&w=640" + rest,
 	} {
 		if status, _, _ := request(t, app, http.MethodGet, "/_image/?"+query, nil); status != http.StatusBadRequest {
 			t.Errorf("/_image/?%s = %d, want 400", query, status)
@@ -722,24 +732,52 @@ func TestImageEndpointAllowsOnlyKnownTransforms(t *testing.T) {
 		t.Fatalf("renderer calls for refused transforms = %d, want 0", got)
 	}
 
-	status, _, body := request(t, app, http.MethodGet, "/_image/?w=640&href="+a+"&q=85&f=webp&h=360", nil)
-	if status != http.StatusOK || string(body) != "f=webp&h=360&href="+a+"&q=85&w=640" {
+	status, _, body := request(t, app, http.MethodGet, "/_image/?w=640&href="+a+"&q=85&f=webp", nil)
+	if status != http.StatusOK || string(body) != "f=webp&href="+a+"&q=85&w=640" {
 		t.Fatalf("allowed transform = %d %q, want the canonical query forwarded", status, body)
 	}
-	request(t, app, http.MethodGet, "/_image/?href="+a+"&f=webp&h=360&q=85&w=640", nil)
+	request(t, app, http.MethodGet, "/_image/?href="+a+"&f=webp&q=85&w=640", nil)
 	if got := renders.Load(); got != 1 {
 		t.Fatalf("renderer calls for one transform in two parameter orders = %d, want 1", got)
 	}
 	for _, query := range []string{
-		"href=" + a + "&w=1920",
-		"href=" + a + "&w=1200",
-		"href=" + a + "&w=300",
-		"href=" + url.QueryEscape("https://site.test"+file) + "&w=828",
-		"href=" + url.QueryEscape("HTTP://MEDIA.internal:8080"+file) + "&w=750",
+		"href=" + a + "&w=1920" + rest,
+		"href=" + a + "&w=828" + rest,
+		"href=" + url.QueryEscape("https://site.test"+file) + "&w=828" + rest,
+		"href=" + url.QueryEscape("https://site.test:443"+file) + "&w=750" + rest,
+		"href=" + url.QueryEscape("HTTP://MEDIA.internal:8080"+file) + "&w=750" + rest,
 	} {
 		if status, _, _ := request(t, app, http.MethodGet, "/_image/?"+query, nil); status != http.StatusOK {
 			t.Errorf("/_image/?%s = %d, want 200", query, status)
 		}
+	}
+}
+
+func TestImageEndpointLimitsRendersPerClient(t *testing.T) {
+	var renders atomic.Int64
+	origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		renders.Add(1)
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, r.URL.RawQuery)
+	})
+	app := newImageTestDoor(t, origin, nil)
+	image := func(n int) string {
+		return fmt.Sprintf("/_image/?href=http%%3A%%2F%%2Fmedia.internal%%3A8080%%2Fmedia%%2F2026%%2F12%%2F%08x-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=640&f=webp&q=85", n)
+	}
+	for n := range imageRenderRate {
+		if status, _, _ := request(t, app, http.MethodGet, image(n), nil); status != http.StatusOK {
+			t.Fatalf("render %d = %d, want 200", n, status)
+		}
+	}
+	status, header, _ := request(t, app, http.MethodGet, image(imageRenderRate), nil)
+	if status != http.StatusTooManyRequests || header.Get("Retry-After") == "" {
+		t.Fatalf("render over the budget = %d (Retry-After %q), want 429 with Retry-After", status, header.Get("Retry-After"))
+	}
+	if got := renders.Load(); got != imageRenderRate {
+		t.Fatalf("renderer calls = %d, want %d", got, imageRenderRate)
+	}
+	if status, _, _ := request(t, app, http.MethodGet, image(0), nil); status != http.StatusOK {
+		t.Fatalf("cached copy over the budget = %d, want 200", status)
 	}
 }
 

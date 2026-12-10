@@ -10,8 +10,8 @@ export const mediaOrigin: string =
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
 
-// Widths the srcset offers besides the display width itself. The front door's
-// image endpoint makes no copy wider than the last.
+// The only widths the front door lets the image endpoint make, so each image
+// has a fixed set of copies.
 export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
 export const imageQuality = 85;
 
@@ -24,17 +24,20 @@ export function knownBox(image?: { width?: number; height?: number } | null): Im
   return image?.width && image.height ? { width: image.width, height: image.height } : undefined;
 }
 
-// Image props for a picture shown at most display.width CSS pixels wide, as
-// EmDash sizes them: the display width plus the listed widths up to twice it,
-// never wider than the original, and a fallback at the first listed width that
-// covers the display. Heights keep the original's shape.
+// Image props for a picture shown at most display.width CSS pixels wide: the
+// listed widths up to twice that, stopping at the first one that holds the
+// whole original, and a fallback at the first listed width that covers the
+// display. The element keeps the display size (or the original's, when that is
+// smaller), so a copy is only ever larger than its box. Heights keep the
+// original's shape.
 export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
   const shape = original ?? display;
-  const widest = Math.min(original?.width ?? Infinity, imageWidths.at(-1) ?? Infinity);
-  const shown = Math.min(display.width, widest);
-  const limit = Math.min(display.width * 2, widest);
-  const widths = [...new Set([...imageWidths.filter((width) => width <= limit), shown])].sort((a, b) => a - b);
-  const fallback = Math.min(imageWidths.find((width) => width >= shown) ?? shown, widest);
+  const shown = Math.min(display.width, original?.width ?? Infinity);
+  const candidates = imageWidths.filter((width) => width <= display.width * 2);
+  const listed = candidates.length ? candidates : imageWidths.slice(0, 1);
+  const whole = original ? listed.findIndex((width) => width >= original.width) : -1;
+  const widths = whole === -1 ? listed : listed.slice(0, whole + 1);
+  const fallback = widths.find((width) => width >= shown) ?? widths.at(-1) ?? shown;
   const height = (width: number) => Math.round((width * shape.height) / shape.width);
   return {
     width: shown,

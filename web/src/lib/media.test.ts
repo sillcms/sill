@@ -99,39 +99,38 @@ test("with a public media URL, a hero image on that origin is accepted", () => {
   expect(heroImageSrc("https://bucket.example/prefix/a.png", media, site)).toBe("");
 });
 
-test("srcset holds the display width and the listed widths up to twice it, never past the original", () => {
+test("srcset holds only listed widths, up to twice the display and the first that holds the whole original", () => {
   expect(responsiveImage({ width: 1200, height: 630 }, { width: 4000, height: 3000 })).toEqual({
     width: 1200,
     height: 900,
     src: { width: 1280, height: 960 },
-    widths: [640, 750, 828, 960, 1080, 1200, 1280, 1600, 1920],
+    widths: [640, 750, 828, 960, 1080, 1280, 1600, 1920],
     sizes: "(min-width: 1200px) 1200px, 100vw",
   });
-  expect(responsiveImage({ width: 1517, height: 1000 }, { width: 1517, height: 1000 }).widths).toEqual([640, 750, 828, 960, 1080, 1280, 1517]);
+  expect(responsiveImage({ width: 1200, height: 630 }, { width: 1517, height: 1000 }).widths).toEqual([640, 750, 828, 960, 1080, 1280, 1600]);
   expect(responsiveImage({ width: 640, height: 360 }).widths).toEqual([640, 750, 828, 960, 1080, 1280]);
-  expect(responsiveImage({ width: 5000, height: 2500 }, { width: 5000, height: 2500 }).widths.at(-1)).toBe(1920);
+  expect(responsiveImage({ width: 200, height: 100 }).widths).toEqual([640]);
 });
 
 test("an image is shown at its display width, with a fallback copy that covers it", () => {
   const image = responsiveImage({ width: 900, height: 600 }, { width: 900, height: 600 });
   expect([image.width, image.height]).toEqual([900, 600]);
-  expect(image.src).toEqual({ width: 900, height: 600 });
-  const wide = responsiveImage({ width: 900, height: 600 }, { width: 3000, height: 2000 });
-  expect([wide.width, wide.src.width]).toEqual([900, 960]);
+  expect(image.widths).toEqual([640, 750, 828, 960]);
+  expect(image.src).toEqual({ width: 960, height: 640 });
   for (const box of [{ width: 1200, height: 630 }, { width: 700, height: 500 }, { width: 3000, height: 2000 }]) {
     const plan = responsiveImage(box, { width: 4000, height: 2000 });
-    expect(plan.src.width).toBeGreaterThanOrEqual(plan.width);
-    expect(plan.widths).toContain(plan.width);
-    expect(plan.widths.every((width) => width === plan.width || imageWidths.includes(width))).toBe(true);
+    expect(plan.src.width).toBeGreaterThanOrEqual(Math.min(plan.width, 1920));
+    expect(plan.widths.every((width) => imageWidths.includes(width))).toBe(true);
+    expect(plan.widths).toContain(plan.src.width);
   }
 });
 
-test("a small original is never enlarged", () => {
+test("a small original is shown at its own size and gets one copy", () => {
   expect(responsiveImage({ width: 1200, height: 630 }, { width: 300, height: 200 })).toEqual({
     width: 300,
     height: 200,
-    src: { width: 300, height: 200 },
-    widths: [300],
+    src: { width: 640, height: 427 },
+    widths: [640],
     sizes: "(min-width: 300px) 300px, 100vw",
   });
 });

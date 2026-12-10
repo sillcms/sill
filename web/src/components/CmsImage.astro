@@ -12,18 +12,27 @@ interface Props {
 }
 const { src, alt, display, original, priority = false, class: className } = Astro.props;
 const plan = responsiveImage(display, original);
+// Site files such as the starter's /hero.svg are served as they are: only
+// uploaded media goes through the image endpoint, and sharp does not take SVG.
+const resized = /^https?:\/\//.test(src) && !/\.svg$/i.test(new URL(src).pathname);
 // Astro's <Image> sizes the element from the copy in src; here the element
 // keeps the display size while src is the listed copy that covers it.
-const image = await getImage({
-  src,
-  width: plan.src.width,
-  height: plan.src.height,
-  widths: plan.widths,
-  sizes: plan.sizes,
-  format: "webp",
-  quality: imageQuality,
-  priority,
-});
-const { width: _width, height: _height, ...attributes } = image.attributes;
+const image = resized
+  ? await getImage({
+      src,
+      width: plan.src.width,
+      height: plan.src.height,
+      widths: plan.widths,
+      sizes: plan.sizes,
+      format: "webp",
+      quality: imageQuality,
+      priority,
+    })
+  : undefined;
+const { width: _width, height: _height, ...attributes } = image?.attributes ?? {};
 ---
-<img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+{image ? (
+  <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+) : (
+  <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+)}
