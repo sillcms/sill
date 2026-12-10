@@ -154,7 +154,7 @@ func TestEveryToolResultValidatesAgainstItsOutputSchema(t *testing.T) {
 	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatalf("encode png: %v", err)
 	}
-	if _, err := mediaStore.Create(t.Context(), "pixel.png", "alt", "", &img, 1<<20, &admin); err != nil {
+	if _, err := mediaStore.Create(t.Context(), "pixel.png", "alt", "", nil, &img, 1<<20, &admin); err != nil {
 		t.Fatalf("create media: %v", err)
 	}
 

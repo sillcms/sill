@@ -33,7 +33,7 @@ func (d *signingMemoryDriver) PresignPut(_ context.Context, key, mime string, _ 
 // uploadSigned creates a grant, writes data to its pending key and completes it.
 func uploadSigned(t *testing.T, store *Store, driver *signingMemoryDriver, user *auth.User, data []byte) (string, Item, error) {
 	t.Helper()
-	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", int64(len(data)), 1<<20, user)
+	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", nil, int64(len(data)), 1<<20, user)
 	if err != nil {
 		t.Fatalf("CreateSignedUpload: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestCompleteSignedUploadRejectsUndeclaredSize(t *testing.T) {
 	store := NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
 	data := pngWithText(t)
-	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", int64(len(data))-1, 1<<20, user)
+	grant, err := store.CreateSignedUpload(t.Context(), "photo.png", "image/png", nil, int64(len(data))-1, 1<<20, user)
 	if err != nil {
 		t.Fatal(err)
 	}

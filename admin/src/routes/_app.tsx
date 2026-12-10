@@ -34,6 +34,7 @@ function AppShell() {
         <span className="brand">CMS</span>
         <nav aria-label="Main" className="shell-nav">
           <Link to="/entries">Entries</Link>
+          <Link to="/translations">Translations</Link>
           <Link to="/media">Media</Link> {canManageRedirects(user.role) && <Link to="/redirects">Redirects</Link>}
           <Link to="/menus">Menus</Link>
           <Link to="/terms">Categories and tags</Link>
