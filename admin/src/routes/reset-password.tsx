@@ -97,7 +97,7 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
         <div className="auth-form" role="status">
           <h1>Password saved</h1>
           <p>
-            You can now <Link to="/login">log in</Link> with your new password.
+            You can now <Link to="/login">sign in</Link> with your new password.
           </p>
         </div>
       </main>
@@ -122,41 +122,45 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
         <div role="alert" id="reset-error" className="form-error">
           {tokenError || serverError}
         </div>
-        <label htmlFor="new-password">New password</label>
-        {/* No maxLength attribute: it would truncate pasted input before validation can report the limit. */}
-        <input
-          id="new-password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={requirements.min_length}
-          {...register('password')}
-          aria-invalid={errors.password ? true : undefined}
-          aria-describedby={`password-hint${errors.password ? ' password-error' : ''}${tokenError || serverError ? ' reset-error' : ''}`}
-        />
-        <p id="password-hint" className="hint">
-          {requirements.min_length} to {requirements.max_length} characters.
-        </p>
-        {errors.password && (
-          <p id="password-error" className="form-error">
-            {errors.password.message}
+        <div className="auth-field">
+          <label htmlFor="new-password">New password</label>
+          {/* No maxLength attribute: it would truncate pasted input before validation can report the limit. */}
+          <input
+            id="new-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={requirements.min_length}
+            {...register('password')}
+            aria-invalid={errors.password ? true : undefined}
+            aria-describedby={`password-hint${errors.password ? ' password-error' : ''}${tokenError || serverError ? ' reset-error' : ''}`}
+          />
+          <p id="password-hint" className="hint">
+            {requirements.min_length} to {requirements.max_length} characters.
           </p>
-        )}
-        <label htmlFor="confirm-password">Repeat the new password</label>
-        <input
-          id="confirm-password"
-          type="password"
-          autoComplete="new-password"
-          required
-          {...register('confirm')}
-          aria-invalid={errors.confirm ? true : undefined}
-          aria-describedby={errors.confirm ? 'confirm-error' : undefined}
-        />
-        {errors.confirm && (
-          <p id="confirm-error" className="form-error">
-            {errors.confirm.message}
-          </p>
-        )}
+          {errors.password && (
+            <p id="password-error" className="form-error">
+              {errors.password.message}
+            </p>
+          )}
+        </div>
+        <div className="auth-field">
+          <label htmlFor="confirm-password">Repeat the new password</label>
+          <input
+            id="confirm-password"
+            type="password"
+            autoComplete="new-password"
+            required
+            {...register('confirm')}
+            aria-invalid={errors.confirm ? true : undefined}
+            aria-describedby={errors.confirm ? 'confirm-error' : undefined}
+          />
+          {errors.confirm && (
+            <p id="confirm-error" className="form-error">
+              {errors.confirm.message}
+            </p>
+          )}
+        </div>
         <button type="submit" disabled={!token || reset.isPending}>
           {reset.isPending ? 'Saving…' : 'Save password'}
         </button>
