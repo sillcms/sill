@@ -3236,6 +3236,198 @@
         }
       }
     },
+    "/api/v1/admin/password-reset/request": {
+      "post": {
+        "operationId": "requestPasswordReset",
+        "summary": "Email a password reset link to the account with this address, if there is one",
+        "description": "Answers 202 whether or not the email has an account, and does the same work either way, so it cannot be used to find out who has one. A queued job looks the address up and mails a single-use link that expires in an hour. Limited per client IP and per email address.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted; an email follows only if the address has an active account"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "Email delivery is not configured; nothing was queued",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/password-check": {
+      "post": {
+        "operationId": "checkPassword",
+        "summary": "Check a candidate password against the password policy as the user types",
+        "description": "Reports every rule the password breaks. The breach lookup runs only when the policy enables it and the length is acceptable; when the breach service cannot be reached, breach_checked is false and the check does not fail. Nothing is stored.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PasswordCheck"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/password": {
+      "put": {
+        "operationId": "changePassword",
+        "summary": "Change my password; signs out my other sessions",
+        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one and revokes every other session, every OAuth token and any outstanding reset link. The calling session stays signed in.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "current_password",
+                  "new_password"
+                ],
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "new_password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128,
+                    "description": "Must satisfy the active password policy; minLength here is the lowest configurable minimum"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/password-reset/requirements": {
       "get": {
         "operationId": "getPasswordRequirements",
@@ -9090,7 +9282,8 @@
     "/api/v1/admin/security/password-policy": {
       "get": {
         "operationId": "getPasswordPolicy",
-        "summary": "Read password policy",
+        "summary": "Read password policy; users without settings.manage get a summary",
+        "description": "Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.",
         "tags": [
           "session"
         ],
@@ -9106,7 +9299,14 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/PasswordPolicy"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/PasswordPolicy"
+                        },
+                        {
+                          "$ref": "#/components/schemas/PasswordPolicySummary"
+                        }
+                      ]
                     }
                   }
                 }
@@ -13575,12 +13775,91 @@
           }
         }
       },
+      "PasswordCheck": {
+        "type": "object",
+        "required": [
+          "ok",
+          "failures",
+          "breach_checked"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "True when the password breaks no rule that was checked"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "too_short",
+                    "too_long",
+                    "contains_name",
+                    "breached"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "breach_checked": {
+            "type": "boolean",
+            "description": "False when the policy does not check breaches, the length failed, or the breach service could not be reached"
+          },
+          "breach_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Times the password appears in the Pwned Passwords corpus; present only when breach_checked is true"
+          }
+        }
+      },
+      "PasswordPolicySummary": {
+        "type": "object",
+        "required": [
+          "min_length",
+          "max_length",
+          "breach_check",
+          "block_site_name"
+        ],
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 128
+          },
+          "breach_check": {
+            "type": "boolean"
+          },
+          "block_site_name": {
+            "type": "boolean"
+          }
+        },
+        "description": "What any signed-in user may read about the password policy; lockout and scheduled-change settings are left out"
+      },
       "PasswordPolicy": {
         "type": "object",
         "required": [
           "min_length",
           "breach_check",
-          "updated_at"
+          "updated_at",
+          "block_site_name",
+          "lockout_attempts",
+          "lockout_minutes",
+          "change_every_days"
         ],
         "properties": {
           "min_length": {
@@ -13592,6 +13871,28 @@
           "breach_check": {
             "type": "boolean",
             "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          },
+          "block_site_name": {
+            "type": "boolean",
+            "description": "When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored)"
+          },
+          "lockout_attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Failed password sign-ins for one email, since its last success, that hold back further sign-ins with 429; 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on"
+          },
+          "change_every_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "description": "Scheduled password change interval in days; 0 turns it off. Stored only: sign-in does not yet enforce it"
           },
           "updated_at": {
             "type": "string",
@@ -13615,6 +13916,28 @@
           "breach_check": {
             "type": "boolean",
             "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          },
+          "block_site_name": {
+            "type": "boolean",
+            "description": "When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored)"
+          },
+          "lockout_attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Failed password sign-ins for one email, since its last success, that hold back further sign-ins with 429; 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on"
+          },
+          "change_every_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "description": "Scheduled password change interval in days; 0 turns it off. Stored only: sign-in does not yet enforce it"
           }
         }
       }

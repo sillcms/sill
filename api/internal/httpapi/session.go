@@ -52,6 +52,9 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
 		}
+		if errors.Is(err, auth.ErrAccountLocked) {
+			return fiber.NewError(fiber.StatusTooManyRequests, "too many failed sign-ins, try again later")
+		}
 		if err != nil {
 			return err
 		}
@@ -142,6 +145,42 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			MaxLength int `json:"max_length"`
 		}
 		return sendData(c, fiber.StatusOK, requirements{MinLength: policy.MinLength, MaxLength: auth.MaxPasswordLength})
+	})
+
+	resetPerIP := auth.NewRateLimiter(10, time.Hour)
+	resetPerEmail := auth.NewRateLimiter(3, time.Hour)
+	// The answer is 202 whether or not the email has an account, so the
+	// route cannot be used to find out who has one.
+	app.Post("/api/v1/admin/password-reset/request", func(c fiber.Ctx) error {
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
+		type requestInput struct {
+			Email string `json:"email"`
+		}
+		in, err := bindBody[requestInput](c)
+		if err != nil {
+			return err
+		}
+		email := strings.ToLower(strings.TrimSpace(in.Email))
+		if email == "" {
+			return auth.ValidationError{Msg: "email is required", Field: "email"}
+		}
+		ip := rateLimit(resetPerIP, sitecache.ClientKey(c, d.TrustedProxies))
+		if !ip.decision.Allowed {
+			return allow(c, ip)
+		}
+		if err := allow(c, ip, rateLimit(resetPerEmail, email)); err != nil {
+			return err
+		}
+		err = d.Auth.RequestPasswordReset(c.Context(), email)
+		if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "password reset is unavailable: email delivery is not configured")
+		}
+		if err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
 	})
 
 	app.Post("/api/v1/admin/password-reset", func(c fiber.Ctx) error {
@@ -235,6 +274,48 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+	perUserPassword := auth.NewRateLimiter(10, 15*time.Minute)
+	adm.Put("/session/password", func(c fiber.Ctx) error {
+		u, err := sessionCookieUser(c)
+		if err != nil {
+			return err
+		}
+		sess, _ := auth.SessionFromContext(c)
+		type changeInput struct {
+			CurrentPassword string `json:"current_password"`
+			NewPassword     string `json:"new_password"`
+		}
+		in, err := bindBody[changeInput](c)
+		if err != nil {
+			return err
+		}
+		if err := verifyCurrentPassword(c, d, perUserPassword, u.ID, in.CurrentPassword); err != nil {
+			return err
+		}
+		if err := d.Auth.ChangePassword(c.Context(), u.ID, sess.ID, in.NewPassword); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	perUserCheck := auth.NewRateLimiter(120, 15*time.Minute)
+	adm.Post("/password-check", refuseOAuthToken, func(c fiber.Ctx) error {
+		u, _ := auth.UserFromContext(c)
+		type checkInput struct {
+			Password string `json:"password"`
+		}
+		in, err := bindBody[checkInput](c)
+		if err != nil {
+			return err
+		}
+		if err := allow(c, rateLimit(perUserCheck, u.ID.String())); err != nil {
+			return err
+		}
+		check, err := d.Auth.CheckPassword(c.Context(), in.Password, auth.PasswordOwner{Name: u.Name, Email: u.Email})
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, check)
+	})
 	adm.Get("/login-history", refuseOAuthToken, func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
 		limit, offset, err := listPage(c)
@@ -301,23 +382,24 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
-	adm.Get("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+	// Any signed-in user may read the summary, so a password form can say what
+	// will be accepted; the full policy stays with administrators.
+	adm.Get("/security/password-policy", func(c fiber.Ctx) error {
 		policy, err := d.Auth.GetPasswordPolicy(c.Context())
 		if err != nil {
 			return err
 		}
+		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapSettingsManage) {
+			return sendData(c, fiber.StatusOK, policy.Summary())
+		}
 		return sendData(c, fiber.StatusOK, policy)
 	})
 	adm.Put("/security/password-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
-		type policyInput struct {
-			MinLength   int  `json:"min_length"`
-			BreachCheck bool `json:"breach_check"`
-		}
-		in, err := bindBody[policyInput](c)
+		in, err := bindBody[auth.PasswordPolicyInput](c)
 		if err != nil {
 			return err
 		}
-		policy, err := d.Auth.PutPasswordPolicy(c.Context(), in.MinLength, in.BreachCheck)
+		policy, err := d.Auth.PutPasswordPolicy(c.Context(), in)
 		if err != nil {
 			return err
 		}

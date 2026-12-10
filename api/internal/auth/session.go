@@ -29,7 +29,11 @@ const (
 
 var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInvalidResetToken  = errors.New("invalid or expired reset token")
+	// ErrAccountLocked means the password policy's lockout is holding back
+	// sign-ins for the email. Unknown emails lock the same way, so it does
+	// not reveal whether an account exists.
+	ErrAccountLocked     = errors.New("too many failed sign-ins")
+	ErrInvalidResetToken = errors.New("invalid or expired reset token")
 )
 
 // Session is the database state of one signed-in browser session. RefreshedToken
@@ -164,6 +168,13 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
+	locked, err := s.lockedOut(ctx, email)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if locked {
+		return LoginResult{}, ErrAccountLocked
+	}
 	if !verifyLoginPassword(password, hash) {
 		var userID *uuid.UUID
 		if hash != nil {
@@ -604,15 +615,16 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		return ErrInvalidResetToken
 	}
 	tokenHash := HashToken(token)
-	var live bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM password_reset_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())`, tokenHash[:]).Scan(&live); err != nil {
-		return err
-	}
-	if !live {
+	var owner PasswordOwner
+	err := s.pool.QueryRow(ctx, `SELECT u.name, u.email FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()`, tokenHash[:]).Scan(&owner.Name, &owner.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidResetToken
 	}
-	if err := s.validateNewPassword(ctx, password); err != nil {
+	if err != nil {
+		return err
+	}
+	if err := s.validateNewPassword(ctx, password, owner); err != nil {
 		return err
 	}
 	hashed, err := hashPassword(password)

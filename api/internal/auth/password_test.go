@@ -207,9 +207,9 @@ func TestPwnedPasswordsCheckerFindsOnlyTheSuffix(t *testing.T) {
 		}
 	}))
 	checker := newPwnedPasswordsChecker(server.URL+"/range/", server.Client())
-	breached, err := checker.Breached(t.Context(), password)
-	if err != nil || !breached {
-		t.Fatalf("breached = %v, %v; want true", breached, err)
+	count, err := checker.Breaches(t.Context(), password)
+	if err != nil || count != 4 {
+		t.Fatalf("breaches = %d, %v; want the suffix's count 4", count, err)
 	}
 	request := <-seen
 	if request.path != "/range/"+key[:5] {
@@ -226,10 +226,10 @@ func TestPwnedPasswordsCheckerFindsOnlyTheSuffix(t *testing.T) {
 		}
 	}))
 	checker = newPwnedPasswordsChecker(server.URL+"/range/", server.Client())
-	breached, err = checker.Breached(t.Context(), password)
+	count, err = checker.Breaches(t.Context(), password)
 	server.Close()
-	if err != nil || breached {
-		t.Fatalf("breached without the suffix = %v, %v; want false", breached, err)
+	if err != nil || count != 0 {
+		t.Fatalf("breaches without the suffix = %d, %v; want 0", count, err)
 	}
 }
 
@@ -239,7 +239,7 @@ func TestPwnedPasswordsCheckerRejectsBadStatus(t *testing.T) {
 	}))
 	defer server.Close()
 	checker := newPwnedPasswordsChecker(server.URL+"/range/", server.Client())
-	if breached, err := checker.Breached(t.Context(), "a clean password"); err == nil || breached {
-		t.Fatalf("bad status breached = %v, err = %v; want false and an error", breached, err)
+	if count, err := checker.Breaches(t.Context(), "a clean password"); err == nil || count != 0 {
+		t.Fatalf("bad status breaches = %d, err = %v; want 0 and an error", count, err)
 	}
 }

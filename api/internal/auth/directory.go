@@ -291,9 +291,11 @@ func (s *Store) SendPasswordReset(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// PasswordResetMailArgs is a password reset link for one user.
+// PasswordResetMailArgs is a password reset link for one user: one an
+// administrator sent by UserID, or one the user asked for by Email.
 type PasswordResetMailArgs struct {
 	UserID uuid.UUID `json:"user_id"`
+	Email  string    `json:"email,omitempty"`
 }
 
 func (PasswordResetMailArgs) Kind() string { return "password_reset_mail" }
@@ -316,8 +318,16 @@ func NewPasswordResetWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) 
 }
 
 func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordResetMailArgs]) error {
-	var email string
-	err := w.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1 AND deactivated_at IS NULL`, job.Args.UserID).Scan(&email)
+	userID, email := job.Args.UserID, job.Args.Email
+	intro := "An administrator sent you a link to set a new password:"
+	var err error
+	if email != "" {
+		// A request names an address that may have no account; then nothing is sent.
+		intro = "Someone asked to reset the password for this email address. If it was you, set a new password here:"
+		err = w.pool.QueryRow(ctx, `SELECT id FROM users WHERE email = $1 AND deactivated_at IS NULL`, email).Scan(&userID)
+	} else {
+		err = w.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1 AND deactivated_at IS NULL`, userID).Scan(&email)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -326,14 +336,15 @@ func (w *PasswordResetWorker) Work(ctx context.Context, job *river.Job[PasswordR
 	}
 	// The token is issued here rather than when the job is queued so its
 	// plaintext is never stored; a retry replaces the link an earlier attempt sent.
-	token, err := issueResetToken(ctx, w.pool, job.Args.UserID)
+	token, err := issueResetToken(ctx, w.pool, userID)
 	if err != nil {
 		return err
 	}
 	return w.mailer.Send(ctx, Mail{
 		To:      email,
 		Subject: "Reset your password",
-		Text: fmt.Sprintf("An administrator sent you a link to set a new password:\n\n%s/reset-password#token=%s\n\n"+
-			"The link works once and expires in %d minutes.\n", w.adminURL, token, int(ResetTokenLifetime.Minutes())),
+		Text: fmt.Sprintf("%s\n\n%s/reset-password#token=%s\n\n"+
+			"The link works once and expires in %d minutes. If you did not ask for it, ignore this email.\n",
+			intro, w.adminURL, token, int(ResetTokenLifetime.Minutes())),
 	})
 }
