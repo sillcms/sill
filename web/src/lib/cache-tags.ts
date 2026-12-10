@@ -22,18 +22,19 @@ export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
   return [...new Set(blocks.filter((block) => block._type === "image" && block.src).map((block) => mediaTag(block.src!)).filter(Boolean))];
 }
 
-// A page without its own og_image shows the default share image, so deleting
-// that media item must purge the page.
-export function shareImageCacheTags(entry: Pick<Entry, "seo">, defaultShareImage: string | undefined): string[] {
-  const tag = entry.seo.og_image ? "" : mediaTag(defaultShareImage ?? "");
+// A page without its own og_image or a cover shows the default share image, so
+// deleting that media item must purge the page.
+export function shareImageCacheTags(entry: Pick<Entry, "seo"> & Partial<Pick<Entry, "cover">>, defaultShareImage: string | undefined): string[] {
+  const tag = entry.seo.og_image || entry.cover ? "" : mediaTag(defaultShareImage ?? "");
   return tag ? [tag] : [];
 }
 
 // Term tags let renaming or deleting a term purge the entry pages showing it.
 export function entryCacheTags(
-  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body">>,
+  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body" | "cover">>,
   terms: Pick<Term, "id">[] = [],
 ): string[] {
+  const coverTag = entry.cover ? mediaTag(entry.cover.url) : "";
   return [
     `entry:${entry.id}`,
     `group:${entry.translation_group}`,
@@ -41,6 +42,7 @@ export function entryCacheTags(
     "site",
     ...terms.map((t) => `term:${t.id}`),
     ...mediaCacheTags(entry.body),
+    ...(coverTag ? [coverTag] : []),
   ];
 }
 

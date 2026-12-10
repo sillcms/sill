@@ -214,6 +214,23 @@ export interface components {
             body: Record<string, never>[];
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
+            /** @description The editor's summary of the entry; empty when none was written. */
+            excerpt: string;
+            /** @description The entry's cover image, or null when it has none. */
+            cover: {
+                /** Format: uuid */
+                id: string;
+                /**
+                 * Format: uri
+                 * @description Absolute URL of the image.
+                 */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                /** @description Alt text in the entry's language, falling back to the media item's own alt text. */
+                alt: string;
+            } | null;
             /** Format: date-time */
             published_at: string | null;
             /** Format: date-time */
