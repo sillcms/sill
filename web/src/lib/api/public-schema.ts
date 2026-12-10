@@ -210,7 +210,7 @@ export interface components {
             /** Format: uri */
             url: string;
             title: string;
-            /** @description Portable Text blocks. Image block src values are absolute URLs. */
+            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color when the file has them. */
             body: Record<string, never>[];
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
@@ -230,6 +230,10 @@ export interface components {
                 height?: number;
                 /** @description Alt text in the entry's language, falling back to the media item's own alt text. */
                 alt: string;
+                /** @description Blurhash of the image, for a placeholder shown until it loads. Absent for files other than opaque JPEG and PNG. */
+                blurhash?: string;
+                /** @description Dominant colour of the image as #rrggbb. Absent when blurhash is. */
+                dominant_color?: string;
             } | null;
             /** Format: date-time */
             published_at: string | null;
@@ -457,6 +461,8 @@ export interface operations {
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];
+                /** @description When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query. */
+                resolve_media?: boolean;
             };
             header?: never;
             path?: never;

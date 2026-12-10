@@ -22,7 +22,7 @@ import type { TemplateContext } from "../themes/templates";
 type StaticProps = { langs: Language[]; all: Entry[]; settings: SiteSettings; resolution: PathResolution; archive?: TermArchive };
 
 export const getStaticPaths = (async () => {
-  const [langs, all, allTerms, settings] = await Promise.all([languages(), entries(), terms(), siteSettings()]);
+  const [langs, all, allTerms, settings] = await Promise.all([languages(), entries("", "", { resolveMedia: true }), terms(), siteSettings()]);
   const strip = (path: string) => path.replace(/^\/+|\/+$/g, "");
   const entryRoutes = [...staticEntryPaths(all, langs, settings), ...fallbackEntryPaths(all, langs, settings)].map(({ entry, path }) => ({
     params: { path: strip(path) || undefined },

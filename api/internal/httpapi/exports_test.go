@@ -50,7 +50,7 @@ func runExportJob(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, runID
 	if err := json.Unmarshal([]byte(`{"run_id":"`+runID+`"}`), &args); err != nil {
 		t.Fatal(err)
 	}
-	w := exports.NewWorker(pool, content.NewStore(pool, &testdb.Notifier{}), driver)
+	w := exports.NewWorker(pool, content.NewStore(pool, &testdb.Notifier{}), driver, "https://site.example")
 	return w.Work(t.Context(), &river.Job[exports.RunArgs]{
 		JobRow: &rivertype.JobRow{Attempt: attempt, MaxAttempts: exports.MaxAttempts},
 		Args:   args,
@@ -108,7 +108,6 @@ func TestExportRunLifecycle(t *testing.T) {
 	createEntryWithStatus(t, app, `{"type":"post","slug":"binned","lang":"en","title":"Binned"}`, "trash")
 
 	for _, tc := range []struct{ body, want string }{
-		{`{"format":"wxr"}`, "not available yet"},
 		{`{"format":"csv"}`, "format must be json or wxr"},
 		{`{"format":"json","types":["product"]}`, "types must be post or page"},
 		{`{"format":"json","langs":["xx"]}`, "langs must list known languages"},

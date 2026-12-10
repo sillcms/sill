@@ -1,0 +1,27 @@
+/* The placeholder and the image share one grid cell, the image painted last.
+   The placeholder carries the image's class and width, so it takes the same
+   margins, border and radius; contain: size drops its own 32 px shape so the
+   cell's height comes from the image alone and the placeholder stretches to it.
+   Astro caps its images at the container width, so the placeholder is capped too. */
+.cms-image {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cms-image > img {
+  grid-area: 1 / 1;
+}
+
+/* A theme background on the image would hide the placeholder until it loads. */
+.cms-image > img:not(.cms-image-placeholder) {
+  background: none;
+}
+
+.cms-image > .cms-image-placeholder {
+  align-self: stretch;
+  contain: size;
+  max-inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: auto;
+  object-fit: fill;
+}
