@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
-# usage: scripts/pr-screenshots.sh [--dry-run] <pr-number> <list-file>
+# usage: scripts/pr-screenshots.sh [--dry-run] [--color-scheme light|dark] <pr-number> <list-file>
 # Capture each listed page at desktop and mobile size, commit the PNGs to the pr-screenshots branch
 # under pr-<number>/ and print Markdown tables for the pull request body.
+# --color-scheme dark captures with prefers-color-scheme: dark and adds -dark to the image names, so
+# a light run and a dark run for the same pull request keep both sets.
 #
 # The branch is public and keeps every image: capture only local seed content and a local admin, never
 # real content or a real admin. Without write access to sillcms/sill (a fork), the push goes to your
 # fork and the printed URLs do not resolve: use --dry-run and drag the images into the pull request.
 #
-# Each line of the list file is "<name> <public|admin> <url> <alt text>"; # starts a comment.
+# Each line of the list file is "<name> <public|admin> <url> [design=<file-or-url>] <alt text>";
+# # starts a comment.
 #   home        public  http://localhost:8080/           Home page with the latest posts
 #   admin-login public  http://localhost:5173/login      Admin sign-in form
-#   entries     admin   http://localhost:5173/entries    Entries list signed in as an administrator
+#   entries     admin   http://localhost:5173/entries    design=~/sill-design-ref/Entries-View.dc.html Entries list
+# A row with a design prints a two-column "Claude design | Built" table. A design that is an http(s)
+# or file URL, or an .html file, is captured at the same sizes and color scheme as the page; a .png
+# file is shown as it is next to both sizes. A relative design path is relative to the list file.
 # "admin" pages are captured signed in. Set SCREENSHOT_EMAIL and SCREENSHOT_PASSWORD, or leave them
 # unset against a local admin and a local database (DATABASE_URL, else .env) and the script creates
 # screenshots@example.com with the sill CLI and gives it a fresh random password.
 # Start the Astro dev server with its toolbar off (see skills/building-cms-site), or it is captured.
 # --dry-run captures without committing or pushing; the image folder is printed either way.
+# The script works on the checkout you run it from, so a copy kept outside scripts/ (for example to
+# capture before images on a commit that predates it) still finds api/ and the git remote.
 set -euo pipefail
 
 playwright=playwright@1.65.0
@@ -23,22 +31,40 @@ repo=sillcms/sill
 branch="pr-screenshots"
 
 usage() {
-  echo "usage: scripts/pr-screenshots.sh [--dry-run] <pr-number> <list-file>" >&2
+  echo "usage: pr-screenshots.sh [--dry-run] [--color-scheme light|dark] <pr-number> <list-file>" >&2
   exit 2
 }
 
 dry_run=false
-if [ "${1:-}" = --dry-run ]; then
-  dry_run=true
+scheme=light
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --color-scheme)
+      [ "$#" -ge 2 ] || usage
+      scheme="$2"
+      shift
+      ;;
+    -*) usage ;;
+    *) break ;;
+  esac
   shift
-fi
+done
+case "$scheme" in light | dark) ;; *) usage ;; esac
 [ "$#" -eq 2 ] || usage
 pr="$1"
 list="$2"
 case "$pr" in "" | *[!0-9]*) usage ;; esac
 [ -f "$list" ] || usage
+list_dir="$(cd "$(dirname "$list")" && pwd)"
+suffix=""
+[ "$scheme" = dark ] && suffix="-dark"
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
+# The checkout comes from the working directory, not the script's location, so a copy run from
+# elsewhere still works; outside any checkout, fall back to the folder above the script.
+if ! root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  root="$(cd "$(dirname "$0")/.." && pwd)"
+fi
 out="$(mktemp -d)"
 trap 'rm -f "$out/session.json" "$out/cookies.txt"' EXIT
 
@@ -65,11 +91,33 @@ is_local() {
   return 1
 }
 
+# split_design sets design and alt from the text after the URL, which may start with design=<x>.
+split_design() {
+  design=""
+  alt="$1"
+  case "$alt" in
+    design=*)
+      design="${alt%%[[:space:]]*}"
+      design="${design#design=}"
+      alt="${alt#design="$design"}"
+      alt="${alt#"${alt%%[![:space:]]*}"}"
+      ;;
+  esac
+  case "$design" in "~/"*) design="$HOME/${design#\~/}" ;; esac
+  case "$design" in "" | http://* | https://* | file://* | /*) ;; *) design="$list_dir/$design" ;; esac
+}
+
 admin_origin=""
-while read -r name kind url _ || [ -n "$name" ]; do
+while read -r name kind url rest || [ -n "$name" ]; do
   case "$name" in "" | \#*) continue ;; esac
   case "$name" in *[!a-z0-9-]*) echo "pr-screenshots: name must be lowercase letters, digits and dashes: $name" >&2; exit 2 ;; esac
   case "$kind" in public | admin) ;; *) echo "pr-screenshots: kind must be public or admin: $name" >&2; exit 2 ;; esac
+  split_design "$rest"
+  case "$design" in
+    "" | http://* | https://* | file://*) ;;
+    *.html | *.png) [ -f "$design" ] || { echo "pr-screenshots: design file not found: $design" >&2; exit 2; } ;;
+    *) echo "pr-screenshots: design must be a URL, an .html file or a .png file: $design" >&2; exit 2 ;;
+  esac
   if [ "$kind" = admin ] && [ -z "$admin_origin" ]; then
     admin_origin="$(printf '%s' "$url" | sed -E 's|^(https?://[^/?#]+).*|\1|')"
   fi
@@ -133,24 +181,48 @@ sign_in() {
 [ -z "$admin_origin" ] || sign_in
 bunx "$playwright" install chromium >/dev/null
 
+capture() {
+  bunx "$playwright" screenshot --color-scheme "$scheme" --full-page --wait-for-timeout 1500 "$@" </dev/null >/dev/null
+}
+
 tables=""
-while read -r name kind url alt || [ -n "$name" ]; do
+while read -r name kind url rest || [ -n "$name" ]; do
   case "$name" in "" | \#*) continue ;; esac
+  split_design "$rest"
   storage=()
   [ "$kind" = admin ] && storage=(--load-storage "$out/session.json")
+  case "$design" in /*.html) design="file://$design" ;; esac
   for size in desktop:1440,900 mobile:390,844; do
-    bunx "$playwright" screenshot ${storage[@]+"${storage[@]}"} --viewport-size "${size#*:}" --full-page --wait-for-timeout 1500 \
-      "$url" "$out/$name-${size%%:*}.png" </dev/null >/dev/null
+    file="$out/$name-${size%%:*}$suffix"
+    capture ${storage[@]+"${storage[@]}"} --viewport-size "${size#*:}" "$url" "$file.png"
+    case "$design" in
+      "") ;;
+      /*.png) cp "$design" "$file-design.png" ;;
+      *) capture --viewport-size "${size#*:}" "$design" "$file-design.png" ;;
+    esac
   done
   alt="$(printf '%s' "${alt:-$name}" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e 's/|/\&#124;/g')"
   base="https://raw.githubusercontent.com/$repo/$branch/pr-$pr/$name"
-  tables+="**$alt**
+  desktop="<img src=\"$base-desktop$suffix.png\" alt=\"$alt, desktop\" width=\"480\">"
+  mobile="<img src=\"$base-mobile$suffix.png\" alt=\"$alt, mobile\" width=\"200\">"
+  if [ -z "$design" ]; then
+    tables+="**$alt**
 
 | Desktop (1440×900) | Mobile (390×844) |
 | --- | --- |
-| <img src=\"$base-desktop.png\" alt=\"$alt, desktop\" width=\"480\"> | <img src=\"$base-mobile.png\" alt=\"$alt, mobile\" width=\"200\"> |
+| $desktop | $mobile |
 
 "
+  else
+    tables+="**$alt**
+
+| Claude design | Built |
+| --- | --- |
+| <img src=\"$base-desktop$suffix-design.png\" alt=\"$alt, Claude design, desktop\" width=\"480\"> | $desktop |
+| <img src=\"$base-mobile$suffix-design.png\" alt=\"$alt, Claude design, mobile\" width=\"200\"> | $mobile |
+
+"
+  fi
 done <"$list"
 
 echo "pr-screenshots: images in $out" >&2
