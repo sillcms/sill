@@ -105,13 +105,9 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 		if dedupe == nil || s.jobs == nil {
 			return false, nil
 		}
-		// FOR UPDATE serializes concurrent producers so the email is
-		// queued at most once for the existing notification.
 		err := tx.QueryRow(ctx, `
-			SELECT n.id FROM notifications n
-			WHERE n.user_id = $1 AND n.dedupe_key = $2
-				AND NOT EXISTS (SELECT 1 FROM email_outbox o WHERE o.notification_id = n.id)
-			FOR UPDATE`, userID, *dedupe).Scan(&id)
+			SELECT id FROM notifications
+			WHERE user_id = $1 AND dedupe_key = $2`, userID, *dedupe).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -141,7 +137,8 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 		LEFT JOIN notification_preferences p ON p.user_id = u.id
 		WHERE u.id = $5 AND u.deactivated_at IS NULL
 			AND COALESCE(p.email_enabled, true)
-			AND COALESCE((p.email_events ->> $6)::boolean, true)`,
+			AND COALESCE((p.email_events ->> $6)::boolean, true)
+		ON CONFLICT (notification_id) DO NOTHING`,
 		outboxID, id, n.Title, text, userID, n.Event)
 	if err != nil {
 		return fmt.Errorf("queue notification email: %w", err)
