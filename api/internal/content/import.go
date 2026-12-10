@@ -26,7 +26,8 @@ type ImportEntry struct {
 // created, the deploy notifier runs once with their combined tags, and each
 // one is announced to outgoing webhooks as published. An entry whose cover is
 // not in this media library is imported without it; coverless lists those
-// entries as type/lang/slug.
+// entries as type/lang/slug. Each imported translation records its group's
+// source, as creating one does.
 func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverless []string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
@@ -38,12 +39,14 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 		}
 		tags := []string{}
 		published := []Entry{}
+		imported := make([]uuid.UUID, 0, len(items))
 		for i, item := range items {
 			in := item.Input
 			e, dropped, err := importEntryTx(ctx, tx, langs, item)
 			if err != nil {
 				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
 			}
+			imported = append(imported, e.ID)
 			if dropped {
 				coverless = append(coverless, in.Type+"/"+in.Lang+"/"+in.Slug)
 			}
@@ -53,6 +56,11 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 				tags = append(tags, TagsForChange(before, e, false)...)
 				published = append(published, e)
 			}
+		}
+		// A group's source can come after its translations, so the source each
+		// imported translation starts from is recorded once all are in.
+		if err := recordSourceRevisionTx(ctx, tx, imported...); err != nil {
+			return fmt.Errorf("record translation sources: %w", err)
 		}
 		if len(tags) == 0 {
 			return nil
