@@ -45,10 +45,11 @@ var errRedisPaused = errors.New("page cache redis is paused after a failure")
 //	                        t = tags, one per line, p = 1 if stored purged
 //
 // A read compares the entry's generation with its tags' purge records, so a
-// purge touches only its tags and never walks the cached pages. gen, purges
-// and floor have no expiry, so the volatile-lru policy the docs ask for never
-// evicts them; only entries, which expire, are evicted. The scripts span keys
-// in different slots, so Redis Cluster is not supported.
+// purge touches only its tags and never walks the cached pages. PostgreSQL is
+// the durable source of those generations; Redis only keeps the reconciled
+// copy. gen, purges and floor have no expiry, so the volatile-lru policy the
+// docs ask for never evicts them; only entries, which expire, are evicted.
+// The scripts span keys in different slots, so Redis Cluster is not supported.
 type RedisStore struct {
 	client *redis.Client
 	// purgeLimit is redisPurgeLimit; tests lower it.

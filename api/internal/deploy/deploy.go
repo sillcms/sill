@@ -1,8 +1,9 @@
 // Package deploy publishes public content changes through the configured drivers.
 //
 // Flow: a write that touches published content records its tags in
-// pending_publish_tags and inserts a debounced unique River job in the same
-// transaction. The worker atomically drains the pending tags and runs every
+// pending_publish_tags, bumps their durable purge generations and inserts a
+// debounced unique River job in the same transaction. The worker atomically
+// drains the pending tags and runs every
 // configured publisher. The cache publisher broadcasts purges over PostgreSQL
 // NOTIFY, the static publisher rebuilds the static site, and the webhook
 // publisher keeps the old signed deploy-hook POST for external exports and CI.

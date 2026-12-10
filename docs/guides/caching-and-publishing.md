@@ -55,8 +55,16 @@ not support Redis Cluster.
 Redis never holds a visitor for long. Each Redis call has half a second in total, without retries,
 and a call that fails or times out counts as a miss and the page is rendered. After a failure the
 instance skips Redis for a second, so a down server does not add a timeout to every request. The API
-starts even when Redis is down. A purge that fails is retried until Redis takes it, so a page purged
-during an outage is not served as fresh once Redis is back.
+starts even when Redis is down.
+
+Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
+transaction, and those rows are the durable copy of the invalidation. Redis holds only the reconciled
+copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
+call fail, it closes that instance's shared-cache hits, reads the durable generations and applies
+them to Redis before opening the hits again. A purge therefore cannot be lost when PostgreSQL did
+not retain its NOTIFY, when the process restarted while a retry was pending, or when Redis was down:
+the generation waits in PostgreSQL, and after Redis recovers the old page is a miss rather than a
+fresh hit.
 
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`

@@ -12,7 +12,8 @@ const purgeGateBlocked = math.MaxUint64
 
 // PurgeGate is the in-memory invalidation barrier shared by the purge
 // listener and the front door. A hit whose render generation is below the
-// gate's minimum is treated as purged without a database or Redis round trip.
+// gate's minimum is treated as purged; the check adds no database query or
+// extra Redis round trip to the request.
 type PurgeGate struct {
 	state atomic.Uint64
 }
