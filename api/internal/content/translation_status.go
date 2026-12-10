@@ -125,8 +125,8 @@ func (s *Store) translationStates(ctx context.Context, groups []uuid.UUID) (map[
 }
 
 // MarkTranslationUpToDate clears a translation's source_changed flag without
-// changing its translation_status. An entry whose flag is already clear is
-// returned unchanged. It returns ErrNotFound when the entry does not exist,
+// changing its translation_status, and records the source as it is now. An
+// entry whose flag is already clear is returned unchanged. It returns ErrNotFound when the entry does not exist,
 // ErrForbidden when u may not edit it, and a ValidationError when the entry is
 // in the default language, since that makes it the group's source.
 func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
@@ -151,6 +151,9 @@ func (s *Store) MarkTranslationUpToDate(ctx context.Context, id uuid.UUID, u *au
 		}
 		if source {
 			return Entry{}, ValidationError{Msg: "the entry is in the default language, so it is a source, not a translation", Field: "lang"}
+		}
+		if err := recordSourceRevisionTx(ctx, tx, id); err != nil {
+			return Entry{}, err
 		}
 		if !e.SourceChanged {
 			return e, nil

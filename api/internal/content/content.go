@@ -463,7 +463,10 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
 			uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
 			in.CoverMediaID.ID, *in.Excerpt))
-		return e, mapErr(err)
+		if err != nil || in.TranslationGroup == nil {
+			return e, mapErr(err)
+		}
+		return e, recordSourceRevisionTx(ctx, tx, e.ID)
 	})
 	if err != nil {
 		return Entry{}, err
@@ -542,8 +545,16 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}
-		if err != nil || opts.Autosave {
+		if err != nil {
 			return e, err
+		}
+		if in.TranslationStatus == TranslationDone {
+			if err := recordSourceRevisionTx(ctx, tx, id); err != nil {
+				return Entry{}, err
+			}
+		}
+		if opts.Autosave {
+			return e, nil
 		}
 		return e, s.saveRevisionTx(ctx, tx, before, in, editor)
 	})
