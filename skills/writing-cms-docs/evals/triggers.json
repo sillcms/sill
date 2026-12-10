@@ -12,6 +12,6 @@
     { "kind": "should-ignore", "prompt": "Add a not-found error message to the menus handler.", "instead": "go-expert" },
     { "kind": "edge", "trigger": true, "prompt": "Tighten the description in skills/go-performance/SKILL.md so it stops triggering on leak bugs.", "why": "skills are repository documentation in this skill's list" },
     { "kind": "edge", "trigger": true, "prompt": "Write the release notes for everything merged this week.", "why": "release notes are named in the description" },
-    { "kind": "edge", "trigger": false, "prompt": "Write a commit message for the staged changes.", "instead": "writing-prs", "why": "commit and PR text, not documentation" }
+    { "kind": "edge", "trigger": false, "prompt": "Write the landing summary for the branch that adds menus.", "instead": "writing-prs", "why": "a landing summary is pull request text, not documentation" }
   ]
 }

@@ -10,8 +10,8 @@
     { "kind": "should-ignore", "prompt": "The Astro build takes four minutes; make the public site build faster." },
     { "kind": "should-ignore", "prompt": "Replace sort.Slice with slices.SortFunc across api/ now that the go line allows it.", "instead": "modern-go" },
     { "kind": "should-ignore", "prompt": "Write a doc comment for content.Store.write explaining why the deploy notifier runs inside the transaction.", "instead": "writing-comments" },
-    { "kind": "edge", "trigger": false, "prompt": "The API hangs after a few hours and goroutine count keeps rising. Find out why.", "instead": "go-expert", "why": "a leak or hang is a bug to diagnose, not an optimization" },
+    { "kind": "edge", "trigger": false, "prompt": "The API hangs after a few hours and goroutine count keeps rising. Find out why.", "instead": "triaging-bugs", "why": "a leak or hang is a bug to diagnose, not an optimization" },
     { "kind": "edge", "trigger": true, "prompt": "Page cache misses all wait on the same slow render when a post goes viral. Collapse concurrent misses for one URL.", "why": "request collapsing with singleflight is in this skill's scope" },
-    { "kind": "edge", "trigger": false, "prompt": "Is the new menus endpoint fast enough? It runs one query per menu item.", "instead": "go-expert", "why": "an N+1 query on a new endpoint is a correctness-of-design fix, no benchmark needed" }
+    { "kind": "edge", "trigger": true, "prompt": "Is the new menus endpoint fast enough? It runs one query per menu item.", "why": "latency and pgx query cost are in the description, and the skill has a No N+1 rule" }
   ]
 }
