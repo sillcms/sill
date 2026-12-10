@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -83,7 +83,7 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 
 	var exported bytes.Buffer
 	var stderr bytes.Buffer
-	if code := runCLI([]string{"entries", "export"}, &exported, &stderr); code != 0 {
+	if code := Run([]string{"entries", "export"}, &exported, &stderr); code != 0 {
 		t.Fatalf("entries export code = %d, stderr %q", code, stderr.String())
 	}
 	before := decodeExportedEntries(t, exported.Bytes())
@@ -100,7 +100,7 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 	var importedOut bytes.Buffer
 	stderr.Reset()
 	addCover()
-	if code := runCLI([]string{"entries", "import", importFile}, &importedOut, &stderr); code != 0 {
+	if code := Run([]string{"entries", "import", importFile}, &importedOut, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
 	}
 	if strings.TrimSpace(importedOut.String()) != "imported 2 entries" {
@@ -116,7 +116,7 @@ func TestEntriesExportImportRoundTrip(t *testing.T) {
 
 	var reexported bytes.Buffer
 	stderr.Reset()
-	if code := runCLI([]string{"entries", "export"}, &reexported, &stderr); code != 0 {
+	if code := Run([]string{"entries", "export"}, &reexported, &stderr); code != 0 {
 		t.Fatalf("second entries export code = %d, stderr %q", code, stderr.String())
 	}
 	after := decodeExportedEntries(t, reexported.Bytes())
@@ -202,7 +202,7 @@ func TestEntriesImportWithoutCoverMediaDropsCoverAndReportsIt(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
+	if code := Run([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
 	}
 	if strings.TrimSpace(stdout.String()) != "imported 2 entries" {
@@ -236,7 +236,7 @@ func TestEntriesImportFailureLeavesNothingBehind(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code == 0 {
+	if code := Run([]string{"entries", "import", importFile}, &stdout, &stderr); code == 0 {
 		t.Fatalf("entries import code = 0, want failure; stdout %q", stdout.String())
 	}
 	if !strings.Contains(stderr.String(), "unknown language") {
@@ -269,12 +269,12 @@ func TestEntriesImportRerunReportsConflictWithoutChangingRows(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
+	if code := Run([]string{"entries", "import", importFile}, &stdout, &stderr); code != 0 {
 		t.Fatalf("first entries import code = %d, stderr %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := runCLI([]string{"entries", "import", importFile}, &stdout, &stderr); code == 0 {
+	if code := Run([]string{"entries", "import", importFile}, &stdout, &stderr); code == 0 {
 		t.Fatalf("rerun entries import code = 0, want conflict")
 	}
 	if !strings.Contains(stderr.String(), "already exists") {
@@ -302,7 +302,7 @@ func TestUserSetRoleAndUsersList(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"user", "set-role", "editor@example.test", "author"}, &stdout, &stderr); code != 0 {
+	if code := Run([]string{"user", "set-role", "editor@example.test", "author"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("user set-role code = %d, stderr %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "role: author\n") {
@@ -318,7 +318,7 @@ func TestUserSetRoleAndUsersList(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := runCLI([]string{"users", "list"}, &stdout, &stderr); code != 0 {
+	if code := Run([]string{"users", "list"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("users list code = %d, stderr %q", code, stderr.String())
 	}
 	for _, want := range []string{"EMAIL", "admin@example.test", "editor@example.test", "author"} {

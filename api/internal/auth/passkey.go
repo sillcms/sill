@@ -50,7 +50,7 @@ func (s *Store) ConfigurePasskeys(rpID string, origins []string) error {
 	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: PasskeyChallengeTTL, TimeoutUVD: PasskeyChallengeTTL}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID:          rpID,
-		RPDisplayName: "Go CMS",
+		RPDisplayName: "Sill",
 		RPOrigins:     origins,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			ResidentKey:      protocol.ResidentKeyRequirementRequired,

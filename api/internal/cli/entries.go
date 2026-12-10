@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -26,7 +26,7 @@ type entriesListOptions struct {
 }
 
 func parseEntriesListArgs(args []string, stderr io.Writer) (entriesListOptions, error) {
-	flags := newFlagSet("cms entries list", "usage: cms entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
+	flags := newFlagSet("sill entries list", "usage: sill entries list [--type <post|page>] [--lang <code>] [--status <status>] [--limit <n>]", stderr)
 	var opts entriesListOptions
 	flags.StringVar(&opts.typ, "type", "", "post or page")
 	flags.StringVar(&opts.lang, "lang", "", "language code")
@@ -78,7 +78,7 @@ type entriesExportOptions struct {
 }
 
 func parseEntriesExportArgs(args []string, stderr io.Writer) (entriesExportOptions, error) {
-	flags := newFlagSet("cms entries export", "usage: cms entries export [--lang <code>]", stderr)
+	flags := newFlagSet("sill entries export", "usage: sill entries export [--lang <code>]", stderr)
 	var opts entriesExportOptions
 	flags.StringVar(&opts.lang, "lang", "", "language code")
 	if err := parseFlags(flags, args); err != nil {
@@ -117,7 +117,7 @@ type entriesImportOptions struct {
 }
 
 func parseEntriesImportArgs(args []string, stderr io.Writer) (entriesImportOptions, error) {
-	flags := newFlagSet("cms entries import", "usage: cms entries import [--dry-run] <file.jsonl>", stderr)
+	flags := newFlagSet("sill entries import", "usage: sill entries import [--dry-run] <file.jsonl>", stderr)
 	var opts entriesImportOptions
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "validate without writing")
 	if err := parseFlags(flags, args); err != nil {

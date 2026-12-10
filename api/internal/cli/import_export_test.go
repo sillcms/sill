@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -96,7 +96,7 @@ func TestEntriesImportQueuesWebhooksForPublishedEntries(t *testing.T) {
 		t.Fatalf("write import: %v", err)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := runCLI([]string{"entries", "import", file}, &stdout, &stderr); code != 0 {
+	if code := Run([]string{"entries", "import", file}, &stdout, &stderr); code != 0 {
 		t.Fatalf("entries import code = %d, stderr %q", code, stderr.String())
 	}
 	var events []string
