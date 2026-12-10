@@ -447,7 +447,7 @@ func TestPublicAPIOmitsInactiveLanguageTranslations(t *testing.T) {
 	if got := decodePublicAPIBody(t, raw)["data"].(map[string]any)["translations"].([]any); len(got) != 0 {
 		t.Errorf("detail translations = %v, want none", got)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?lang="+lang, "", nil)
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?resolve_media=true&lang="+lang, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, body %s", status, raw)
 	}
@@ -490,8 +490,8 @@ func TestPublicAPIMediaTextKeepsDecorativeImageAltEmpty(t *testing.T) {
 	app, pool := testApp(t)
 	lang := publicAPILanguage(t, pool)
 	key := "2026/12/" + uuid.NewString() + ".png"
-	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status)
-		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live')`, uuid.New(), key); err != nil {
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status,blurhash,dominant_color)
+		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live','LEHV6nWB2yk8pyo0adR*.7kCMdnj','#336699')`, uuid.New(), key); err != nil {
 		t.Fatalf("insert media: %v", err)
 	}
 	published := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -504,11 +504,36 @@ func TestPublicAPIMediaTextKeepsDecorativeImageAltEmpty(t *testing.T) {
 	}
 	entry := decodePublicAPIBody(t, raw)["data"].(map[string]any)
 	image := entry["body"].([]any)[0].(map[string]any)
+	assertDecorativeLibraryImage(t, image)
+
+	// The static export builds entry pages from the list and asks it for the
+	// same media text and placeholders.
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/entries?resolve_media=true&lang="+lang, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d, body %s", status, raw)
+	}
+	var listed map[string]any
+	for _, item := range decodePublicAPIBody(t, raw)["data"].([]any) {
+		if item.(map[string]any)["slug"] == "decorative-media" {
+			listed = item.(map[string]any)
+		}
+	}
+	if listed == nil {
+		t.Fatalf("list has no decorative-media entry: %s", raw)
+	}
+	assertDecorativeLibraryImage(t, listed["body"].([]any)[0].(map[string]any))
+}
+
+func assertDecorativeLibraryImage(t *testing.T, image map[string]any) {
+	t.Helper()
 	if image["alt"] != "" {
 		t.Fatalf("decorative image alt = %v, want empty", image["alt"])
 	}
 	if image["caption"] != "library caption" {
 		t.Fatalf("decorative image caption = %v, want library caption", image["caption"])
+	}
+	if image["blurhash"] != "LEHV6nWB2yk8pyo0adR*.7kCMdnj" || image["dominant_color"] != "#336699" {
+		t.Fatalf("image placeholder = %v %v, want the library's", image["blurhash"], image["dominant_color"])
 	}
 }
 

@@ -115,6 +115,9 @@ type Cover struct {
 	Width  *int      `json:"width,omitempty"`
 	Height *int      `json:"height,omitempty"`
 	Alt    string    `json:"alt"`
+	// Blurhash and DominantColor are nil for files without a placeholder.
+	Blurhash      *string `json:"blurhash,omitempty"`
+	DominantColor *string `json:"dominant_color,omitempty"`
 }
 
 // Author is the user an entry is assigned to. Name is the display name when

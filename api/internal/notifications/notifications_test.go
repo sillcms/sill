@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -316,5 +317,207 @@ func TestTokenExpiryWorker(t *testing.T) {
 	}
 	if n, err := s.UnreadCount(ctx, gone.ID); err != nil || n != 0 {
 		t.Fatalf("deactivated user unread = %d %v, want 0", n, err)
+	}
+}
+
+func TestTokenExpiryWorkerEmailsOwnerOncePerToken(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs := &recordingJobs{}
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	owner := newUser(t, pool)
+	firstExpiry := time.Now().Add(3*24*time.Hour + time.Hour).UTC().Truncate(time.Minute)
+	secondExpiry := firstExpiry.Add(time.Hour)
+	for _, expiresAt := range []time.Time{firstExpiry, secondExpiry} {
+		if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, "deploy bot", &expiresAt); err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+	}
+
+	w := NewTokenExpiryWorker(s)
+	for range 2 {
+		if err := w.Work(ctx, &river.Job[TokenExpiryArgs]{JobRow: &rivertype.JobRow{}}); err != nil {
+			t.Fatalf("work: %v", err)
+		}
+	}
+	assertTokenEmails(t, pool, outboxIDs(jobs), owner.Email, "deploy bot", firstExpiry, secondExpiry)
+}
+
+func TestTokenExpiryWorkerEmailsAfterMailerIsConfigured(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	owner := newUser(t, pool)
+	firstExpiry := time.Now().Add(3*24*time.Hour + time.Hour).UTC().Truncate(time.Minute)
+	secondExpiry := firstExpiry.Add(time.Hour)
+	for _, expiresAt := range []time.Time{firstExpiry, secondExpiry} {
+		if _, _, err := auth.NewStore(pool).CreateToken(ctx, owner.ID, "deploy bot", &expiresAt); err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+	}
+	job := &river.Job[TokenExpiryArgs]{JobRow: &rivertype.JobRow{}}
+
+	// First sweep with no mailer: in-app reminders only.
+	if err := NewTokenExpiryWorker(NewStore(pool, "https://admin.example.test")).Work(ctx, job); err != nil {
+		t.Fatalf("work without email: %v", err)
+	}
+	if n, err := NewStore(pool, "").UnreadCount(ctx, owner.ID); err != nil || n != 2 {
+		t.Fatalf("unread after first sweep = %d %v, want 2", n, err)
+	}
+
+	jobs := &recordingJobs{}
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	w := NewTokenExpiryWorker(s)
+	for range 2 {
+		if err := w.Work(ctx, job); err != nil {
+			t.Fatalf("work with email: %v", err)
+		}
+	}
+	assertTokenEmails(t, pool, outboxIDs(jobs), owner.Email, "deploy bot", firstExpiry, secondExpiry)
+	if n, err := s.UnreadCount(ctx, owner.ID); err != nil || n != 2 {
+		t.Fatalf("unread after email sweeps = %d %v, want still 2", n, err)
+	}
+}
+
+type overlapJobs struct {
+	mu           sync.Mutex
+	args         []river.JobArgs
+	firstEntered chan struct{}
+	releaseFirst chan struct{}
+	releaseOnce  sync.Once
+}
+
+func newOverlapJobs() *overlapJobs {
+	return &overlapJobs{firstEntered: make(chan struct{}), releaseFirst: make(chan struct{})}
+}
+
+func (r *overlapJobs) InsertTx(_ context.Context, _ pgx.Tx, args river.JobArgs, _ *river.InsertOpts) (*rivertype.JobInsertResult, error) {
+	r.mu.Lock()
+	r.args = append(r.args, args)
+	first := len(r.args) == 1
+	r.mu.Unlock()
+	if first {
+		close(r.firstEntered)
+		<-r.releaseFirst
+	}
+	return &rivertype.JobInsertResult{}, nil
+}
+
+func (r *overlapJobs) release() {
+	r.releaseOnce.Do(func() { close(r.releaseFirst) })
+}
+
+func (r *overlapJobs) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.args)
+}
+
+func TestNotifyOverlappingCatchUpQueuesOneEmail(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	owner := newUser(t, pool)
+	n := New{
+		Event:     EventTokenExpiring,
+		Title:     "Token expiring",
+		Body:      "Soon.",
+		Link:      "/tokens",
+		DedupeKey: "token-expiry:" + uuid.NewString(),
+	}
+	if !notify(t, NewStore(pool, "https://admin.example.test"), owner.ID, n) {
+		t.Fatal("the first sweep created no notification")
+	}
+
+	jobs := newOverlapJobs()
+	t.Cleanup(jobs.release)
+	s := NewStore(pool, "https://admin.example.test")
+	s.SetEmailJobs(jobs)
+	run := func() error {
+		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			_, err := s.Notify(ctx, tx, owner.ID, n)
+			return err
+		})
+	}
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- run() }()
+	select {
+	case <-jobs.firstEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first catch-up did not reach its email job insert")
+	}
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- run() }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-secondDone:
+			t.Fatalf("the second catch-up finished without overlapping: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second catch-up never waited for the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	jobs.release()
+	for name, done := range map[string]chan error{"first": firstDone, "second": secondDone} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("%s catch-up: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s catch-up did not finish", name)
+		}
+	}
+
+	var queued int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE user_id = $1`, owner.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 || jobs.count() != 1 {
+		t.Fatalf("overlapping catch-up queued %d outbox rows and %d jobs, want 1 and 1", queued, jobs.count())
+	}
+}
+
+// assertTokenEmails checks that ids are exactly one email to `to` per
+// token expiry, each naming the token and linking to /tokens. Tokens may
+// share their name, so their expiry times are what tell the reminders apart.
+func assertTokenEmails(t *testing.T, pool *pgxpool.Pool, ids []uuid.UUID, to, tokenName string, expiries ...time.Time) {
+	t.Helper()
+	if len(ids) != len(expiries) {
+		t.Fatalf("queued %d emails, want %d (one per token)", len(ids), len(expiries))
+	}
+	seen := map[string]int{}
+	for _, id := range ids {
+		var addr, subject, body string
+		if err := pool.QueryRow(t.Context(), `SELECT to_address, subject, body FROM email_outbox WHERE id = $1`, id).Scan(&addr, &subject, &body); err != nil {
+			t.Fatalf("load outbox: %v", err)
+		}
+		if addr != to || !strings.Contains(subject, `"`+tokenName+`"`) || !strings.Contains(body, "https://admin.example.test/tokens") {
+			t.Fatalf("email = %q %q %q, want it sent to %q about %q with a link to /tokens", addr, subject, body, to, tokenName)
+		}
+		for _, expiry := range expiries {
+			stamp := expiry.UTC().Format("2 January 2006 15:04")
+			if strings.Contains(body, "expires on "+stamp+" UTC") {
+				seen[stamp]++
+			}
+		}
+	}
+	for _, expiry := range expiries {
+		stamp := expiry.UTC().Format("2 January 2006 15:04")
+		if seen[stamp] != 1 {
+			t.Fatalf("emails for expiry %s = %d, want 1", stamp, seen[stamp])
+		}
 	}
 }

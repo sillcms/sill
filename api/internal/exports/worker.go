@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,10 +24,13 @@ type Worker struct {
 	pool    *pgxpool.Pool
 	content *content.Store
 	driver  storage.Driver
+	siteURL string
 }
 
-func NewWorker(pool *pgxpool.Pool, entries *content.Store, driver storage.Driver) *Worker {
-	return &Worker{pool: pool, content: entries, driver: driver}
+// NewWorker takes the public site URL, which WXR files use for links and
+// absolute media URLs.
+func NewWorker(pool *pgxpool.Pool, entries *content.Store, driver storage.Driver, siteURL string) *Worker {
+	return &Worker{pool: pool, content: entries, driver: driver, siteURL: strings.TrimRight(siteURL, "/")}
 }
 
 func (w *Worker) Timeout(*river.Job[RunArgs]) time.Duration { return 30 * time.Minute }
@@ -42,18 +46,19 @@ func (e stageError) Error() string { return e.reason + ": " + e.err.Error() }
 func (e stageError) Unwrap() error { return e.err }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
+	var format string
 	var f Filters
 	err := w.pool.QueryRow(ctx, `UPDATE export_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), progress = 0
 		WHERE id = $1 AND status <> 'succeeded'
-		RETURNING filters`, job.Args.RunID).Scan(&f)
+		RETURNING format, filters`, job.Args.RunID).Scan(&format, &f)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	key, size, written, err := w.write(ctx, job.Args.RunID.String(), f, func(n int) error {
+	key, size, written, err := w.write(ctx, job.Args.RunID.String(), format, f, func(n int) error {
 		_, err := w.pool.Exec(ctx, `UPDATE export_runs SET progress = $2 WHERE id = $1`, job.Args.RunID, n)
 		return err
 	})
@@ -70,8 +75,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	return nil
 }
 
-func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(int) error) (string, int64, int, error) {
-	tmp, err := os.CreateTemp("", "export-*.jsonl")
+func (w *Worker) write(ctx context.Context, id, format string, f Filters, progress func(int) error) (string, int64, int, error) {
+	tmp, err := os.CreateTemp("", "export-*")
 	if err != nil {
 		return "", 0, 0, stageError{"could not prepare the export file", err}
 	}
@@ -79,11 +84,24 @@ func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 	}()
-	written, err := w.content.ExportJSONL(ctx, "", tmp, func(e content.Entry) bool {
-		return f.keep(e.Status, e.Type, e.Lang)
-	}, progress)
+	keep := func(e content.Entry) bool { return f.keep(e.Status, e.Type, e.Lang) }
+	ext, contentType := ".jsonl", "application/x-ndjson"
+	var written int
+	switch {
+	case f.IncludeMedia:
+		ext, contentType = ".zip", "application/zip"
+		written, err = w.writeBundle(ctx, tmp, format, f, keep, progress)
+	case format == "wxr":
+		ext, contentType = ".xml", "application/xml"
+		written, err = w.writeWXR(ctx, tmp, f, keep, nil, progress)
+	default:
+		written, err = w.content.ExportJSONL(ctx, "", tmp, keep, progress)
+	}
 	if err != nil {
-		return "", 0, 0, stageError{"could not read entries", err}
+		if _, ok := errors.AsType[stageError](err); !ok {
+			err = stageError{"could not read entries", err}
+		}
+		return "", 0, 0, err
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -92,8 +110,8 @@ func (w *Worker) write(ctx context.Context, id string, f Filters, progress func(
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return "", 0, 0, stageError{"could not prepare the export file", err}
 	}
-	key := KeyPrefix + "/" + id + ".jsonl"
-	if err := w.driver.Put(ctx, key, tmp, size, "application/x-ndjson"); err != nil {
+	key := KeyPrefix + "/" + id + ext
+	if err := w.driver.Put(ctx, key, tmp, size, contentType); err != nil {
 		return "", 0, 0, stageError{"could not store the export file", err}
 	}
 	return key, size, written, nil
