@@ -19,6 +19,11 @@ import { Route as AppTokensRouteImport } from './routes/_app/tokens'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
+import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
+import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
+import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
+import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -69,6 +74,31 @@ const AppEntriesIdRoute = AppEntriesIdRouteImport.update({
   path: '/entries/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMenusIndexRoute = AppMenusIndexRouteImport.update({
+  id: '/menus/',
+  path: '/menus/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMenusIdRoute = AppMenusIdRouteImport.update({
+  id: '/menus/$id',
+  path: '/menus/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
+  id: '/terms/',
+  path: '/terms/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranslationsIndexRoute = AppTranslationsIndexRouteImport.update({
+  id: '/translations/',
+  path: '/translations/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
+  id: '/translations/$id',
+  path: '/translations/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -79,7 +109,12 @@ export interface FileRoutesByFullPath {
   '/tokens': typeof AppTokensRoute
   '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/menus/$id': typeof AppMenusIdRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
+  '/menus/': typeof AppMenusIndexRoute
+  '/terms/': typeof AppTermsIndexRoute
+  '/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -90,7 +125,12 @@ export interface FileRoutesByTo {
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/menus/$id': typeof AppMenusIdRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
+  '/menus': typeof AppMenusIndexRoute
+  '/terms': typeof AppTermsIndexRoute
+  '/translations': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -103,7 +143,12 @@ export interface FileRoutesById {
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
+  '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
+  '/_app/menus/': typeof AppMenusIndexRoute
+  '/_app/terms/': typeof AppTermsIndexRoute
+  '/_app/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -116,7 +161,12 @@ export interface FileRouteTypes {
     | '/tokens'
     | '/users'
     | '/entries/$id'
+    | '/menus/$id'
+    | '/translations/$id'
     | '/entries/'
+    | '/menus/'
+    | '/terms/'
+    | '/translations/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -127,7 +177,12 @@ export interface FileRouteTypes {
     | '/users'
     | '/'
     | '/entries/$id'
+    | '/menus/$id'
+    | '/translations/$id'
     | '/entries'
+    | '/menus'
+    | '/terms'
+    | '/translations'
   id:
     | '__root__'
     | '/_app'
@@ -139,7 +194,12 @@ export interface FileRouteTypes {
     | '/_app/users'
     | '/_app/'
     | '/_app/entries/$id'
+    | '/_app/menus/$id'
+    | '/_app/translations/$id'
     | '/_app/entries/'
+    | '/_app/menus/'
+    | '/_app/terms/'
+    | '/_app/translations/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -220,6 +280,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEntriesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/menus/': {
+      id: '/_app/menus/'
+      path: '/menus'
+      fullPath: '/menus/'
+      preLoaderRoute: typeof AppMenusIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/menus/$id': {
+      id: '/_app/menus/$id'
+      path: '/menus/$id'
+      fullPath: '/menus/$id'
+      preLoaderRoute: typeof AppMenusIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/terms/': {
+      id: '/_app/terms/'
+      path: '/terms'
+      fullPath: '/terms/'
+      preLoaderRoute: typeof AppTermsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/translations/': {
+      id: '/_app/translations/'
+      path: '/translations'
+      fullPath: '/translations/'
+      preLoaderRoute: typeof AppTranslationsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/translations/$id': {
+      id: '/_app/translations/$id'
+      path: '/translations/$id'
+      fullPath: '/translations/$id'
+      preLoaderRoute: typeof AppTranslationsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -230,7 +325,12 @@ interface AppRouteChildren {
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
+  AppMenusIdRoute: typeof AppMenusIdRoute
+  AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
+  AppMenusIndexRoute: typeof AppMenusIndexRoute
+  AppTermsIndexRoute: typeof AppTermsIndexRoute
+  AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -240,7 +340,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
+  AppMenusIdRoute: AppMenusIdRoute,
+  AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
+  AppMenusIndexRoute: AppMenusIndexRoute,
+  AppTermsIndexRoute: AppTermsIndexRoute,
+  AppTranslationsIndexRoute: AppTranslationsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

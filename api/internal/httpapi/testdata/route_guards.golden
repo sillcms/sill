@@ -5,6 +5,7 @@ DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=pass
 DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
+DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -43,7 +44,10 @@ GET /api/v1/admin/login-history none=401 administrator=passed author=passed cont
 GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
+GET /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
+GET /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
+GET /api/v1/admin/media/folders/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/not-found none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -70,11 +74,14 @@ GET /api/v1/admin/tokens none=401 administrator=passed author=passed contributor
 GET /api/v1/admin/translations/summary none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/users/:id/tokens none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/users/tokens none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
+PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
 PATCH /api/v1/admin/session none=401 administrator=passed author=passed contributor=passed editor=passed
+PATCH /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/:id/restore none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contributor=403 editor=403
@@ -88,8 +95,11 @@ POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=pas
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/media/move none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/uploads/:id/complete none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -116,6 +126,7 @@ POST /api/v1/admin/terms/bulk-delete none=401 administrator=passed author=403 co
 POST /api/v1/admin/terms/bulk-translate none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/move none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/tokens/:id/rotate none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/users none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed

@@ -9,9 +9,14 @@ const { links } = Astro.props;
 <ul>
   {links.map((link) => (
     <li>
-      <a href={link.href} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
-        {link.label}
-      </a>
+      {link.href ? (
+        <a href={link.href} target={link.newTab ? "_blank" : undefined} rel={link.newTab ? "noopener noreferrer" : undefined}>
+          {link.label}
+        </a>
+      ) : (
+        /* Focusable so a theme's :focus-within rule opens the children from the keyboard. */
+        <span class="menu-heading" tabindex="0">{link.label}</span>
+      )}
       {link.children.length > 0 && <Astro.self links={link.children} />}
     </li>
   ))}

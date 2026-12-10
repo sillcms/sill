@@ -25,9 +25,12 @@ export const EntryFormSchema = z.object({
     robots: z.string(),
     og_image: z.string().refine(siteUrl, 'Use a site path or an absolute http(s) address.'),
   }),
+  // Empty keeps the stored state. Only a status the editor picks is sent,
+  // because sending "done" clears source_changed on the server.
+  translation_status: z.enum(['', 'in_progress', 'needs_review', 'done']),
 });
 export type EntryFormValues = z.infer<typeof EntryFormSchema>;
-export const entryFields = ['title', 'slug', 'body', 'seo'] as const;
+export const entryFields = ['title', 'slug', 'body', 'seo', 'translation_status'] as const;
 
 const SEO_KEYS = ['title', 'description', 'canonical', 'robots', 'og_image'] as const;
 
@@ -39,6 +42,7 @@ export function formValues(entry: Entry): EntryFormValues {
     slug: entry.slug,
     body: entry.body as PTObject[],
     seo: { title: text('title'), description: text('description'), canonical: text('canonical'), robots: text('robots'), og_image: text('og_image') },
+    translation_status: '',
   };
 }
 
@@ -57,5 +61,6 @@ export function toInput(entry: Entry, values: EntryFormValues): EntryInput {
     title: values.title,
     body: values.body,
     seo,
+    ...(values.translation_status && { translation_status: values.translation_status }),
   };
 }

@@ -106,7 +106,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -304,15 +304,84 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit outside 1..100 is rejected with 400 rather than clamped.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
         /**
          * Upload a file
-         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF.
+         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.
          */
         post: operations["uploadMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List media folders
+         * @description Lists the folders directly under parent_id, ordered by name. limit above 100 is clamped to 100.
+         */
+        get: operations["listMediaFolders"];
+        put?: never;
+        /**
+         * Create a media folder
+         * @description Folder names are unique among siblings, ignoring case. parent_id null or omitted creates a top-level folder.
+         */
+        post: operations["createMediaFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a media folder with its breadcrumb */
+        get: operations["getMediaFolder"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an empty media folder
+         * @description Returns 409 while the folder holds files, pending uploads or subfolders.
+         */
+        delete: operations["deleteMediaFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename or move a media folder
+         * @description parent_id null moves the folder to the top level; omitted keeps its parent. A folder cannot move into itself or its subfolders.
+         */
+        patch: operations["updateMediaFolder"];
+        trace?: never;
+    };
+    "/api/v1/admin/media/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move files into a folder
+         * @description Moves up to 100 files at once. folder_id null moves them to the library root. Every file must exist and be one the caller may manage, or nothing moves.
+         */
+        post: operations["moveMedia"];
         delete?: never;
         options?: never;
         head?: never;
@@ -384,7 +453,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read one file with its uploader's name */
+        get: operations["getMedia"];
         put?: never;
         post?: never;
         /** Delete media */
@@ -392,8 +462,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text or caption
-         * @description Updates the default-language text kept on the media row. At least one of alt or caption is required.
+         * Change default-language alt text, caption or folder
+         * @description Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -443,7 +513,11 @@ export interface paths {
         get?: never;
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
-        post?: never;
+        /**
+         * Create a whole nested menu
+         * @description Refuses with 409 when the location already has a menu in this language, so a create never replaces one.
+         */
+        post: operations["createMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1364,6 +1438,27 @@ export interface paths {
         delete: operations["revokeToken"];
         options?: never;
         head?: never;
+        /** Rename one of the caller's tokens */
+        patch: operations["renameToken"];
+        trace?: never;
+    };
+    "/api/v1/admin/tokens/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace one of the caller's tokens with a new secret
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
+         */
+        post: operations["rotateToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1412,6 +1507,23 @@ export interface paths {
         get?: never;
         /** Change a user's role */
         put: operations["setUserRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every user's tokens with their owners */
+        get: operations["listAllTokens"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2222,6 +2334,8 @@ export interface components {
              * @description Admin list reads only, present when the entry's assignment has a due date.
              */
             due_at?: string;
+            /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
+            tags?: components["schemas"]["TermSummary"][];
         };
         EntryInput: {
             /** @enum {string} */
@@ -2626,6 +2740,36 @@ export interface components {
             created_at: string;
             url: string;
             caption: string;
+            /** Format: uuid */
+            folder_id: string | null;
+        };
+        MediaDetail: components["schemas"]["Media"] & {
+            /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
+            uploaded_by_name: string | null;
+        };
+        /** @description file_count and folder_count cover direct children only; file_count counts live files. */
+        MediaFolder: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            parent_id: string | null;
+            /** Format: int64 */
+            file_count: number;
+            /** Format: int64 */
+            folder_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MediaFolderDetail: components["schemas"]["MediaFolder"] & {
+            /** @description The path from the library root, this folder last. */
+            breadcrumb: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         MediaText: {
             lang: string;
@@ -2733,12 +2877,31 @@ export interface components {
             /** Format: uuid */
             user_id: string;
             name: string;
+            /** @description The token's scheme prefix, such as cms_ */
+            token_prefix: string;
+            /** @description Last four characters of the token; empty for tokens created before they were recorded */
+            token_last4: string;
+            access: components["schemas"]["TokenAccess"];
+            /** @description Capabilities the token is limited to; null for every capability of the owner's role */
+            scopes: string[] | null;
             /** Format: date-time */
             last_used_at?: string;
             /** Format: date-time */
             expires_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description True while the token expires within seven days */
+            expires_soon: boolean;
+        };
+        /**
+         * @description read allows only GET and HEAD requests and read-only MCP tools. Defaults to read_write
+         * @enum {string}
+         */
+        TokenAccess: "read" | "read_write";
+        OwnedToken: components["schemas"]["Token"] & {
+            owner_name: string;
+            /** Format: email */
+            owner_email: string;
         };
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
@@ -3492,6 +3655,18 @@ export interface operations {
                 scheduled_change?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
+                /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
+                author?: string;
+                /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
+                tag?: string;
+                /** @description Lists entries last edited on or after this UTC day (YYYY-MM-DD) */
+                updated_from?: string;
+                /** @description Lists entries last edited on or before this UTC day (YYYY-MM-DD) */
+                updated_to?: string;
+                /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
+                publish_month?: string;
+                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
+                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
             header?: never;
             path?: never;
@@ -3507,6 +3682,35 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"][];
+                        /**
+                         * Format: int64
+                         * @description Entries matching every filter, across all pages
+                         */
+                        total: number;
+                        /** @description Entries per status, with every filter applied except status; every status is present */
+                        status_counts: {
+                            /** Format: int64 */
+                            draft: number;
+                            /** Format: int64 */
+                            scheduled: number;
+                            /** Format: int64 */
+                            published: number;
+                            /** Format: int64 */
+                            private: number;
+                            /** Format: int64 */
+                            trash: number;
+                        };
+                        /** @description Entries per author, with every filter applied except author, most entries first */
+                        author_counts: {
+                            /**
+                             * Format: uuid
+                             * @description null for entries whose author was deleted
+                             */
+                            id: string | null;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
                     };
                 };
             };
@@ -3963,6 +4167,8 @@ export interface operations {
                 lang?: components["parameters"]["LangQuery"];
                 /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
                 q?: string;
+                /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
+                folder_id?: string;
             };
             header?: never;
             path?: never;
@@ -3978,6 +4184,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Media"][];
+                        /** Format: int64 */
+                        total: number;
+                        /** Format: int64 */
+                        total_bytes: number;
                     };
                 };
             };
@@ -4004,6 +4214,11 @@ export interface operations {
                     file: string;
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description The folder to upload into; omitted uploads to the library root.
+                     */
+                    folder_id?: string;
                 };
             };
         };
@@ -4027,6 +4242,203 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listMediaFolders: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                /** @description A folder id lists its subfolders; omitted or root lists the top-level folders. */
+                parent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolder"][];
+                        /** Format: int64 */
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** Format: uuid */
+                    folder_id: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     createSignedUpload: {
         parameters: {
             query?: never;
@@ -4044,6 +4456,8 @@ export interface operations {
                     content_type: string;
                     /** Format: int64 */
                     size: number;
+                    /** Format: uuid */
+                    folder_id?: string | null;
                 };
             };
         };
@@ -4166,6 +4580,35 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     deleteMedia: {
         parameters: {
             query?: never;
@@ -4206,6 +4649,11 @@ export interface operations {
                 "application/json": {
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description Moves the file into this folder; null moves it to the library root.
+                     */
+                    folder_id?: string | null;
                 };
             };
         };
@@ -4338,6 +4786,41 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -6303,6 +6786,9 @@ export interface operations {
                     name?: string;
                     /** Format: date-time */
                     expires_at?: string;
+                    access?: components["schemas"]["TokenAccess"];
+                    /** @description Capabilities the token may use, each one the caller's role has. Omit for every capability of the role. A scoped token is refused on routes no capability covers */
+                    scopes?: string[];
                 };
             };
         };
@@ -6348,6 +6834,76 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    renameToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Token"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    rotateToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; the plaintext token is returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedToken"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -6481,6 +7037,36 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAllTokens: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OwnedToken"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

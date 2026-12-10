@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
+const beaconURL = "https://cms.inline-guard.test/api/public/v1/not-found";
 
 const languages = [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }];
 const entries = [
@@ -156,6 +157,7 @@ async function build(output: "server" | "static", outDir: string, apiURL: string
       CMS_API_URL: apiURL,
       CMS_MEDIA_URL: apiURL,
       SITE_URL: "https://inline-guard.test/",
+      NOT_FOUND_BEACON_URL: beaconURL,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -235,6 +237,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverHTML = "";
+  let serverNotFoundHTML = "";
   let speculationRules: string | null = null;
   const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
   try {
@@ -242,6 +245,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     const response = await fetch(`http://127.0.0.1:${port}/`);
     serverHTML = await response.text();
     speculationRules = response.headers.get("speculation-rules");
+    serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
     for (const token of ["pv_draft", "pv_expired", "pv_unknown"]) {
       const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
       previews.push({
@@ -264,6 +268,7 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   expect(previews[1]?.html).toContain("This preview link has expired");
 
   const problems = inlineHTMLProblems(serverHTML, "server /");
+  problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
   for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
@@ -271,4 +276,9 @@ test("server-rendered and statically built pages contain no inline JavaScript or
   }
   expect(problems).toEqual([]);
   expect(speculationRules).toBe('"/speculationrules.json"');
+  // The front door logs server-rendered 404s itself; only the static export reports them.
+  expect(serverNotFoundHTML).toContain("Page not found");
+  expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
+  expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
+  expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
 }, 120_000);
