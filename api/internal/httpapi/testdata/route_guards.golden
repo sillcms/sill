@@ -30,6 +30,9 @@ GET /api/v1/admin/entries/:id/revisions none=401 administrator=passed author=pas
 GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -82,6 +85,7 @@ POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed auth
 POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
+POST /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
