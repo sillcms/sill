@@ -6,6 +6,13 @@ test("shareImageCacheTags tags the default share image only on pages that show i
   expect(shareImageCacheTags({ seo: {} }, share)).toEqual(["media:0f8fad5b-d9cb-469f-a165-70867728950e"]);
   expect(shareImageCacheTags({ seo: { og_image: "/media/own.png" } }, share)).toEqual([]);
   expect(shareImageCacheTags({ seo: {} }, undefined)).toEqual([]);
+  const cover = { id: "c", url: "https://example.test/media/c.png", mime: "image/png", alt: "" };
+  expect(shareImageCacheTags({ seo: {}, cover }, share)).toEqual([]);
+});
+
+test("entryCacheTags tags the cover so changing its alt text purges the page", () => {
+  const cover = { id: "c", url: "https://example.test/media/2026/12/123e4567-e89b-42d3-a456-426614174000.png", mime: "image/png", alt: "" };
+  expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", cover })).toContain("media:123e4567-e89b-42d3-a456-426614174000");
 });
 
 test("entryCacheTags follows the front-door contract", () => {

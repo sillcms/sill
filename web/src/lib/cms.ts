@@ -12,11 +12,14 @@ export type Entry = {
   title: string;
   body: PTBlock[];
   seo: Seo;
+  excerpt?: string;
+  cover?: Cover | null;
   published_at?: string;
   updated_at: string;
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;

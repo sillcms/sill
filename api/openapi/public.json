@@ -751,6 +751,8 @@
           "title",
           "body",
           "seo",
+          "excerpt",
+          "cover",
           "published_at",
           "updated_at",
           "translations",
@@ -791,6 +793,47 @@
           "seo": {
             "type": "object",
             "description": "SEO metadata. og_image is an absolute URL when present."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "The editor's summary of the entry; empty when none was written."
+          },
+          "cover": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The entry's cover image, or null when it has none.",
+            "required": [
+              "id",
+              "url",
+              "mime",
+              "alt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "description": "Absolute URL of the image."
+              },
+              "mime": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "alt": {
+                "type": "string",
+                "description": "Alt text in the entry's language, falling back to the media item's own alt text."
+              }
+            }
           },
           "published_at": {
             "type": [
