@@ -119,6 +119,14 @@ export function contentLanguage(stored: string, site: AdminSite | undefined): st
   return site?.languages.some((l) => l.code === stored) ? stored : undefined;
 }
 
+export function shellLanguage(
+  stored: string,
+  site: AdminSite | undefined,
+  countsLang: string | undefined,
+): string | undefined {
+  return contentLanguage(stored, site) ?? countsLang ?? site?.languages[0]?.code;
+}
+
 export const countsQuery = (lang: string | undefined) =>
   queryOptions({
     queryKey: shellKeys.counts(lang),
