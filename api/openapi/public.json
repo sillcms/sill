@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Go CMS public content API",
+    "title": "Sill public content API",
     "version": "1.0.0",
     "description": "Read-only published content API. All routes are open, anonymous and safe to cache."
   },

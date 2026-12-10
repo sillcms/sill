@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heroImageSrc, mediaAvailable, mediaSrc } from "./media";
+import { heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
 
 test("media paths resolve against the media origin", () => {
   expect(mediaSrc("/media/2026/12/a.png", "http://api:8080")).toBe("http://api:8080/media/2026/12/a.png");
@@ -97,4 +97,40 @@ test("with a public media URL, a hero image on that origin is accepted", () => {
     expect(heroImageSrc(bad, media, site, pub)).toBe("");
   }
   expect(heroImageSrc("https://bucket.example/prefix/a.png", media, site)).toBe("");
+});
+
+test("srcset holds only listed widths, up to twice the display and the first that holds the whole original", () => {
+  expect(responsiveImage({ width: 1200, height: 630 }, { width: 4000, height: 3000 })).toEqual({
+    width: 1200,
+    height: 900,
+    src: { width: 1280, height: 960 },
+    widths: [640, 750, 828, 960, 1080, 1280, 1600, 1920],
+    sizes: "(min-width: 1200px) 1200px, 100vw",
+  });
+  expect(responsiveImage({ width: 1200, height: 630 }, { width: 1517, height: 1000 }).widths).toEqual([640, 750, 828, 960, 1080, 1280, 1600]);
+  expect(responsiveImage({ width: 640, height: 360 }).widths).toEqual([640, 750, 828, 960, 1080, 1280]);
+  expect(responsiveImage({ width: 200, height: 100 }).widths).toEqual([640]);
+});
+
+test("an image is shown at its display width, with a fallback copy that covers it", () => {
+  const image = responsiveImage({ width: 900, height: 600 }, { width: 900, height: 600 });
+  expect([image.width, image.height]).toEqual([900, 600]);
+  expect(image.widths).toEqual([640, 750, 828, 960]);
+  expect(image.src).toEqual({ width: 960, height: 640 });
+  for (const box of [{ width: 1200, height: 630 }, { width: 700, height: 500 }, { width: 3000, height: 2000 }]) {
+    const plan = responsiveImage(box, { width: 4000, height: 2000 });
+    expect(plan.src.width).toBeGreaterThanOrEqual(Math.min(plan.width, 1920));
+    expect(plan.widths.every((width) => imageWidths.includes(width))).toBe(true);
+    expect(plan.widths).toContain(plan.src.width);
+  }
+});
+
+test("a small original keeps the display box, so sizes matches the layout, and gets one copy", () => {
+  expect(responsiveImage({ width: 1200, height: 630 }, { width: 300, height: 200 })).toEqual({
+    width: 1200,
+    height: 800,
+    src: { width: 640, height: 427 },
+    widths: [640],
+    sizes: "(min-width: 1200px) 1200px, 100vw",
+  });
 });

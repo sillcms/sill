@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -129,12 +131,15 @@ type frontDoor struct {
 	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
+	imagePublicBase  string
+	imageRenders     chan struct{}
 	static           *staticFiles
 	group            renderGroup
 	publicAPIRate    int
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
 	searchLimiter    *publicAPIRateLimiter
+	imageLimiter     *publicAPIRateLimiter
 	beaconLimiter    *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
@@ -233,10 +238,12 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
 		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
-		now: now, media: cfg.Media, static: static,
+		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
+		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
+		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
 		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
 		metrics: metrics, siteBehavior: cfg.SiteBehavior,
@@ -439,6 +446,17 @@ type mediaPublicURLer interface {
 	PublicURL(key string) string
 }
 
+// publicMediaBase is the URL every public media object URL starts with, or ""
+// when media has no public origin.
+func publicMediaBase(driver storage.Driver) string {
+	public, ok := driver.(mediaPublicURLer)
+	if !ok {
+		return ""
+	}
+	const probe = "probe"
+	return strings.TrimSuffix(public.PublicURL(probe), probe)
+}
+
 type mediaStream struct {
 	reader *bufio.Reader
 	closer io.Closer
@@ -521,6 +539,10 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		// Static files carry no page tags; in static mode every publish purges site.
 		d.setCDNTags(c, []string{"site"})
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
+	}
+	if otherImagePath(string(c.Request().URI().PathOriginal())) {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		resp, err := d.fetch(c, method)
@@ -641,8 +663,27 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
+// otherImagePath reports a raw path the renderer could route to its image
+// endpoint although the front door does not see /_image/: Astro decodes a
+// path until it stops changing, so an escaped percent sign can hide the name.
+// Site paths never need one.
+func otherImagePath(raw string) bool {
+	if strings.Contains(raw, "%25") {
+		return true
+	}
+	decoded := raw
+	for range 10 {
+		next, err := url.PathUnescape(decoded)
+		if err != nil || next == decoded {
+			break
+		}
+		decoded = next
+	}
+	return strings.HasPrefix(decoded, "/_image") && decoded != "/_image/"
+}
+
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()))
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imagePublicBase)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
@@ -654,14 +695,36 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
 	}
+	if decision := d.imageLimiter.allow(ClientKey(c, d.trustedProxies)); !decision.allowed {
+		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(int(math.Ceil(decision.retryAfter.Seconds())), 1)))
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusTooManyRequests).SendString("Too many requests\n")
+	}
 	logging.SetCacheStatus(c, "miss")
 	upstreamMethod := method
 	if method == http.MethodHead {
 		upstreamMethod = http.MethodGet
 	}
 	resp, err := d.group.Do(http.MethodGet+" "+key, func() (*originResponse, error) {
+		// Waiting for a slot takes at most half the timeout, so a request that
+		// gets one still has time for the render itself.
+		wait := time.NewTimer(d.timeout / 2)
+		defer wait.Stop()
+		select {
+		case d.imageRenders <- struct{}{}:
+		case <-wait.C:
+			return nil, errImageRendersBusy
+		case <-requestContext(c).Done():
+			return nil, requestContext(c).Err()
+		}
+		defer func() { <-d.imageRenders }()
 		return d.fetch(c, upstreamMethod)
 	})
+	if errors.Is(err, errImageRendersBusy) {
+		c.Set(fiber.HeaderRetryAfter, "1")
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusServiceUnavailable).SendString("Busy\n")
+	}
 	if err != nil || resp == nil {
 		return badGateway(c)
 	}
@@ -683,53 +746,68 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
-// Each transform costs the renderer a decode and resize, so only the
-// parameters Astro's <Image> and <Picture> emit are passed on, with bounded
-// values. Widths are a range, not a fixed list: the constrained layout adds an
-// image's own width and twice it to the srcset, and media uploads may be
-// 12000 px on a side.
-const maxImageDimension = 24000
+// Each transform costs the renderer a full decode of the original, so only
+// the exact URLs the site's images use are passed on: one of the srcset
+// widths in web/src/lib/media.ts, as WebP at quality 85. That leaves a fixed
+// set of copies per image for the cache to hold.
+var imageWidths = []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"}
 
-var imageFormats = map[string]bool{"avif": true, "webp": true, "png": true, "jpeg": true}
-var imageQualities = map[string]bool{"low": true, "mid": true, "high": true, "max": true}
+const (
+	imageFormat  = "webp"
+	imageQuality = "85"
+	// imageRenderRate is the per-client budget, per minute, for image copies
+	// the cache does not hold yet.
+	imageRenderRate = 120
+	// imageRenderConcurrency caps the copies the renderer makes at once, since
+	// each decodes a whole original.
+	imageRenderConcurrency = 4
+)
+
+var errImageRendersBusy = errors.New("image renders busy")
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
-func canonicalImageQuery(raw string) (string, bool) {
+func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values.Get("href")) == 0 {
+	if err != nil || len(values) != 4 {
 		return "", false
 	}
-	for name, list := range values {
+	for _, list := range values {
 		if len(list) != 1 {
 			return "", false
 		}
-		value := list[0]
-		switch name {
-		case "href":
-		case "w", "h":
-			if !imageNumber(value, maxImageDimension) {
-				return "", false
-			}
-		case "q":
-			if !imageQualities[value] && !imageNumber(value, 100) {
-				return "", false
-			}
-		case "f":
-			if !imageFormats[value] {
-				return "", false
-			}
-		default:
-			return "", false
-		}
+	}
+	if !imageHref(values.Get("href"), publicBase) || !slices.Contains(imageWidths, values.Get("w")) ||
+		values.Get("f") != imageFormat || values.Get("q") != imageQuality {
+		return "", false
 	}
 	return values.Encode(), true
 }
 
-// imageNumber accepts a decimal 1..max written without leading zeros.
-func imageNumber(value string, max int) bool {
-	n, err := strconv.Atoi(value)
-	return err == nil && n >= 1 && n <= max && strconv.Itoa(n) == value
+// imageHref accepts only an uploaded media file, written the one way the
+// site writes it: a /media/.../<uuid>.<ext> path, which the renderer reads
+// from its own media origin, or a URL under the public media origin. Any other
+// spelling of the same file is refused, so each copy has one cache key and
+// the renderer is never asked to fetch from anywhere else.
+func imageHref(href, publicBase string) bool {
+	u, err := url.Parse(href)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		u.RawPath != "" || u.String() != href || strings.ContainsAny(href, "\\\x00") {
+		return false
+	}
+	// The file name must be the id exactly as storage writes it: uuid.Parse
+	// also takes upper case and other uuid forms.
+	name := pathpkg.Base(u.Path)
+	ext := pathpkg.Ext(name)
+	if pathpkg.Clean(u.Path) != u.Path || ext != strings.ToLower(ext) || mediaTag(href) != "media:"+strings.TrimSuffix(name, ext) {
+		return false
+	}
+	if u.Scheme == "" && u.Host == "" {
+		return strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/")
+	}
+	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
+		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as

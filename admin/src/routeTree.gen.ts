@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as KitRouteImport } from './routes/[_]kit'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
@@ -27,6 +28,11 @@ import { Route as AppTranslationsIdRouteImport } from './routes/_app/translation
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KitRoute = KitRouteImport.update({
+  id: '/_kit',
+  path: '/_kit',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -102,6 +108,7 @@ const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/media': typeof AppMediaRoute
@@ -117,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/media': typeof AppMediaRoute
@@ -135,6 +143,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_app/media': typeof AppMediaRoute
@@ -154,6 +163,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/_kit'
     | '/login'
     | '/reset-password'
     | '/media'
@@ -169,6 +179,7 @@ export interface FileRouteTypes {
     | '/translations/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/_kit'
     | '/login'
     | '/reset-password'
     | '/media'
@@ -186,6 +197,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_app'
+    | '/_kit'
     | '/login'
     | '/reset-password'
     | '/_app/media'
@@ -204,6 +216,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  KitRoute: typeof KitRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
 }
@@ -215,6 +228,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_kit': {
+      id: '/_kit'
+      path: '/_kit'
+      fullPath: '/_kit'
+      preLoaderRoute: typeof KitRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -352,6 +372,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  KitRoute: KitRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
 }

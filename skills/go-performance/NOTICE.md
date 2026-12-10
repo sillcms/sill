@@ -5,7 +5,7 @@ reference, the benchstat reading and interleaving guidance, and the `sync.Pool`,
 transport and singleflight guidance in this skill adapt material from
 [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) (skills `golang-performance`
 and `golang-benchmark`, commit d68d80aec298e1b74b37c2a472c002b5217248b3), used under the MIT License
-below. Everything else, including all examples drawn from the go-cms code, was written for go-cms.
+below. Everything else, including all examples drawn from the Sill code, was written for Sill.
 
 ```
 MIT License

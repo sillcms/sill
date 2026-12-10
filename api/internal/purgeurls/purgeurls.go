@@ -1,0 +1,343 @@
+// Package purgeurls turns published cache tags into the public URLs that carry
+// them, for CDNs that can purge only by URL. The tag each page sends is set in
+// web/src/lib/cache-tags.ts; the path rules come from the redirects package.
+package purgeurls
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/redirects"
+)
+
+// agentIndexes carry list:post and list:page of every language.
+var agentIndexes = []string{"/llms.txt", "/llms-full.txt", "/sitemap.md", "/AGENTS.md"}
+
+// siteFiles carry only the site tag.
+var siteFiles = []string{"/robots.txt", "/sitemap-index.xml"}
+
+type language struct {
+	redirects.Language
+	active bool
+}
+
+type entry struct {
+	id              uuid.UUID
+	typ, slug, lang string
+}
+
+type expansion struct {
+	q        redirects.Querier
+	langs    []language
+	refs     []redirects.Language
+	homes    map[uuid.UUID]bool
+	fallback map[string]bool
+	counts   map[[2]string]int
+	seen     map[string]bool
+	paths    []string
+}
+
+// Expand returns the absolute URLs, under base, of the pages that carry any of
+// tags: entry and group tags give the entry pages and their markdown mirrors,
+// term tags the term archive and the pages of its published entries, list tags
+// the blog, feed, sitemaps, term archives and agent indexes, lang tags every
+// page of the language, and site every page of the site. Tags with no URL form
+// (media, public API, redirects) are skipped. The pages of entry and group
+// tags come first, then term archives and the entries of those terms, and the
+// language- and site-wide fill last, so a
+// caller that caps the list cuts the broad part. Archives list one page past
+// their current count, so a list that just lost an entry also purges the page
+// it no longer fills; purging a missing page is harmless.
+func Expand(ctx context.Context, q redirects.Querier, base string, tags []string) ([]string, error) {
+	var entryIDs, groupIDs, termIDs []uuid.UUID
+	var listLangs, pageListLangs, fullLangs []string
+	site := false
+	for _, tag := range tags {
+		kind, value, _ := strings.Cut(tag, ":")
+		switch kind {
+		case "site":
+			site = true
+		case "entry", "group", "term":
+			id, err := uuid.Parse(value)
+			if err != nil {
+				continue
+			}
+			switch kind {
+			case "entry":
+				entryIDs = append(entryIDs, id)
+			case "group":
+				groupIDs = append(groupIDs, id)
+			default:
+				termIDs = append(termIDs, id)
+			}
+		case "list":
+			typ, lang, _ := strings.Cut(value, ":")
+			if typ == "post" {
+				listLangs = append(listLangs, lang)
+			} else {
+				pageListLangs = append(pageListLangs, lang)
+			}
+		case "lang":
+			fullLangs = append(fullLangs, value)
+		}
+	}
+	x := &expansion{q: q, seen: map[string]bool{}}
+	if err := x.load(ctx); err != nil {
+		return nil, err
+	}
+	if err := x.entries(ctx, entryIDs, groupIDs, nil, nil); err != nil {
+		return nil, err
+	}
+	if err := x.terms(ctx, termIDs, nil); err != nil {
+		return nil, err
+	}
+	// Every edit of an entry carries its terms' tags, so a large term's
+	// entries must not push the edited entry past the cap.
+	if err := x.entries(ctx, nil, nil, termIDs, nil); err != nil {
+		return nil, err
+	}
+	if site {
+		fullLangs = x.activeCodes()
+	}
+	listLangs = append(listLangs, fullLangs...)
+	if len(listLangs) > 0 || len(pageListLangs) > 0 || len(termIDs) > 0 {
+		for _, code := range x.activeCodes() {
+			x.add(redirects.SitemapPath(code))
+		}
+	}
+	if len(listLangs) > 0 || len(pageListLangs) > 0 {
+		x.add(agentIndexes...)
+	}
+	for _, code := range fullLangs {
+		x.add(redirects.HomePath(code, x.refs))
+	}
+	if site {
+		x.add(siteFiles...)
+	}
+	for _, code := range listLangs {
+		x.add(redirects.FeedPath(code))
+		x.blog(code)
+		// Languages that show the default language's posts list them too.
+		if code == x.defaultCode() && x.fallback["post"] {
+			for _, other := range x.activeCodes() {
+				x.blog(other)
+			}
+		}
+	}
+	if err := x.terms(ctx, nil, listLangs); err != nil {
+		return nil, err
+	}
+	if err := x.entries(ctx, nil, nil, nil, fullLangs); err != nil {
+		return nil, err
+	}
+	base = strings.TrimSuffix(base, "/")
+	urls := make([]string, len(x.paths))
+	for i, p := range x.paths {
+		urls[i] = base + p
+	}
+	return urls, nil
+}
+
+func (x *expansion) add(paths ...string) {
+	for _, p := range paths {
+		if p != "" && !x.seen[p] {
+			x.seen[p] = true
+			x.paths = append(x.paths, p)
+		}
+	}
+}
+
+func (x *expansion) activeCodes() []string {
+	var codes []string
+	for _, l := range x.langs {
+		if l.active {
+			codes = append(codes, l.Code)
+		}
+	}
+	return codes
+}
+
+func (x *expansion) defaultCode() string {
+	for _, l := range x.langs {
+		if l.IsDefault {
+			return l.Code
+		}
+	}
+	return ""
+}
+
+// archive adds an archive's first page, every later page n entries fill, and
+// the page after those.
+func (x *expansion) archive(base string, n int) {
+	x.add(base)
+	for page := 2; page <= (n+redirects.ArchivePageSize-1)/redirects.ArchivePageSize+1; page++ {
+		x.add(redirects.PagedPath(base, page))
+	}
+}
+
+func (x *expansion) blog(code string) {
+	n := x.counts[[2]string{code, "post"}]
+	if code != x.defaultCode() && x.fallback["post"] {
+		n += x.counts[[2]string{x.defaultCode(), "post"}]
+	}
+	x.archive(redirects.BlogPath(code, x.refs), n)
+}
+
+func (x *expansion) load(ctx context.Context) error {
+	rows, err := x.q.Query(ctx, `SELECT code, url_prefix, is_default, active FROM languages ORDER BY is_default DESC, code`)
+	if err != nil {
+		return fmt.Errorf("load languages: %w", err)
+	}
+	x.langs, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (language, error) {
+		var l language
+		err := row.Scan(&l.Code, &l.URLPrefix, &l.IsDefault, &l.active)
+		return l, err
+	})
+	if err != nil {
+		return fmt.Errorf("load languages: %w", err)
+	}
+	for _, l := range x.langs {
+		x.refs = append(x.refs, l.Language)
+	}
+	rows, err = x.q.Query(ctx, `SELECT home_entry_id FROM site_language_settings WHERE home_entry_id IS NOT NULL`)
+	if err != nil {
+		return fmt.Errorf("load home entries: %w", err)
+	}
+	homes, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("load home entries: %w", err)
+	}
+	x.homes = map[uuid.UUID]bool{}
+	for _, id := range homes {
+		x.homes[id] = true
+	}
+	rows, err = x.q.Query(ctx, `SELECT COALESCE(s.post_language_fallback, 'hide') = 'default', COALESCE(s.page_language_fallback, 'hide') = 'default'
+		FROM (SELECT 1) one LEFT JOIN site_settings s ON true`)
+	if err != nil {
+		return fmt.Errorf("load language fallback: %w", err)
+	}
+	fallback, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) ([2]bool, error) {
+		var f [2]bool
+		err := row.Scan(&f[0], &f[1])
+		return f, err
+	})
+	if err != nil {
+		return fmt.Errorf("load language fallback: %w", err)
+	}
+	x.fallback = map[string]bool{"post": fallback[0], "page": fallback[1]}
+	// Spans every language on purpose: archive page counts of each language.
+	rows, err = x.q.Query(ctx, `SELECT lang, type, count(*) FROM entries WHERE status = 'published' GROUP BY lang, type`)
+	if err != nil {
+		return fmt.Errorf("count entries: %w", err)
+	}
+	x.counts = map[[2]string]int{}
+	var lang, typ string
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&lang, &typ, &n}, func() error {
+		x.counts[[2]string{lang, typ}] = n
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("count entries: %w", err)
+	}
+	return nil
+}
+
+// entries adds the pages of the given entries, of every entry in the given
+// translation groups, of the published entries carrying the given terms, and
+// of every published entry in langs, with the addresses other languages borrow
+// them at and exact redirects from where they used to live.
+func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID, langs []string) error {
+	if len(ids) == 0 && len(groups) == 0 && len(terms) == 0 && len(langs) == 0 {
+		return nil
+	}
+	borrowed := []string{}
+	for _, code := range langs {
+		if code != x.defaultCode() {
+			for _, typ := range []string{"post", "page"} {
+				if x.fallback[typ] && !slices.Contains(borrowed, typ) {
+					borrowed = append(borrowed, typ)
+				}
+			}
+		}
+	}
+	// Spans languages on purpose: translation groups and borrowed entries.
+	rows, err := x.q.Query(ctx, `SELECT id, type, slug, lang FROM entries
+		WHERE id = ANY($1) OR translation_group = ANY($2)
+			OR (status = 'published' AND lang = ANY($3))
+			OR (status = 'published' AND lang = $4 AND type = ANY($5))
+			OR (status = 'published' AND EXISTS (SELECT 1 FROM entry_terms et JOIN terms t ON t.id = et.term_id
+				WHERE et.entry_id = entries.id AND et.term_id = ANY($6) AND t.lang = entries.lang))
+		ORDER BY lang, type, slug`, ids, groups, langs, x.defaultCode(), borrowed, terms)
+	if err != nil {
+		return fmt.Errorf("load entries: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entry, error) {
+		var e entry
+		err := row.Scan(&e.id, &e.typ, &e.slug, &e.lang)
+		return e, err
+	})
+	if err != nil {
+		return fmt.Errorf("load entries: %w", err)
+	}
+	for _, e := range list {
+		x.page(redirects.EntryPath(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: e.lang}, x.refs))
+		if x.homes[e.id] {
+			x.page(redirects.HomePath(e.lang, x.refs))
+		}
+		if e.lang == x.defaultCode() && x.fallback[e.typ] {
+			for _, other := range x.activeCodes() {
+				x.page(redirects.EntryPath(redirects.EntryRef{Type: e.typ, Slug: e.slug, Lang: other}, x.refs))
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err = x.q.Query(ctx, `SELECT source_path FROM redirects
+		WHERE entry_id = ANY($1) AND match_kind = 'exact' ORDER BY source_path`, ids)
+	if err != nil {
+		return fmt.Errorf("load entry redirects: %w", err)
+	}
+	sources, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("load entry redirects: %w", err)
+	}
+	x.add(sources...)
+	return nil
+}
+
+// page adds an entry address and its markdown mirror.
+func (x *expansion) page(path string) {
+	x.add(path, redirects.MarkdownMirrorPath(path))
+}
+
+// terms adds every archive page of the given terms and of every term in langs.
+func (x *expansion) terms(ctx context.Context, ids []uuid.UUID, langs []string) error {
+	if len(ids) == 0 && len(langs) == 0 {
+		return nil
+	}
+	rows, err := x.q.Query(ctx, `SELECT t.taxonomy, t.slug, t.lang,
+			(SELECT count(*) FROM entry_terms et JOIN entries e ON e.id = et.entry_id
+				WHERE et.term_id = t.id AND e.status = 'published')
+		FROM terms t WHERE t.id = ANY($1) OR t.lang = ANY($2)
+		ORDER BY t.lang, t.taxonomy, t.slug`, ids, langs)
+	if err != nil {
+		return fmt.Errorf("load terms: %w", err)
+	}
+	var ref redirects.TermRef
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&ref.Taxonomy, &ref.Slug, &ref.Lang, &n}, func() error {
+		x.archive(redirects.TermPath(ref, x.refs), n)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("load terms: %w", err)
+	}
+	return nil
+}

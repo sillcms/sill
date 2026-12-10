@@ -7,15 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"gocms/api/internal/logging"
 )
 
-// cdnPurgeBatch is the largest tag list one purge request carries; Cloudflare
-// accepts at most 100 per request.
+// cdnPurgeBatch is the default size of one purge request; Cloudflare accepts
+// at most 100 tags per request.
 const cdnPurgeBatch = 100
 
 // CDNPurgeSettings configures a generic HTTP cache-tag purge.
@@ -24,12 +26,24 @@ type CDNPurgeSettings struct {
 	Method     string
 	AuthHeader string
 	Auth       logging.Secret
-	// Field is the JSON key that holds the tag list in the request body.
+	// Field is the JSON key that holds the tag or URL list in the request body.
 	Field string
+	// Batch is the most tags or URLs one request carries; 0 means 100.
+	Batch int
+	// URLs switches the publisher to purge by URL: it turns the published tags
+	// into the absolute URLs of the pages that carry them.
+	URLs func(ctx context.Context, tags []string) ([]string, error)
+	// MaxURLs caps one purge by URL. A larger purge, or one with the site tag,
+	// calls PurgeAllURL when it is set and otherwise sends the first MaxURLs.
+	MaxURLs     int
+	PurgeAllURL logging.Secret
+	// PurgeAllBody is sent as is to PurgeAllURL; empty sends no body.
+	PurgeAllBody string
 }
 
 // CDNPurgePublisher asks a CDN to drop every response carrying one of the
 // published tags. The front door sends those tags to the CDN in a response header.
+// With URLs set it purges the pages carrying the tags by URL instead.
 type CDNPurgePublisher struct {
 	settings CDNPurgeSettings
 	http     *http.Client
@@ -44,26 +58,58 @@ func NewCDNPurgePublisher(s CDNPurgeSettings) *CDNPurgePublisher {
 }
 
 func (p *CDNPurgePublisher) Publish(ctx context.Context, event PublishEvent) error {
-	tags := uniqueTags(event.Tags)
-	for start := 0; start < len(tags); start += cdnPurgeBatch {
-		if err := p.purge(ctx, tags[start:min(start+cdnPurgeBatch, len(tags))]); err != nil {
+	items := uniqueTags(event.Tags)
+	if p.settings.URLs != nil && len(items) > 0 {
+		if p.settings.PurgeAllURL != "" && slices.Contains(items, "site") {
+			return p.purgeAll(ctx)
+		}
+		urls, err := p.settings.URLs(ctx, items)
+		if err != nil {
+			return fmt.Errorf("cdn purge: %w", err)
+		}
+		if len(urls) > p.settings.MaxURLs {
+			if p.settings.PurgeAllURL != "" {
+				return p.purgeAll(ctx)
+			}
+			// Pages past the cap stay cached until their s-maxage runs out.
+			slog.WarnContext(ctx, "cdn purge capped", "event", "deploy.cdn_purge_capped", "urls", len(urls), "max_urls", p.settings.MaxURLs)
+			urls = urls[:p.settings.MaxURLs]
+		}
+		items = urls
+	}
+	batch := p.settings.Batch
+	if batch <= 0 {
+		batch = cdnPurgeBatch
+	}
+	for start := 0; start < len(items); start += batch {
+		body, err := json.Marshal(map[string][]string{p.settings.Field: items[start:min(start+batch, len(items))]})
+		if err != nil {
+			return fmt.Errorf("cdn purge: %w", err)
+		}
+		if err := p.send(ctx, p.settings.URL, body); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *CDNPurgePublisher) purge(ctx context.Context, tags []string) error {
-	body, err := json.Marshal(map[string][]string{p.settings.Field: tags})
-	if err != nil {
-		return fmt.Errorf("cdn purge: %w", err)
+func (p *CDNPurgePublisher) purgeAll(ctx context.Context) error {
+	var body []byte
+	if p.settings.PurgeAllBody != "" {
+		body = []byte(p.settings.PurgeAllBody)
 	}
-	req, err := http.NewRequestWithContext(ctx, p.settings.Method, string(p.settings.URL), bytes.NewReader(body))
+	return p.send(ctx, p.settings.PurgeAllURL, body)
+}
+
+func (p *CDNPurgePublisher) send(ctx context.Context, target logging.Secret, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, p.settings.Method, string(target), bytes.NewReader(body))
 	if err != nil {
 		// The parse error quotes the URL, which may carry a key.
 		return errors.New("cdn purge: invalid purge URL")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if p.settings.Auth != "" {
 		req.Header.Set(p.settings.AuthHeader, string(p.settings.Auth))
 	}

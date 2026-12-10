@@ -516,14 +516,45 @@ func TestLoadCDNPurgeDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadCDNPurgeURLMode(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,cdn")
+	t.Setenv("SITE_URL", "https://www.example.com")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_PURGE_MODE", "urls")
+	t.Setenv("CDN_PURGE_ALL_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_PURGE_ALL_BODY", `{"purge_everything":true}`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeMode != "urls" || cfg.CDNPurgeField != "files" || cfg.CDNPurgeBatch != 30 || cfg.CDNPurgeMaxURLs != 1000 ||
+		cfg.CDNPurgeAllURL == "" || cfg.CDNPurgeAllBody != `{"purge_everything":true}` {
+		t.Fatalf("URL mode settings: mode %q field %q batch %d max %d body %q", cfg.CDNPurgeMode, cfg.CDNPurgeField, cfg.CDNPurgeBatch, cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllBody)
+	}
+	t.Setenv("CDN_PURGE_FIELD", "urls")
+	t.Setenv("CDN_PURGE_BATCH", "100")
+	t.Setenv("CDN_PURGE_MAX_URLS", "50")
+	if cfg, err = Load(); err != nil || cfg.CDNPurgeField != "urls" || cfg.CDNPurgeBatch != 100 || cfg.CDNPurgeMaxURLs != 50 {
+		t.Fatalf("overrides: field %q batch %d max %d err %v", cfg.CDNPurgeField, cfg.CDNPurgeBatch, cfg.CDNPurgeMaxURLs, err)
+	}
+}
+
 func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
 	cases := map[string]map[string]string{
-		"missing URL":     {},
-		"relative URL":    {"CDN_PURGE_URL": "/purge"},
-		"GET method":      {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
-		"bad auth header": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
-		"bad tag header":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
-		"auth with CRLF":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
+		"missing URL":              {},
+		"relative URL":             {"CDN_PURGE_URL": "/purge"},
+		"GET method":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
+		"bad auth header":          {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
+		"bad tag header":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
+		"auth with CRLF":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
+		"unknown mode":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "paths"},
+		"urls without SITE_URL":    {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls"},
+		"urls with SITE_URL query": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls", "SITE_URL": "https://example.com/?x=1"},
+		"zero batch":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_BATCH": "0"},
+		"bad max URLs":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MAX_URLS": "many"},
+		"relative purge-all":       {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_URL": "/all"},
+		"purge-all body not JSON":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_BODY": "purge_everything"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

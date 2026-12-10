@@ -2,10 +2,12 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"gocms/api/internal/logging"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,6 +43,11 @@ type Config struct {
 	CDNPurgeAuth           logging.Secret
 	CDNPurgeField          string
 	CDNTagHeader           string
+	CDNPurgeMode           string
+	CDNPurgeBatch          int
+	CDNPurgeMaxURLs        int
+	CDNPurgeAllURL         logging.Secret
+	CDNPurgeAllBody        string
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
@@ -72,6 +79,15 @@ type Config struct {
 	TokenMaxLifetime   time.Duration
 	SessionRetention   time.Duration
 	Environment        string
+	// MailDriver is "" (no email), smtp or log.
+	MailDriver   string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword logging.Secret
+	SMTPTLS      string
+	MailFrom     string
+	AdminURL     string
 }
 
 func Load() (Config, error) {
@@ -86,7 +102,7 @@ func Load() (Config, error) {
 		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
 		SessionEncryptionKey:   logging.Secret(os.Getenv("SESSION_ENCRYPTION_KEY")),
 		TOTPEncryptionKey:      logging.Secret(os.Getenv("TOTP_ENCRYPTION_KEY")),
-		TOTPIssuer:             getenv("TOTP_ISSUER", "Go CMS"),
+		TOTPIssuer:             getenv("TOTP_ISSUER", "Sill"),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
@@ -95,8 +111,11 @@ func Load() (Config, error) {
 		CDNPurgeMethod:         strings.ToUpper(getenv("CDN_PURGE_METHOD", "POST")),
 		CDNPurgeAuthHeader:     getenv("CDN_PURGE_AUTH_HEADER", "Authorization"),
 		CDNPurgeAuth:           logging.Secret(os.Getenv("CDN_PURGE_AUTH")),
-		CDNPurgeField:          getenv("CDN_PURGE_FIELD", "tags"),
 		CDNTagHeader:           getenv("CDN_TAG_HEADER", "Cache-Tag"),
+		CDNPurgeMode:           getenv("CDN_PURGE_MODE", "tags"),
+		CDNPurgeMaxURLs:        1000,
+		CDNPurgeAllURL:         logging.Secret(os.Getenv("CDN_PURGE_ALL_URL")),
+		CDNPurgeAllBody:        os.Getenv("CDN_PURGE_ALL_BODY"),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
@@ -123,6 +142,14 @@ func Load() (Config, error) {
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),
+		MailDriver:         os.Getenv("MAIL_DRIVER"),
+		SMTPHost:           os.Getenv("SMTP_HOST"),
+		SMTPPort:           587,
+		SMTPUsername:       os.Getenv("SMTP_USERNAME"),
+		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
+		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
+		MailFrom:           os.Getenv("MAIL_FROM"),
+		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -130,6 +157,21 @@ func Load() (Config, error) {
 			return c, errors.New("DEPLOY_DEBOUNCE: " + err.Error())
 		}
 		c.DeployDebounce = d
+	}
+	// Cloudflare's purge by tag takes 100 tags a request and its purge by URL
+	// takes 30 URLs in a "files" list.
+	c.CDNPurgeField, c.CDNPurgeBatch = getenv("CDN_PURGE_FIELD", "tags"), 100
+	if c.CDNPurgeMode == "urls" {
+		c.CDNPurgeField, c.CDNPurgeBatch = getenv("CDN_PURGE_FIELD", "files"), 30
+	}
+	for name, dst := range map[string]*int{"CDN_PURGE_BATCH": &c.CDNPurgeBatch, "CDN_PURGE_MAX_URLS": &c.CDNPurgeMaxURLs} {
+		if v := os.Getenv(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				return c, fmt.Errorf("%s must be a positive integer", name)
+			}
+			*dst = n
+		}
 	}
 	if v := os.Getenv("PAGE_CACHE_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -351,6 +393,27 @@ func Load() (Config, error) {
 			if strings.ContainsFunc(string(c.CDNPurgeAuth), func(r rune) bool { return r < ' ' || r == 0x7f }) {
 				return c, errors.New("CDN_PURGE_AUTH must not contain control characters")
 			}
+			switch c.CDNPurgeMode {
+			case "tags":
+			case "urls":
+				if os.Getenv("SITE_URL") == "" {
+					return c, errors.New("SITE_URL is required when CDN_PURGE_MODE=urls")
+				}
+				if strings.ContainsAny(c.SiteURL, "?#") {
+					return c, errors.New("SITE_URL must have no query or fragment when CDN_PURGE_MODE=urls")
+				}
+			default:
+				return c, errors.New("CDN_PURGE_MODE must be tags or urls")
+			}
+			if c.CDNPurgeAllURL != "" {
+				u, err := url.Parse(string(c.CDNPurgeAllURL))
+				if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+					return c, errors.New("CDN_PURGE_ALL_URL must be an absolute http(s) URL")
+				}
+			}
+			if c.CDNPurgeAllBody != "" && !json.Valid([]byte(c.CDNPurgeAllBody)) {
+				return c, errors.New("CDN_PURGE_ALL_BODY must be JSON")
+			}
 		case "webhook":
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
@@ -391,6 +454,41 @@ func Load() (Config, error) {
 	case "production", "development":
 	default:
 		return c, errors.New("APP_ENV must be production or development")
+	}
+	if v := os.Getenv("SMTP_PORT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > 65535 {
+			return c, errors.New("SMTP_PORT must be a port number")
+		}
+		c.SMTPPort = n
+	}
+	switch c.MailDriver {
+	case "":
+	case "log":
+		if c.Environment != "development" {
+			return c, errors.New("MAIL_DRIVER=log requires APP_ENV=development")
+		}
+	case "smtp":
+		if c.SMTPHost == "" {
+			return c, errors.New("SMTP_HOST is required when MAIL_DRIVER=smtp")
+		}
+		if c.SMTPTLS != "starttls" && c.SMTPTLS != "tls" {
+			return c, errors.New("SMTP_TLS must be starttls or tls")
+		}
+	default:
+		return c, fmt.Errorf("unknown MAIL_DRIVER %q (supported: smtp, log)", c.MailDriver)
+	}
+	if c.MailDriver != "" {
+		if a, err := mail.ParseAddress(c.MailFrom); err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
+			return c, fmt.Errorf("MAIL_FROM must be an email address when MAIL_DRIVER=%s", c.MailDriver)
+		}
+		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)
+		}
+	}
+	adminURL, err := url.Parse(c.AdminURL)
+	if err != nil || adminURL.Host == "" || (adminURL.Scheme != "http" && adminURL.Scheme != "https") || adminURL.User != nil || adminURL.RawQuery != "" || adminURL.Fragment != "" {
+		return c, errors.New("ADMIN_URL must be an absolute http(s) URL without credentials, query or fragment")
 	}
 	if c.WebhookAllowPrivate && c.Environment == "production" {
 		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")

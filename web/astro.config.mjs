@@ -8,9 +8,16 @@ const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
 const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";
 const mediaPublicURL = mediaPublicValue ? new URL(mediaPublicValue) : null;
-const remotePatterns = [{ protocol: mediaURL.protocol.slice(0, -1), hostname: mediaURL.hostname, port: mediaURL.port, pathname: "/media/**" }];
+// An empty port matches any port, so the scheme's default is written out.
+const remotePattern = (url, pathname) => ({
+  protocol: url.protocol.slice(0, -1),
+  hostname: url.hostname,
+  port: url.port || (url.protocol === "https:" ? "443" : "80"),
+  pathname,
+});
+const remotePatterns = [remotePattern(mediaURL, "/media/**")];
 if (mediaPublicURL) {
-  remotePatterns.push({ protocol: mediaPublicURL.protocol.slice(0, -1), hostname: mediaPublicURL.hostname, port: mediaPublicURL.port, pathname: "/**" });
+  remotePatterns.push(remotePattern(mediaPublicURL, "/**"));
 }
 
 // Astro excludes underscore-prefixed files in src/pages. Inject compatibility
@@ -39,6 +46,9 @@ export default defineConfig({
   site: siteURL.href,
   output,
   outDir,
+  // Static builds pass a directory that outlives each build's output, so
+  // images converted for one build are reused by the next.
+  ...(process.env.ASTRO_CACHE_DIR ? { cacheDir: process.env.ASTRO_CACHE_DIR } : {}),
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
   build: {
@@ -59,5 +69,7 @@ export default defineConfig({
     layout: "constrained",
     responsiveStyles: true,
     remotePatterns,
+    // Uploads are capped at 40 megapixels; anything larger is not decoded.
+    service: { entrypoint: "./src/lib/image-service.ts", config: { limitInputPixels: 40_000_000 } },
   },
 });

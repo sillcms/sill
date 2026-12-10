@@ -31,7 +31,7 @@ function AppShell() {
   return (
     <div className="shell">
       <header className="shell-header">
-        <span className="brand">CMS</span>
+        <span className="brand">Sill</span>
         <nav aria-label="Main" className="shell-nav">
           <Link to="/entries">Entries</Link>
           <Link to="/translations">Translations</Link>

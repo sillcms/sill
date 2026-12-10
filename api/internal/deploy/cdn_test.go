@@ -1,8 +1,11 @@
 package deploy_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -127,5 +130,132 @@ func TestCDNPurgeErrorsDoNotQuoteURL(t *testing.T) {
 		if strings.Contains(err.Error(), "url-secret") {
 			t.Fatalf("error %q quotes the purge URL", err)
 		}
+	}
+}
+
+type urlPurge struct {
+	path, body, contentType string
+}
+
+func urlCDN(t *testing.T) (*httptest.Server, *[]urlPurge) {
+	t.Helper()
+	var got []urlPurge
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+		}
+		got = append(got, urlPurge{path: r.URL.Path, body: string(body), contentType: r.Header.Get("Content-Type")})
+	}))
+	t.Cleanup(server.Close)
+	return server, &got
+}
+
+func pageURLs(n int) []string {
+	urls := make([]string, n)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://www.example.com/blog/post-%d/", i)
+	}
+	return urls
+}
+
+// urlPublisher purges by URL with batches of 30 and a cap of 70 URLs; a
+// non-empty purgeAll body also configures the purge-everything endpoint.
+func urlPublisher(server *httptest.Server, purgeAll string, urls []string) *deploy.CDNPurgePublisher {
+	s := deploy.CDNPurgeSettings{
+		URL: logging.Secret(server.URL + "/files"), Method: http.MethodPost, Field: "files", Batch: 30, MaxURLs: 70,
+		URLs: func(context.Context, []string) ([]string, error) { return urls, nil },
+	}
+	if purgeAll != "" {
+		s.PurgeAllURL = logging.Secret(server.URL + "/all")
+		s.PurgeAllBody = purgeAll
+	}
+	return deploy.NewCDNPurgePublisher(s)
+}
+
+func sentFiles(t *testing.T, got []urlPurge) (sizes []int, sent []string) {
+	t.Helper()
+	for _, req := range got {
+		if req.path != "/files" {
+			t.Fatalf("request to %s, want only /files", req.path)
+		}
+		var body map[string][]string
+		if err := json.Unmarshal([]byte(req.body), &body); err != nil {
+			t.Fatalf("body %q: %v", req.body, err)
+		}
+		sizes = append(sizes, len(body["files"]))
+		sent = append(sent, body["files"]...)
+	}
+	return sizes, sent
+}
+
+func TestCDNURLPurgeSendsExpandedURLsInBatches(t *testing.T) {
+	server, got := urlCDN(t)
+	var gotTags []string
+	p := deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+		URL: logging.Secret(server.URL + "/files"), Method: http.MethodPost, Field: "files", Batch: 30, MaxURLs: 100,
+		URLs: func(_ context.Context, tags []string) ([]string, error) { gotTags = tags; return pageURLs(65), nil },
+	})
+	if err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "entry:1", "list:post:en"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if strings.Join(gotTags, ",") != "entry:1,list:post:en" {
+		t.Fatalf("expanded tags = %v, want [entry:1 list:post:en]", gotTags)
+	}
+	sizes, sent := sentFiles(t, *got)
+	if fmt.Sprint(sizes) != "[30 30 5]" || strings.Join(sent, ",") != strings.Join(pageURLs(65), ",") {
+		t.Fatalf("batch sizes = %v, sent %d URLs, want [30 30 5] with every URL once in order", sizes, len(sent))
+	}
+}
+
+func TestCDNURLPurgeCallsPurgeAllForSiteTag(t *testing.T) {
+	server, got := urlCDN(t)
+	p := urlPublisher(server, `{"purge_everything":true}`, pageURLs(3))
+	if err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "site"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if len(*got) != 1 || (*got)[0].path != "/all" || (*got)[0].body != `{"purge_everything":true}` || (*got)[0].contentType != "application/json" {
+		t.Fatalf("requests = %+v, want one purge-everything call", *got)
+	}
+}
+
+func TestCDNURLPurgeOverCapCallsPurgeAll(t *testing.T) {
+	server, got := urlCDN(t)
+	p := deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+		URL: logging.Secret(server.URL + "/files"), Method: http.MethodPost, Field: "files", Batch: 30, MaxURLs: 70,
+		PurgeAllURL: logging.Secret(server.URL + "/all"),
+		URLs:        func(context.Context, []string) ([]string, error) { return pageURLs(71), nil },
+	})
+	if err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"lang:en"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if len(*got) != 1 || (*got)[0].path != "/all" || (*got)[0].body != "" || (*got)[0].contentType != "" {
+		t.Fatalf("requests = %+v, want one purge-everything call without a body", *got)
+	}
+}
+
+func TestCDNURLPurgeWithoutPurgeAllSendsCappedList(t *testing.T) {
+	server, got := urlCDN(t)
+	p := urlPublisher(server, "", pageURLs(100))
+	if err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"site"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	sizes, sent := sentFiles(t, *got)
+	if fmt.Sprint(sizes) != "[30 30 10]" || strings.Join(sent, ",") != strings.Join(pageURLs(70), ",") {
+		t.Fatalf("batch sizes = %v, want the first 70 URLs in [30 30 10]", sizes)
+	}
+}
+
+func TestCDNURLPurgeFailsWhenExpansionFails(t *testing.T) {
+	server, got := urlCDN(t)
+	p := deploy.NewCDNPurgePublisher(deploy.CDNPurgeSettings{
+		URL: logging.Secret(server.URL), Method: http.MethodPost, Field: "files", MaxURLs: 10,
+		URLs: func(context.Context, []string) ([]string, error) { return nil, errors.New("db down") },
+	})
+	if err := p.Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1"}}); err == nil {
+		t.Fatal("Publish succeeded although the URL expansion failed")
+	}
+	if len(*got) != 0 {
+		t.Fatalf("requests = %d, want none", len(*got))
 	}
 }

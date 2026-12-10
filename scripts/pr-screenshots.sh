@@ -13,7 +13,7 @@
 #   entries     admin   http://localhost:5173/entries    Entries list signed in as an administrator
 # "admin" pages are captured signed in. Set SCREENSHOT_EMAIL and SCREENSHOT_PASSWORD, or leave them
 # unset against a local admin and a local database (DATABASE_URL, else .env) and the script creates
-# screenshots@example.com with the cms CLI and gives it a fresh random password.
+# screenshots@example.com with the sill CLI and gives it a fresh random password.
 # Start the Astro dev server with its toolbar off (see skills/building-cms-site), or it is captured.
 # --dry-run captures without committing or pushing; the image folder is printed either way.
 set -euo pipefail
@@ -75,11 +75,11 @@ while read -r name kind url _ || [ -n "$name" ]; do
   fi
 done <"$list"
 
-cms() {
-  (cd "$root/api" && go run ./cmd/cms "$@")
+sill() {
+  (cd "$root/api" && go run ./cmd/sill "$@")
 }
 
-# The cms CLI migrates the database it opens and adds an administrator to it, so that database must
+# The sill CLI migrates the database it opens and adds an administrator to it, so that database must
 # be local too, not only the admin URL.
 create_local_user() {
   local email="$1" db_url="${DATABASE_URL:-}" env_file db_host
@@ -94,8 +94,8 @@ create_local_user() {
     echo "pr-screenshots: DATABASE_URL is not on localhost; set SCREENSHOT_EMAIL and SCREENSHOT_PASSWORD instead" >&2
     exit 1
   fi
-  if ! cms users list | awk 'NR > 1 { print $2 }' | grep -qxF "$email"; then
-    cms user create --email "$email" --name "Screenshots" --role administrator >/dev/null
+  if ! sill users list | awk 'NR > 1 { print $2 }' | grep -qxF "$email"; then
+    sill user create --email "$email" --name "Screenshots" --role administrator >/dev/null
   fi
 }
 
@@ -116,7 +116,7 @@ sign_in() {
     email=screenshots@example.com
     password="$(openssl rand -hex 16)"
     create_local_user "$email"
-    token="$(cms user reset-link --admin-url "$admin_origin" "$email" | sed -n 's/.*#token=//p')"
+    token="$(sill user reset-link --admin-url "$admin_origin" "$email" | sed -n 's/.*#token=//p')"
     [ -n "$token" ] || { echo "pr-screenshots: could not create a reset link for $email" >&2; exit 1; }
     jq -n --arg t "$token" --arg p "$password" '{token: $t, password: $p}' |
       curl -fsS -o /dev/null -H 'Content-Type: application/json' -H 'X-CMS-CSRF: 1' --data @- "$admin_origin/api/v1/admin/password-reset"
