@@ -276,6 +276,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		IdleTimeout:  idleTimeout,
 		BodyLimit:    bodyLimit,
 	})
+	server := app.Server()
+	server.Handler = privateBoundary(server.Handler, cfg.CDNTagHeader)
+	server.ErrorHandler = privateErrorBoundary(server.ErrorHandler, cfg.CDNTagHeader)
+	app.Use(markPreview)
 	app.Use(recoverMiddleware())
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
@@ -668,7 +672,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A tagged permanent redirect (a configured home's own address) is cached and
@@ -676,7 +680,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
@@ -757,7 +761,7 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		if tag := mediaTag(c.Query("href")); tag != "" {
 			entry.Tags = append(entry.Tags, tag)
 		}
-		_ = d.cache.Set(requestContext(c), key, entry)
+		d.store(c, key, entry)
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
 	}
 	if tag := mediaTag(c.Query("href")); tag != "" {
