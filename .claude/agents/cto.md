@@ -69,8 +69,8 @@ your Never list; those change only in their own sections, which are high.
 4. Check every merge rule in the policy: all required checks green (the branch need not be up to
    date, since the merge queue tests it on the latest `main`, but it must not conflict with
    `main`), a review by an organization member from the right model family that names the
-   recorded commit, and every blocking finding fixed or answered. A review or check of an earlier commit counts only under the
-   clean-merge exception in the policy's merge rule 4; check yourself that the chain ends at the
+   recorded commit, and every blocking finding fixed or answered. A review or check of an earlier
+   commit counts only under the clean-merge exception in the policy's merge rule 4; check yourself that the chain ends at the
    reviewed commit and that every commit on it passes all three tests, never just `git merge-tree`.
    Tier the recorded head as usual. Sensitive: also a security check that names the recorded commit
    (or an earlier one under the same exception), posted by an organization member: the
