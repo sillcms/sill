@@ -44,6 +44,7 @@ func TestToolsListAnnotations(t *testing.T) {
 	readOnly := map[string]bool{
 		"list_entries": true, "get_entry": true, "list_terms": true, "list_menus": true,
 		"get_menu": true, "list_redirects": true, "list_media": true, "list_revisions": true,
+		"search_entries": true,
 	}
 	additive := map[string]bool{"create_entry": true, "create_redirect": true}
 	destructive := map[string]bool{
