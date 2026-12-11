@@ -11,7 +11,7 @@ async function rawControls(): Promise<string[]> {
   for await (const file of new Glob('**/*.tsx').scan(src)) {
     if (file.startsWith('ui/')) continue;
     const text = await Bun.file(src + file).text();
-    for (const tag of text.match(/<(dialog|select)[\s>]/g) ?? []) found.push(`${file}: ${tag.trim()}`);
+    for (const tag of text.match(/<(dialog|select)[\s>/]/g) ?? []) found.push(`${file}: ${tag.trim()}`);
   }
   return found;
 }

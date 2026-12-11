@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useId, useImperativeHandle, useRef, useState } from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -157,11 +157,6 @@ export function BodyEditor({
     item.tabIndex = 0;
     item.focus();
   }
-
-  useEffect(() => {
-    const first = wrapRef.current?.querySelector<HTMLElement>('[role="toolbar"] select');
-    if (first) first.tabIndex = 0;
-  }, []);
 
   useImperativeHandle(
     ref,

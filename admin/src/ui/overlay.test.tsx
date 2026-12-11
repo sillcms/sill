@@ -9,7 +9,7 @@ type Props = { children?: ReactNode; onSubmit?: (e: { stopPropagation: () => voi
 function findPopup(node: ReactNode): Props | undefined {
   if (Array.isArray(node)) {
     for (const child of node) {
-      const hit = findPopup(child as ReactNode);
+      const hit = findPopup(child);
       if (hit) return hit;
     }
     return undefined;
