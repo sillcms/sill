@@ -4769,6 +4769,87 @@
         }
       }
     },
+    "/api/v1/admin/cache": {
+      "get": {
+        "operationId": "getCacheStatus",
+        "summary": "Page cache clear status",
+        "description": "Reports when the site cache was last cleared manually from the admin and by whom. Requires settings:manage.",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CacheStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/cache/clear": {
+      "post": {
+        "operationId": "clearCache",
+        "summary": "Clear all cached public pages",
+        "description": "Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "202": {
+            "description": "Cache clear queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CacheStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings": {
       "get": {
         "operationId": "getSettings",
@@ -14460,6 +14541,55 @@
             "minimum": 0,
             "maximum": 3650,
             "description": "Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked"
+          }
+        }
+      },
+      "CacheClearActor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        }
+      },
+      "CacheStatus": {
+        "type": "object",
+        "required": [
+          "last_cleared_at",
+          "last_cleared_by"
+        ],
+        "properties": {
+          "last_cleared_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the site cache was last cleared manually, or null if never cleared"
+          },
+          "last_cleared_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CacheClearActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator who last cleared the site cache, or null if never cleared or the user was deleted"
           }
         }
       }
