@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
-import { type AdminTerm, fetchEveryTerm, termTree } from './terms';
+import { type AdminTerm, fetchEveryTerm, termTree, withTags } from './terms';
 
 function term(id: string, parent_id?: string): AdminTerm {
   const t: AdminTerm = {
@@ -46,4 +46,13 @@ test('fetchEveryTerm reads every page up to the total', async () => {
   const got = await fetchEveryTerm('category', 'en', undefined, fetcher);
   expect(got.map((t) => t.id)).toEqual(all.map((t) => t.id));
   expect(offsets).toEqual(['0', '100', '200']);
+});
+
+test('withTags keeps the entry categories and replaces its tags', () => {
+  const current = [
+    { id: 'c1', taxonomy: 'category' as const },
+    { id: 't1', taxonomy: 'tag' as const },
+  ];
+  expect(withTags(current, ['t2', 't3'])).toEqual(['c1', 't2', 't3']);
+  expect(withTags(current, [])).toEqual(['c1']);
 });
