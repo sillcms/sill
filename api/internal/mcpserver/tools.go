@@ -28,6 +28,13 @@ type listEntriesInput struct {
 	Offset int    `json:"offset,omitempty"`
 }
 
+type searchEntriesInput struct {
+	Query string `json:"query"`
+	Lang  string `json:"lang,omitempty"`
+	Mode  string `json:"mode,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+
 type idInput struct {
 	ID string `json:"id"`
 }
@@ -106,6 +113,27 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 				f.AuthorID = &u.ID
 			}
 			return d.Store.ListAll(ctx, f)
+		})
+
+	addTool(server, &tools, "search_entries", "Search entries visible to the caller by keyword, best match first. Does not change the public site.", searchEntriesSchema, readOnly,
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchEntriesInput) ([]content.EntryHit, error) {
+			u, err := requireCapability(req, auth.CapEntriesRead)
+			if err != nil {
+				return nil, err
+			}
+			mode, err := content.ParseSearchMode(in.Mode)
+			if err != nil {
+				return nil, err
+			}
+			q := content.SearchQuery{Query: in.Query, Lang: in.Lang, Mode: mode, Limit: content.ClampSearchLimit(in.Limit)}
+			if !u.Has(auth.CapEntriesEditAny) {
+				q.AuthorID = &u.ID
+			}
+			var searcher content.Searcher = d.Store
+			if d.Search != nil {
+				searcher = d.Search
+			}
+			return searcher.SearchEntries(ctx, q)
 		})
 
 	addTool(server, &tools, "get_entry", "Read one entry visible to the caller. Does not change the public site.", idSchema, readOnly,
@@ -473,6 +501,13 @@ var listEntriesSchema = schema(map[string]any{
 	"limit":             map[string]any{"type": "integer", "description": "maximum entries to return; clamped to 100, default 50"},
 	"offset":            map[string]any{"type": "integer", "description": "entries to skip; default 0"},
 })
+
+var searchEntriesSchema = schema(map[string]any{
+	"query": stringSchema("words to find in titles and bodies; quoted phrases, OR and -word work as in web search"),
+	"lang":  stringSchema("optional language filter"),
+	"mode":  map[string]any{"type": "string", "enum": []string{string(content.SearchKeyword)}, "description": "search mode; only keyword for now, the default"},
+	"limit": map[string]any{"type": "integer", "description": "maximum results to return; clamped to 100, default 20"},
+}, "query")
 
 var listTermsSchema = schema(map[string]any{
 	"taxonomy": map[string]any{"type": "string", "enum": []string{"category", "tag"}, "description": "optional taxonomy filter"},
