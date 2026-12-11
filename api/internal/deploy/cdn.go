@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -124,7 +125,52 @@ func (p *CDNPurgePublisher) send(ctx context.Context, target logging.Secret, bod
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("cdn purge returned %d", resp.StatusCode)
+		return CDNStatusError{Code: resp.StatusCode}
 	}
 	return nil
+}
+
+// CDNStatusError is a purge request the CDN answered with a non-2xx status.
+type CDNStatusError struct {
+	Code int
+}
+
+func (e CDNStatusError) Error() string { return fmt.Sprintf("cdn purge returned %d", e.Code) }
+
+// Test sends one purge request for item, which should match nothing cached, to
+// check the purge URL and credentials.
+func (p *CDNPurgePublisher) Test(ctx context.Context, item string) error {
+	body, err := json.Marshal(map[string][]string{p.settings.Field: {item}})
+	if err != nil {
+		return fmt.Errorf("cdn purge: %w", err)
+	}
+	return p.send(ctx, p.settings.URL, body)
+}
+
+// CDNErrorClass names the kind of failure a purge request ended in, in words
+// safe to show an administrator: never the URL, credentials or response body.
+func CDNErrorClass(err error) string {
+	if se, ok := errors.AsType[CDNStatusError](err); ok {
+		switch {
+		case se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden:
+			return "unauthorized"
+		case se.Code == http.StatusNotFound:
+			return "not_found"
+		case se.Code == http.StatusTooManyRequests:
+			return "rate_limited"
+		case se.Code >= 500:
+			return "cdn_error"
+		case se.Code >= 300 && se.Code < 400:
+			return "redirected"
+		default:
+			return "rejected"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return "timeout"
+	}
+	return "unreachable"
 }

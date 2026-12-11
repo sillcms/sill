@@ -4773,7 +4773,7 @@
       "get": {
         "operationId": "getCacheStatus",
         "summary": "Page cache clear status",
-        "description": "Reports when the site cache was last cleared manually from the admin and by whom. Requires settings:manage.",
+        "description": "Reports when the site cache was last cleared manually from the admin and by whom, whether CDN purging is configured and turned on, and the latest deploy run. Requires settings:manage.",
         "tags": [
           "settings"
         ],
@@ -4840,6 +4840,117 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/cache/cdn": {
+      "put": {
+        "operationId": "setCDNPurge",
+        "summary": "Turn CDN purging on or off",
+        "description": "Stores whether publishes purge the CDN. The CDN URL and credentials stay in CDN_PURGE_* and are never read or written here. Queues no deploy: the flag changes no page. Requires settings:manage.",
+        "tags": [
+          "settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CacheStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/cache/cdn/test": {
+      "post": {
+        "operationId": "testCDNConnection",
+        "summary": "Test the CDN purge connection",
+        "description": "Sends one purge request for a tag or URL no page carries, with the configured credentials, and reports ok or an error class. Never returns the token, the URL or the CDN's response. Requires settings:manage. Rate-limited to once a minute.",
+        "tags": [
+          "settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "Test finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CDNTestResult"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -14569,7 +14680,8 @@
         "type": "object",
         "required": [
           "last_cleared_at",
-          "last_cleared_by"
+          "last_cleared_by",
+          "cdn"
         ],
         "properties": {
           "last_cleared_at": {
@@ -14590,6 +14702,92 @@
               }
             ],
             "description": "The administrator who last cleared the site cache, or null if never cleared or the user was deleted"
+          },
+          "cdn": {
+            "$ref": "#/components/schemas/CDNStatus"
+          }
+        }
+      },
+      "CDNStatus": {
+        "type": "object",
+        "required": [
+          "configured",
+          "enabled",
+          "last_purge"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "CDN_PURGE_URL is set and PUBLISHERS includes cdn"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Publishes purge the CDN; on until an administrator turns it off"
+          },
+          "last_purge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PurgeResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest deploy run, which carries the CDN purge, or null before the first"
+          }
+        }
+      },
+      "PurgeResult": {
+        "type": "object",
+        "required": [
+          "status",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "CDNTestResult": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "enum": [
+              "unauthorized",
+              "not_found",
+              "rate_limited",
+              "rejected",
+              "redirected",
+              "cdn_error",
+              "timeout",
+              "unreachable"
+            ],
+            "description": "Why the test failed; absent when ok"
           }
         }
       }

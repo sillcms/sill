@@ -1118,7 +1118,7 @@ export interface paths {
         };
         /**
          * Page cache clear status
-         * @description Reports when the site cache was last cleared manually from the admin and by whom. Requires settings:manage.
+         * @description Reports when the site cache was last cleared manually from the admin and by whom, whether CDN purging is configured and turned on, and the latest deploy run. Requires settings:manage.
          */
         get: operations["getCacheStatus"];
         put?: never;
@@ -1143,6 +1143,46 @@ export interface paths {
          * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.
          */
         post: operations["clearCache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn CDN purging on or off
+         * @description Stores whether publishes purge the CDN. The CDN URL and credentials stay in CDN_PURGE_* and are never read or written here. Queues no deploy: the flag changes no page. Requires settings:manage.
+         */
+        put: operations["setCDNPurge"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the CDN purge connection
+         * @description Sends one purge request for a tag or URL no page carries, with the configured credentials, and reports ok or an error class. Never returns the token, the URL or the CDN's response. Requires settings:manage. Rate-limited to once a minute.
+         */
+        post: operations["testCDNConnection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4053,6 +4093,31 @@ export interface components {
             last_cleared_at: string | null;
             /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
             last_cleared_by: components["schemas"]["CacheClearActor"] | null;
+            cdn: components["schemas"]["CDNStatus"];
+        };
+        CDNStatus: {
+            /** @description CDN_PURGE_URL is set and PUBLISHERS includes cdn */
+            configured: boolean;
+            /** @description Publishes purge the CDN; on until an administrator turns it off */
+            enabled: boolean;
+            /** @description The latest deploy run, which carries the CDN purge, or null before the first */
+            last_purge: components["schemas"]["PurgeResult"] | null;
+        };
+        PurgeResult: {
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        CDNTestResult: {
+            ok: boolean;
+            /**
+             * @description Why the test failed; absent when ok
+             * @enum {string}
+             */
+            error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
         };
     };
     responses: {
@@ -6935,6 +7000,67 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setCDNPurge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStatus"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testCDNConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test finished */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CDNTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

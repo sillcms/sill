@@ -151,6 +151,7 @@ POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/cache/clear 2
+POST /api/v1/admin/cache/cdn/test 2
 POST /api/v1/admin/languages 3
 POST /api/v1/admin/entries/:id/translation/up-to-date 2
 POST /api/v1/admin/backups 3
@@ -186,6 +187,7 @@ PUT /api/v1/admin/menus/:location/:lang 2
 PUT /api/v1/admin/terms/:id 2
 PUT /api/v1/admin/entries/:id/terms 2
 PUT /api/v1/admin/settings 2
+PUT /api/v1/admin/cache/cdn 2
 PUT /api/v1/admin/entries/:id 2
 PUT /api/v1/admin/entries/:id/assignees 2
 PUT /api/v1/admin/users/:id/role 2
