@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaListQuery, updateAlt, uploadMedia } from './media';
+import { type Media, mediaListQuery, saveMediaText, setFocalPoint, updateAlt, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -36,6 +36,8 @@ const item: Media = {
   created_at: '2026-12-09T10:00:00Z',
   url: '/media/a.png',
   folder_id: null,
+  focal_x: null,
+  focal_y: null,
 };
 const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
 
@@ -94,12 +96,39 @@ describe('uploadMedia', () => {
 });
 
 test('the list asks the server for the page and the search text', async () => {
+  const page = { data: [item], total: 51, total_bytes: 3 };
   const { calls, fetcher } = fakeFetch({
-    'GET /api/v1/admin/media?limit=50&offset=50&q=boat': json(200, { data: [item] }),
+    'GET /api/v1/admin/media?limit=50&offset=50&q=boat': json(200, page),
   });
   const data = await new QueryClient().fetchQuery(mediaListQuery({ page: 2, q: 'boat' }, fetcher));
-  expect(data).toEqual([item]);
+  expect(data).toEqual(page);
   expect(calls).toHaveLength(1);
+});
+
+test('the list sends the type, missing alt text and content language filters', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=0&type=image&missing_alt=true&lang=fr': json(200, { data: [], total: 0, total_bytes: 0 }),
+  });
+  await new QueryClient().fetchQuery(mediaListQuery({ page: 1, type: 'image', missingAlt: true, lang: 'fr' }, fetcher));
+  expect(calls).toHaveLength(1);
+});
+
+test('setFocalPoint sends the point, and null to go back to the centre', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'PATCH /api/v1/admin/media/m1': json(200, { data: { ...item, focal_x: 0.25, focal_y: 0.75 } }),
+  });
+  expect((await setFocalPoint('m1', { x: 0.25, y: 0.75 }, fetcher)).focal_x).toBe(0.25);
+  await setFocalPoint('m1', null, fetcher);
+  expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ focal_point: { x: 0.25, y: 0.75 } });
+  expect(JSON.parse(String(mustAt(calls, 1).body))).toEqual({ focal_point: null });
+});
+
+test('saveMediaText puts alt text and caption in the content language', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'PUT /api/v1/admin/media/m1/translations/fr': json(200, { data: { lang: 'fr', alt: 'Un bateau', caption: '', alt_fallback: false, caption_fallback: false } }),
+  });
+  expect((await saveMediaText('m1', 'fr', { alt: 'Un bateau', caption: '' }, fetcher)).alt).toBe('Un bateau');
+  expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'Un bateau', caption: '' });
 });
 
 test('updateAlt patches only the alt text', async () => {

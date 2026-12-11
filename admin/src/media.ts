@@ -1,29 +1,68 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
+import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError, type Fetcher } from './api';
 
 export type Media = components['schemas']['Media'];
+export type MediaDetail = components['schemas']['MediaDetail'];
+export type MediaUse = components['schemas']['MediaUse'];
+export type MediaText = components['schemas']['MediaText'];
+export type MediaUsage = operations['getMediaUsage']['responses'][200]['content']['application/json'];
 type SignedUpload = components['schemas']['SignedUpload'];
+export type MediaPage = { data: Media[]; total: number; total_bytes: number };
 
 export const MEDIA_PAGE_SIZE = 50;
 export const MEDIA_ACCEPT = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf';
 
-export type MediaFilters = { page: number; q?: string | undefined };
+export type MediaKind = 'image' | 'document';
+export type MediaFilters = {
+  page: number;
+  q?: string | undefined;
+  type?: MediaKind | undefined;
+  missingAlt?: boolean | undefined;
+  lang?: string | undefined;
+};
 
 export const mediaKeys = {
   all: ['media'] as const,
   lists: () => [...mediaKeys.all, 'list'] as const,
   list: (filters: MediaFilters) => [...mediaKeys.lists(), filters] as const,
+  detail: (id: string) => [...mediaKeys.all, 'detail', id] as const,
+  usage: (id: string) => [...mediaKeys.all, 'usage', id] as const,
+  text: (id: string, lang: string) => [...mediaKeys.all, 'text', id, lang] as const,
 };
+
+export function mediaListPath(filters: MediaFilters): string {
+  const q = new URLSearchParams({ limit: String(MEDIA_PAGE_SIZE), offset: String((filters.page - 1) * MEDIA_PAGE_SIZE) });
+  if (filters.q) q.set('q', filters.q);
+  if (filters.type) q.set('type', filters.type);
+  if (filters.missingAlt) q.set('missing_alt', 'true');
+  if (filters.lang) q.set('lang', filters.lang);
+  return `/media?${q}`;
+}
 
 export const mediaListQuery = (filters: MediaFilters, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.list(filters),
-    queryFn: async ({ signal }) => {
-      const q = new URLSearchParams({ limit: String(MEDIA_PAGE_SIZE), offset: String((filters.page - 1) * MEDIA_PAGE_SIZE) });
-      if (filters.q) q.set('q', filters.q);
-      return (await api<{ data: Media[] }>(`/media?${q}`, { signal }, fetcher)).data;
-    },
+    queryFn: ({ signal }) => api<MediaPage>(mediaListPath(filters), { signal }, fetcher),
+  });
+
+export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
+  queryOptions({
+    queryKey: mediaKeys.detail(id),
+    queryFn: async ({ signal }) => (await api<{ data: MediaDetail }>(`/media/${id}`, { signal }, fetcher)).data,
+  });
+
+export const mediaUsageQuery = (id: string, fetcher: Fetcher = fetch) =>
+  queryOptions({
+    queryKey: mediaKeys.usage(id),
+    queryFn: ({ signal }) => api<MediaUsage>(`/media/${id}/usage`, { signal }, fetcher),
+  });
+
+export const mediaTextQuery = (id: string, lang: string, fetcher: Fetcher = fetch) =>
+  queryOptions({
+    queryKey: mediaKeys.text(id, lang),
+    queryFn: async ({ signal }) =>
+      (await api<{ data: MediaText }>(`/media/${id}/translations/${encodeURIComponent(lang)}`, { signal }, fetcher)).data,
   });
 
 // With S3 storage the browser sends the bytes straight to the bucket; local
@@ -49,4 +88,27 @@ export async function uploadMedia(file: File, fetcher: Fetcher = fetch): Promise
 
 export function updateAlt(id: string, alt: string, fetcher: Fetcher = fetch) {
   return api<{ data: Media }>(`/media/${id}`, { method: 'PATCH', body: JSON.stringify({ alt }) }, fetcher).then((r) => r.data);
+}
+
+export type FocalPoint = { x: number; y: number };
+
+// null puts the focal point back at the centre.
+export function setFocalPoint(id: string, point: FocalPoint | null, fetcher: Fetcher = fetch) {
+  return api<{ data: Media }>(`/media/${id}`, { method: 'PATCH', body: JSON.stringify({ focal_point: point }) }, fetcher).then(
+    (r) => r.data,
+  );
+}
+
+// Saves alt text and caption in one language; the default language's text is
+// the one kept on the file itself.
+export function saveMediaText(id: string, lang: string, text: { alt: string; caption: string }, fetcher: Fetcher = fetch) {
+  return api<{ data: MediaText }>(
+    `/media/${id}/translations/${encodeURIComponent(lang)}`,
+    { method: 'PUT', body: JSON.stringify(text) },
+    fetcher,
+  ).then((r) => r.data);
+}
+
+export function deleteMedia(id: string, fetcher: Fetcher = fetch) {
+  return api<void>(`/media/${id}`, { method: 'DELETE' }, fetcher);
 }

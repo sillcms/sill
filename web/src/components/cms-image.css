@@ -25,3 +25,52 @@
   aspect-ratio: auto;
   object-fit: fill;
 }
+
+/* The focal point from focalClass, on a 5% grid. Themes that crop an image
+   with object-fit: cover keep this point in view. */
+.cms-focal-x-0 { --cms-focal-x: 0%; }
+.cms-focal-x-5 { --cms-focal-x: 5%; }
+.cms-focal-x-10 { --cms-focal-x: 10%; }
+.cms-focal-x-15 { --cms-focal-x: 15%; }
+.cms-focal-x-20 { --cms-focal-x: 20%; }
+.cms-focal-x-25 { --cms-focal-x: 25%; }
+.cms-focal-x-30 { --cms-focal-x: 30%; }
+.cms-focal-x-35 { --cms-focal-x: 35%; }
+.cms-focal-x-40 { --cms-focal-x: 40%; }
+.cms-focal-x-45 { --cms-focal-x: 45%; }
+.cms-focal-x-50 { --cms-focal-x: 50%; }
+.cms-focal-x-55 { --cms-focal-x: 55%; }
+.cms-focal-x-60 { --cms-focal-x: 60%; }
+.cms-focal-x-65 { --cms-focal-x: 65%; }
+.cms-focal-x-70 { --cms-focal-x: 70%; }
+.cms-focal-x-75 { --cms-focal-x: 75%; }
+.cms-focal-x-80 { --cms-focal-x: 80%; }
+.cms-focal-x-85 { --cms-focal-x: 85%; }
+.cms-focal-x-90 { --cms-focal-x: 90%; }
+.cms-focal-x-95 { --cms-focal-x: 95%; }
+.cms-focal-x-100 { --cms-focal-x: 100%; }
+.cms-focal-y-0 { --cms-focal-y: 0%; }
+.cms-focal-y-5 { --cms-focal-y: 5%; }
+.cms-focal-y-10 { --cms-focal-y: 10%; }
+.cms-focal-y-15 { --cms-focal-y: 15%; }
+.cms-focal-y-20 { --cms-focal-y: 20%; }
+.cms-focal-y-25 { --cms-focal-y: 25%; }
+.cms-focal-y-30 { --cms-focal-y: 30%; }
+.cms-focal-y-35 { --cms-focal-y: 35%; }
+.cms-focal-y-40 { --cms-focal-y: 40%; }
+.cms-focal-y-45 { --cms-focal-y: 45%; }
+.cms-focal-y-50 { --cms-focal-y: 50%; }
+.cms-focal-y-55 { --cms-focal-y: 55%; }
+.cms-focal-y-60 { --cms-focal-y: 60%; }
+.cms-focal-y-65 { --cms-focal-y: 65%; }
+.cms-focal-y-70 { --cms-focal-y: 70%; }
+.cms-focal-y-75 { --cms-focal-y: 75%; }
+.cms-focal-y-80 { --cms-focal-y: 80%; }
+.cms-focal-y-85 { --cms-focal-y: 85%; }
+.cms-focal-y-90 { --cms-focal-y: 90%; }
+.cms-focal-y-95 { --cms-focal-y: 95%; }
+.cms-focal-y-100 { --cms-focal-y: 100%; }
+
+:is([class*="cms-focal-x-"], [class*="cms-focal-y-"]) {
+  object-position: var(--cms-focal-x, 50%) var(--cms-focal-y, 50%);
+}

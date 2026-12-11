@@ -19,7 +19,7 @@ export function MediaPicker({
 }) {
   const [q, setQ] = useState('');
   const list = useQuery({ ...mediaListQuery({ page: 1, q: q.trim() || undefined }), enabled: open });
-  const images = (list.data ?? []).filter((m) => m.mime.startsWith('image/'));
+  const images = (list.data?.data ?? []).filter((m) => m.mime.startsWith('image/'));
 
   return (
     <Dialog

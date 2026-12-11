@@ -53,7 +53,11 @@ type Item struct {
 	UploadedBy *uuid.UUID `json:"uploaded_by"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FolderID   *uuid.UUID `json:"folder_id"`
-	URL        string     `json:"url"`
+	// FocalX and FocalY are the point kept in view when an image is cropped,
+	// from 0 to 1 across and down; both nil means the centre.
+	FocalX *float64 `json:"focal_x"`
+	FocalY *float64 `json:"focal_y"`
+	URL    string   `json:"url"`
 }
 
 // Text is the effective alt text and caption for one language. The fallback
@@ -69,6 +73,9 @@ type Text struct {
 	// public image blocks; they are empty when the file has none.
 	Blurhash      string `json:"-"`
 	DominantColor string `json:"-"`
+	// FocalX and FocalY are set only by TextsForStorageKeys, like Blurhash.
+	FocalX *float64 `json:"-"`
+	FocalY *float64 `json:"-"`
 }
 
 type Store struct {
@@ -175,7 +182,7 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := s.pool.Query(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y FROM media WHERE status='live' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +198,7 @@ func (s *Store) ListLocalized(ctx context.Context, limit, offset int, lang strin
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
-		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
 		WHERE m.status='live' ORDER BY m.created_at DESC,m.id DESC LIMIT $1 OFFSET $2`, limit, offset, lang, isDefault)
 	if err != nil {
@@ -215,7 +222,7 @@ func scanRows(rows pgx.Rows) ([]Item, error) {
 
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	var m Item
-	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id FROM media WHERE id=$1`, id), &m)
+	err := scan(s.pool.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,focal_x,focal_y FROM media WHERE id=$1`, id), &m)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -255,7 +262,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
-		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,'')
+		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
 		WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLang)
 	if err != nil {
@@ -265,7 +272,7 @@ func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang str
 	for rows.Next() {
 		var key string
 		var text Text
-		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor); err != nil {
+		if err := rows.Scan(&key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY); err != nil {
 			return nil, err
 		}
 		text.Lang = lang
@@ -379,7 +386,7 @@ func canManage(user *auth.User, owner *uuid.UUID) bool {
 type scanner interface{ Scan(...any) error }
 
 func scan(row scanner, m *Item) error {
-	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID)
+	err := row.Scan(&m.ID, &m.StorageKey, &m.Filename, &m.MIME, &m.Size, &m.Width, &m.Height, &m.Alt, &m.Caption, &m.SHA256, &m.UploadedBy, &m.CreatedAt, &m.FolderID, &m.FocalX, &m.FocalY)
 	m.URL = "/media/" + m.StorageKey
 	return err
 }

@@ -121,6 +121,10 @@ type Cover struct {
 	// Blurhash and DominantColor are nil for files without a placeholder.
 	Blurhash      *string `json:"blurhash,omitempty"`
 	DominantColor *string `json:"dominant_color,omitempty"`
+	// FocalX and FocalY are nil when the editor left the focal point at the
+	// centre.
+	FocalX *float64 `json:"focal_x,omitempty"`
+	FocalY *float64 `json:"focal_y,omitempty"`
 }
 
 // Author is the user an entry is assigned to. Name is the display name when
