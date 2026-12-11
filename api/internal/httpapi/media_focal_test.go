@@ -6,8 +6,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/media"
+	"gocms/api/internal/testdb"
 )
 
 // uploadedItem takes an upload's status and body and returns the created item.
@@ -57,9 +60,26 @@ func TestMediaFocalPoint(t *testing.T) {
 		t.Fatalf("alt = %q, a focal change must keep the alt text", got.Data.Alt)
 	}
 
-	for _, body := range []string{`{"focal_point":{"x":1.5,"y":0.5}}`, `{"focal_point":{"x":0.5,"y":-0.1}}`} {
+	for _, body := range []string{
+		`{"focal_point":{"x":1.5,"y":0.5}}`,
+		`{"focal_point":{"x":0.5,"y":-0.1}}`,
+		`{"focal_point":{"x":0.5}}`,
+		`{"focal_point":{"y":0.5}}`,
+		`{"focal_point":{}}`,
+	} {
 		if code, raw := request(t, app, http.MethodPatch, path, author, body); code != http.StatusUnprocessableEntity {
 			t.Fatalf("PATCH %s = %d %s, want 422", body, code, raw)
+		}
+	}
+
+	if got := focalOf(t, pool, item.ID); got != [2]float64{0.3, 0.7} {
+		t.Fatalf("focal after rejected patches = %v, want 0.3 0.7 unchanged", got)
+	}
+
+	// The check must reject a half-set pair, which a CHECK on NULL would pass.
+	for _, set := range []string{"focal_x=NULL", "focal_y=NULL"} {
+		if _, err := pool.Exec(t.Context(), `UPDATE media SET `+set+` WHERE id=$1`, item.ID); err == nil {
+			t.Fatalf("UPDATE media SET %s succeeded, want a check violation", set)
 		}
 	}
 
@@ -78,6 +98,23 @@ func TestMediaFocalPoint(t *testing.T) {
 	if code, _ := request(t, app, http.MethodPatch, path, other, `{"focal_point":{"x":0.1,"y":0.1}}`); code != http.StatusForbidden {
 		t.Fatalf("another author's focal change = %d, want 403", code)
 	}
+}
+
+// focalOf reads a file's stored focal point; NULL reads as -1.
+func focalOf(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) [2]float64 {
+	t.Helper()
+	var x, y *float64
+	if err := pool.QueryRow(t.Context(), `SELECT focal_x,focal_y FROM media WHERE id=$1`, id).Scan(&x, &y); err != nil {
+		t.Fatal(err)
+	}
+	out := [2]float64{-1, -1}
+	if x != nil {
+		out[0] = *x
+	}
+	if y != nil {
+		out[1] = *y
+	}
+	return out
 }
 
 func TestMediaListTypeAndMissingAltFilters(t *testing.T) {
@@ -126,46 +163,55 @@ func TestMediaListTypeAndMissingAltFilters(t *testing.T) {
 
 func TestMediaUsage(t *testing.T) {
 	app, pool, _ := mediaApp(t)
-	author := roleToken(t, pool, "author")
+	authorID := testdb.User(t, pool, "author")
+	author := ownerToken(t, pool, authorID)
+	otherID := testdb.User(t, pool, "author")
+	editor := roleToken(t, pool, "editor")
 	item := uploadedItem(t)(upload(t, app, author, "soup.png", opaquePNG(t)))
 	unused := uploadedItem(t)(upload(t, app, author, "unused.png", opaquePNG(t)))
-	insert := func(slug, status, body, seo string) uuid.UUID {
+	insert := func(slug, status, body, seo string, owner uuid.UUID) uuid.UUID {
 		t.Helper()
 		id := uuid.New()
-		if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id,type,slug,lang,translation_group,status,title,body,seo)
-			VALUES ($1,'post',$2,(SELECT code FROM languages WHERE is_default),$3,$4,$2,$5::jsonb,$6::jsonb)`,
-			id, slug, uuid.New(), status, body, seo); err != nil {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO entries (id,type,slug,lang,translation_group,status,title,body,seo,author_id)
+			VALUES ($1,'post',$2,(SELECT code FROM languages WHERE is_default),$3,$4,$2,$5::jsonb,$6::jsonb,$7)`,
+			id, slug, uuid.New(), status, body, seo, owner); err != nil {
 			t.Fatalf("insert entry %s: %v", slug, err)
 		}
 		return id
 	}
-	bodyEntry := insert("uses-in-body", "published", `[{"_type":"image","src":"`+item.URL+`","alt":""}]`, "{}")
-	shareEntry := insert("uses-as-share", "draft", "[]", `{"og_image":"https://example.test`+item.URL+`"}`)
-	coverEntry := insert("uses-as-cover", "draft", "[]", "{}")
+	imageBody := `[{"_type":"image","src":"` + item.URL + `","alt":""}]`
+	bodyEntry := insert("uses-in-body", "published", imageBody, "{}", authorID)
+	shareEntry := insert("uses-as-share", "draft", "[]", `{"og_image":"https://example.test`+item.URL+`"}`, authorID)
+	coverEntry := insert("uses-as-cover", "draft", "[]", "{}", authorID)
 	if _, err := pool.Exec(t.Context(), `UPDATE entries SET cover_media_id=$1 WHERE id=$2`, item.ID, coverEntry); err != nil {
 		t.Fatal(err)
 	}
+	// A published entry whose saved, unpublished edit adds the image.
+	draftEntry := insert("uses-in-draft", "published", "[]", "{}", authorID)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO entry_drafts (entry_id,type,slug,lang,title,body)
+		SELECT id,type,slug,lang,'Draft title',$2::jsonb FROM entries WHERE id=$1`, draftEntry, imageBody); err != nil {
+		t.Fatal(err)
+	}
+	othersEntry := insert("someone-elses", "draft", imageBody, "{}", otherID)
 
-	usage := func(id uuid.UUID) map[uuid.UUID]media.Use {
+	usage := func(token string, id uuid.UUID) (map[uuid.UUID]media.Use, int) {
 		t.Helper()
-		code, raw := request(t, app, http.MethodGet, "/api/v1/admin/media/"+id.String()+"/usage", author, "")
+		code, raw := request(t, app, http.MethodGet, "/api/v1/admin/media/"+id.String()+"/usage", token, "")
 		if code != http.StatusOK {
 			t.Fatalf("usage = %d %s", code, raw)
 		}
-		var out struct {
-			Data []media.Use `json:"data"`
-		}
+		var out media.Usage
 		if err := json.Unmarshal(raw, &out); err != nil {
 			t.Fatal(err)
 		}
 		uses := map[uuid.UUID]media.Use{}
-		for _, u := range out.Data {
+		for _, u := range out.Uses {
 			uses[u.EntryID] = u
 		}
-		return uses
+		return uses, out.Hidden
 	}
-	uses := usage(item.ID)
-	want := map[uuid.UUID]string{bodyEntry: "body", shareEntry: "share image", coverEntry: "cover"}
+	uses, hidden := usage(author, item.ID)
+	want := map[uuid.UUID]string{bodyEntry: "body", shareEntry: "share image", coverEntry: "cover", draftEntry: "body"}
 	if len(uses) != len(want) {
 		t.Fatalf("usage = %+v, want %d entries", uses, len(want))
 	}
@@ -177,10 +223,32 @@ func TestMediaUsage(t *testing.T) {
 	if uses[bodyEntry].Status != "published" {
 		t.Errorf("body entry status = %q, want published", uses[bodyEntry].Status)
 	}
-	if got := usage(unused.ID); len(got) != 0 {
-		t.Fatalf("unused file usage = %+v, want none", got)
+	if uses[draftEntry].Title != "Draft title" {
+		t.Errorf("draft entry title = %q, want the saved draft's title", uses[draftEntry].Title)
+	}
+	if _, ok := uses[othersEntry]; ok || hidden != 1 {
+		t.Errorf("author sees another author's entry = %v, hidden = %d; want it hidden and counted once", ok, hidden)
+	}
+
+	uses, hidden = usage(editor, item.ID)
+	if _, ok := uses[othersEntry]; !ok || hidden != 0 || len(uses) != len(want)+1 {
+		t.Errorf("editor usage = %+v, hidden %d; want every entry and none hidden", uses, hidden)
+	}
+
+	if got, hidden := usage(author, unused.ID); len(got) != 0 || hidden != 0 {
+		t.Fatalf("unused file usage = %+v hidden %d, want none", got, hidden)
 	}
 	if code, _ := request(t, app, http.MethodGet, "/api/v1/admin/media/"+uuid.NewString()+"/usage", author, ""); code != http.StatusNotFound {
 		t.Fatalf("usage of a missing file = %d, want 404", code)
 	}
+}
+
+// ownerToken creates an API token for an existing user.
+func ownerToken(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) string {
+	t.Helper()
+	token, _, err := auth.NewStore(pool).CreateToken(t.Context(), userID, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
 }

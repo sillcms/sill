@@ -1,5 +1,6 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
+import type { MediaUse } from './media';
 import {
   focalFromKey,
   focalFromPointer,
@@ -11,6 +12,7 @@ import {
   tileMeta,
   uploadProgress,
   usageSummary,
+  deleteWarning,
 } from './media-library';
 
 test('formatBytes reads like a file manager', () => {
@@ -65,4 +67,25 @@ test('summaries count in words', () => {
   expect(usageSummary(3)).toBe('Used in 3 places');
   expect(libraryTotals(1, 2048)).toBe('1 file · 2 KB');
   expect(libraryTotals(48, 212 * 1024 * 1024)).toBe('48 files · 212 MB');
+});
+
+test('the delete warning never calls unknown usage unused', () => {
+  const use = (status: MediaUse['status']): MediaUse => ({
+    entry_id: 'e',
+    title: 'T',
+    type: 'post',
+    lang: 'en',
+    status,
+    slot: 'cover',
+    updated_at: '2026-12-01T00:00:00Z',
+  });
+  expect(deleteWarning(undefined)).toContain("Couldn't check");
+  expect(deleteWarning(undefined)).not.toContain('No entry uses');
+  expect(deleteWarning({ data: [], hidden: 0 })).toBe('No entry uses this file. This cannot be undone.');
+  expect(deleteWarning({ data: [], hidden: 2 })).toBe(
+    "Used in 2 places, 2 of them in entries you can't open. Those entries will show a broken image.",
+  );
+  expect(deleteWarning({ data: [use('published'), use('draft')], hidden: 0 })).toBe(
+    'Used in 2 places, 1 of them published. Those entries will show a broken image.',
+  );
 });

@@ -361,7 +361,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.Us
 	if p.Alt == nil && p.Caption == nil && !p.SetFolder && !p.Focal.Set {
 		return Item{}, ValidationError{Msg: "alt, caption, folder_id or focal_point is required"}
 	}
-	if err := validateFocal(p.Focal.Point); err != nil {
+	if err := validateFocal(p.Focal); err != nil {
 		return Item{}, err
 	}
 	current, err := s.Get(ctx, id)

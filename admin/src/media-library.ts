@@ -1,4 +1,4 @@
-import type { FocalPoint, Media, MediaUse } from './media';
+import type { FocalPoint, Media, MediaUsage, MediaUse } from './media';
 
 // "2.4 MB" from a byte count, in the units people read on a file manager.
 export function formatBytes(bytes: number): string {
@@ -90,6 +90,18 @@ export function slotLabel(slot: MediaUse['slot']): string {
 export function usageSummary(count: number): string {
   if (count === 0) return 'Not used in any entry';
   return `Used in ${count} ${count === 1 ? 'place' : 'places'}`;
+}
+
+// The delete confirmation's warning. Usage that has not loaded, or failed to,
+// is unknown, so it never reads as "no entry uses this file". Entries the
+// editor may not open still count.
+export function deleteWarning(usage: MediaUsage | undefined): string {
+  if (!usage) return "Couldn't check which entries use this file. Any that do will show a broken image. This cannot be undone.";
+  const count = usage.data.length + usage.hidden;
+  if (count === 0) return 'No entry uses this file. This cannot be undone.';
+  const live = usage.data.filter((u) => u.status === 'published').length;
+  const hidden = usage.hidden ? `, ${usage.hidden} of them in entries you can't open` : '';
+  return `${usageSummary(count)}${live ? `, ${live} of them published` : ''}${hidden}. Those entries will show a broken image.`;
 }
 
 export type UploadState = { name: string; status: 'waiting' | 'uploading' | 'done' | 'failed'; error?: string };

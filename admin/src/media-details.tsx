@@ -11,6 +11,7 @@ import {
   type FocalPoint,
   type MediaDetail,
   type MediaText,
+  type MediaUsage,
   type MediaUse,
   mediaDetailQuery,
   mediaKeys,
@@ -20,6 +21,7 @@ import {
   setFocalPoint,
 } from './media';
 import {
+  deleteWarning,
   dimensions,
   focalFromKey,
   focalFromPointer,
@@ -95,7 +97,7 @@ export function MediaDetails({ id, lang, onClose }: { id: string; lang: string; 
           </Button>
         </div>
       ) : (
-        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} uses={usage.data} onDeleted={onClose} />
+        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} usage={usage.data} usageFailed={usage.isError} onDeleted={onClose} />
       )}
     </aside>
   );
@@ -105,13 +107,15 @@ function DetailsBody({
   item,
   text,
   lang,
-  uses,
+  usage,
+  usageFailed,
   onDeleted,
 }: {
   item: MediaDetail;
   text: MediaText;
   lang: string;
-  uses: MediaUse[] | undefined;
+  usage: MediaUsage | undefined;
+  usageFailed: boolean;
   onDeleted: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -217,7 +221,7 @@ function DetailsBody({
         </dd>
       </dl>
 
-      <Usage uses={uses} />
+      <Usage usage={usage} failed={usageFailed} />
 
       <div className="ml-actions">
         <Button size="sm" onClick={() => copyAddress(item.url)}>
@@ -228,7 +232,7 @@ function DetailsBody({
           <Download size={14} className="ui-icon" aria-hidden />
           Download
         </a>
-        <DeleteFile item={item} uses={uses} onDeleted={onDeleted} />
+        <DeleteFile item={item} usage={usage} onDeleted={onDeleted} />
       </div>
     </form>
   );
@@ -311,11 +315,12 @@ function FocalPicker({ src, value, onChange }: { src: string; value: FocalPoint;
   );
 }
 
-function Usage({ uses }: { uses: MediaUse[] | undefined }) {
-  if (!uses) return <p className="ml-usage-h">Checking where this file is used…</p>;
+function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boolean }) {
+  if (!usage) return <p className="ml-usage-h">{failed ? "Couldn't check where this file is used." : 'Checking where this file is used…'}</p>;
+  const uses = usage.data;
   return (
     <section className="ml-usage" aria-label="Where this file is used">
-      <h3 className="ml-usage-h">{usageSummary(uses.length)}</h3>
+      <h3 className="ml-usage-h">{usageSummary(uses.length + usage.hidden)}</h3>
       {uses.length > 0 && (
         <ul>
           {uses.map((u) => (
@@ -329,11 +334,12 @@ function Usage({ uses }: { uses: MediaUse[] | undefined }) {
           ))}
         </ul>
       )}
+      {usage.hidden > 0 && <p className="ml-use-slot">{usage.hidden === 1 ? '1 entry' : `${usage.hidden} entries`} you can't open also use it.</p>}
     </section>
   );
 }
 
-function DeleteFile({ item, uses, onDeleted }: { item: MediaDetail; uses: MediaUse[] | undefined; onDeleted: () => void }) {
+function DeleteFile({ item, usage, onDeleted }: { item: MediaDetail; usage: MediaUsage | undefined; onDeleted: () => void }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const remove = useMutation({
@@ -346,7 +352,6 @@ function DeleteFile({ item, uses, onDeleted }: { item: MediaDetail; uses: MediaU
       onDeleted();
     },
   });
-  const live = uses?.filter((u) => u.status === 'published').length ?? 0;
   return (
     <Dialog
       open={open}
@@ -359,11 +364,7 @@ function DeleteFile({ item, uses, onDeleted }: { item: MediaDetail; uses: MediaU
         </Button>
       }
       title={`Delete ${item.filename}?`}
-      description={
-        uses && uses.length > 0
-          ? `${usageSummary(uses.length)}${live ? `, ${live} of them published` : ''}. Those entries will show a broken image.`
-          : 'No entry uses this file. This cannot be undone.'
-      }
+      description={deleteWarning(usage)}
       footer={
         <>
           <DialogClose>

@@ -471,7 +471,7 @@ export interface paths {
         };
         /**
          * List the entries that use a file
-         * @description Saved entries that show the file as their cover, in their body or as their share image, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Unsaved drafts are not read.
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
          */
         get: operations["getMediaUsage"];
         put?: never;
@@ -5119,6 +5119,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["MediaUse"][];
+                        /** @description Entries that use the file but the caller may not open. */
+                        hidden: number;
                     };
                 };
             };

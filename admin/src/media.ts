@@ -1,11 +1,12 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
+import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import { api, ApiError, type Fetcher } from './api';
 
 export type Media = components['schemas']['Media'];
 export type MediaDetail = components['schemas']['MediaDetail'];
 export type MediaUse = components['schemas']['MediaUse'];
 export type MediaText = components['schemas']['MediaText'];
+export type MediaUsage = operations['getMediaUsage']['responses'][200]['content']['application/json'];
 type SignedUpload = components['schemas']['SignedUpload'];
 export type MediaPage = { data: Media[]; total: number; total_bytes: number };
 
@@ -54,7 +55,7 @@ export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
 export const mediaUsageQuery = (id: string, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.usage(id),
-    queryFn: async ({ signal }) => (await api<{ data: MediaUse[] }>(`/media/${id}/usage`, { signal }, fetcher)).data,
+    queryFn: ({ signal }) => api<MediaUsage>(`/media/${id}/usage`, { signal }, fetcher),
   });
 
 export const mediaTextQuery = (id: string, lang: string, fetcher: Fetcher = fetch) =>

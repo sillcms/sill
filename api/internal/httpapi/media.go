@@ -248,11 +248,12 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		uses, err := d.Media.Usage(c.Context(), id)
+		u, _ := auth.UserFromContext(c)
+		usage, err := d.Media.Usage(c.Context(), id, u)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": uses})
+		return c.JSON(usage)
 	})
 	adm.Get("/media/:id/translations/:lang", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
