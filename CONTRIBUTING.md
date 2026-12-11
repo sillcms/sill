@@ -50,8 +50,9 @@ prefixes. Add a body when the why is not obvious.
 - **Lint:** the `check` job also runs golangci-lint (config in `api/.golangci.yml`) and fails only
   on issues in lines the pull request changes. Run the same check locally from `api/`:
   `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
-- **Review:** a model or person other than the author reviews the change, and the review is posted
-  on the pull request. Fix each finding, or answer it with the reason it is not a bug.
+- **Review:** a reviewer from a model family other than the builder's reviews the change (Fable for
+  process text), and the review is posted on the pull request and names the commit it reviewed. Fix
+  each finding, or answer it with the reason it is not a bug.
 
 ## Merging
 
@@ -61,8 +62,8 @@ deleted.
 | Change | Who merges |
 | --- | --- |
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
-| A database migration, a dependency change, or process docs (skills, agents, `AGENTS.md`, this file) | the `cto` subagent |
-| Login, sessions or tokens, the front door or public API (`sitecache`), deploy (Dockerfiles, compose) | the owner |
+| A database migration, a dependency change, or process docs (skills, other agents, `AGENTS.md`, this file) | the `cto` subagent |
+| Login, sessions, tokens and passwords; previews, backups and secrets; the front door (`sitecache`), the public API and redirects; deploy (Dockerfiles, compose); workflows and the scripts they run; the `cto` agent, Claude Code settings and hooks, and the decision policy; any pull request from a fork | the owner |
 
 [docs/decision-policy.md](docs/decision-policy.md) lists the exact paths for each tier.
 
