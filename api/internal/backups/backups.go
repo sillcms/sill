@@ -307,8 +307,12 @@ func (s *Store) Create(ctx context.Context, userID uuid.UUID) (Backup, error) {
 }
 
 func (s *Store) queueBackup(ctx context.Context, tx pgx.Tx, kind string, userID uuid.UUID) (Backup, error) {
+	id, err := db.NewID()
+	if err != nil {
+		return Backup{}, err
+	}
 	b, err := scanBackup(tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by) VALUES ($1, $2, $3) RETURNING `+backupCols,
-		uuid.New(), kind, nilIfZero(userID)))
+		id, kind, nilIfZero(userID)))
 	if err != nil {
 		return Backup{}, err
 	}
@@ -545,8 +549,12 @@ func (s *Store) Drill(ctx context.Context, userID uuid.UUID, id *uuid.UUID) (Run
 }
 
 func (s *Store) queueRun(ctx context.Context, tx pgx.Tx, kind string, backupID, userID uuid.UUID, force bool) (Run, error) {
+	id, err := db.NewID()
+	if err != nil {
+		return Run{}, err
+	}
 	r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO restore_drills (id, kind, backup_id, created_by)
-		VALUES ($1, $2, $3, $4) RETURNING `+runCols, uuid.New(), kind, backupID, nilIfZero(userID)))
+		VALUES ($1, $2, $3, $4) RETURNING `+runCols, id, kind, backupID, nilIfZero(userID)))
 	if err != nil {
 		return Run{}, err
 	}

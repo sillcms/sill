@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
 )
 
 // ArchivePageSize must match PAGE_SIZE in web/src/lib/pagination.ts.
@@ -121,7 +123,9 @@ func RecordLanguageMoveTx(ctx context.Context, tx pgx.Tx, before, after []Langua
 		if err != nil {
 			return err
 		}
-		queueMoves(b, patterns, moves)
+		if err := queueMoves(b, patterns, moves); err != nil {
+			return err
+		}
 	}
 	if b.Len() == 0 {
 		return nil
@@ -221,7 +225,7 @@ func languageMoves(ctx context.Context, tx pgx.Tx, changed []string, before, aft
 	return moves, nil
 }
 
-func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) {
+func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) error {
 	tos := map[string]bool{}
 	served := []string{}
 	for _, m := range moves {
@@ -239,11 +243,16 @@ func queueMoves(b *pgx.Batch, patterns *Table, moves []addressMove) {
 		// As in RecordTermMoveTx, a row owned by something else at the old
 		// address, or a pattern covering it, already decided what it serves.
 		_, _, shadowed := patterns.Lookup(m.from)
+		id, err := db.NewID()
+		if err != nil {
+			return err
+		}
 		b.Queue(`INSERT INTO redirects (id, source_path, target, status, entry_id, term_id)
 			SELECT $2::uuid, $1, $3, 301, $4::uuid, $5::uuid
 			WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $6::boolean
 			ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
 			WHERE redirects.entry_id = EXCLUDED.entry_id OR redirects.term_id = EXCLUDED.term_id`,
-			m.from, uuid.New(), m.to, m.entryID, m.termID, shadowed)
+			m.from, id, m.to, m.entryID, m.termID, shadowed)
 	}
+	return nil
 }

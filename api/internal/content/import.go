@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/redirects"
 )
 
@@ -116,16 +117,23 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	} else if err != nil {
 		return Entry{}, false, err
 	}
-	group := uuid.New()
+	group, err := db.NewID()
+	if err != nil {
+		return Entry{}, false, err
+	}
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Entry{}, false, err
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
 		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13)
 		RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
+		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
 		in.CoverMediaID.ID, *in.Excerpt))
 	return e, dropped, mapErr(err)
 }

@@ -143,8 +143,12 @@ func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (
 	if err := validateUserInput(email, name, role); err != nil {
 		return User{}, err
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return User{}, err
+	}
 	u, err := scanUser(s.pool.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
-		VALUES ($1, $2, $3, $4) RETURNING `+userCols, uuid.New(), email, name, string(role)))
+		VALUES ($1, $2, $3, $4) RETURNING `+userCols, id, email, name, string(role)))
 	return u, mapErr(err)
 }
 
