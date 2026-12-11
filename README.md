@@ -77,7 +77,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | --- | --- |
 | **Content** | Posts and pages in many languages, Portable Text bodies, drafts with autosave, scheduled publishing and scheduled changes to live entries, revisions with restore, categories and tags, nested menus per language, full-text search per language |
 | **Admin** | React admin app with session sign-in, an entries list with filters and a block editor |
-| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role (API only, and off until `TWO_FACTOR_ENABLED=true`); session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed; in-app notifications with email over SMTP, per-event opt-out and quiet hours (`MAIL_DRIVER`) |
+| **Users and security** | Administrator, editor, author and contributor roles with WordPress-style capabilities; argon2id passwords with an optional breach check; two-step verification with recovery codes, enforceable per role (API only, and off until `TWO_FACTOR_ENABLED=true`); single sign-on with Google or any OpenID Connect provider (`OIDC_ISSUER_URL`), with allowed email domains, a default role for new users or invite-only; session list and revoke with idle and absolute timeouts; per-user API tokens stored hashed; in-app notifications with email over SMTP, per-event opt-out and quiet hours (`MAIL_DRIVER`) |
 | **SEO** | Per-language sitemaps with `hreflang`, canonical URLs, Open Graph and Twitter cards, SEO per category and tag, RSS per language, managed redirects (301, 302, 307, 410, 451) with patterns, automatic 301s when a URL changes, and a 404 log with redirect suggestions |
 | **Delivery** | Page cache with purge by tag, ETags and stale-if-error; pluggable publishers (`cache`, `webhook`, `static`); outgoing webhooks; readiness checks and cache and render metrics |
 | **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
@@ -85,7 +85,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
 | **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
-Coming next: passkeys, single sign-on, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
+Coming next: passkeys, plugins, the WordPress importer and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
 
 ## Themes
 

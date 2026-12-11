@@ -179,7 +179,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
-	locked, err := s.lockedOut(ctx, email, meta.ClientKey)
+	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -226,24 +226,9 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, errPasswordHashChanged
 			}
 		}
-		var totpEnabled, roleRequired bool
-		if s.totpCipher != nil {
-			if err := tx.QueryRow(ctx, `SELECT
-				EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
-				EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
-				u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
-				return outcome{}, err
-			}
-		}
-		state := "verified"
-		secondFactor := ""
-		switch {
-		case totpEnabled:
-			state = "pending_verification"
-			secondFactor = SecondFactorVerification
-		case roleRequired:
-			state = "pending_enrollment"
-			secondFactor = SecondFactorEnrollment
+		state, secondFactor, err := s.secondFactorState(ctx, tx, u)
+		if err != nil {
+			return outcome{}, err
 		}
 		proof := signInProof{passwordHash: *hash}
 		if upgradedHash != "" {
@@ -266,6 +251,28 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
 }
 
+// secondFactorState returns the session state a sign-in for u starts in and
+// the second factor it still needs: verification when u has two-step
+// verification on, enrollment when u's role requires it, or neither.
+func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, u User) (state, secondFactor string, err error) {
+	var totpEnabled, roleRequired bool
+	if s.totpCipher != nil {
+		if err := tx.QueryRow(ctx, `SELECT
+			EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
+			EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
+			u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
+			return "", "", err
+		}
+	}
+	switch {
+	case totpEnabled:
+		return "pending_verification", SecondFactorVerification, nil
+	case roleRequired:
+		return "pending_enrollment", SecondFactorEnrollment, nil
+	}
+	return "verified", "", nil
+}
+
 func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
 		WHERE s.user_id = $1
@@ -277,14 +284,16 @@ func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) err
 
 // signInProof is what a sign-in verified before its transaction began: the
 // password hash the password matched, or the passkey that signed the assertion.
-// Exactly one is set.
+// At most one is set; neither is set for a single sign-on, which the identity
+// provider vouched for.
 type signInProof struct {
 	passwordHash string
 	passkeyID    uuid.UUID
 }
 
 // insertLoginSession must run before a sign-in's transaction takes any other
-// lock, apart from a password hash upgrade on the same row. It takes a share lock on the user's row,
+// lock, apart from one on the same user row (a password hash upgrade, or single
+// sign-on finding or linking the account). It takes a share lock on the user's row,
 // which waits out a password change, reset or deactivation in flight (see
 // revokeSignIns and DeactivateUser). A later statement then checks, against
 // what that change committed, that the user is still active and that proof

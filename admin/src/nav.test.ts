@@ -26,6 +26,11 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
+  test('only an administrator sees security settings', () => {
+    expect(ids('administrator')).toContain('security');
+    expect(ids('editor')).not.toContain('security');
+  });
+
   test('an author sees neither users nor redirects', () => {
     expect(ids('author')).not.toContain('users');
     expect(ids('author')).not.toContain('redirects');

@@ -2028,6 +2028,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether single sign-on is configured, and the provider's name for the sign-in button */
+        get: operations["getOIDCProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider
+         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.
+         */
+        get: operations["startOIDCSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable.
+         */
+        get: operations["finishOIDCSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/session/passkey/begin": {
         parameters: {
             query?: never;
@@ -2340,6 +2397,24 @@ export interface paths {
         put?: never;
         /** Replace the user's recovery codes and return the new plaintext set once */
         post: operations["regenerateRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/oidc-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the single sign-on provider and policy */
+        get: operations["getOIDCPolicy"];
+        /** Replace the single sign-on policy */
+        put: operations["putOIDCPolicy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3760,6 +3835,41 @@ export interface components {
             /** @description otpauth:// URI to scan or enter in an authenticator app; returned only when enrollment starts */
             uri: string;
             recovery_codes: string[];
+        };
+        OIDCProvider: {
+            enabled: boolean;
+            /** @description Provider name for the sign-in button; empty when single sign-on is off. */
+            name: string;
+        };
+        OIDCPolicyInput: {
+            /** @description Email domains that may sign in; empty allows any. */
+            allowed_domains: string[];
+            /**
+             * @description Role of accounts created at their first sign-in.
+             * @enum {string}
+             */
+            default_role: "editor" | "author" | "contributor";
+            /** @description Only existing accounts may sign in; none are created. */
+            invite_only: boolean;
+            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            link_verified_email: boolean;
+        };
+        OIDCSettings: {
+            /** @description Provider name from the server configuration; empty when single sign-on is off. */
+            provider: string;
+            /** @description Email domains that may sign in; empty allows any. */
+            allowed_domains: string[];
+            /**
+             * @description Role of accounts created at their first sign-in.
+             * @enum {string}
+             */
+            default_role: "editor" | "author" | "contributor";
+            /** @description Only existing accounts may sign in; none are created. */
+            invite_only: boolean;
+            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            link_verified_email: boolean;
+            /** Format: date-time */
+            updated_at: string;
         };
         TwoFactorPolicy: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
@@ -8711,6 +8821,79 @@ export interface operations {
             };
         };
     };
+    getOIDCProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCProvider"];
+                    };
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startOIDCSignIn: {
+        parameters: {
+            query?: {
+                /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
+                redirect?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    finishOIDCSignIn: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     beginPasskeyLogin: {
         parameters: {
             query?: never;
@@ -9486,6 +9669,62 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getOIDCPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCSettings"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putOIDCPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OIDCPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCSettings"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

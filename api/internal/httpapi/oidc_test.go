@@ -1,0 +1,160 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/auth/oidctest"
+	"gocms/api/internal/httpapi"
+)
+
+func oidcApp(t *testing.T) (*fiber.App, *oidctest.Provider) {
+	t.Helper()
+	p := oidctest.New(t)
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Auth.PutOIDCPolicy(t.Context(), auth.OIDCPolicy{DefaultRole: auth.RoleContributor}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	return app, p
+}
+
+func oidcGet(t *testing.T, app *fiber.App, target string, cookies ...*http.Cookie) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", target, err)
+	}
+	return resp
+}
+
+func responseCookie(resp *http.Response, name string) *http.Cookie {
+	for _, c := range resp.Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestOIDCSignInOverHTTP(t *testing.T) {
+	app, p := oidcApp(t)
+
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc")
+	var info struct {
+		Data struct {
+			Enabled bool   `json:"enabled"`
+			Name    string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || !info.Data.Enabled || info.Data.Name != "Test IdP" {
+		t.Fatalf("provider info = %+v, %v", info, err)
+	}
+
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect="+url.QueryEscape("//evil.example.test"))
+	if resp.StatusCode != fiber.StatusUnprocessableEntity {
+		t.Fatalf("unsafe redirect status = %d, want 422", resp.StatusCode)
+	}
+
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect=/media")
+	if resp.StatusCode != fiber.StatusSeeOther {
+		t.Fatalf("start status = %d, want 303", resp.StatusCode)
+	}
+	binding := responseCookie(resp, auth.OIDCBindingCookieName)
+	if binding == nil || !binding.HttpOnly || binding.SameSite != http.SameSiteLaxMode || binding.Path != "/api/v1/admin/session/oidc" {
+		t.Fatalf("binding cookie = %+v, want HttpOnly, SameSite=Lax, scoped to the oidc path", binding)
+	}
+	authURL := resp.Header.Get("Location")
+	if !strings.HasPrefix(authURL, p.URL()+"/authorize?") {
+		t.Fatalf("Location = %q, want the provider's authorize endpoint", authURL)
+	}
+	state, _ := url.Parse(authURL)
+	p.Issue(authURL, "code-1", nil)
+	callback := "/api/v1/admin/session/oidc/callback?code=code-1&state=" + url.QueryEscape(state.Query().Get("state"))
+
+	// Without the binding cookie the callback fails and leaves the state alone.
+	resp = oidcGet(t, app, callback)
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=expired" {
+		t.Fatalf("callback without cookie Location = %q", loc)
+	}
+	if responseCookie(resp, auth.SessionCookieName) != nil {
+		t.Fatal("callback without cookie set a session cookie")
+	}
+
+	resp = oidcGet(t, app, callback, &http.Cookie{Name: auth.OIDCBindingCookieName, Value: binding.Value})
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/media" {
+		t.Fatalf("callback Location = %q, want the return target", loc)
+	}
+	session := responseCookie(resp, auth.SessionCookieName)
+	if session == nil || session.Value == "" {
+		t.Fatal("callback set no session cookie")
+	}
+	if cleared := responseCookie(resp, auth.OIDCBindingCookieName); cleared == nil || cleared.Value != "" {
+		t.Fatalf("binding cookie not cleared: %+v", cleared)
+	}
+	resp = oidcGet(t, app, "/api/v1/admin/session", &http.Cookie{Name: auth.SessionCookieName, Value: session.Value})
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("GET session with the new cookie = %d, want 200", resp.StatusCode)
+	}
+
+	// The provider reporting an error, such as the user cancelling, is not a server failure.
+	resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback?error=access_denied")
+	if loc := resp.Header.Get("Location"); loc != "https://admin.example.test/login?sso=cancelled" {
+		t.Fatalf("cancelled Location = %q", loc)
+	}
+}
+
+func TestOIDCRoutesWhenOff(t *testing.T) {
+	app, _ := newApp(t)
+	for _, path := range []string{"/api/v1/admin/session/oidc/start", "/api/v1/admin/session/oidc/callback?code=x&state=y"} {
+		if resp := oidcGet(t, app, path); resp.StatusCode != fiber.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, resp.StatusCode)
+		}
+	}
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/security/oidc-policy", adminToken, "")
+	if status != fiber.StatusOK || !strings.Contains(string(body), `"provider":""`) {
+		t.Errorf("GET oidc-policy = %d %s", status, body)
+	}
+	status, body = request(t, app, http.MethodPut, "/api/v1/admin/security/oidc-policy", adminToken,
+		`{"allowed_domains":["example.com"],"default_role":"administrator","invite_only":true,"link_verified_email":false}`)
+	if status != fiber.StatusUnprocessableEntity {
+		t.Errorf("PUT administrator default role = %d %s, want 422", status, body)
+	}
+}
+
+func TestOIDCStartRedirectsWhenTheProviderIsDown(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	issuer := down.URL
+	down.Close()
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: issuer, ClientID: "client", ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect=/media")
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/login?sso=failed" {
+		t.Fatalf("start with the provider down = %d %q, want 303 to the sign-in page with sso=failed", resp.StatusCode, loc)
+	}
+}

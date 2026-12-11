@@ -15,9 +15,9 @@ import (
 // who knows an administrator's email can only lock out their own address, not
 // the administrator's. Unknown addresses lock too, so the reply does not reveal
 // which emails have accounts.
-func (s *Store) lockedOut(ctx context.Context, email, clientKey string) (bool, error) {
+func lockedOut(ctx context.Context, q rowQuerier, email, clientKey string) (bool, error) {
 	var locked bool
-	err := s.pool.QueryRow(ctx, `SELECT count(*) >= p.lockout_attempts
+	err := q.QueryRow(ctx, `SELECT count(*) >= p.lockout_attempts
 		FROM password_policy p
 		JOIN login_history h ON h.email = $1 AND h.client_key = $2 AND NOT h.success AND h.method = 'password'
 			AND h.created_at > now() - make_interval(mins => p.lockout_minutes)
@@ -31,9 +31,14 @@ func (s *Store) lockedOut(ctx context.Context, email, clientKey string) (bool, e
 	return locked, err
 }
 
+// rowQuerier is a pool or a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // revokeSignIns deletes everything except a browser session that lets the user
 // in without the password: OAuth codes and tokens, personal API tokens,
-// passkeys and outstanding reset links. A password change or reset runs it so
+// passkeys, linked single sign-on identities and outstanding reset links. A password change or reset runs it so
 // someone who knew the old password keeps no way back in.
 //
 // It locks the user's row first. Every path that issues one of these
@@ -51,6 +56,7 @@ func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 		"oauth_refresh_tokens",
 		"api_tokens",
 		"passkey_credentials",
+		"user_identities",
 		"password_reset_tokens",
 	} {
 		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {

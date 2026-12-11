@@ -296,6 +296,19 @@ func main() {
 			fatal("passkey configuration", err)
 		}
 	}
+	if cfg.OIDC.IssuerURL != "" {
+		if err := authStore.ConfigureOIDC(auth.OIDCConfig{
+			Name:          cfg.OIDC.ProviderName,
+			IssuerURL:     cfg.OIDC.IssuerURL,
+			ClientID:      cfg.OIDC.ClientID,
+			ClientSecret:  string(cfg.OIDC.ClientSecret),
+			CallbackURL:   cfg.OIDC.CallbackURL,
+			AdminURL:      cfg.AdminURL,
+			ReturnOrigins: cfg.OIDC.ReturnOrigins,
+		}); err != nil {
+			fatal("single sign-on configuration", err)
+		}
+	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
 		Store:            contentStore,
