@@ -4,12 +4,13 @@ import { Link, useBlocker } from '@tanstack/react-router';
 import { Check, ChevronLeft, Circle, CircleAlert, Eye, History, Languages, Loader, MoreHorizontal, PanelRight, Save, Search, Trash2, Undo2 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
-import { ApiError, sessionQuery } from '../api';
+import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { discardDraft, type Entry, entryKeys, publishDraft, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
+import { formatTime } from '../format';
 import { shellKeys } from '../nav';
 import { createPreviewLink } from '../preview';
 import { PageSlot } from '../shell/Shell';
@@ -17,9 +18,9 @@ import { slugify } from '../slug';
 import { showToast } from '../toast';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
+import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { Details } from './Details';
-import { Dialog } from './Dialog';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
@@ -33,8 +34,7 @@ const PANEL_KEY = 'sill.editor.panel';
 // Thrown when an action that needs the saved state finds edits it could not save.
 class NotSaved extends Error {}
 
-const failText = (err: unknown) =>
-  err instanceof NotSaved ? err.message : err instanceof ApiError ? err.message : 'Could not reach the server.';
+const failText = (err: unknown) => (err instanceof NotSaved ? err.message : errorText(err));
 
 export function EntryEditor({
   entry,
@@ -123,7 +123,7 @@ export function EntryEditor({
           resetField('translation_status', { defaultValue: '' });
         }
         setAutosaveFailed(false);
-        setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${new Date().toLocaleTimeString()}.`);
+        setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${formatTime(new Date())}.`);
       },
       onError: (err, autosave) => {
         if (err instanceof StaleVersionError) {
@@ -133,7 +133,7 @@ export function EntryEditor({
         }
         if (autosave) {
           setAutosaveFailed(true);
-          setStatusLine(`Autosave failed: ${err instanceof ApiError ? err.message : 'could not reach the server.'} Press Ctrl+S to see why.`);
+          setStatusLine(`Autosave failed: ${errorText(err)} Press Ctrl+S to see why.`);
           return;
         }
         setStatusLine('Not saved.');
@@ -221,24 +221,22 @@ export function EntryEditor({
       if (change === 'draft') return publishDraft(entry.id, heldVersion(version));
       return setStatus(entry.id, change.status, change.publishAt);
     },
-    meta: { errorToast: false },
+    meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
     onSuccess: (saved) => {
       setScheduling(false);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       written(saved);
     },
-    onError: (err) => showToast(`Not changed: ${failText(err)}`),
   });
 
   const discard = useMutation({
     mutationFn: async () => discardDraft(entry.id, heldVersion(saver.version)),
-    meta: { errorToast: false },
+    meta: { errorMessage: (err) => `Draft not discarded: ${failText(err)}` },
     onSuccess: (fresh) => {
       // The list shows the draft marker, which the discard just removed.
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       reload(fresh);
     },
-    onError: (err) => showToast(`Draft not discarded: ${failText(err)}`),
   });
 
   function primary() {
@@ -489,29 +487,43 @@ export function EntryEditor({
         />
       )}
 
-      <Dialog open={conflict} role="alertdialog" title="Changed elsewhere" onClose={() => undefined}>
+      <Dialog
+        open={conflict}
+        onOpenChange={() => undefined}
+        size="sm"
+        role="alertdialog"
+        title="Changed elsewhere"
+        footer={
+          <Button variant="primary" onClick={() => reload()}>
+            Reload their version
+          </Button>
+        }
+      >
         <p>
           Someone else saved this entry, in another tab or as another editor, after you opened it. Your changes were not
           saved and nothing was overwritten.
         </p>
         <p>Reload to see their version. Copy anything of yours you want to keep first.</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => reload()}>
-            Reload their version
-          </button>
-        </div>
       </Dialog>
 
-      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        size="sm"
+        role="alertdialog"
+        title="Leave without saving?"
+        footer={
+          <>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+          </>
+        }
+      >
         <p>{saving ? 'A save is still running.' : 'You have changes that are not saved yet.'}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => blocker.reset?.()}>
-            Stay
-          </button>
-          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
-            Leave
-          </button>
-        </div>
       </Dialog>
     </FormProvider>
   );

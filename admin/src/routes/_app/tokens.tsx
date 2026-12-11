@@ -5,9 +5,10 @@ import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from '../../form-errors';
+import { formatDateTime } from '../../format';
 import { showToast } from '../../toast';
 import { Button } from '../../ui/Button';
-import { Field, Input } from '../../ui/Field';
+import { Field, FormAlert, Input } from '../../ui/Field';
 import { Dialog, DialogClose } from '../../ui/Overlay';
 import { Card, EmptyState, LoadError, Page, PageHeader, SkeletonRows } from '../../ui/Page';
 import { Select } from '../../ui/Select';
@@ -34,7 +35,7 @@ type TokenForm = z.infer<typeof TokenSchema>;
 const EXPIRY_OPTIONS = Object.entries(EXPIRY_PRESETS).map(([value, label]) => ({ value, label }));
 
 function when(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : 'Never';
+  return iso ? formatDateTime(iso) : 'Never';
 }
 
 function TokensPage() {
@@ -116,11 +117,7 @@ function TokensPage() {
                 )}
               />
             </div>
-            {errors.root?.server?.message && (
-              <p role="alert" className="pg-alert">
-                {errors.root.server.message}
-              </p>
-            )}
+            <FormAlert errors={errors} />
           </Card>
         </form>
       )}

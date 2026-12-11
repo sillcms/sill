@@ -6,6 +6,7 @@ import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from './form-errors';
+import { formatShortDate } from './format';
 import {
   deleteMedia,
   type FocalPoint,
@@ -37,7 +38,7 @@ import {
 } from './media-library';
 import { showToast } from './toast';
 import { Button, IconButton } from './ui/Button';
-import { Field, Textarea } from './ui/Field';
+import { Field, FormAlert, Textarea } from './ui/Field';
 import { Dialog, DialogClose } from './ui/Overlay';
 
 // The limits of PUT /media/{id}/translations/{lang} in api/openapi/admin.json.
@@ -188,11 +189,7 @@ function DetailsBody({
       <Field label={`Caption · ${lang.toUpperCase()}`} error={errors.caption?.message} count={{ length: caption.length, max: 2000 }}>
         <Textarea rows={2} {...register('caption')} />
       </Field>
-      {errors.root?.server && (
-        <p className="ui-error" role="alert">
-          {errors.root.server.message}
-        </p>
-      )}
+      <FormAlert errors={errors} />
       <div className="ml-save">
         <Button type="submit" size="sm" variant="primary" disabled={!isDirty || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
@@ -217,7 +214,7 @@ function DetailsBody({
         )}
         <dt>Uploaded</dt>
         <dd>
-          {new Date(item.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
+          {formatShortDate(item.created_at)}
           {item.uploaded_by_name ? ` by ${item.uploaded_by_name}` : ''}
         </dd>
       </dl>

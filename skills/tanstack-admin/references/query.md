@@ -29,7 +29,7 @@ One `createQueryClient()` in `src/query-client.ts` holds the retry rule, the ses
 
 ```ts
 import { hashKey, type Mutation, MutationCache, type Query, QueryCache, QueryClient } from '@tanstack/react-query';
-import { ApiError, sessionQuery } from './api';
+import { ApiError, errorText, sessionQuery } from './api';
 import { showToast } from './toast';
 
 declare module '@tanstack/react-query' {
@@ -37,7 +37,7 @@ declare module '@tanstack/react-query' {
     mutationMeta: {
       // false: the mutation shows its own error, as a form's role="alert" summary does.
       errorToast?: false;
-      errorMessage?: string;
+      errorMessage?: string | ((error: Error) => string);
     };
   }
 }
@@ -70,15 +70,15 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
     recheckSession(error);
     if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
     if (error instanceof ApiError && error.status === 401) return;
-    showToast(mutation.meta?.errorMessage ?? writeErrorText(error));
+    const message = mutation.meta?.errorMessage;
+    showToast(typeof message === 'function' ? message(error) : (message ?? writeErrorText(error)));
   }
 
   return queryClient;
 }
 
 function writeErrorText(error: Error): string {
-  if (!(error instanceof ApiError)) return 'Could not reach the server.';
-  return error.status < 500 ? error.message : 'The server could not save the change. Try again.';
+  return error instanceof ApiError && error.status >= 500 ? 'The server could not save the change. Try again.' : errorText(error);
 }
 ```
 
@@ -86,7 +86,7 @@ function writeErrorText(error: Error): string {
 - **The toast handler sits on `MutationCache`, not on `defaultOptions.mutations.onError`.** Query merges default options under the mutation's own, so a mutation that sets `onError` (to roll back an optimistic edit, say) replaces the default and its failure would show nothing. Cache callbacks run first and always, and the mutation's own `onError` runs after.
 - **`meta` is typed through `Register`.** The `declare module` block makes `meta: { errorToast: false }` and `errorMessage` checked on every `useMutation`, so a misspelled key is a type error, not a toast that silently still shows.
 - **Which writes opt out.** A form that shows the Problem in its own `role="alert"` summary sets `meta: { errorToast: false }`, otherwise the editor sees the same error twice; `login.tsx` must opt out too, or a wrong password also raises a toast. Background writes whose failure is shown another way (a rolled-back toggle) opt out the same way.
-- **What the toast says.** A 4xx shows the Problem `detail`, which says what the editor can fix. A 5xx shows a fixed sentence, because the editor cannot fix it and a retry is the only advice. A cancelled request (`AbortError`) shows nothing, and neither does a 401, because the session recheck is already moving to `/login`.
+- **What the toast says.** A 4xx shows the Problem `detail`, which says what the editor can fix. A 5xx shows a fixed sentence, because the editor cannot fix it and a retry is the only advice. A mutation can replace the text with `meta.errorMessage`, a fixed string or a function of the error. A cancelled request (`AbortError`) shows nothing, and neither does a 401, because the session recheck is already moving to `/login`.
 - **One toast per message.** `showToast` drops a message that is already showing, so a bulk action whose ten writes fail the same way shows one toast. The toast module is a few lines with no library:
 
 ```tsx

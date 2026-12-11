@@ -1,15 +1,19 @@
 /// <reference types="bun" />
-import { afterEach, expect, test } from 'bun:test';
-import { QueryObserver } from '@tanstack/react-query';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { type MutationOptions, QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
-import { api, sessionQuery } from './api';
+import { ApiError, api, sessionQuery } from './api';
 import { leaveExpiredSession } from './auth';
 import { createQueryClient } from './query-client';
+import { toastManager } from './toast';
 
 const realFetch = globalThis.fetch;
 
+const add = spyOn(toastManager, 'add');
+
 afterEach(() => {
   globalThis.fetch = realFetch;
+  add.mockClear();
 });
 
 // Every request answers 401, as after the session was revoked server-side.
@@ -70,4 +74,23 @@ test('an expired session goes to /login with the page as the return path', async
   expect(router.state.location.pathname).toBe('/login');
   expect(router.state.location.search).toEqual({ redirect: '/entries?page=2' });
   expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeUndefined();
+});
+
+async function fail(error: Error, meta?: MutationOptions['meta']) {
+  const client = createQueryClient();
+  const mutation = client.getMutationCache().build(client, {
+    mutationFn: () => Promise.reject(error),
+    ...(meta && { meta }),
+  });
+  await mutation.execute(undefined).catch(() => undefined);
+  return add.mock.calls.map(([options]) => options.description);
+}
+
+test('a write error toast can build its text from the error', async () => {
+  const toasts = await fail(new ApiError(409, 'The entry changed.'), { errorMessage: (err) => `Not changed: ${err.message}` });
+  expect(toasts).toEqual(['Not changed: The entry changed.']);
+});
+
+test('a write error toast without a message falls back to the error text', async () => {
+  expect(await fail(new TypeError('fetch failed'))).toEqual(['Could not reach the server.']);
 });
