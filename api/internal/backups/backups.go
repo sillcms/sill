@@ -181,7 +181,7 @@ type Store struct {
 }
 
 func NewStore(pool *pgxpool.Pool, jobs jobClient, driver storage.Driver, cfg Config) *Store {
-	return &Store{pool: pool, jobs: jobs, driver: driver, cfg: cfg, instance: uuid.New()}
+	return &Store{pool: pool, jobs: jobs, driver: driver, cfg: cfg, instance: uuid.Must(uuid.NewV7())}
 }
 
 type querier interface {

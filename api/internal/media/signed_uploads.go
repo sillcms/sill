@@ -53,10 +53,9 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	if size > max {
 		return SignedUpload{}, ValidationError{Msg: "file is too large", Field: "size"}
 	}
-	id, err := db.NewID()
-	if err != nil {
-		return SignedUpload{}, err
-	}
+	// A signed-upload id names the pending object, so it stays random (v4)
+	// rather than time-ordered: it must not be guessed.
+	id := uuid.New()
 	now := time.Now().UTC()
 	key := pendingKeyPrefix + storageKey(id, now, ext)
 	grant, err := signer.PresignPut(ctx, key, contentType, size, signedUploadTTL)
