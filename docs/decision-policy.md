@@ -140,18 +140,18 @@ Every merge, whatever the tier, needs:
    (a short SHA is enough), then merges with
    `gh pr merge <N> --squash --match-head-commit <sha>`. A review of an older commit doesn't count;
    a new push means tiering and review again. One exception: a clean merge of `main` keeps the
-   review and the security check. After `git fetch origin main`, walk the first-parent chain from
-   the head (`git rev-list --first-parent <reviewed>..<head>`); it must reach the commit the review
-   names, and every commit on it must pass all three tests:
+   review and the security check. After `git fetch origin main`, list the first-parent chain from
+   the head (`git rev-list --first-parent <reviewed>..<head>`). The list must not be empty, the
+   first parent of its oldest commit (`git rev-parse <oldest>^1`) must be the reviewed commit, and
+   every commit on it must pass all three tests:
    - it has exactly two parents (`git rev-list --parents -n 1 <c>`);
    - its second parent is on `main`: `git merge-base --is-ancestor <second parent> origin/main`
-     succeeds (`main` only takes squash merges through the queue, so its ancestors are all `main`
-     commits);
+     succeeds (every ancestor of `origin/main` is already part of `main`);
    - it resolved nothing: `git merge-tree --write-tree <first parent> <second parent>` exits 0 and
      prints the same tree as `git rev-parse <c>^{tree}`.
-   Any commit that fails a test, or a chain that doesn't reach the reviewed commit, needs a new
-   review; so does a merge made the other way round, with `main` as its first parent. The tier is
-   still taken at the new head.
+
+   Anything else needs a new review, including a merge made the other way round, with `main` as
+   its first parent. The tier is still taken at the new head.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
 A sensitive pull request also needs a security check that names the head commit (or an earlier one
