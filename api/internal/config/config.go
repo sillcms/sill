@@ -36,6 +36,7 @@ type Config struct {
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
+	PageCacheRedisURL      logging.Secret
 	Publishers             []string
 	CDNPurgeURL            logging.Secret
 	CDNPurgeMethod         string
@@ -107,6 +108,7 @@ func Load() (Config, error) {
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
+		PageCacheRedisURL:      logging.Secret(os.Getenv("PAGE_CACHE_REDIS_URL")),
 		Publishers:             []string{"cache"},
 		CDNPurgeURL:            logging.Secret(os.Getenv("CDN_PURGE_URL")),
 		CDNPurgeMethod:         strings.ToUpper(getenv("CDN_PURGE_METHOD", "POST")),
@@ -341,8 +343,12 @@ func Load() (Config, error) {
 	}
 	switch c.PageCache {
 	case "memory", "off":
+	case "redis":
+		if c.PageCacheRedisURL == "" {
+			return c, errors.New("PAGE_CACHE_REDIS_URL is required when PAGE_CACHE=redis")
+		}
 	default:
-		return c, errors.New("PAGE_CACHE must be memory or off")
+		return c, errors.New("PAGE_CACHE must be memory, redis or off")
 	}
 	switch c.MediaDriver {
 	case "local":

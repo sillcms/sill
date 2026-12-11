@@ -34,11 +34,37 @@ front door answers `404` for any other spelling of the `/_image/` path. Static b
 and remove the ones the latest build no longer uses. Other assets are proxied through
 without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
-the page cache. The store interface is deliberately serializable so a Redis driver can be added later
-without changing publishers or the front door.
+the page cache. `PAGE_CACHE=redis` keeps the pages in a Redis or Valkey server
+(`PAGE_CACHE_REDIS_URL`) that every API instance shares.
 
-With several API instances, each instance has its own memory cache. Purges are broadcast on the
-PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
+With several API instances and `PAGE_CACHE=memory`, each instance has its own memory cache. Purges
+are broadcast on the PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies
+them to its own store. With `PAGE_CACHE=redis` a page rendered by one instance is served by all of
+them. Every instance still applies each purge to the shared store, after reloading its own settings,
+so a page another instance rendered with the old settings in the meantime is purged too.
+
+The Redis driver keeps each page, fresh or purged, for 24 hours so it can still be served when the
+renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
+eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
+last purge of each tag and a floor) has none, so `volatile-lru` never evicts it. A purge records
+only its tags, and a read compares the page with them, so purging `site` costs the same as purging
+one entry. The driver keeps purge records for the 100,000 most recently purged tags; dropping older
+ones raises the floor, so pages rendered before it read as purged and are rendered again. It does
+not support Redis Cluster.
+
+Redis never holds a visitor for long. Each Redis call has half a second in total, without retries,
+and a call that fails or times out counts as a miss and the page is rendered. After a failure the
+instance skips Redis for a second, so a down server does not add a timeout to every request. The API
+starts even when Redis is down.
+
+Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
+transaction, and those rows are the durable copy of the invalidation. Redis holds only the reconciled
+copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
+call fail, it closes that instance's shared-cache hits, reads the durable generations and applies
+them to Redis before opening the hits again. A purge therefore cannot be lost when PostgreSQL did
+not retain its NOTIFY, when the process restarted while a retry was pending, or when Redis was down:
+the generation waits in PostgreSQL, and after Redis recovers the old page is a miss rather than a
+fresh hit.
 
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`

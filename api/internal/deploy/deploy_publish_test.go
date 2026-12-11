@@ -69,6 +69,122 @@ func seedTags(t *testing.T, pool *pgxpool.Pool, tags ...string) {
 	}
 }
 
+func TestRecordTagsTxBumpsDurablePurgeGenerations(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	firstTag := "entry:generation-" + suffix
+	secondTag := "list:generation-" + suffix
+	seedTags(t, pool, firstTag, secondTag)
+
+	generations, err := ReadPurgeGenerations(ctx, pool)
+	if err != nil {
+		t.Fatalf("read generations: %v", err)
+	}
+	byTag := make(map[string]uint64, len(generations))
+	for _, generation := range generations {
+		byTag[generation.Tag] = generation.Generation
+	}
+	first := byTag[firstTag]
+	if first == 0 || byTag[secondTag] != first {
+		t.Fatalf("generations for one write = %d and %d, want the same non-zero generation", first, byTag[secondTag])
+	}
+	latest, err := LatestPurgeGeneration(ctx, pool)
+	if err != nil {
+		t.Fatalf("read latest generation: %v", err)
+	}
+	if latest < first {
+		t.Fatalf("latest generation = %d, want at least the write's %d", latest, first)
+	}
+
+	seedTags(t, pool, firstTag)
+	latest, err = LatestPurgeGeneration(ctx, pool)
+	if err != nil {
+		t.Fatalf("read latest generation after rewrite: %v", err)
+	}
+	if latest <= first {
+		t.Fatalf("generation after rewrite = %d, want greater than %d", latest, first)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolledBack := "entry:rolled-back-" + suffix
+	if err := RecordTagsTx(ctx, tx, []string{rolledBack}); err != nil {
+		t.Fatalf("record rolled-back tag: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1)`, rolledBack).Scan(&exists); err != nil {
+		t.Fatalf("read rolled-back generation: %v", err)
+	}
+	if exists {
+		t.Fatal("rolled-back write left a durable purge generation")
+	}
+}
+
+func TestPurgeGenerationOrderFollowsCommitOrder(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	firstTag := "entry:commit-first-" + suffix
+	secondTag := "entry:commit-second-" + suffix
+
+	first, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(context.Background()) }()
+	if err := RecordTagsTx(ctx, first, []string{firstTag}); err != nil {
+		t.Fatalf("record first tag: %v", err)
+	}
+	second, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Rollback(context.Background()) }()
+	done := make(chan error, 1)
+	go func() {
+		if err := RecordTagsTx(ctx, second, []string{secondTag}); err != nil {
+			done <- err
+			return
+		}
+		done <- second.Commit(ctx)
+	}()
+	select {
+	case err := <-done:
+		_ = first.Rollback(context.Background())
+		t.Fatalf("second write finished before the first commit (err %v); generation order would not be commit order", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatalf("commit first write: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("commit second write: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second write did not finish after the first commit")
+	}
+
+	generations, err := ReadPurgeGenerations(ctx, pool)
+	if err != nil {
+		t.Fatalf("read generations: %v", err)
+	}
+	byTag := make(map[string]uint64, len(generations))
+	for _, generation := range generations {
+		byTag[generation.Tag] = generation.Generation
+	}
+	if byTag[firstTag] >= byTag[secondTag] {
+		t.Fatalf("commit generations = %d then %d, want increasing", byTag[firstTag], byTag[secondTag])
+	}
+}
+
 func TestWorkerDrainsPendingTagsExactlyOnce(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

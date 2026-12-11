@@ -102,6 +102,9 @@ type Config struct {
 	// CDNTagHeader, when set, repeats a cached page's tags in this response
 	// header so a CDN in front can purge them by tag.
 	CDNTagHeader string
+	// PurgeGate is the purge listener's in-memory barrier for a shared cache.
+	// It must be the gate belonging to Cache; nil leaves the memory driver path unchanged.
+	PurgeGate *PurgeGate
 }
 
 // SiteBehavior is the part of the site settings the front door applies itself.
@@ -187,6 +190,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	cache := cfg.Cache
 	if cache == nil {
 		cache = OffStore{}
+	}
+	if cfg.PurgeGate != nil {
+		cache = &generationGuardStore{Store: cache, gate: cfg.PurgeGate}
 	}
 	client := &http.Client{}
 	if cfg.HTTPClient != nil {

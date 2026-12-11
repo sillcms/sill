@@ -221,17 +221,21 @@ func main() {
 	go settingsCache.Run(ctx, func(err error) {
 		slog.Warn("settings cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
-	if cfg.PageCache == "memory" {
+	if cfg.PageCache != "off" {
 		publicSettings = settingsCache
 	}
 
-	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
+	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB, string(cfg.PageCacheRedisURL))
 	if err != nil {
 		fatal("page cache", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
+	var purgeGate *sitecache.PurgeGate
+	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
+		purgeGate = redisStore.PurgeGate()
+	}
 	listener := &sitecache.NotifyListener{
-		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
+		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
 		OnError: func(err error) {
 			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 		},
@@ -250,6 +254,7 @@ func main() {
 		SiteURL:        cfg.SiteURL,
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
+		PurgeGate:      purgeGate,
 		Redirects:      redirectLookup,
 		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,

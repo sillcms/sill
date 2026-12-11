@@ -186,6 +186,22 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	}
 }
 
+func TestLoadRedisPageCacheNeedsURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PAGE_CACHE", "redis")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with PAGE_CACHE=redis and no PAGE_CACHE_REDIS_URL")
+	}
+	t.Setenv("PAGE_CACHE_REDIS_URL", "redis://cache:6379/0")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.PageCache != "redis" || cfg.PageCacheRedisURL != "redis://cache:6379/0" {
+		t.Fatalf("cache settings = %q %q", cfg.PageCache, cfg.PageCacheRedisURL)
+	}
+}
+
 func TestLoadReadsSiteURLAndSigningKey(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("SITE_URL", "https://site.example")

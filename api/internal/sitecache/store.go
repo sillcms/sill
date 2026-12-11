@@ -38,13 +38,12 @@ func (e Entry) clone() Entry {
 	return out
 }
 
-// Store is the cache-driver interface. It deliberately uses serializable
-// values rather than memory-only internals so a Redis driver can implement the
-// same contract later.
+// Store is the cache-driver interface. It uses serializable values rather than
+// memory-only internals so the Redis driver implements the same contract.
 type Store interface {
 	Get(ctx context.Context, key string) (Entry, bool, error)
-	// Generation is read before a render and stored on its Entry, so Set can
-	// tell a render that raced a purge of one of its tags.
+	// Generation is read before a render and stored on its Entry, so the
+	// store can tell a render that raced a purge of one of its tags.
 	Generation(ctx context.Context) (uint64, error)
 	Set(ctx context.Context, key string, entry Entry) error
 	PurgeTags(ctx context.Context, tags []string) error
@@ -52,15 +51,16 @@ type Store interface {
 	Close() error
 }
 
-// OpenStore selects a cache driver. "redis" is intentionally not implemented
-// yet; the interface above is the seam for it.
-func OpenStore(driver string, maxMB int) (Store, error) {
+// OpenStore selects a cache driver. redisURL is used only by "redis".
+func OpenStore(driver string, maxMB int, redisURL string) (Store, error) {
 	switch driver {
 	case "", "memory":
 		if maxMB <= 0 {
 			maxMB = 256
 		}
 		return NewMemoryStore(int64(maxMB) << 20), nil
+	case "redis":
+		return NewRedisStore(redisURL)
 	case "off":
 		return OffStore{}, nil
 	default:
