@@ -106,7 +106,7 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
     meta: { errorToast: false },
     onSuccess: (saved) => {
       queryClient.setQueryData(ssoKeys.policy(), saved);
-      reset(formValues(saved));
+      reset(formValues(saved), { keepDirtyValues: false });
       showToast('Single sign-on settings saved.');
     },
     // default_role has no inline error slot, so its error goes to the summary.
