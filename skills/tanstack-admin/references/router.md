@@ -52,7 +52,7 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
 
 ### Return to the page after login
 
-The guard passes the current page to `/login` as `?redirect=`, and `/login` sends the editor back there after signing in (and passes it to the single sign-on start, whose server check is its own). The value comes from the URL, so anyone can craft a link with their own `redirect`. A check that only tests for a leading `/` and no leading `//` is not enough: browsers read `\` as `/` and drop tabs and newlines, so `/\evil.example` opens `evil.example`. `src/return-path.ts` resolves the value against a probe origin instead and keeps it only if it stays there. The `URL` parser treats `\`, tabs and newlines as browsers do, so the origin check catches those too:
+The guard passes the current page to `/login` as `?redirect=`, and `/login` sends the editor back there after signing in. `/login` also passes it to the single sign-on start, which checks it again on the server. The value comes from the URL, so anyone can craft a link with their own `redirect`. A check that only tests for a leading `/` and no leading `//` is not enough: browsers read `\` as `/` and drop tabs and newlines, so `/\evil.example` opens `evil.example`. `src/return-path.ts` resolves the value against a probe origin instead and keeps it only if it stays there. The `URL` parser treats `\`, tabs and newlines as browsers do, so the origin check catches those too:
 
 ```ts
 // src/return-path.ts
@@ -87,13 +87,17 @@ Each rejected input falls back to `/`. A backslash can only survive in the query
 validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined), redirect: returnPathParam }),
 
 // src/auth.ts: every sign-in route in LoginPage ends here
-export function finishSignIn(queryClient, navigate, returnPath) {
+export function finishSignIn(
+  queryClient: QueryClient,
+  navigate: (options: { href: string }) => Promise<void>,
+  returnPath: string | undefined,
+): Promise<void> {
   queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
   return navigate({ href: returnPath ?? DEFAULT_RETURN_PATH });
 }
 ```
 
-Single sign-on keeps the return path too. The start route takes `?redirect=` and checks it on the server; when the provider sign-in still needs the two-step code, the callback sends the browser to `/login?sso=two_factor&redirect=<path>` (`OIDCTwoFactorURL` in `api/internal/auth/oidc.go`), and Back or an expired code keeps `redirect` in the URL. A return target on another allowed origin is dropped at that step, because the admin only navigates within itself.
+Single sign-on keeps the return path too. The start route takes `?redirect=` and checks it on the server; when the provider sign-in still needs the two-step code, the callback sends the browser to `/login?redirect=<path>&sso=two_factor`, with no `redirect` when the target is `/` (`OIDCTwoFactorURL` in `api/internal/auth/oidc.go`), and Back or an expired code keeps `redirect` in the URL. A return target on another allowed origin is dropped at that step, because the admin only navigates within itself.
 
 Use `href`, not `to`: `to` is typed against the route tree, and a return path is any string. Keep `redirect` optional. A required search param would make every existing `redirect({ to: '/login' })` and `navigate({ to: '/login' })` a type error. `returnPathParam` runs `safeReturnPath` again because the login URL can be typed or shared directly, not only built by the guard; a non-string `redirect` (`?redirect=42`) is caught to `undefined` and lands on `/`.
 
@@ -189,13 +193,13 @@ A loader or `beforeLoad` that throws renders the nearest `errorComponent`; `thro
 const router = createRouter({ routeTree, context: { queryClient }, defaultErrorComponent: RouteError });
 ```
 
-Retry calls `router.invalidate()` and then `reset()`. `invalidate()` reruns `beforeLoad` and the loaders; `reset()` alone rerenders the route without fetching again, so it would show the same error. A 401 reruns the session guard, which sends the editor to `/login` with a return path. The screen shows `ApiError.message` (the Problem `detail`, safe by design) and a fixed sentence for anything else, because a JavaScript error message can carry internal detail.
+Retry calls `router.invalidate()` and then `reset()`. `invalidate()` reruns `beforeLoad` and the loaders; `reset()` alone rerenders the route without fetching again, so it would show the same error. Retry does not sign an expired session out: `requireSession` reads the cached session, so a 401 shows again until the page reloads (rule 8). The screen shows `ApiError.message` (the Problem `detail`, safe by design) and a fixed sentence for anything else, because a JavaScript error message can carry internal detail.
 
 ### Stale chunks after a deploy
 
 `autoCodeSplitting` gives every route component a hashed chunk file. A deploy replaces those files, so a tab opened before the deploy fails the next time it loads a route it has not visited. Vite fires `vite:preloadError` on `window` when that happens. `installStaleChunkReload()` in `src/stale-chunk.ts`, called in `main.tsx` before `createRoot`, reloads the page onto the new build and calls `preventDefault()` so Vite does not rethrow the error.
 
-`reloadForStaleChunk` reloads at most once per 30 seconds. The time of the last reload lives in `sessionStorage` because a reload clears every variable; without it, a chunk that is missing for another reason (the server is down) would reload the page in a loop. When storage is blocked it does not reload at all, since nothing would stop the next load from reloading again. A failed import that the cooldown holds back reaches `RouteError`, which recognises it with `isStaleChunkError`, says a new version is available and offers Reload, since a failed import stays failed for the life of the page. Unsaved form edits are lost on reload, which is why the unsaved-changes blocker also sets `enableBeforeUnload`.
+`reloadForStaleChunk` reloads at most once per 30 seconds. The time of the last reload lives in `sessionStorage` because a reload clears every variable; without it, a chunk that is missing for another reason (the server is down) would reload the page in a loop. When storage is blocked it does not reload at all, since nothing would stop the next load from reloading again. A failed import that the cooldown holds back reaches `RouteError`, which recognises it with `isStaleChunkError`, says a new version is available and offers Reload, since a failed import stays failed for the life of the page. `RouteError` also tries the same one-time reload itself when it receives a stale-chunk error, so keep that effect even though the listener exists. Unsaved form edits are lost on reload, which is why the unsaved-changes blocker also sets `enableBeforeUnload`.
 
 ## Navigation
 
