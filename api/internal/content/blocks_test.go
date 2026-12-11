@@ -126,3 +126,29 @@ func TestImportedHTMLCount(t *testing.T) {
 		}
 	}
 }
+
+func TestValidLinkHref(t *testing.T) {
+	for href, want := range map[string]bool{
+		"https://example.com/a":       true,
+		"http://example.com":          true,
+		"/about/":                     true,
+		"mailto:ann@example.com":      true,
+		"MAILTO:ann@example.com":      true,
+		"mailto:":                     false,
+		"mailto:a b@example.com":      false,
+		"javascript:alert(1)":         false,
+		"JavaScript:alert(1)":         false,
+		"data:text/html,x":            false,
+		"vbscript:msgbox":             false,
+		"//evil.example/":             false,
+		"/\\evil.example/":            false,
+		"#top":                        false,
+		"about.html":                  false,
+		"":                            false,
+		"https://example.com/\x00bad": false,
+	} {
+		if got := ValidLinkHref(href); got != want {
+			t.Errorf("ValidLinkHref(%q) = %v, want %v", href, got, want)
+		}
+	}
+}

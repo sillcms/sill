@@ -246,6 +246,25 @@ func importedHTMLBlockV1(b map[string]any) *blockProblem {
 	return nil
 }
 
+// ValidLinkHref reports whether href may be served as a link target: a site
+// path or an absolute http(s) URL, as redirects.ValidTarget allows, or a
+// mailto: address. These are the targets the public renderers link to; any
+// other scheme (javascript:, data:, vbscript:) is refused.
+func ValidLinkHref(href string) bool {
+	if redirects.ValidTarget(href) {
+		return true
+	}
+	addr, ok := cutPrefixFold(href, "mailto:")
+	return ok && addr != "" && !strings.ContainsFunc(href, isSpaceOrControl) && !strings.Contains(href, `\`)
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
 // ImportedHTMLCount is how many imported HTML blocks body holds; 0 when body
 // is not a block array.
 func ImportedHTMLCount(body []byte) int {

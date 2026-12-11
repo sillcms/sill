@@ -95,9 +95,9 @@ func TestConvertCoreBlocks(t *testing.T) {
 			want: `[` + text("blockquote", "Big words") + `,` + text("blockquote", "— Me") + `]`,
 		},
 		{
-			name: "image with caption and link",
-			in: `<!-- wp:image {"id":42,"width":"300px","sizeSlug":"large","linkDestination":"custom"} -->
-<figure class="wp-block-image size-large is-resized"><a href="https://example.com"><img src="https://old.example/wp-content/uploads/2024/01/cat-1024x768.jpg" alt="A cat" class="wp-image-42" width="1024" height="768"/></a><figcaption class="wp-element-caption">Our cat</figcaption></figure>
+			name: "image with caption, linked to its own file",
+			in: `<!-- wp:image {"id":42,"width":"300px","sizeSlug":"large","linkDestination":"media"} -->
+<figure class="wp-block-image size-large is-resized"><a href="https://old.example/wp-content/uploads/2024/01/cat.jpg"><img src="https://old.example/wp-content/uploads/2024/01/cat-1024x768.jpg" alt="A cat" class="wp-image-42" width="1024" height="768"/></a><figcaption class="wp-element-caption">Our cat</figcaption></figure>
 <!-- /wp:image -->`,
 			want: `[{"_type":"image","src":"https://old.example/wp-content/uploads/2024/01/cat-1024x768.jpg","alt":"A cat","width":1024,"height":768,"caption":"Our cat"}]`,
 		},
@@ -429,6 +429,14 @@ func TestConvertedBodyValidates(t *testing.T) {
 		`<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>a</td></tr></tbody></table></figure><!-- /wp:table -->`,
 		`<!-- wp:separator --><hr class="wp-block-separator"/><!-- /wp:separator -->`,
 		`<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link" href="/go">Go</a></div><!-- /wp:button --></div><!-- /wp:buttons -->`,
+		`<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Quoted</p><!-- /wp:paragraph --><cite>Ann</cite></blockquote><!-- /wp:quote -->`,
+		`<!-- wp:pullquote --><figure class="wp-block-pullquote"><blockquote><p>Pulled</p><cite>Bo</cite></blockquote></figure><!-- /wp:pullquote -->`,
+		`<!-- wp:preformatted --><pre class="wp-block-preformatted">  kept   as is</pre><!-- /wp:preformatted -->`,
+		`<!-- wp:verse --><pre class="wp-block-verse">Roses
+  are red</pre><!-- /wp:verse -->`,
+		`<!-- wp:cover {"url":"https://old.example/bg.jpg","id":7} --><div class="wp-block-cover"><img class="wp-block-cover__image-background wp-image-7" src="https://old.example/bg.jpg" alt=""/><div class="wp-block-cover__inner-container"><!-- wp:paragraph --><p>On cover</p><!-- /wp:paragraph --></div></div><!-- /wp:cover -->`,
+		`<!-- wp:media-text {"mediaId":8,"mediaType":"image"} --><div class="wp-block-media-text"><figure class="wp-block-media-text__media"><img src="https://old.example/m.jpg" alt="" class="wp-image-8"/></figure><div class="wp-block-media-text__content"><!-- wp:paragraph --><p>Beside</p><!-- /wp:paragraph --></div></div><!-- /wp:media-text -->`,
+		`<!-- wp:group --><div class="wp-block-group"><!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>In a column</p><!-- /wp:paragraph --></div><!-- /wp:column --></div><!-- /wp:columns --></div><!-- /wp:group -->`,
 	}, "\n\n")
 	var refs []gutenberg.ImageRef
 	res := gutenberg.Convert(in, gutenberg.Options{ResolveImage: func(ref gutenberg.ImageRef) (gutenberg.Media, bool) {
@@ -442,7 +450,8 @@ func TestConvertedBodyValidates(t *testing.T) {
 	if err := entry.Validate(); err != nil {
 		t.Fatalf("Validate() = %v\nbody: %s", err, res.Body)
 	}
-	wantRefs := []gutenberg.ImageRef{{URL: "https://old.example/cat.jpg", ID: 42, Alt: "Cat"}, {URL: "https://old.example/a.jpg", ID: 1}}
+	wantRefs := []gutenberg.ImageRef{{URL: "https://old.example/cat.jpg", ID: 42, Alt: "Cat"}, {URL: "https://old.example/a.jpg", ID: 1},
+		{URL: "https://old.example/bg.jpg", ID: 7}, {URL: "https://old.example/m.jpg", ID: 8}}
 	if !reflect.DeepEqual(refs, wantRefs) || !reflect.DeepEqual(res.Images, wantRefs) {
 		t.Errorf("resolver saw %+v, Images = %+v, want %+v", refs, res.Images, wantRefs)
 	}

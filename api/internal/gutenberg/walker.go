@@ -1,11 +1,15 @@
 package gutenberg
 
 import (
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"gocms/api/internal/content"
 )
 
 // walker turns HTML into Portable Text blocks. Inline content gathers into the
@@ -22,6 +26,11 @@ type walker struct {
 	level    int
 	preserve bool
 	ok       bool
+	// links holds the hrefs of the links being walked, innermost last.
+	links []string
+	// mediaLinks is set when the block says its image links to the image
+	// file or attachment page, a link Sill can drop without losing content.
+	mediaLinks bool
 }
 
 type span struct {
@@ -89,6 +98,12 @@ func (w *walker) node(n *html.Node) {
 	case a == atom.Br:
 		w.spans = append(w.spans, span{text: "\n", marks: slices.Clone(w.marks)})
 	case a == atom.Img:
+		// An image block has no link, so a linked image would lose its
+		// destination; only a link to the image itself may be dropped.
+		if len(w.links) > 0 && !w.mediaLinks && !isMediaLink(w.links[len(w.links)-1]) {
+			w.ok = false
+			return
+		}
 		w.flush()
 		if attr(n, "src") != "" {
 			w.out = append(w.out, w.c.image(n, nil))
@@ -181,9 +196,17 @@ func (w *walker) link(n *html.Node) {
 		w.children(n)
 		return
 	}
+	// A target the public API would refuse (javascript:, data:, a relative
+	// path) keeps the block as imported HTML for an editor to review.
+	if !content.ValidLinkHref(href) {
+		w.ok = false
+		return
+	}
 	k := w.c.key()
 	w.defs = append(w.defs, ptBlock{"_type": "link", "_key": k, "href": href})
+	w.links = append(w.links, href)
 	w.withMark(k, n)
+	w.links = w.links[:len(w.links)-1]
 }
 
 func (w *walker) text(s string) {
@@ -315,8 +338,13 @@ func (w *walker) code(pre *html.Node) {
 }
 
 // caption sets the caption of the image just emitted, or else keeps the text
-// as a paragraph so it is not lost.
+// as a paragraph so it is not lost. Captions are plain strings, so a caption
+// holding a link or an image keeps the block as HTML.
 func (w *walker) caption(n *html.Node) {
+	if !plainCell(n) {
+		w.ok = false
+		return
+	}
 	text := strings.TrimSpace(collapse(textContent(n)))
 	if text == "" {
 		return
@@ -353,6 +381,10 @@ func (w *walker) table(t *html.Node) {
 			case atom.Tbody, atom.Tfoot:
 				addRows(ch, false)
 			case atom.Caption:
+				if !plainCell(ch) {
+					w.ok = false
+					return
+				}
 				caption = strings.TrimSpace(collapse(textContent(ch)))
 			case atom.Tr:
 				cells, allTH, ok := tableCells(ch)
@@ -411,6 +443,24 @@ func merged(td *html.Node) bool {
 		if v := strings.TrimSpace(attr(td, k)); v != "" && v != "1" {
 			return true
 		}
+	}
+	return false
+}
+
+// isMediaLink reports whether href points at an image file or a WordPress
+// attachment page: the "link to media file" and "link to attachment page"
+// choices, which a Sill image block can drop without losing anything.
+func isMediaLink(href string) bool {
+	u, err := url.Parse(href)
+	if err != nil {
+		return false
+	}
+	if u.Query().Has("attachment_id") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp", ".tif", ".tiff", ".heic":
+		return true
 	}
 	return false
 }
