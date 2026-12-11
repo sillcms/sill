@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"testing"
 
@@ -118,5 +119,12 @@ func TestSearchEntriesRejectsUnknownMode(t *testing.T) {
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_entries", Arguments: map[string]any{"query": "anything", "mode": "semantic"}})
 	if err == nil && !result.IsError {
 		t.Fatal("search_entries mode semantic succeeded, want it rejected")
+	}
+}
+
+func TestSafeToolErrorNamesSearchTimeout(t *testing.T) {
+	err := safeToolError(t.Context(), "search_entries", fmt.Errorf("search entries: %w", content.ErrSearchTimeout))
+	if got, want := err.Error(), "search timed out"; got != want {
+		t.Fatalf("safeToolError = %q, want %q", got, want)
 	}
 }

@@ -67,7 +67,9 @@ type EntryHit struct {
 }
 
 // Searcher finds entries for an admin or agent caller. Store is the keyword
-// implementation; an optional backend can satisfy it later.
+// implementation; an optional backend can satisfy it later. An implementation
+// must apply SearchQuery.AuthorID itself: EntryHit carries no author, so the
+// caller cannot drop other authors' drafts afterwards.
 type Searcher interface {
 	SearchEntries(ctx context.Context, q SearchQuery) ([]EntryHit, error)
 }

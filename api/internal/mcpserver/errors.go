@@ -51,6 +51,8 @@ func safeToolError(ctx context.Context, tool string, err error) error {
 		return errors.New(termValidation.Msg)
 	case errors.Is(err, content.ErrForbidden):
 		return errForbidden
+	case errors.Is(err, content.ErrSearchTimeout):
+		return errors.New("search timed out")
 	case errors.Is(err, content.ErrNotFound), errors.Is(err, redirects.ErrNotFound),
 		errors.Is(err, menus.ErrNotFound), errors.Is(err, terms.ErrNotFound):
 		return errors.New("not found")
