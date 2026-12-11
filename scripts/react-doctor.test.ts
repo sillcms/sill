@@ -35,11 +35,10 @@ echo "⚠ Autofocus on an element"; exit 0
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir });
   execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: dir });
-  const result = spawnSync("bash", ["scripts/react-doctor.sh"], {
-    cwd: dir,
-    encoding: "utf8",
-    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, ...(opts.base ? { REACT_DOCTOR_BASE: opts.base } : {}) },
-  });
+  const env: Record<string, string | undefined> = { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` };
+  delete env.REACT_DOCTOR_BASE;
+  if (opts.base) env.REACT_DOCTOR_BASE = opts.base;
+  const result = spawnSync("bash", ["scripts/react-doctor.sh"], { cwd: dir, encoding: "utf8", env });
   const args = readFileSync(join(dir, "args"), "utf8").trim().split("\n");
   return { status: result.status, output: result.stdout + result.stderr, args };
 }
