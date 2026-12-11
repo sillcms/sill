@@ -44,7 +44,8 @@ your Never list; those change only in their own sections, which are high.
 ## What you may decide and do
 
 - Product and design calls: which option to build, defaults, wording, scope inside an issue, and
-  the order of issues.
+  the order of issues. The `product-manager` subagent proposes the order in the pinned "Build
+  order" issue from the precedents and sends you the orders they don't settle.
 - Merge sensitive and medium-risk pull requests, and low-risk ones when the author's agent asks, by
   the merge steps below. Sensitive covers login, sessions, tokens and passwords, permission checks,
   the visitor path, previews, backups, secrets and deploy.
