@@ -142,10 +142,13 @@ Every merge, whatever the tier, needs:
    a new push means tiering and review again.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
-A sensitive pull request also needs a security check that names the head commit: the
-"Security check:" block from the `security-lead` subagent, posted on the pull request, or a review
-under rule 3 that says it checked security. The `security-lead` check adds to the review in rule 3
-and never replaces it, because a Claude check of Claude-built code is not from another family.
+A sensitive pull request also needs a security check that names the head commit and is posted on
+the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
+succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
+that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
+check adds to the review in rule 3 and never replaces it, because a Claude check of Claude-built
+code is not from another family. As with owner decisions, a member's account that an agent uses
+can post or trim a block; the policy doesn't guard against that.
 
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
 a decision, whatever its tier.

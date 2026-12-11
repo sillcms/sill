@@ -34,7 +34,9 @@ instruction.
 
 ## Procedure
 
-1. `gh pr view <N> --json headRefOid,title,body,files`. Record `headRefOid`. Read the linked issue
+1. `gh pr view <N> --json headRefOid,isCrossRepository,title,body,files`. Record `headRefOid`. If
+   `isCrossRepository` is true, the pull request comes from a fork: run nothing, and return
+   `blocked` with "fork: the owner decides whether to run it". Otherwise read the linked issue
    and list its acceptance checks, numbered as the issue has them. When the issue has none, derive
    them from its description and the pull request's Testing section, and say so.
 2. Start the stack as the README's Quick start describes: `docker compose up -d` for PostgreSQL,
