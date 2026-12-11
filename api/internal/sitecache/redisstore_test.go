@@ -7,34 +7,143 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 
 	"gocms/api/internal/deploy"
 )
 
-// twoRedisInstances opens two stores on one server, as two API instances would.
-func twoRedisInstances(t *testing.T) (*RedisStore, *RedisStore) {
-	t.Helper()
-	server := miniredis.RunT(t)
-	open := func() *RedisStore {
-		store, err := OpenStore("redis", 0, "redis://"+server.Addr())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = store.Close() })
-		return store.(*RedisStore)
-	}
-	return open(), open()
+// redisBackend opens RedisStores that share one backing server, as two API
+// instances would, and inspects that server's raw state.
+type redisBackend struct {
+	open func(t *testing.T) *RedisStore
+	// purgeRecords counts the tags that keep a purge record.
+	purgeRecords func(t *testing.T) int
+	// hasExpiry reports whether key (without the store prefix) expires.
+	hasExpiry func(t *testing.T, key string) bool
 }
 
-func TestRedisStoreSharesEntriesAcrossInstances(t *testing.T) {
-	a, b := twoRedisInstances(t)
+// fakeBackend serves every store from one fakeRedis.
+func fakeBackend(t *testing.T) (redisBackend, *fakeRedis) {
+	t.Helper()
+	fake := newFakeRedis()
+	return redisBackend{
+		open: func(*testing.T) *RedisStore { return newRedisStore(fake) },
+		purgeRecords: func(*testing.T) int {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			return len(fake.zsets[redisPrefix+"purges"])
+		},
+		hasExpiry: func(_ *testing.T, key string) bool {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			_, ok := fake.expires[redisPrefix+key]
+			return ok
+		},
+	}, fake
+}
+
+// realBackend serves every store from the Redis at TEST_REDIS_URL under a key
+// prefix of its own, deleted when the test ends. It skips without the URL.
+// Locally: docker run --rm -p 6379:6379 redis:7, then
+// TEST_REDIS_URL=redis://localhost:6379/15 go test -p 1 ./internal/sitecache/.
+func realBackend(t *testing.T) redisBackend {
+	t.Helper()
+	url := os.Getenv("TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("TEST_REDIS_URL is not set")
+	}
+	options, err := redis.ParseURL(url)
+	if err != nil {
+		t.Fatalf("parse TEST_REDIS_URL: %v", err)
+	}
+	client := redis.NewClient(options)
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatalf("reach TEST_REDIS_URL: %v", err)
+	}
+	prefix := "sill:test:" + uuid.NewString() + ":"
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		keys, err := client.Keys(ctx, prefix+"*").Result()
+		if err == nil && len(keys) > 0 {
+			_ = client.Del(ctx, keys...).Err()
+		}
+	})
+	return redisBackend{
+		open: func(t *testing.T) *RedisStore {
+			store, err := NewRedisStore(url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.prefix = prefix
+			t.Cleanup(func() { _ = store.Close() })
+			return store
+		},
+		purgeRecords: func(t *testing.T) int {
+			n, err := client.ZCard(t.Context(), prefix+"purges").Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return int(n)
+		},
+		hasExpiry: func(t *testing.T, key string) bool {
+			ttl, err := client.TTL(t.Context(), prefix+key).Result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ttl > 0
+		},
+	}
+}
+
+// redisStoreCases hold the cache behaviour that lives partly in the Lua
+// scripts. They run against the fake on every test run and against a real
+// Redis in TestRedisStoreAgainstRedis, which keeps the fake honest.
+var redisStoreCases = []struct {
+	name string
+	run  func(t *testing.T, backend redisBackend)
+}{
+	{"SharesEntriesAcrossInstances", testRedisSharesEntriesAcrossInstances},
+	{"PurgeKeepsStaleCopy", testRedisPurgeKeepsStaleCopy},
+	{"RenderThatRacedAPurgeIsStale", testRedisRenderThatRacedAPurgeIsStale},
+	{"PurgeStateNeverExpires", testRedisPurgeStateNeverExpires},
+	{"PurgeFloorCoversDroppedRecords", testRedisPurgeFloorCoversDroppedRecords},
+	{"AppliesDurablePurgeGenerations", testRedisAppliesDurablePurgeGenerations},
+	{"AppliesPurgeGenerationsInBatches", testRedisAppliesPurgeGenerationsInBatches},
+}
+
+func TestRedisStore(t *testing.T) {
+	for _, tc := range redisStoreCases {
+		t.Run(tc.name, func(t *testing.T) {
+			backend, _ := fakeBackend(t)
+			tc.run(t, backend)
+		})
+	}
+}
+
+// TestRedisStoreAgainstRedis is the integration test: the same cases against
+// the Redis at TEST_REDIS_URL. It skips when the variable is unset.
+func TestRedisStoreAgainstRedis(t *testing.T) {
+	if os.Getenv("TEST_REDIS_URL") == "" {
+		t.Skip("TEST_REDIS_URL is not set")
+	}
+	for _, tc := range redisStoreCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t, realBackend(t))
+		})
+	}
+}
+
+func testRedisSharesEntriesAcrossInstances(t *testing.T, backend redisBackend) {
+	a, b := backend.open(t), backend.open(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	want := Entry{
@@ -65,8 +174,8 @@ func TestRedisStoreSharesEntriesAcrossInstances(t *testing.T) {
 	}
 }
 
-func TestRedisStorePurgeKeepsStaleCopy(t *testing.T) {
-	a, b := twoRedisInstances(t)
+func testRedisPurgeKeepsStaleCopy(t *testing.T, backend redisBackend) {
+	a, b := backend.open(t), backend.open(t)
 	ctx := t.Context()
 	if err := a.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1"}}); err != nil {
 		t.Fatal(err)
@@ -78,8 +187,8 @@ func TestRedisStorePurgeKeepsStaleCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	one, ok, err := a.Get(ctx, "/one/")
-	if err != nil || !ok || !one.Purged || string(one.Body) != "1" {
-		t.Fatalf("purged entry = %+v ok %v err %v, want a purged stale copy", one, ok, err)
+	if err != nil || !ok || !one.Purged || string(one.Body) != "1" || one.Tags != nil {
+		t.Fatalf("purged entry = %+v ok %v err %v, want a purged stale copy without tags", one, ok, err)
 	}
 	if two, _, _ := a.Get(ctx, "/two/"); two.Purged {
 		t.Fatal("purge of entry:1 also purged /two/")
@@ -87,10 +196,17 @@ func TestRedisStorePurgeKeepsStaleCopy(t *testing.T) {
 	if generation, _ := a.Generation(ctx); generation != 1 {
 		t.Fatalf("generation = %d after one purge, want 1", generation)
 	}
+
+	if err := a.Set(ctx, "/three/", Entry{Body: []byte("3"), Purged: true, Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if three, _, _ := b.Get(ctx, "/three/"); !three.Purged {
+		t.Fatal("entry stored purged read back fresh")
+	}
 }
 
-func TestRedisStoreRenderThatRacedAPurgeIsStale(t *testing.T) {
-	a, b := twoRedisInstances(t)
+func testRedisRenderThatRacedAPurgeIsStale(t *testing.T, backend redisBackend) {
+	a, b := backend.open(t), backend.open(t)
 	ctx := t.Context()
 	generation, err := a.Generation(ctx)
 	if err != nil {
@@ -117,20 +233,8 @@ func TestRedisStoreRenderThatRacedAPurgeIsStale(t *testing.T) {
 	}
 }
 
-func TestOpenStoreRedisURLErrorHidesPassword(t *testing.T) {
-	_, err := OpenStore("redis", 0, "redis://:hunter2@host:notaport")
-	if err == nil || strings.Contains(err.Error(), "hunter2") {
-		t.Fatalf("OpenStore error = %v, want an error without the password", err)
-	}
-}
-
-func TestRedisStorePurgeStateNeverExpires(t *testing.T) {
-	server := miniredis.RunT(t)
-	store, err := NewRedisStore("redis://" + server.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func testRedisPurgeStateNeverExpires(t *testing.T, backend redisBackend) {
+	store := backend.open(t)
 	ctx := t.Context()
 	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1", "site"}}); err != nil {
 		t.Fatal(err)
@@ -140,22 +244,20 @@ func TestRedisStorePurgeStateNeverExpires(t *testing.T) {
 	}
 	// volatile-lru evicts only keys with an expiry; the purge state has none.
 	for _, key := range []string{"gen", "purges"} {
-		if ttl := server.TTL(redisPrefix + key); ttl != 0 {
-			t.Fatalf("%s has expiry %v, want none so eviction cannot drop it", key, ttl)
+		if backend.hasExpiry(t, key) {
+			t.Fatalf("%s has an expiry, want none so eviction cannot drop it", key)
 		}
+	}
+	if !backend.hasExpiry(t, "e:/one/") {
+		t.Fatal("entry has no expiry, want redisRetention")
 	}
 	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
 		t.Fatal("entry read fresh after its tag was purged")
 	}
 }
 
-func TestRedisStorePurgeFloorCoversDroppedRecords(t *testing.T) {
-	server := miniredis.RunT(t)
-	store, err := NewRedisStore("redis://" + server.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+func testRedisPurgeFloorCoversDroppedRecords(t *testing.T, backend redisBackend) {
+	store := backend.open(t)
 	store.purgeLimit = 2
 	ctx := t.Context()
 	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1"}}); err != nil {
@@ -166,8 +268,8 @@ func TestRedisStorePurgeFloorCoversDroppedRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if members, _ := server.ZMembers(redisPrefix + "purges"); len(members) != 2 {
-		t.Fatalf("purge records = %v, want the newest 2", members)
+	if n := backend.purgeRecords(t); n != 2 {
+		t.Fatalf("purge records = %d, want the newest 2", n)
 	}
 	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
 		t.Fatal("entry read fresh after its purge record was dropped")
@@ -178,6 +280,146 @@ func TestRedisStorePurgeFloorCoversDroppedRecords(t *testing.T) {
 	}
 	if got, _, _ := store.Get(ctx, "/two/"); got.Purged {
 		t.Fatal("entry rendered after the floor read as purged")
+	}
+}
+
+func testRedisAppliesDurablePurgeGenerations(t *testing.T, backend redisBackend) {
+	store := backend.open(t)
+	ctx := t.Context()
+	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:1", Generation: 42}}); err != nil {
+		t.Fatal(err)
+	}
+	if generation, _ := store.Generation(ctx); generation != 42 {
+		t.Fatalf("generation = %d, want the applied durable generation 42", generation)
+	}
+	if err := store.Set(ctx, "/old/", Entry{Body: []byte("old"), Tags: []string{"entry:1"}, Generation: 41}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(ctx, "/new/", Entry{Body: []byte("new"), Tags: []string{"entry:1"}, Generation: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if entry, _, _ := store.Get(ctx, "/old/"); !entry.Purged {
+		t.Fatal("render before durable generation 42 is fresh")
+	}
+	if entry, _, _ := store.Get(ctx, "/new/"); entry.Purged {
+		t.Fatal("render at durable generation 42 is purged")
+	}
+
+	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:2", Generation: 40}}); err != nil {
+		t.Fatal(err)
+	}
+	if generation, _ := store.Generation(ctx); generation != 42 {
+		t.Fatalf("generation = %d after an older purge, want 42", generation)
+	}
+}
+
+func testRedisAppliesPurgeGenerationsInBatches(t *testing.T, backend redisBackend) {
+	store := backend.open(t)
+	ctx := t.Context()
+	// One more record than a batch holds, plus the ones applying skips.
+	purges := []deploy.PurgeGeneration{{Tag: "", Generation: 9000}, {Tag: "entry:zero", Generation: 0}}
+	for i := 1; i <= redisPurgeBatch+1; i++ {
+		purges = append(purges, deploy.PurgeGeneration{Tag: "entry:" + strconv.Itoa(i), Generation: uint64(i)}) //nolint:gosec // i is positive
+	}
+	if err := store.applyPurgeGenerations(ctx, purges); err != nil {
+		t.Fatal(err)
+	}
+	if n := backend.purgeRecords(t); n != redisPurgeBatch+1 {
+		t.Fatalf("purge records = %d, want %d", n, redisPurgeBatch+1)
+	}
+	want := uint64(redisPurgeBatch + 1)
+	if generation, _ := store.Generation(ctx); generation != want {
+		t.Fatalf("generation = %d, want %d from the last batch", generation, want)
+	}
+	last := "entry:" + strconv.Itoa(redisPurgeBatch+1)
+	if err := store.Set(ctx, "/last/", Entry{Body: []byte("x"), Tags: []string{last}, Generation: want - 1}); err != nil {
+		t.Fatal(err)
+	}
+	if entry, _, _ := store.Get(ctx, "/last/"); !entry.Purged {
+		t.Fatalf("entry tagged %s read fresh, want the second batch applied", last)
+	}
+}
+
+func TestRedisStoreFailurePausesCalls(t *testing.T) {
+	fake := newFakeRedis()
+	store := newRedisStore(fake)
+	ctx := t.Context()
+	fake.setErr(errors.New("connection refused"))
+	if _, ok, err := store.Get(ctx, "/one/"); err == nil || ok {
+		t.Fatalf("get = ok %v err %v, want the failure", ok, err)
+	}
+	if got := store.failureCount(); got != 1 {
+		t.Fatalf("failures = %d, want 1", got)
+	}
+	if got := store.PurgeGate().minimum(); got != purgeGateBlocked {
+		t.Fatalf("gate minimum = %d after a failure, want blocked", got)
+	}
+
+	fake.setErr(nil)
+	before, _ := fake.counts()
+	if _, err := store.Generation(ctx); !errors.Is(err, errRedisPaused) {
+		t.Fatalf("generation err = %v, want errRedisPaused", err)
+	}
+	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1")}); !errors.Is(err, errRedisPaused) {
+		t.Fatalf("set err = %v, want errRedisPaused", err)
+	}
+	if after, _ := fake.counts(); after != before {
+		t.Fatalf("paused calls sent %d commands, want none", after-before)
+	}
+	if got := store.failureCount(); got != 1 {
+		t.Fatalf("failures = %d after paused calls, want still 1", got)
+	}
+}
+
+func TestRedisStoreMissAndCancelDoNotPause(t *testing.T) {
+	fake := newFakeRedis()
+	store := newRedisStore(fake)
+	if _, ok, err := store.Get(t.Context(), "/missing/"); err != nil || ok {
+		t.Fatalf("get = ok %v err %v, want a plain miss", ok, err)
+	}
+	if generation, err := store.Generation(t.Context()); err != nil || generation != 0 {
+		t.Fatalf("generation = %d err %v on an empty server, want 0", generation, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := store.Get(ctx, "/one/"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("get err = %v with a cancelled context, want context.Canceled", err)
+	}
+	if got := store.failureCount(); got != 0 {
+		t.Fatalf("failures = %d, want 0: a miss or the caller's cancellation is not a Redis failure", got)
+	}
+	if err := store.Set(t.Context(), "/one/", Entry{Body: []byte("1")}); err != nil {
+		t.Fatalf("set after a miss and a cancel = %v, want no pause", err)
+	}
+}
+
+func TestRedisStoreSendsEachScriptOnce(t *testing.T) {
+	fake := newFakeRedis()
+	store := newRedisStore(fake)
+	ctx := t.Context()
+	for range 3 {
+		if err := store.Set(ctx, "/one/", Entry{Body: []byte("1")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, evals := fake.counts(); evals != 1 {
+		t.Fatalf("full script sends = %d for three sets, want 1 then EVALSHA", evals)
+	}
+}
+
+func TestRedisStoreCorruptEntryIsAnError(t *testing.T) {
+	fake := newFakeRedis()
+	store := newRedisStore(fake)
+	fake.hashes[redisPrefix+"e:/bad/"] = map[string]string{"d": "not gob", "p": "0", "g": "0", "t": ""}
+	if _, ok, err := store.Get(t.Context(), "/bad/"); err == nil || ok {
+		t.Fatalf("get = ok %v err %v, want a decode error", ok, err)
+	}
+}
+
+func TestOpenStoreRedisURLErrorHidesPassword(t *testing.T) {
+	_, err := OpenStore("redis", 0, "redis://:hunter2@host:notaport")
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("OpenStore error = %v, want an error without the password", err)
 	}
 }
 
@@ -247,50 +489,10 @@ func TestRedisStoreUnreachableServerDoesNotStopStartup(t *testing.T) {
 	}
 }
 
-func TestRedisStoreAppliesDurablePurgeGenerations(t *testing.T) {
-	server := miniredis.RunT(t)
-	store, err := NewRedisStore("redis://" + server.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	ctx := t.Context()
-	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:1", Generation: 42}}); err != nil {
-		t.Fatal(err)
-	}
-	if generation, _ := store.Generation(ctx); generation != 42 {
-		t.Fatalf("generation = %d, want the applied durable generation 42", generation)
-	}
-	if err := store.Set(ctx, "/old/", Entry{Body: []byte("old"), Tags: []string{"entry:1"}, Generation: 41}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set(ctx, "/new/", Entry{Body: []byte("new"), Tags: []string{"entry:1"}, Generation: 42}); err != nil {
-		t.Fatal(err)
-	}
-	if entry, _, _ := store.Get(ctx, "/old/"); !entry.Purged {
-		t.Fatal("render before durable generation 42 is fresh")
-	}
-	if entry, _, _ := store.Get(ctx, "/new/"); entry.Purged {
-		t.Fatal("render at durable generation 42 is purged")
-	}
-
-	if err := store.applyPurgeGenerations(ctx, []deploy.PurgeGeneration{{Tag: "entry:2", Generation: 40}}); err != nil {
-		t.Fatal(err)
-	}
-	if generation, _ := store.Generation(ctx); generation != 42 {
-		t.Fatalf("generation = %d after an older purge, want 42", generation)
-	}
-}
-
 func TestRedisPurgeWithoutListenerIsReconciledAtStartup(t *testing.T) {
 	pool := notifyTestPool(t)
 	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	server := miniredis.RunT(t)
-	cache, err := NewRedisStore("redis://" + server.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cache.Close() })
+	cache := newRedisStore(newFakeRedis())
 	ctx := t.Context()
 	tag := "entry:no-listener-" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if err := cache.Set(ctx, "/withdrawn/", Entry{Body: []byte("old"), Tags: []string{tag}}); err != nil {
@@ -339,12 +541,8 @@ func TestRedisPurgeWithoutListenerIsReconciledAtStartup(t *testing.T) {
 func TestRedisPurgeDuringOutageIsNotFreshAfterRecovery(t *testing.T) {
 	pool := notifyTestPool(t)
 	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	server := miniredis.RunT(t)
-	cache, err := NewRedisStore("redis://" + server.Addr())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cache.Close() })
+	server := newFakeRedis()
+	cache := newRedisStore(server)
 
 	renders := 0
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -395,7 +593,7 @@ func TestRedisPurgeDuringOutageIsNotFreshAfterRecovery(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	server.Close()
+	server.setErr(errors.New("connection refused"))
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return deploy.RecordTagsTx(ctx, tx, []string{"entry:withdrawn"})
 	}); err != nil {
@@ -413,9 +611,7 @@ func TestRedisPurgeDuringOutageIsNotFreshAfterRecovery(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("listener did not fail the purge while Redis was down")
 	}
-	if err := server.Restart(); err != nil {
-		t.Fatalf("restart redis: %v", err)
-	}
+	server.setErr(nil)
 	// The first failure pauses Redis calls for redisPause. The request after
 	// that pause must still render again because the purge retry is not due.
 	time.Sleep(redisPause + 100*time.Millisecond)

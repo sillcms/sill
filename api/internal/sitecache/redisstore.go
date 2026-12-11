@@ -51,7 +51,9 @@ var errRedisPaused = errors.New("page cache redis is paused after a failure")
 // docs ask for never evicts them; only entries, which expire, are evicted.
 // The scripts span keys in different slots, so Redis Cluster is not supported.
 type RedisStore struct {
-	client *redis.Client
+	client redisClient
+	// prefix is redisPrefix; integration tests give each case its own.
+	prefix string
 	// purgeLimit is redisPurgeLimit; tests lower it.
 	purgeLimit int
 	// pausedUntil is the UnixNano time until which calls skip Redis.
@@ -81,7 +83,46 @@ func NewRedisStore(rawURL string) (*RedisStore, error) {
 	options.ReadTimeout = redisOpTimeout
 	options.WriteTimeout = redisOpTimeout
 	options.PoolTimeout = redisOpTimeout
-	return &RedisStore{client: redis.NewClient(options), purgeLimit: redisPurgeLimit, purgeGate: NewPurgeGate()}, nil
+	return newRedisStore(redis.NewClient(options)), nil
+}
+
+func newRedisStore(client redisClient) *RedisStore {
+	return &RedisStore{client: client, prefix: redisPrefix, purgeLimit: redisPurgeLimit, purgeGate: NewPurgeGate()}
+}
+
+// redisClient is the Redis access RedisStore uses: plain GET and DEL, and Lua
+// scripts through EVALSHA with EVAL as the fallback. *redis.Client implements
+// it; the tests use an in-memory fake.
+type redisClient interface {
+	Get(ctx context.Context, key string) *redis.StringCmd
+	Del(ctx context.Context, keys ...string) *redis.IntCmd
+	EvalSha(ctx context.Context, sha1 string, keys []string, args ...any) *redis.Cmd
+	Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd
+	Close() error
+}
+
+// redisScript is a Lua script run by its SHA1, sent in full only when the
+// server does not have it cached yet.
+type redisScript struct {
+	src  string
+	hash string
+}
+
+func newRedisScript(src string) redisScript {
+	return redisScript{src: src, hash: redis.NewScript(src).Hash()}
+}
+
+func (r redisScript) run(ctx context.Context, c redisClient, keys []string, args ...any) *redis.Cmd {
+	cmd := c.EvalSha(ctx, r.hash, keys, args...)
+	if redis.HasErrorPrefix(cmd.Err(), "NOSCRIPT") {
+		return c.Eval(ctx, r.src, keys, args...)
+	}
+	return cmd
+}
+
+// purgeKeys returns the generation, purge record and floor keys.
+func (s *RedisStore) purgeKeys() []string {
+	return []string{s.prefix + "gen", s.prefix + "purges", s.prefix + "floor"}
 }
 
 // call runs op within redisOpTimeout and pauses Redis use for redisPause when
@@ -115,7 +156,7 @@ func (s *RedisStore) Generation(ctx context.Context) (uint64, error) {
 	var n uint64
 	err := s.call(ctx, func(ctx context.Context) error {
 		var err error
-		n, err = s.client.Get(ctx, redisPrefix+"gen").Uint64()
+		n, err = s.client.Get(ctx, s.prefix+"gen").Uint64()
 		return err
 	})
 	if errors.Is(err, redis.Nil) {
@@ -127,7 +168,7 @@ func (s *RedisStore) Generation(ctx context.Context) (uint64, error) {
 // redisGet returns an entry's data and whether it is purged: stored purged, or
 // rendered before the floor or before the last purge of one of its tags. An
 // entry with no g field counts as generation 0, which errs on purged.
-var redisGet = redis.NewScript(`
+var redisGet = newRedisScript(`
 local v = redis.call('HMGET', KEYS[1], 'd', 'p', 'g', 't')
 if not v[1] then return false end
 local purged = 0
@@ -152,8 +193,8 @@ func (s *RedisStore) Get(ctx context.Context, key string) (Entry, bool, error) {
 	var values []any
 	err := s.call(ctx, func(ctx context.Context) error {
 		var err error
-		values, err = redisGet.Run(ctx, s.client,
-			[]string{redisPrefix + "e:" + key, redisPrefix + "purges", redisPrefix + "floor"}).Slice()
+		values, err = redisGet.run(ctx, s.client,
+			[]string{s.prefix + "e:" + key, s.prefix + "purges", s.prefix + "floor"}).Slice()
 		return err
 	})
 	if errors.Is(err, redis.Nil) {
@@ -177,6 +218,14 @@ func (s *RedisStore) Get(ctx context.Context, key string) (Entry, bool, error) {
 	return entry, true, nil
 }
 
+// redisSet replaces an entry's hash and sets its expiry in one step.
+var redisSet = newRedisScript(`
+redis.call('DEL', KEYS[1])
+redis.call('HSET', KEYS[1], 'd', ARGV[1], 'p', ARGV[2], 'g', ARGV[3], 't', ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+return 1
+`)
+
 // Set stores an entry with its render generation and tags. Whether a purge
 // raced the render is decided when the entry is read, not here.
 func (s *RedisStore) Set(ctx context.Context, key string, entry Entry) error {
@@ -188,16 +237,11 @@ func (s *RedisStore) Set(ctx context.Context, key string, entry Entry) error {
 	if entry.Purged {
 		purged = 1
 	}
-	redisKey := redisPrefix + "e:" + key
+	keys := []string{s.prefix + "e:" + key}
 	return s.call(ctx, func(ctx context.Context) error {
-		_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.Del(ctx, redisKey)
-			pipe.HSet(ctx, redisKey, "d", data.Bytes(), "p", purged,
-				"g", strconv.FormatUint(entry.Generation, 10), "t", strings.Join(entry.Tags, "\n"))
-			pipe.Expire(ctx, redisKey, redisRetention)
-			return nil
-		})
-		return err
+		return redisSet.run(ctx, s.client, keys, data.Bytes(), purged,
+			strconv.FormatUint(entry.Generation, 10), strings.Join(entry.Tags, "\n"),
+			int64(redisRetention/time.Second)).Err()
 	})
 }
 
@@ -205,7 +249,7 @@ func (s *RedisStore) Set(ctx context.Context, key string, entry Entry) error {
 // redisPurgeLimit records it drops the oldest and raises the floor to the
 // newest generation it dropped, so entries those records covered still read
 // as purged.
-var redisPurge = redis.NewScript(`
+var redisPurge = newRedisScript(`
 local generation = redis.call('INCR', KEYS[1])
 for i = 2, #ARGV do
   redis.call('ZADD', KEYS[2], generation, ARGV[i])
@@ -234,16 +278,16 @@ func (s *RedisStore) PurgeTags(ctx context.Context, tags []string) error {
 	for _, tag := range tags {
 		args = append(args, tag)
 	}
-	keys := []string{redisPrefix + "gen", redisPrefix + "purges", redisPrefix + "floor"}
+	keys := s.purgeKeys()
 	return s.call(ctx, func(ctx context.Context) error {
-		return redisPurge.Run(ctx, s.client, keys, args...).Err()
+		return redisPurge.run(ctx, s.client, keys, args...).Err()
 	})
 }
 
 // redisApplyPurge records purges at their durable PostgreSQL generations. The
 // generation key moves only up to a generation this script actually applied,
 // so a render that starts afterwards still races a later purge correctly.
-var redisApplyPurge = redis.NewScript(`
+var redisApplyPurge = newRedisScript(`
 local stored = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
 local highest = stored
 for i = 2, #ARGV, 2 do
@@ -276,7 +320,7 @@ return highest
 const redisPurgeBatch = 500
 
 func (s *RedisStore) applyPurgeGenerations(ctx context.Context, purges []deploy.PurgeGeneration) error {
-	keys := []string{redisPrefix + "gen", redisPrefix + "purges", redisPrefix + "floor"}
+	keys := s.purgeKeys()
 	for start := 0; start < len(purges); start += redisPurgeBatch {
 		batch := purges[start:min(start+redisPurgeBatch, len(purges))]
 		args := make([]any, 0, 1+2*len(batch))
@@ -291,7 +335,7 @@ func (s *RedisStore) applyPurgeGenerations(ctx context.Context, purges []deploy.
 			continue
 		}
 		if err := s.call(ctx, func(ctx context.Context) error {
-			return redisApplyPurge.Run(ctx, s.client, keys, args...).Err()
+			return redisApplyPurge.run(ctx, s.client, keys, args...).Err()
 		}); err != nil {
 			return err
 		}
@@ -302,7 +346,7 @@ func (s *RedisStore) applyPurgeGenerations(ctx context.Context, purges []deploy.
 // Delete drops a key outright, stale copy included.
 func (s *RedisStore) Delete(ctx context.Context, key string) error {
 	return s.call(ctx, func(ctx context.Context) error {
-		return s.client.Del(ctx, redisPrefix+"e:"+key).Err()
+		return s.client.Del(ctx, s.prefix+"e:"+key).Err()
 	})
 }
 
