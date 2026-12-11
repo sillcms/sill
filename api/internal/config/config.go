@@ -397,8 +397,8 @@ func Load() (Config, error) {
 			if !isHeaderName(c.CDNPurgeAuthHeader) || !isHeaderName(c.CDNTagHeader) {
 				return c, errors.New("CDN_PURGE_AUTH_HEADER and CDN_TAG_HEADER must be HTTP header names")
 			}
-			// The front door deletes the tag header from private responses
-			// after writing their Cache-Control, so the two must differ.
+			// The front door writes the tag header on public responses, so a
+			// tag header named Cache-Control would clobber their cache control.
 			if strings.EqualFold(c.CDNTagHeader, "Cache-Control") {
 				return c, errors.New("CDN_TAG_HEADER must not be Cache-Control")
 			}

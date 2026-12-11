@@ -1,8 +1,10 @@
 package sitecache
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp/fasthttputil"
 
 	"gocms/api/internal/auth"
 )
@@ -240,4 +243,50 @@ func TestPrivateRequestsAreNeverStored(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPrivateReplacesEveryCacheControlField(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Add("Cache-Control", "no-transform")
+		w.Header().Add("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write([]byte("<html>page</html>"))
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{Origin: origin.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	_, header, _ := request(t, app, http.MethodGet, "/about/", map[string]string{"Cookie": auth.SessionCookieName + "=abc"})
+	if got := header.Values("Cache-Control"); len(got) != 1 || got[0] != privateCacheControl {
+		t.Fatalf("Cache-Control fields = %q, want exactly [%q]", got, privateCacheControl)
+	}
+}
+
+func TestOversizedCredentialedBodyIsPrivate(t *testing.T) {
+	app, _ := newPrivateTestDoor(t, nil)
+	// fasthttp rejects the declared body size before Fiber routes the request,
+	// so the response comes from the server's error handler. app.Test reports
+	// that as an error, so the request goes over a real connection.
+	ln := fasthttputil.NewInmemoryListener()
+	go func() { _ = app.Server().Serve(ln) }()
+	t.Cleanup(func() { _ = ln.Close() })
+	conn, err := ln.Dial()
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_, err = fmt.Fprintf(conn, "POST /about/ HTTP/1.1\r\nHost: example.test\r\nCookie: %s=abc\r\nContent-Length: %d\r\n\r\n", auth.SessionCookieName, bodyLimit+1)
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+	assertPrivate(t, resp.Header)
 }

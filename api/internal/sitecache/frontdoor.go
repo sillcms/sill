@@ -264,6 +264,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	})
 	server := app.Server()
 	server.Handler = privateBoundary(server.Handler, cfg.CDNTagHeader)
+	server.ErrorHandler = privateErrorBoundary(server.ErrorHandler, cfg.CDNTagHeader)
 	app.Use(markPreview)
 	app.Use(recoverMiddleware())
 	if cfg.LogRequests {

@@ -27,21 +27,43 @@ const privateRequestKey = "sitecache.private"
 // CDN keeps a copy and no CDN can file it under a purge tag.
 func privateBoundary(next fasthttp.RequestHandler, cdnTagHeader string) fasthttp.RequestHandler {
 	return func(ctx *fasthttp.RequestCtx) {
-		if hasCredentials(&ctx.Request.Header) {
-			ctx.SetUserValue(privateRequestKey, true)
-		}
+		markCredentials(ctx)
 		next(ctx)
-		if marked, _ := ctx.UserValue(privateRequestKey).(bool); !marked {
-			return
-		}
-		header := &ctx.Response.Header
-		for _, name := range []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", cdnTagHeader} {
-			if name != "" {
-				header.Del(name)
-			}
-		}
-		header.Set(fiber.HeaderCacheControl, privateCacheControl)
+		applyPrivate(ctx, cdnTagHeader)
 	}
+}
+
+// privateErrorBoundary applies the same rule to the server's error handler,
+// which fasthttp calls instead of the request handler when it cannot read the
+// request, such as a body over the size limit.
+func privateErrorBoundary(next func(*fasthttp.RequestCtx, error), cdnTagHeader string) func(*fasthttp.RequestCtx, error) {
+	return func(ctx *fasthttp.RequestCtx, err error) {
+		markCredentials(ctx)
+		next(ctx, err)
+		applyPrivate(ctx, cdnTagHeader)
+	}
+}
+
+func markCredentials(ctx *fasthttp.RequestCtx) {
+	if hasCredentials(&ctx.Request.Header) {
+		ctx.SetUserValue(privateRequestKey, true)
+	}
+}
+
+// applyPrivate rewrites the cache headers of a response to a private request.
+// It deletes every Cache-Control field first: the renderer may send several,
+// and Set would replace only the first.
+func applyPrivate(ctx *fasthttp.RequestCtx, cdnTagHeader string) {
+	if marked, _ := ctx.UserValue(privateRequestKey).(bool); !marked {
+		return
+	}
+	header := &ctx.Response.Header
+	for _, name := range []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", cdnTagHeader, fiber.HeaderCacheControl} {
+		if name != "" {
+			header.Del(name)
+		}
+	}
+	header.Set(fiber.HeaderCacheControl, privateCacheControl)
 }
 
 // hasCredentials reports whether the request carries an Authorization header
