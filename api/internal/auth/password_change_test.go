@@ -44,16 +44,10 @@ func TestChangePasswordRevokesEveryOtherWayIn(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
-	if _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{}); err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	var sessionID uuid.UUID
-	if err := pool.QueryRow(ctx, `SELECT id FROM admin_sessions WHERE user_id = $1`, u.ID).Scan(&sessionID); err != nil {
-		t.Fatal(err)
-	}
+	sessionID := signedIn(t, ctx, pool, store, u)
 	seedWaysIn(t, ctx, pool, store, u)
 
-	if err := store.ChangePassword(ctx, u.ID, sessionID, "a different long password"); err != nil {
+	if err := store.ChangePassword(ctx, u.ID, sessionID, testPassword, "a different long password"); err != nil {
 		t.Fatalf("change password: %v", err)
 	}
 	assertNoWaysIn(t, ctx, pool, u.ID)
@@ -61,6 +55,77 @@ func TestChangePasswordRevokesEveryOtherWayIn(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_sessions WHERE id = $1`, sessionID).Scan(&sessions); err != nil || sessions != 1 {
 		t.Fatalf("current session after change: count %d, err %v, want kept", sessions, err)
 	}
+}
+
+// A change whose current password was checked before a reset committed must
+// not set its password: the reset signed the session out and replaced the
+// password the change proved.
+func TestChangePasswordAfterResetChangesNothing(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	sessionID := signedIn(t, ctx, pool, store, u)
+
+	// The handler's reauthentication passes before the reset.
+	ok, err := store.VerifyPassword(ctx, u.ID, testPassword, auth.LoginMetadata{})
+	if err != nil || !ok {
+		t.Fatalf("verify current password: ok %v, err %v", ok, err)
+	}
+	token, _, err := store.CreateResetToken(ctx, u.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const resetPassword = "the password from the reset link"
+	if err := store.ResetPassword(ctx, token, resetPassword); err != nil {
+		t.Fatalf("reset password: %v", err)
+	}
+
+	const changedPassword = "the password from the late change"
+	err = store.ChangePassword(ctx, u.ID, sessionID, testPassword, changedPassword)
+	if !errors.Is(err, auth.ErrInvalidCredentials) && !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("change after reset: %v, want invalid credentials or invalid token", err)
+	}
+	if _, err := store.Login(ctx, u.Email, changedPassword, auth.LoginMetadata{}); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("sign in with the late change's password: %v, want invalid credentials", err)
+	}
+	if _, err := store.Login(ctx, u.Email, resetPassword, auth.LoginMetadata{}); err != nil {
+		t.Fatalf("sign in with the reset password: %v", err)
+	}
+}
+
+// Each half of the check fails on its own: a stale password with a live
+// session, and a live password with a revoked session.
+func TestChangePasswordRequiresCurrentPasswordAndSession(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	sessionID := signedIn(t, ctx, pool, store, u)
+
+	if err := store.ChangePassword(ctx, u.ID, sessionID, "not the password", "a different long password"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("wrong current password: %v, want invalid credentials", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM admin_sessions WHERE id = $1`, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChangePassword(ctx, u.ID, sessionID, testPassword, "a different long password"); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("revoked session: %v, want invalid token", err)
+	}
+	if _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{}); err != nil {
+		t.Fatalf("sign in with the unchanged password: %v", err)
+	}
+}
+
+// signedIn signs u in with testPassword and returns the new session's id.
+func signedIn(t *testing.T, ctx context.Context, pool *pgxpool.Pool, store *auth.Store, u auth.User) uuid.UUID {
+	t.Helper()
+	if _, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{}); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	var sessionID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM admin_sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, u.ID).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	return sessionID
 }
 
 func TestResetPasswordRevokesEveryOtherWayIn(t *testing.T) {

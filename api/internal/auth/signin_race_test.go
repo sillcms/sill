@@ -131,6 +131,7 @@ func TestRevocationWaitsForInFlightIssuance(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
+	sessionID := signedIn(t, ctx, pool, store, u)
 
 	// The statements of IssueToken, held open before commit.
 	issuance, err := pool.Begin(ctx)
@@ -147,7 +148,7 @@ func TestRevocationWaitsForInFlightIssuance(t *testing.T) {
 	}
 
 	changed := make(chan error, 1)
-	go func() { changed <- store.ChangePassword(ctx, u.ID, uuid.New(), "a brand new password") }()
+	go func() { changed <- store.ChangePassword(ctx, u.ID, sessionID, testPassword, "a brand new password") }()
 	waitForLockWaiter(t, ctx, pool, changed)
 	if err := issuance.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -242,6 +243,7 @@ func TestRevocationWaitsForResetLinkIssuance(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
 	u := userWithPassword(t, ctx, store)
+	sessionID := signedIn(t, ctx, pool, store, u)
 	if _, _, err := store.CreateResetToken(ctx, u.Email); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +264,7 @@ func TestRevocationWaitsForResetLinkIssuance(t *testing.T) {
 	}()
 	waitForLockWaiters(t, ctx, pool, 1, issued)
 	changed := make(chan error, 1)
-	go func() { changed <- store.ChangePassword(ctx, u.ID, uuid.New(), "a brand new password") }()
+	go func() { changed <- store.ChangePassword(ctx, u.ID, sessionID, testPassword, "a brand new password") }()
 	waitForLockWaiters(t, ctx, pool, 2, changed)
 	if err := blocker.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -279,5 +281,59 @@ func TestRevocationWaitsForResetLinkIssuance(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("password_reset_tokens after the change: %d rows, want 0", n)
+	}
+}
+
+// A password change whose current password was checked before a reset or
+// another change committed must fail and leave that change in place. The
+// competing change's statements are held open, so ChangePassword reads the
+// old hash, verifies the old password and reaches its transaction mid-change.
+func TestChangePasswordWaitsForInFlightReset(t *testing.T) {
+	tests := []struct {
+		name           string
+		deleteSessions bool
+		want           error
+	}{
+		{name: "reset signs the session out", deleteSessions: true, want: auth.ErrInvalidToken},
+		{name: "password replaced, session kept", want: auth.ErrInvalidCredentials},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, pool := testPool(t)
+			store := auth.NewStore(pool)
+			u := userWithPassword(t, ctx, store)
+			sessionID := signedIn(t, ctx, pool, store, u)
+
+			reset, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = reset.Rollback(ctx) }()
+			if _, err := reset.Exec(ctx, `UPDATE users SET password_hash = 'replaced', password_changed_at = now() WHERE id = $1`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if tt.deleteSessions {
+				if _, err := reset.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, u.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			changed := make(chan error, 1)
+			go func() { changed <- store.ChangePassword(ctx, u.ID, sessionID, testPassword, "a brand new password") }()
+			waitForLockWaiter(t, ctx, pool, changed)
+			if err := reset.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-changed; !errors.Is(err, tt.want) {
+				t.Errorf("change error = %v, want %v", err, tt.want)
+			}
+			var hash string
+			if err := pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, u.ID).Scan(&hash); err != nil {
+				t.Fatal(err)
+			}
+			if hash != "replaced" {
+				t.Errorf("password_hash after the change = %q, want the reset's", hash)
+			}
+		})
 	}
 }

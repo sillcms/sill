@@ -97,18 +97,30 @@ func holdSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID, via Credentia
 	return nil
 }
 
-// ChangePassword sets a new password for a user who has already proved the
-// current one, then signs out every other session and revokes the user's OAuth
-// codes and tokens, API tokens, passkeys and reset links (see revokeSignIns).
+// ChangePassword sets a new password for a user who proves the current one,
+// then signs out every other session and revokes the user's OAuth codes and
+// tokens, API tokens, passkeys and reset links (see revokeSignIns).
 // currentSessionID stays signed in.
-func (s *Store) ChangePassword(ctx context.Context, userID, currentSessionID uuid.UUID, password string) error {
+//
+// The current password is checked against the stored hash before the
+// transaction, and the transaction then requires, with the user's row locked,
+// that the hash is still the one checked and that currentSessionID still
+// exists. A reset or another change that commits in between therefore makes
+// this one fail with ErrInvalidCredentials or ErrInvalidToken and change
+// nothing, the way insertLoginSession handles a sign-in.
+func (s *Store) ChangePassword(ctx context.Context, userID, currentSessionID uuid.UUID, currentPassword, password string) error {
 	var owner PasswordOwner
-	err := s.pool.QueryRow(ctx, `SELECT name, email FROM users WHERE id = $1`, userID).Scan(&owner.Name, &owner.Email)
+	var verifiedHash *string
+	err := s.pool.QueryRow(ctx, `SELECT name, email, password_hash FROM users WHERE id = $1`, userID).
+		Scan(&owner.Name, &owner.Email, &verifiedHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if !verifyLoginPassword(currentPassword, verifiedHash) {
+		return ErrInvalidCredentials
 	}
 	if err := s.validateNewPassword(ctx, password, owner); err != nil {
 		return err
@@ -118,6 +130,30 @@ func (s *Store) ChangePassword(ctx context.Context, userID, currentSessionID uui
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The user's row is locked first, as revokeSignIns and ResetPassword
+		// lock it. The checks run in a later statement, so under READ
+		// COMMITTED they see what a reset or change that held the lock
+		// committed.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return err
+		}
+		var sameHash, sessionLive bool
+		err := tx.QueryRow(ctx, `SELECT u.password_hash = $2,
+				EXISTS (SELECT 1 FROM admin_sessions WHERE id = $3 AND user_id = $1 AND expires_at > now())
+			FROM users u WHERE u.id = $1`, userID, *verifiedHash, currentSessionID).
+			Scan(&sameHash, &sessionLive)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !sessionLive {
+			return ErrInvalidToken
+		}
+		if !sameHash {
+			return ErrInvalidCredentials
+		}
 		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now() WHERE id = $1`, userID, hashed); err != nil {
 			return err
 		}

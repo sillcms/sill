@@ -290,7 +290,11 @@ func registerSessionRoutes(adm fiber.Router, d Deps) {
 		if err := verifyCurrentPassword(c, d, perUserPassword, u.ID, in.CurrentPassword); err != nil {
 			return err
 		}
-		if err := d.Auth.ChangePassword(c.Context(), u.ID, sess.ID, in.NewPassword); err != nil {
+		err = d.Auth.ChangePassword(c.Context(), u.ID, sess.ID, in.CurrentPassword, in.NewPassword)
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid password")
+		}
+		if err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)
