@@ -2,11 +2,13 @@ package sitecache
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,9 +17,14 @@ import (
 	"github.com/valyala/fasthttp/fasthttputil"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/storage"
 )
 
 var cdnCacheHeaders = []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", "Edge-Cache-Tag"}
+
+// cdnOverrideHeaders are the Fastly, Cloudflare and Akamai headers that
+// override Cache-Control at the edge.
+var cdnOverrideHeaders = []string{"Surrogate-Control", "Cloudflare-CDN-Cache-Control", "Edge-Control"}
 
 // taggedOrigin renders every path as a cacheable, tagged page, except
 // /missing/, which is a tagged 404.
@@ -53,11 +60,11 @@ func newPrivateTestDoor(t *testing.T, cache Store) (*fiber.App, *atomic.Int64) {
 
 func assertPrivate(t *testing.T, header http.Header) {
 	t.Helper()
-	if got := header.Get("Cache-Control"); got != privateCacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, privateCacheControl)
+	if got := header.Values("Cache-Control"); len(got) != 1 || got[0] != privateCacheControl {
+		t.Fatalf("Cache-Control fields = %q, want exactly [%q]", got, privateCacheControl)
 	}
-	for _, name := range cdnCacheHeaders {
-		if got := header.Get(name); got != "" {
+	for _, name := range append(append([]string{}, cdnCacheHeaders...), cdnOverrideHeaders...) {
+		if got := header.Values(name); len(got) != 0 {
 			t.Fatalf("%s = %q, want none", name, got)
 		}
 	}
@@ -289,4 +296,93 @@ func TestOversizedCredentialedBodyIsPrivate(t *testing.T) {
 		t.Fatalf("status = %d, want 413", resp.StatusCode)
 	}
 	assertPrivate(t, resp.Header)
+}
+
+func TestCredentialedResponsesDropCDNOverrideHeaders(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		for _, name := range cdnOverrideHeaders {
+			w.Header().Set(name, "max-age=3600")
+		}
+		_, _ = w.Write([]byte("<html>page</html>"))
+	}))
+	t.Cleanup(origin.Close)
+	app, err := NewApp(Config{Origin: origin.URL, Cache: NewMemoryStore(1 << 20), Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+
+	// Anonymous responses keep them, so the cases below prove the rule
+	// removed something.
+	_, header, _ := request(t, app, http.MethodGet, "/about/", nil)
+	for _, name := range cdnOverrideHeaders {
+		if got := header.Get(name); got != "max-age=3600" {
+			t.Fatalf("anonymous %s = %q, want max-age=3600", name, got)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		path    string
+		headers map[string]string
+	}{
+		{"session", "/about/", map[string]string{"Cookie": auth.SessionCookieName + "=abc"}},
+		{"api token", "/about/", map[string]string{"Authorization": "Bearer cms_abc"}},
+		{"preview token", "/preview/abc/", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, header, _ := request(t, app, http.MethodGet, tc.path, tc.headers)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, want 200", status)
+			}
+			assertPrivate(t, header)
+		})
+	}
+}
+
+// Media and resized images are public for a year, so a credentialed request
+// for one must still get a private answer.
+func TestCredentialedMediaAndImagesArePrivate(t *testing.T) {
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("%PDF-1.4\nmedia")
+	if err := driver.Put(context.Background(), "2026/12/file.pdf", bytes.NewReader(body), int64(len(body)), "application/pdf"); err != nil {
+		t.Fatal(err)
+	}
+	mediaApp, err := NewApp(Config{Origin: "http://renderer.invalid", Media: driver})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	imageApp := newImageTestDoor(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = w.Write([]byte("image bytes"))
+	}), nil)
+	const imagePath = "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png&w=640&f=webp&q=85"
+
+	for _, target := range []struct {
+		name string
+		app  *fiber.App
+		path string
+	}{
+		{"media", mediaApp, "/media/2026/12/file.pdf"},
+		{"image", imageApp, imagePath},
+	} {
+		t.Run(target.name, func(t *testing.T) {
+			status, header, _ := request(t, target.app, http.MethodGet, target.path, nil)
+			if status != http.StatusOK || !strings.HasPrefix(header.Get("Cache-Control"), "public") {
+				t.Fatalf("anonymous = %d, Cache-Control %q; want a public 200", status, header.Get("Cache-Control"))
+			}
+			for _, headers := range []map[string]string{
+				{"Cookie": auth.SessionCookieName + "=abc"},
+				{"Authorization": "Bearer cms_abc"},
+			} {
+				status, header, _ := request(t, target.app, http.MethodGet, target.path, headers)
+				if status != http.StatusOK {
+					t.Fatalf("credentialed status = %d, want 200", status)
+				}
+				assertPrivate(t, header)
+			}
+		})
+	}
 }
