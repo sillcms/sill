@@ -82,6 +82,9 @@ your Never list; those change only in their own sections, which are high.
 6. `gh pr view <N> --json state`. `main` has a merge queue: report `MERGED` only when the state is
    `MERGED`, otherwise `QUEUED`. For a sensitive merge, add `TELL OWNER: #<N> <one line on what
    changed>`; your caller posts it to Mission Control so the owner can revert.
+7. Add `DOCS: needed - <what users must learn> | not needed` from the checklist in
+   `skills/documenting-changes`. When it says needed, your caller runs that skill on a free model
+   once the state is `MERGED`.
 
 ## Never
 
@@ -116,4 +119,4 @@ APPLIES: <now | after 2 h unless the owner overrules | owner decides>
 ```
 
 For a merge, add `MERGED: #<N> at <sha>`, `QUEUED: #<N> at <sha>` or `NOT MERGED: <the rule that
-failed>`. For an owner call, add `ASK OWNER: <the question, with your recommended option>`.
+failed>`, and the `DOCS:` line. For an owner call, add `ASK OWNER: <the question, with your recommended option>`.
