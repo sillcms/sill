@@ -22,26 +22,43 @@ export function redactValue(v: unknown): unknown {
   return v;
 }
 
-// Redacts the values of sensitive flags in a drive command line: a JSON --body keeps its shape with
-// sensitive fields hidden, fill --value hides when the field's name looks sensitive, and any flag named
-// like a secret hides outright.
+// Redacts the values of sensitive flags in a drive command line, given as `--flag value` or
+// `--flag=value`: a JSON --body keeps its shape with sensitive fields hidden, fill --value hides when the
+// field's name looks sensitive, and any flag named like a secret hides outright.
 export function redactArgs(args: string[]): string[] {
-  const out = args.map(redactString);
-  const nameAt = args.indexOf("--name");
-  const sensitiveField = nameAt >= 0 && sensitiveName.test(args[nameAt + 1] ?? "");
-  for (let i = 0; i < args.length - 1; i++) {
-    const flag = args[i];
-    if (!flag.startsWith("--") || args[i + 1].startsWith("--")) continue;
-    const name = flag.slice(2);
+  let field = "";
+  args.forEach((a, i) => {
+    if (a === "--name") field = args[i + 1] ?? "";
+    else if (a.startsWith("--name=")) field = a.slice("--name=".length);
+  });
+  const sensitiveField = sensitiveName.test(field);
+  // The redacted form of a flag's value, or undefined when the value may be logged as is.
+  const hide = (name: string, value: string): string | undefined => {
     if (name === "body") {
       try {
-        out[i + 1] = JSON.stringify(redactValue(JSON.parse(args[i + 1])));
+        return JSON.stringify(redactValue(JSON.parse(value)));
       } catch {
-        out[i + 1] = redacted;
+        return redacted;
       }
-    } else if ((name === "value" && sensitiveField) || sensitiveName.test(name)) {
-      out[i + 1] = redacted;
     }
+    if ((name === "value" && sensitiveField) || sensitiveName.test(name)) return redacted;
+    return undefined;
+  };
+  const out = args.map(redactString);
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (!flag.startsWith("--")) continue;
+    const eq = flag.indexOf("=");
+    if (eq >= 0) {
+      const name = flag.slice(2, eq);
+      const h = hide(name, flag.slice(eq + 1));
+      if (h !== undefined) out[i] = `--${name}=${h}`;
+      continue;
+    }
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith("--")) continue;
+    const h = hide(flag.slice(2), value);
+    if (h !== undefined) out[i + 1] = h;
   }
   return out;
 }

@@ -24,6 +24,30 @@ describe("redactArgs", () => {
     expect(redactArgs(["x", "--api-key", "abc"])[2]).toBe("[redacted]");
     expect(redactArgs(["open", "/reset-password?token=abc123&next=/"])[1]).toBe("/reset-password?token=[redacted]&next=/");
   });
+
+  test("handles --name=value the same as --name value, and redacts only that argument", () => {
+    const body = ["api", "POST", "/x", `--body=${JSON.stringify({ name: "ci", password: "hunter2" })}`, "keep-me"];
+    const out = redactArgs(body);
+    expect(out[3].startsWith("--body=")).toBe(true);
+    expect(JSON.parse(out[3].slice("--body=".length))).toEqual({ name: "ci", password: "[redacted]" });
+    expect(out[4]).toBe("keep-me");
+    expect(redactArgs(["api", "POST", "/x", "--body=password=hunter2"])[3]).toBe("--body=[redacted]");
+    expect(redactArgs(["x", "--api-key=abc", "keep-me"])).toEqual(["x", "--api-key=[redacted]", "keep-me"]);
+    expect(redactArgs(["fill", "--name=New password", "--value=hunter2"])[2]).toBe("--value=[redacted]");
+    expect(redactArgs(["fill", "--name=Title", "--value", "Hello"])[3]).toBe("Hello");
+    expect(redactArgs(["fill", "--name", "Password", "--value=hunter2"])[3]).toBe("--value=[redacted]");
+  });
+
+  test("a sensitive flag with no value hides nothing else", () => {
+    expect(redactArgs(["x", "keep-me", "--token"])).toEqual(["x", "keep-me", "--token"]);
+    expect(redactArgs(["x", "--token", "--title", "keep-me"])).toEqual(["x", "--token", "--title", "keep-me"]);
+  });
+
+  test("an invalid command is redacted before it is logged", () => {
+    const out = redactArgs(["no-such-command", "--password=hunter2", "--secret", "s3cret", "--body={not json"]);
+    expect(out).toEqual(["no-such-command", "--password=[redacted]", "--secret", "[redacted]", "--body=[redacted]"]);
+    expect(out.join(" ")).not.toMatch(/hunter2|s3cret|not json/);
+  });
 });
 
 describe("redactValue", () => {

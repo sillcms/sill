@@ -58,12 +58,8 @@ describe("affected", () => {
   });
 });
 
+// vs-shell.test.ts writes run.json through vs up with a quote and a backslash in the path.
 describe("run.json", () => {
-  test("round-trips paths with quotes and backslashes", () => {
-    const root = '/tmp/we"ird\\path $x';
-    const run = buildRun(["root", root, "evidence", `${root}/evidence`, "pid.api", "12", "pid.web", "13"]);
-    expect(JSON.parse(JSON.stringify(run))).toEqual({ root, evidence: `${root}/evidence`, pids: { api: 12, web: 13 } });
-  });
   test("refuses a PID that is not a number", () => {
     expect(() => buildRun(["pid.api", ""])).toThrow();
     expect(() => buildRun(["root"])).toThrow();
