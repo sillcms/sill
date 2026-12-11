@@ -166,6 +166,7 @@ func main() {
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
+	settingsStore.CDNTest = cdnConnectionTest(cfg)
 	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
 		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
 		Media: mediaDriver, Maintenance: settingsStore,

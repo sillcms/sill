@@ -105,8 +105,12 @@ func (s *Store) Create(ctx context.Context, in Input) (Endpoint, error) {
 	if err != nil {
 		return Endpoint{}, err
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return Endpoint{}, err
+	}
 	return scan(s.pool.QueryRow(ctx, `INSERT INTO webhook_endpoints (id, url, events, secret)
-		VALUES ($1, $2, $3, $4) RETURNING `+cols, uuid.New(), in.URL, events, in.Secret))
+		VALUES ($1, $2, $3, $4) RETURNING `+cols, id, in.URL, events, in.Secret))
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {

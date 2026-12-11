@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from '../../../form-errors';
+import { formatTime } from '../../../format';
 import {
   depths,
   entrySearchQuery,
@@ -27,7 +28,7 @@ import {
 import { Badge } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
 import { Checkbox } from '../../../ui/Choice';
-import { Field, Input, Textarea } from '../../../ui/Field';
+import { Field, FormAlert, Input, Textarea } from '../../../ui/Field';
 import { Dialog } from '../../../ui/Overlay';
 import { Card, Page, PageHeader } from '../../../ui/Page';
 import { Select } from '../../../ui/Select';
@@ -98,7 +99,7 @@ function MenuEditor({ menu }: { menu: Menu }) {
       if (saved.id) queryClient.setQueryData(menuKeys.detail(saved.id), saved);
       void queryClient.invalidateQueries({ queryKey: menuKeys.lists() });
       reset(formValues(saved));
-      setStatus(`Saved at ${new Date().toLocaleTimeString()}.`);
+      setStatus(`Saved at ${formatTime(new Date())}.`);
     },
     onError: (err) => {
       setStatus('Not saved.');
@@ -154,11 +155,7 @@ function MenuEditor({ menu }: { menu: Menu }) {
               </>
             }
           >
-            {errors.root?.server?.message && (
-              <p role="alert" className="pg-alert">
-                {errors.root.server.message}
-              </p>
-            )}
+            <FormAlert errors={errors} />
             <Field label="Name" error={errors.name?.message}>
               <Input {...register('name')} />
             </Field>

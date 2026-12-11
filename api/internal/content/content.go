@@ -477,7 +477,10 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		authorID = *in.AuthorID
 	}
 	in.fill(Entry{})
-	group := uuid.New()
+	group, err := db.NewID()
+	if err != nil {
+		return Entry{}, err
+	}
 	if in.TranslationGroup != nil {
 		existing, err := ScanEntry(s.pool.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries
 			WHERE translation_group = $1 ORDER BY created_at LIMIT 1`, *in.TranslationGroup))
@@ -502,9 +505,13 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		if err := checkCover(ctx, tx, in.CoverMediaID.ID); err != nil {
 			return Entry{}, err
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return Entry{}, err
+		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
-			uuid.New(), in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
+			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
 			in.CoverMediaID.ID, *in.Excerpt))
 		if err != nil {
 			return e, mapErr(err)

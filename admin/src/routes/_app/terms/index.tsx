@@ -37,7 +37,7 @@ import { showToast } from '../../../toast';
 import { Badge, FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
 import { Checkbox, Switch } from '../../../ui/Choice';
-import { Field, Input, Textarea } from '../../../ui/Field';
+import { Field, FormAlert, Input, Textarea } from '../../../ui/Field';
 import { Menu as ActionMenu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../../ui/Menu';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { EmptyState, LoadError, NewAction, Page, PageHeader, SearchBox, SkeletonRows, Toolbar } from '../../../ui/Page';
@@ -497,11 +497,7 @@ function TermForm({
       }
     >
       <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
         <Field label="Name" error={errors.name?.message}>
           <Input
             {...register('name', {
@@ -610,11 +606,7 @@ function MergeForm({ term, title, onDone }: { term: AdminTerm; title: string; on
       footer={<FormFooter form={id} label="Merge" busy={merge.isPending || !targets.isSuccess} />}
     >
       <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => merge.mutate(values))}>
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
         {!targets.isSuccess && (
           <p className={targets.isError ? 'pg-alert' : 'pg-note'}>
             {targets.isError ? 'Could not load the terms to merge into.' : 'Loading terms…'}

@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaListQuery, saveMediaText, setFocalPoint, updateAlt, uploadMedia } from './media';
+import { type Media, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -129,10 +129,4 @@ test('saveMediaText puts alt text and caption in the content language', async ()
   });
   expect((await saveMediaText('m1', 'fr', { alt: 'Un bateau', caption: '' }, fetcher)).alt).toBe('Un bateau');
   expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'Un bateau', caption: '' });
-});
-
-test('updateAlt patches only the alt text', async () => {
-  const { calls, fetcher } = fakeFetch({ 'PATCH /api/v1/admin/media/m1': json(200, { data: { ...item, alt: 'A boat' } }) });
-  expect((await updateAlt('m1', 'A boat', fetcher)).alt).toBe('A boat');
-  expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'A boat' });
 });

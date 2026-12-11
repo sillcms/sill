@@ -132,18 +132,6 @@ export function duplicateEntry(entry: Entry) {
   });
 }
 
-export function entryInput(entry: Entry): EntryInput {
-  return {
-    type: entry.type,
-    lang: entry.lang,
-    slug: entry.slug,
-    title: entry.title,
-    body: entry.body,
-    seo: entry.seo,
-    translation_group: entry.translation_group,
-  };
-}
-
 // Copies a published entry's working draft into the live entry. The API
 // answers 428 without If-Match, and 409 when version is not the stored one.
 export function publishDraft(id: string, version: number) {
