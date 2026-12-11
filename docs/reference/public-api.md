@@ -64,7 +64,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Anonymous `GET` responses that succeed are cached at the front door for 60 seconds and carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds and, except for search (above), carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300

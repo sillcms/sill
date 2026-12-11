@@ -4,7 +4,7 @@ The admin app in `admin/` is a React app that signs editors in with the `cms_ses
 
 ## Return to the page after sign-in
 
-Opening an admin page while signed out sends the browser to `/login?redirect=<path>`, where `<path>` is the page's path, query string and hash. Signed out on `/`, the browser goes to plain `/login`.
+Opening a signed-in admin page while signed out sends the browser to `/login?redirect=<path>`, where `<path>` is the page's path, query string and hash. Signed out on `/`, the browser goes to plain `/login`.
 
 Every way of signing in returns to that path: a password, a password and a two-step code, and single sign-on with or without a two-step code. When single sign-on still needs a two-step code, the API's callback sends the browser to `/login?sso=two_factor&redirect=<path>`, so the code step returns there too. Choosing **Back** on the code step, or letting it expire, keeps `redirect` on the sign-in page.
 
@@ -20,7 +20,7 @@ A single sign-on started with a return target on another origin in `OIDC_RETURN_
 
 ## Page errors
 
-When a route's loader, `beforeLoad` check or component throws, the admin shows a message with a **Retry** button instead of a blank page. An API error shows the `detail` from its problem response. Any other error shows `This page could not be loaded.` and does not show the JavaScript error text. **Retry** reruns the route loaders and renders the page again.
+When a route's loader, `beforeLoad` check or component throws, the admin shows a message with a **Retry** button instead of a blank page. An API error shows the `detail` from its problem response. Any other error, apart from a missing chunk after a deploy (below), shows `This page could not be loaded.` and does not show the JavaScript error text. **Retry** reruns the route loaders and renders the page again.
 
 ## Reload after a deploy
 
