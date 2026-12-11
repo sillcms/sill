@@ -28,7 +28,7 @@ This retries network errors and 5xx twice and never retries a 4xx. Mutations do 
 One `createQueryClient()` in `src/query-client.ts` holds the retry rule, the session recheck and the write error toast, and `main.tsx` calls it instead of `new QueryClient()`. Errors from every query and mutation pass through the cache's `onError`, so one handler covers the whole app:
 
 ```ts
-import { type Mutation, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { hashKey, type Mutation, MutationCache, type Query, QueryCache, QueryClient } from '@tanstack/react-query';
 import { ApiError, sessionQuery } from './api';
 import { showToast } from './toast';
 
@@ -42,7 +42,8 @@ declare module '@tanstack/react-query' {
   }
 }
 
-export function createQueryClient() {
+// onSignedOut runs when the session ends while the editor is signed in.
+export function createQueryClient(onSignedOut: () => void = () => {}) {
   const queryClient: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError: recheckSession }),
     mutationCache: new MutationCache({ onError: onMutationError }),
@@ -53,8 +54,13 @@ export function createQueryClient() {
     },
   });
 
-  // 401: the session ended, and the refetched session reads null. 403: the role may have changed.
-  function recheckSession(error: Error) {
+  // 401: the session may have ended. 403: the role may have changed.
+  function recheckSession(error: Error, query?: Query<unknown, unknown, unknown>) {
+    // The session's own failure must not refetch it again: that loops (#325).
+    if (query?.queryHash === hashKey(sessionQuery.queryKey)) {
+      if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
+      return;
+    }
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
     }
@@ -76,7 +82,7 @@ function writeErrorText(error: Error): string {
 }
 ```
 
-- **401 and 403 recheck the session.** The shell reads the user with `useSuspenseQuery(sessionQuery)`, so a refetched role reaches every screen that checks it, and a session that reads `null` sends the editor to `/login` ([patterns.md](patterns.md#session-expiry-and-sign-out-pattern)). The session query itself returns `null` on 401 instead of throwing, so this cannot loop.
+- **401 and 403 recheck the session.** The shell reads the user with `useSuspenseQuery(sessionQuery)`, so a refetched role reaches every screen that checks it. When the refetched session answers 401 while a user is still cached, `onSignedOut` runs: `main.tsx` passes `leaveExpiredSession` from `src/auth.ts`, which goes to `/login` with the current page as the return path ([patterns.md](patterns.md#session-expiry-and-sign-out-pattern)). The session query's own errors never invalidate it again, or a 401 would refetch it in a tight loop. A 401 on the first load (no cached user) is left to the guard.
 - **The toast handler sits on `MutationCache`, not on `defaultOptions.mutations.onError`.** Query merges default options under the mutation's own, so a mutation that sets `onError` (to roll back an optimistic edit, say) replaces the default and its failure would show nothing. Cache callbacks run first and always, and the mutation's own `onError` runs after.
 - **`meta` is typed through `Register`.** The `declare module` block makes `meta: { errorToast: false }` and `errorMessage` checked on every `useMutation`, so a misspelled key is a type error, not a toast that silently still shows.
 - **Which writes opt out.** A form that shows the Problem in its own `role="alert"` summary sets `meta: { errorToast: false }`, otherwise the editor sees the same error twice; `login.tsx` must opt out too, or a wrong password also raises a toast. Background writes whose failure is shown another way (a rolled-back toggle) opt out the same way.

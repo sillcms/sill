@@ -31,7 +31,7 @@ export function updateEntry(id: string, input: EntryInput) {
 
 ## Session expiry and sign-out (pattern)
 
-Today `sessionQuery` throws `ApiError` on 401, the guard turns that into a redirect, and nothing notices a session that ends while the editor is already inside `_app`: the next request fails with 401 and the screen shows an error. The pattern makes "signed out" a value instead of an error, so the shell can react to it.
+Today `sessionQuery` throws `ApiError` on 401 and the guard turns that into a redirect. A session that ends while the editor is already inside `_app` is caught by the query client: the next 401 refetches the session once, and when that answers 401 too, `leaveExpiredSession` in `src/auth.ts` goes to `/login` with the current page as the return path ([query.md](query.md#the-client-setup-pattern)). The pattern below makes "signed out" a value instead of an error, so the shell can react to it.
 
 The session query returns `null` on 401 and throws only for other failures:
 

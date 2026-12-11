@@ -15,6 +15,18 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
   }
 }
 
+// leaveExpiredSession sends the editor to /login when the session ends while
+// the admin is open, with the current page to come back to. The session is
+// already gone, so an unsaved-changes guard must not hold the page. The cached
+// user goes after the shell has unmounted, so the guard asks again next time.
+export async function leaveExpiredSession(
+  router: { state: { location: { href: string } }; navigate: (opts: { to: '/login'; search: { redirect?: string }; ignoreBlocker: true }) => Promise<void> },
+  queryClient: QueryClient,
+): Promise<void> {
+  await router.navigate({ to: '/login', search: loginSearch(router.state.location.href), ignoreBlocker: true });
+  queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+}
+
 // finishSignIn ends every sign-in route: password, two-step code and single
 // sign-on. The sign-in answer is the bare user; dropping any cached session
 // makes the shell load the full profile, which carries the password-change
