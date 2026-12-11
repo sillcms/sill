@@ -18,6 +18,13 @@ import (
 // has a value, whichever comes first, or after five seconds.
 func waitForLockWaiter(t *testing.T, ctx context.Context, pool *pgxpool.Pool, done <-chan error) {
 	t.Helper()
+	waitForLockWaiters(t, ctx, pool, 1, done)
+}
+
+// waitForLockWaiters returns once n connections wait on a lock or done has a
+// value, whichever comes first, or after five seconds.
+func waitForLockWaiters(t *testing.T, ctx context.Context, pool *pgxpool.Pool, n int, done <-chan error) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for len(done) == 0 && time.Now().Before(deadline) {
 		var waiting int
@@ -25,7 +32,7 @@ func waitForLockWaiter(t *testing.T, ctx context.Context, pool *pgxpool.Pool, do
 			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
-		if waiting > 0 {
+		if waiting >= n {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -154,5 +161,123 @@ func TestRevocationWaitsForInFlightIssuance(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("api_tokens issued during the change: %d rows, want 0", n)
+	}
+}
+
+// A sign-in whose password or passkey was checked before a password reset
+// committed must not insert its session after the reset deleted the others.
+// The reset's statements are held open, so the sign-in reads the old password
+// hash, verifies the old password and reaches its transaction mid-reset.
+func TestSignInWaitsForInFlightReset(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(ctx context.Context, t *testing.T, store *auth.Store, pool *pgxpool.Pool, u auth.User) func() error
+	}{
+		{name: "old password",
+			prepare: func(ctx context.Context, _ *testing.T, store *auth.Store, _ *pgxpool.Pool, u auth.User) func() error {
+				return func() error {
+					_, err := store.Login(ctx, u.Email, testPassword, auth.LoginMetadata{IPAddress: "203.0.113.9"})
+					return err
+				}
+			}},
+		{name: "revoked passkey",
+			prepare: func(ctx context.Context, t *testing.T, store *auth.Store, pool *pgxpool.Pool, u auth.User) func() error {
+				passkeyID := uuid.New()
+				if _, err := pool.Exec(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key)
+					VALUES ($1, $2, 'example.test', $3, 'key')`, passkeyID, u.ID, []byte(uuid.NewString())); err != nil {
+					t.Fatal(err)
+				}
+				return func() error {
+					_, err := store.CompletePasskeyLogin(ctx, u.ID, passkeyID, auth.LoginMetadata{IPAddress: "203.0.113.9"})
+					return err
+				}
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, pool := testPool(t)
+			store := auth.NewStore(pool)
+			u := userWithPassword(t, ctx, store)
+			signIn := tt.prepare(ctx, t, store, pool, u)
+
+			reset, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = reset.Rollback(ctx) }()
+			if _, err := reset.Exec(ctx, `UPDATE users SET password_hash = 'replaced', password_changed_at = now() WHERE id = $1`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reset.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := auth.RevokeSignIns(ctx, reset, u.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			signedIn := make(chan error, 1)
+			go func() { signedIn <- signIn() }()
+			waitForLockWaiter(t, ctx, pool, signedIn)
+			if err := reset.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-signedIn; !errors.Is(err, auth.ErrInvalidCredentials) {
+				t.Errorf("sign-in error = %v, want ErrInvalidCredentials", err)
+			}
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_sessions WHERE user_id = $1`, u.ID).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 0 {
+				t.Errorf("admin_sessions after the reset: %d rows, want 0", n)
+			}
+		})
+	}
+}
+
+// A password change that starts while a reset link is being issued waits for
+// the issuance, then removes the new link. The issuance is paused on a row lock
+// the test holds on the earlier link, after it has taken its own locks.
+func TestRevocationWaitsForResetLinkIssuance(t *testing.T) {
+	ctx, pool := testPool(t)
+	store := auth.NewStore(pool)
+	u := userWithPassword(t, ctx, store)
+	if _, _, err := store.CreateResetToken(ctx, u.Email); err != nil {
+		t.Fatal(err)
+	}
+
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(ctx) }()
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM password_reset_tokens WHERE user_id = $1 FOR UPDATE`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	issued := make(chan error, 1)
+	go func() {
+		_, _, err := store.CreateResetToken(ctx, u.Email)
+		issued <- err
+	}()
+	waitForLockWaiters(t, ctx, pool, 1, issued)
+	changed := make(chan error, 1)
+	go func() { changed <- store.ChangePassword(ctx, u.ID, uuid.New(), "a brand new password") }()
+	waitForLockWaiters(t, ctx, pool, 2, changed)
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-issued; err != nil {
+		t.Fatalf("issue reset link: %v", err)
+	}
+	if err := <-changed; err != nil {
+		t.Fatalf("change password: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, u.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("password_reset_tokens after the change: %d rows, want 0", n)
 	}
 }

@@ -229,8 +229,9 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 		if err := keepAnAdministrator(ctx, tx, id); err != nil {
 			return DirectoryUser{}, err
 		}
-		// FOR UPDATE conflicts with the key share lock a login takes before it
-		// inserts a session, so no session can appear after the deletes below.
+		// FOR UPDATE conflicts with the share lock a sign-in takes before it
+		// inserts a session (insertLoginSession), so no session can appear after
+		// the deletes below.
 		var exists bool
 		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -47,7 +47,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if len(c.Body()) == 0 {
 			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
 		}
-		userID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), loginMetadata(c, d))
+		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), loginMetadata(c, d))
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
 			return tooManyTwoFactorAttempts(c)
 		}
@@ -55,7 +55,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		perUser.Reset(userID.String())
-		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, loginMetadata(c, d))
+		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, passkeyID, loginMetadata(c, d))
 		if err != nil {
 			return passkeyHTTPError(err)
 		}

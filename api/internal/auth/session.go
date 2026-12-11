@@ -226,9 +226,6 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, errPasswordHashChanged
 			}
 		}
-		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
-			return outcome{}, err
-		}
 		var totpEnabled, roleRequired bool
 		if s.totpCipher != nil {
 			if err := tx.QueryRow(ctx, `SELECT
@@ -248,7 +245,11 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 			state = "pending_enrollment"
 			secondFactor = SecondFactorEnrollment
 		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, tokenHash, meta, state)
+		proof := signInProof{passwordHash: *hash}
+		if upgradedHash != "" {
+			proof.passwordHash = upgradedHash
+		}
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, meta, state)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -274,15 +275,38 @@ func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) err
 	return err
 }
 
-func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
-	// The key share lock waits out a deactivation in flight, so a login racing it
-	// cannot leave behind a session the deactivation did not see.
-	var active bool
-	err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&active)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
+// signInProof is what a sign-in verified before its transaction began: the
+// password hash the password matched, or the passkey that signed the assertion.
+// Exactly one is set.
+type signInProof struct {
+	passwordHash string
+	passkeyID    uuid.UUID
+}
+
+// insertLoginSession must run before a sign-in's transaction takes any other
+// lock, apart from a password hash upgrade on the same row. It takes a share lock on the user's row,
+// which waits out a password change, reset or deactivation in flight (see
+// revokeSignIns and DeactivateUser). A later statement then checks, against
+// what that change committed, that the user is still active and that proof
+// still holds, so a sign-in verified with the old password or a revoked
+// passkey cannot leave a session behind the change's deletes.
+func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return time.Time{}, err
+	}
+	var valid bool
+	err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL
+			AND ($2 = '' OR password_hash = $2)
+			AND ($3 = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (
+				SELECT 1 FROM passkey_credentials WHERE id = $3 AND user_id = $1))
+		FROM users WHERE id = $1`, userID, proof.passwordHash, proof.passkeyID).Scan(&valid)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !valid {
 		return time.Time{}, ErrInvalidCredentials
 	}
 	if err != nil {
+		return time.Time{}, err
+	}
+	if err := deleteExpiredSessions(ctx, tx, userID); err != nil {
 		return time.Time{}, err
 	}
 	var expiresAt time.Time
@@ -606,6 +630,11 @@ func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) 
 	}
 	hash := HashToken(plaintext)
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		// A reset link is a way in, so it is issued under the same lock as the
+		// others: a password change or reset in flight removes it (revokeSignIns).
+		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
@@ -643,10 +672,20 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The user's row is locked before the token's, the order issueResetToken
+		// takes them in, so a reset racing a new link cannot deadlock.
 		var userID uuid.UUID
-		err := tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
-			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-			RETURNING user_id`, tokenHash[:]).Scan(&userID)
+		err := tx.QueryRow(ctx, `SELECT u.id FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+			WHERE t.token_hash = $1 FOR NO KEY UPDATE OF u`, tokenHash[:]).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidResetToken
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
+			WHERE token_hash = $1 AND user_id = $2 AND used_at IS NULL AND expires_at > now()
+			RETURNING user_id`, tokenHash[:], userID).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidResetToken
 		}
