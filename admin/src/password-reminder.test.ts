@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import type { Profile } from './api';
-import { dismissPasswordReminder, passwordReminder } from './password-reminder';
+import { dismissPasswordReminder, mountPasswordReminder, passwordReminder, passwordReminderId } from './password-reminder';
 
 function memoryStorage() {
   const items = new Map<string, string>();
@@ -43,4 +43,35 @@ test('Later hides it for the rest of the session, for that user only', () => {
   dismissPasswordReminder('u1', storage);
   expect(passwordReminder(profile(true, 91), storage)).toBeNull();
   expect(passwordReminder(profile(true, 91, 'u2'), storage)).toBe('Your password is 91 days old. Change it?');
+});
+
+function fakeToasts() {
+  const open = new Map<string, () => void>();
+  return {
+    open,
+    show: (_message: string, _onLater: () => void, onClose: () => void) => void open.set(passwordReminderId, onClose),
+    close: (id: string) => {
+      const onClose = open.get(id);
+      open.delete(id);
+      onClose?.();
+    },
+  };
+}
+
+test('signing out closes the reminder without counting it as Later', () => {
+  const storage = memoryStorage();
+  const toasts = fakeToasts();
+  const unmount = mountPasswordReminder(profile(true, 91), storage, toasts);
+  expect(toasts.open.has(passwordReminderId)).toBe(true);
+  unmount();
+  expect(toasts.open.has(passwordReminderId)).toBe(false);
+  expect(passwordReminder(profile(true, 91), storage)).toBe('Your password is 91 days old. Change it?');
+});
+
+test('closing the reminder by hand counts as Later', () => {
+  const storage = memoryStorage();
+  const toasts = fakeToasts();
+  mountPasswordReminder(profile(true, 91), storage, toasts);
+  toasts.close(passwordReminderId);
+  expect(passwordReminder(profile(true, 91), storage)).toBeNull();
 });

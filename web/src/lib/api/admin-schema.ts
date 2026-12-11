@@ -833,7 +833,7 @@ export interface paths {
         get?: never;
         /**
          * Change my password; signs out my other sessions
-         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one and revokes every other session, every OAuth token and any outstanding reset link. The calling session stays signed in.
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
          */
         put: operations["changePassword"];
         post?: never;
@@ -3826,11 +3826,11 @@ export interface components {
             breach_check: boolean;
             /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
             block_site_name: boolean;
-            /** @description Failed password sign-ins for one email, since its last success, that hold back further sign-ins with 429; 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            /** @description Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
             lockout_attempts: number;
             /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
             lockout_minutes: number;
-            /** @description Scheduled password change interval in days; 0 turns it off. Stored only: sign-in does not yet enforce it */
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
             change_every_days: number;
             /** Format: date-time */
             updated_at: string;
@@ -3842,11 +3842,11 @@ export interface components {
             breach_check: boolean;
             /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
             block_site_name?: boolean;
-            /** @description Failed password sign-ins for one email, since its last success, that hold back further sign-ins with 429; 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            /** @description Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
             lockout_attempts?: number;
             /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
             lockout_minutes?: number;
-            /** @description Scheduled password change interval in days; 0 turns it off. Stored only: sign-in does not yet enforce it */
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
             change_every_days?: number;
         };
     };

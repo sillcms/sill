@@ -168,7 +168,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
-	locked, err := s.lockedOut(ctx, email)
+	locked, err := s.lockedOut(ctx, email, meta.IPAddress)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -609,7 +609,7 @@ func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) 
 }
 
 // ResetPassword spends a reset token, sets the new password and revokes every
-// session, OAuth grant and passkey of the user.
+// session of the user and every other way in (see revokeSignIns).
 func (s *Store) ResetPassword(ctx context.Context, token, password string) error {
 	if !validHex64(token) {
 		return ErrInvalidResetToken
@@ -648,16 +648,8 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		// Someone who briefly knew the old password could have added a passkey.
-		if _, err := tx.Exec(ctx, `DELETE FROM passkey_credentials WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		return nil
+		// Someone who briefly knew the old password could have added a passkey,
+		// an API token or an OAuth grant.
+		return revokeSignIns(ctx, tx, userID)
 	})
 }
