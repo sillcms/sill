@@ -62,8 +62,8 @@ deleted.
 | Change | Who merges |
 | --- | --- |
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
-| A database migration, a dependency change, or process docs (skills, other agents, `AGENTS.md`, this file) | the `cto` subagent |
-| Login, sessions, tokens and passwords; previews, backups and secrets; the front door (`sitecache`), the public API and redirects; deploy (Dockerfiles, compose); workflows and the scripts they run; the `cto` agent, Claude Code settings and hooks, and the decision policy; any pull request from a fork | the owner |
+| A database migration, a dependency change, or process docs (skills, other agents, `AGENTS.md`, this file), except those in the next row | the `cto` subagent |
+| Anything that could change who may do what: login, sessions, tokens and passwords, capability checks and the route guard tests, route wiring, and migrations on credential tables; previews, backups and secrets; the front door (`sitecache`), the public API and redirects; deploy (Dockerfiles, compose); held dependency bumps; rule sources (workflows and the scripts and configuration they run, everything under `.claude/` but skills, any `CLAUDE.md`, `.mcp.json`, the decision policy, and the parts of `AGENTS.md` and this file that say who decides, reviews or merges); any pull request from a fork | the owner |
 
 [docs/decision-policy.md](docs/decision-policy.md) lists the exact paths for each tier.
 

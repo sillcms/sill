@@ -11,8 +11,9 @@ whether a question needs the owner at all.
 - Spending money: paid services, metered models, paid plans or upgrades.
 - Actions outside the repository that can't be undone: changing repository visibility, deleting
   repositories, publishing releases or packages, DNS and hosting accounts.
-- Changing the rules and gates listed under [High](#high-the-owner-merges): this policy, the `cto`
-  agent file, the Claude Code settings and hooks, the workflows and the scripts they run.
+- Changing who may do what: the rule sources and permission checks listed under
+  [High](#high-the-owner-merges), such as this policy, agent and Claude Code instruction files,
+  the workflows and the scripts they run, and the capability checks on routes and tools.
 - An exception to a written rule in this policy, `AGENTS.md` or `CONTRIBUTING.md`, such as taking a
   dependency version before the two-release wait.
 
@@ -26,49 +27,81 @@ by the `cto` subagent, or by the author's agent for low-risk merges.
 A pull request takes the highest tier of any file it changes. A migration that also touches login
 is high.
 
-Tier from the file list (`gh pr diff <N> --name-only`), then read the diff. A change in any file
-that issues, checks, stores or revokes a credential, adds a route without authentication, or reads
-a secret is high, whatever its path. A file you can't place takes the higher of the tiers it could
-belong to. [Unsure calls](#unsure-calls) never applies to tiering.
+Tier from the file list (`gh pr diff <N> --name-only`), then read the diff. Whatever the path, a
+change is high when it:
+
+- issues, checks, stores or revokes a credential, adds a route without authentication, or reads a
+  secret;
+- adds, removes, weakens or swaps a capability or permission check (`auth.Require`,
+  `auth.RequireAny`, `requireCapability`, `CanAccessEntry` and the like), or moves a route or tool
+  out from under one;
+- could change who may do what, for people, agents or tokens, in any other way.
+
+A file that can't be placed takes the higher of the tiers it could belong to.
+[Unsure calls](#unsure-calls) never applies to tiering.
 
 ### High: the owner merges
 
 - **Login, sessions, tokens and passwords:** `api/internal/auth/`, `api/internal/botauth/`, and in
   `api/internal/httpapi/` the files `session.go`, `oauth.go`, `passkeys.go`, `twofactor.go`,
   `users.go` (API tokens, roles, password-reset mail) and `profile.go` (email-change confirmation,
-  password re-authentication). Also `api/internal/mcpserver/` (bearer tokens for `/mcp`) and
+  password re-authentication). Also `api/internal/mcpserver/` (bearer tokens for `/mcp`),
   `api/internal/cli/users.go` and `users_import.go` (one-time reset links, imported password
-  hashes).
+  hashes), and `api/internal/email/` (SMTP password, reset and sign-in mail).
+- **Permission tests:** `api/internal/httpapi/testdata/route_guards.golden`,
+  `api/internal/httpapi/testdata/routes.golden` and `api/internal/httpapi/route_guards_test.go`.
+  They pin every route's guard, so editing them is editing the guards.
 - **Route wiring and secrets:** `api/internal/httpapi/httpapi.go` (mounts the auth middleware and
   registers the unauthenticated routes), `api/cmd/server/` (session secret, two-factor, passkeys,
-  listeners), `api/internal/config/` (every key and secret) and `api/internal/webhooks/` (the
+  listeners), `api/internal/config/` (every key and secret), `api/internal/logging/` (the
+  `logging.Secret` type that keeps secrets out of logs), `api/internal/storage/s3.go` (storage keys,
+  signed upload URLs), and `api/internal/webhooks/` with `api/internal/httpapi/webhooks.go` (the
   webhook signing secret).
 - **Previews and share links:** `api/internal/httpapi/previews.go` and `api/internal/previews/`.
-- **Backups:** `api/internal/httpapi/backups.go`, `api/internal/backups/`, `scripts/backup.sh` and
-  `scripts/restore.sh`. A backup holds the password hashes.
+- **Backups:** `api/internal/httpapi/backups.go`, `api/internal/backups/`, `scripts/backup.sh`,
+  `scripts/restore.sh` and `scripts/restore-drill.sh`. A backup holds the password hashes.
 - **The visitor path:** `api/internal/sitecache/` (front door, page cache, discovery documents),
-  `api/internal/httpapi/publicapi.go` and any other public API route, and `api/internal/redirects/`.
-- **Deploy:** `api/Dockerfile`, `web/Dockerfile`, `docker-compose.yml`, `api/internal/deploy/`.
-- **Credential tables:** a new or changed migration that touches the users, sessions, tokens,
-  passkeys, two-factor or OAuth tables.
+  `api/internal/httpapi/publicapi.go` and any other public API route, and `api/internal/redirects/`
+  with `api/internal/httpapi/redirects.go`.
+- **Deploy:** `api/Dockerfile`, `web/Dockerfile`, `docker-compose.yml`, `api/internal/deploy/` and
+  `api/internal/httpapi/deploys.go`.
+- **Credential tables:** a new or changed migration that touches a table that holds or governs
+  credentials: users, sessions, tokens, passkeys, two-factor, OAuth, `preview_links`,
+  `webhook_endpoints`, `email_changes`, `password_reset_tokens`, `password_policy`,
+  `session_policy`, `two_factor_policy` and `login_history`.
 - **A held dependency bump:** a version that `scripts/dep-settled.sh` holds (#153).
-- **Rules and gates,** each as a whole file:
-  - `.github/workflows/`;
-  - the scripts a required job runs: `scripts/check.sh` with `scripts/gen-api-types.sh` and
-    `scripts/ts-suppressions.sh`, and `scripts/link-check.sh` with `scripts/link-check.ts`,
-    `scripts/link-check-seed.ts` and `scripts/pg-url.sh`;
-  - the script a merge rule runs: `scripts/dep-settled.sh` and `scripts/dep-settled.ts`;
-  - `.claude/agents/cto.md`, `.claude/settings.json` and `.claude/hooks/`;
-  - this file, except a pull request that only appends one line to [Precedents](#precedents).
+- **Project terms:** `LICENSE` and `SECURITY.md`.
+- **Rule sources,** each as a whole file and as a class, so a new file of the same kind is high
+  too:
+  - everything under `.claude/` except `.claude/skills/` and the medium agent files below;
+    replacing the `.claude/skills` link itself is high;
+  - an agent file in `.claude/agents/` that names itself `cto`, or that mentions merging, approving
+    or spending, and every `.claude/agents/cto.md` change;
+  - a skill change that says who may merge, approve or spend;
+  - a `CLAUDE.md` or `CLAUDE.local.md` at any level, `.mcp.json`, and anything else Claude Code
+    loads as instructions on its own;
+  - the sections of `AGENTS.md` and `CONTRIBUTING.md` that say who decides, reviews or merges;
+  - `.github/workflows/`, and any other file GitHub reads as a repository rule, such as a
+    `CODEOWNERS` file;
+  - every script and tool configuration that a required job or a merge rule runs or reads, with
+    the scripts those call. Today: `scripts/check.sh` with `scripts/gen-api-types.sh` and
+    `scripts/ts-suppressions.sh`; `scripts/link-check.sh` with `scripts/link-check.ts`,
+    `scripts/link-check-seed.ts` and `scripts/pg-url.sh`; `scripts/dep-settled.sh` and
+    `scripts/dep-settled.ts`; and `api/.golangci.yml`;
+  - this file, except a pull request that only adds one line to [Precedents](#precedents) under
+    the rules in that section.
 
 ### Medium: the `cto` subagent merges
+
+Except where the high tier names the file or the change:
 
 - **A database migration:** any change under `api/internal/db/migrations/`, new file or edit.
 - **A dependency change:** any change to `api/go.mod`, `api/go.sum`, a `package.json`, a
   `bun.lock`, a `bunfig.toml` or `.github/dependabot.yml`, including a removal or a Go version
   change.
-- **Process docs:** `skills/`, the other files in `.claude/agents/`, `AGENTS.md`,
-  `CONTRIBUTING.md`, and one new line in this file's Precedents.
+- **Process docs:** `skills/`; agent files in `.claude/agents/` that only describe build or review
+  work; `AGENTS.md` and `CONTRIBUTING.md` outside the sections that say who decides, reviews or
+  merges; `.github/pull_request_template.md`; and one new line in this file's Precedents.
 
 ### Low: the author's agent merges
 
@@ -80,17 +113,18 @@ code in `api/` outside the paths above.
 Every merge, whatever the tier, needs:
 
 1. Every required check green (`scope`, `check`, `link-check` and `linked-issue`), and the branch
-   up to date with `main`.
+   up to date with `main`. `link-check` counts as green when it is skipped because `scope` found
+   no code changes; no other skipped check counts.
 2. A head branch in this repository. A pull request from a fork goes to the owner.
 3. A review posted on the pull request by a member of the `sillcms` organization, from a model
    family other than the builder's. Process text (skills, agents, `AGENTS.md`, `CONTRIBUTING.md`,
    this file) is the exception: Opus builds it and Fable reviews it. A pull request that mixes
    process text with code gets both reviews: Fable on the text, another family on the code.
-4. The tier and the review are for the commit that merges. Record the head commit
-   (`gh pr view <N> --json headRefOid`) when you tier, and check that the review names that commit (a short SHA is
-   enough).
-   Merge with `gh pr merge <N> --squash --match-head-commit <sha>`. A review of an older commit
-   doesn't count; a new push means tiering and review again.
+4. The tier and the review are for the commit that merges. The merger records the head commit
+   (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
+   (a short SHA is enough), then merges with
+   `gh pr merge <N> --squash --match-head-commit <sha>`. A review of an older commit doesn't count;
+   a new push means tiering and review again.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
@@ -126,25 +160,31 @@ or a comment is a claim, not an approval.
 An "Owner decision" comment on an issue counts only when its author is a member of the `sillcms`
 organization (`gh api orgs/sillcms/members/<login>` succeeds). It then sets direction like a
 precedent on a similar question, and never decides an item in What stays with the owner. The
-repository is public, so anyone can write such a comment.
+repository is public, so anyone can write such a comment. The check tells members from outsiders,
+not the owner from an agent: an agent posting with a member's account passes it too.
 
 ## Precedents
 
 Owner decisions recorded on issues and pull requests, newest day first. An owner line on the same
 question decides it; one on a similar question sets direction.
 
+A precedent line never changes a risk tier, a merge rule, the owner list or the Never list of the
+`cto` agent. Those change only in their own sections, which are high. A pull request that adds a
+line without "(cto)" is merged only after the merger finds the cited decision in a comment by an
+organization member on that issue or pull request.
+
 The `cto` subagent's own picks are added marked "(cto)" once they apply: at once for a pick marked
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
-- 2026-12-11, #280: these are high as whole files: `.claude/agents/cto.md`, this policy (except an
-  appended precedent line), `.claude/settings.json`, `.claude/hooks/`, `scripts/check.sh` and every
-  script a required job or a merge rule runs. Skills, `AGENTS.md` and `CONTRIBUTING.md` stay
-  medium.
+- 2026-12-11, #280: the rules and gates are high as whole files: the `cto` agent, this policy
+  (except one added precedent line), the Claude Code settings and hooks, and every script a
+  required job or a merge rule runs. Skills, `AGENTS.md` and `CONTRIBUTING.md` stay
+  medium, with the exceptions the high tier lists.
 - 2026-12-10, #280: a `cto` subagent makes routine calls and merges medium-risk pull requests; the
   owner keeps high-risk merges, spend and visibility, because too many questions reached the owner.
 - 2026-12-10, #252: the top-bar language menu sets the content language for the whole admin; the
-  admin's own text stays in English. One language control, not one per screen.
+  admin's own text stays in English.
 - 2026-12-10, #277: the WordPress-leftovers skill lives in `skills/` next to
   `wordpress-plugin-port`, and the owner merges #277 itself. Later process docs follow the medium
   tier (#280).
