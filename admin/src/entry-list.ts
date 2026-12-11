@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { EntrySort, EntryStatus } from './entries';
+import { formatMonthDay } from './format';
 
 // The kit's stage colours: idea amber, draft blue, review violet, published
 // green. Scheduled reads as waiting like review, private as set aside like an
@@ -22,12 +23,7 @@ const HOUR = 60 * MINUTE;
 export function relativeTime(iso: string, now: Date): string {
   const then = new Date(iso);
   const ago = now.getTime() - then.getTime();
-  const date = () =>
-    then.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      ...(then.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
-    });
+  const date = () => formatMonthDay(then, then.getFullYear() !== now.getFullYear());
   if (ago < 0) return date();
   if (ago < MINUTE) return 'Just now';
   if (ago < HOUR) return `${Math.floor(ago / MINUTE)} min ago`;

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image as ImageIcon } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
-import { useFormContext } from 'react-hook-form';
+import { useController, useFormContext } from 'react-hook-form';
 import {
   type Entry,
   entryKeys,
@@ -12,6 +12,7 @@ import {
   settingsQuery,
   translationsQuery,
 } from '../entries';
+import { formatDateTime } from '../format';
 import { languageList, languagesQuery } from '../languages';
 import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
@@ -19,6 +20,7 @@ import { bodyLines, diffLines } from '../pt/diff';
 import { createTranslation, entryTranslationsQuery, STATUS_LABELS } from '../translations';
 import { Button } from '../ui/Button';
 import { Switch } from '../ui/Choice';
+import { Select } from '../ui/Select';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
@@ -266,7 +268,7 @@ export function RevisionsPanel({
                 aria-pressed={selected === r.id}
                 onClick={() => setSelected(selected === r.id ? null : r.id)}
               >
-                <span className="ed-rev-t">{new Date(r.created_at).toLocaleString()}</span>
+                <span className="ed-rev-t">{formatDateTime(r.created_at)}</span>
                 <span className="ed-rev-s">
                   {r.status} · {r.title}
                 </span>
@@ -312,23 +314,27 @@ export function RevisionsPanel({
 }
 
 function TranslationStatusField({ entry }: { entry: Entry }) {
-  const { register } = useFormContext<EntryFormValues>();
+  const { field } = useController<EntryFormValues, 'translation_status'>({ name: 'translation_status' });
   const current = entry.translation_status ?? 'in_progress';
   const sideBySide = useMatch({ from: '/_app/translations/$id', shouldThrow: false });
   return (
     <>
-      <label htmlFor="translation-status">Translation status</label>
-      <select id="translation-status" {...register('translation_status')} aria-describedby="translation-status-help">
-        <option value="">{STATUS_LABELS[current]} (unchanged)</option>
-        <option value="in_progress">{STATUS_LABELS.in_progress}</option>
-        <option value="needs_review">{STATUS_LABELS.needs_review}</option>
-        <option value="done">{STATUS_LABELS.done}</option>
-      </select>
-      <p id="translation-status-help" className="hint">
-        {entry.source_changed
-          ? 'The source changed since this translation was marked done. Pick Done again once it is up to date.'
-          : 'Saved with the entry.'}
-      </p>
+      <Select
+        label="Translation status"
+        value={field.value}
+        onValueChange={field.onChange}
+        options={[
+          { value: '', label: `${STATUS_LABELS[current]} (unchanged)` },
+          { value: 'in_progress', label: STATUS_LABELS.in_progress },
+          { value: 'needs_review', label: STATUS_LABELS.needs_review },
+          { value: 'done', label: STATUS_LABELS.done },
+        ]}
+        description={
+          entry.source_changed
+            ? 'The source changed since this translation was marked done. Pick Done again once it is up to date.'
+            : 'Saved with the entry.'
+        }
+      />
       {!sideBySide && (
         <p>
           <Link to="/translations/$id" params={{ id: entry.id }}>

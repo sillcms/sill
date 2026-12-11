@@ -14,6 +14,7 @@ import {
   testCDNConnection,
 } from '../../cache';
 import { can } from '../../capabilities';
+import { formatDateTime } from '../../format';
 import { showToast } from '../../toast';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -97,7 +98,7 @@ function CachePage() {
               <dt>Last cleared</dt>
               <dd>
                 {data.last_cleared_at ? (
-                  <time dateTime={data.last_cleared_at}>{new Date(data.last_cleared_at).toLocaleString()}</time>
+                  <time dateTime={data.last_cleared_at}>{formatDateTime(data.last_cleared_at)}</time>
                 ) : (
                   'Never'
                 )}
