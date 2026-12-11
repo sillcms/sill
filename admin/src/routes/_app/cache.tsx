@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { ApiError, sessionQuery } from '../../api';
 import { cacheActorLabel, cacheKeys, cacheStatusQuery, clearCacheErrorMessage, clearSiteCache } from '../../cache';
 import { can } from '../../capabilities';
+import { formatDateTime } from '../../format';
 import { showToast } from '../../toast';
 import { Button } from '../../ui/Button';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
@@ -71,7 +72,7 @@ function CachePage() {
               <dt>Last cleared</dt>
               <dd>
                 {data.last_cleared_at ? (
-                  <time dateTime={data.last_cleared_at}>{new Date(data.last_cleared_at).toLocaleString()}</time>
+                  <time dateTime={data.last_cleared_at}>{formatDateTime(data.last_cleared_at)}</time>
                 ) : (
                   'Never'
                 )}
