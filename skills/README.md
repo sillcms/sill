@@ -8,6 +8,7 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [adversarial-reviewer](adversarial-reviewer/SKILL.md) | Hunt for defects an ordinary review misses, when asked, or to check your own change before handing it in. |
 | [writing-cms-docs](writing-cms-docs/SKILL.md) | Write or edit README, ADRs, task specs, skills, guides and release notes. |
 | [browser-verification](browser-verification/SKILL.md) | Check the public site or admin app in a real browser and collect evidence. |
+| [verify-sill](verify-sill/SKILL.md) | Start an isolated stack for one checkout, drive mapped admin features with exact recipes, and keep the evidence. |
 | [ux-acceptance-coordinator](ux-acceptance-coordinator/SKILL.md) | Run a black-box editor journey from `acceptance/journeys/` with an isolated tester agent. |
 | [building-cms-site](building-cms-site/SKILL.md) | Add public Astro pages while preserving the CMS content, URL, cache-tag, theme and static-export contracts. |
 | [wordpress-theme-port](wordpress-theme-port/SKILL.md) | Port a WordPress theme's design and templates to the CMS's Astro site. |

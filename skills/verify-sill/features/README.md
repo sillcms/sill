@@ -1,0 +1,65 @@
+# Sill verification map
+
+The recipes `verify-sill` drives. Read this page first, then the feature file for the screen you are checking. Every command below is `skills/verify-sill/scripts/vs`, shortened to `vs`.
+
+## Baseline
+
+`vs up` starts every stack from the same empty database and seeds:
+
+- users `admin@verify.test` (Administrator), `editor@verify.test` (Editor) and `author@verify.test` (Author), all with the password `verify-sill-password`;
+- languages `en` (default) and `ar`;
+- the published page `Home` (`/home`, served at `/`), the published page `About` (`/about`), the published post `Seed post one` (`/blog/seed-post-one/`) in the category `News`, and the draft post `Seed draft`;
+- the category `News` and the tag `Release`;
+- the menu `Main` at location `main` in `en`, with one item `About`;
+- the redirect `/old-about` to `/about/` (301).
+
+The seed lives in `scripts/vs.ts`. Change both together.
+
+## Driving conventions
+
+- Run `vs doctor` before the first drive and after any drive that failed.
+- Open a screen with `vs drive open <path> --as <role>`; that is the only command that switches user.
+- Find elements by role and accessible name, exactly as the recipe writes them. Never by CSS class or position, except `--nth` where a recipe says why.
+- Take names from an ARIA snapshot (`vs drive snapshot --path <file>`) when a recipe's name no longer matches. A modal dialog hides the page behind it from the accessibility tree, so a dialog's buttons are found by name alone.
+- Search boxes apply their text on Enter or when they lose focus. Follow `fill` with `press --key Enter`.
+- Check the public site through the front door with `vs drive http`, never through the Astro port: redirects and the page cache live in the front door.
+- A recipe that changes the baseline undoes the change in its last step, or says that it doesn't. `vs down && vs up` restores the baseline.
+
+## Proof and skip reporting
+
+- Drive the screen a user drives. No test-only endpoints, and no API write in place of a UI action the recipe covers.
+- Capture the action and the state after it: a snapshot or screenshot after the step, not only at the end.
+- Check each write a second way: `vs drive api GET` on the admin or public API, or `vs drive http` on the front door.
+- Report an entry point you did not drive as skipped, never as verified through another one.
+- Open every screenshot before you count it as evidence.
+- A step that fails because the app is wrong is a bug to report, not a recipe to edit. Edit the recipe only when the app changed on purpose.
+
+## Feature file contract
+
+Each feature file has YAML frontmatter with `id`, `sources` (globs of the files that implement it; `vs affected` reads them) and `last-verified` (commit and date of the last live run), then an H1, one paragraph on what the user sees, and these four H2s in order:
+
+1. `Sub-features`: one line per behavior, each with a short ID.
+2. `How to get to it (user POV)`: every way a user reaches it.
+3. `Driving it with verify-sill`: starts with `Preconditions:`, then labeled bullets pairing an exact command with what you should observe.
+4. `Gotchas`: traps that waste a run or make its proof wrong.
+
+`scripts/vs.test.ts` checks this shape and that every admin route file is covered by a feature or listed under "Not mapped yet".
+
+## Features
+
+- [Entries](entries.md): post and page lists, search, filters, editing, publishing.
+- [Media](media.md): upload, search, details, alt text.
+- [Terms](terms.md): categories and tags, create, merge.
+- [Menus](menus.md): create, add items, copy to a language, delete.
+- [Users](users.md): roles, role changes, who may see the screen.
+- [Cache](cache.md): the page cache and clearing it.
+- [Redirects](redirects.md): redirects, the front door, the 404 log.
+
+## Not mapped yet
+
+These admin routes have no feature file. Add one before relying on the map for them.
+
+- `admin/src/routes/_app/index.tsx` (dashboard)
+- `admin/src/routes/_app/security.tsx`
+- `admin/src/routes/_app/tokens.tsx`
+- `admin/src/routes/_app/translations/**`
