@@ -73,11 +73,14 @@ Every finding names the input or call path that triggers it, the wrong result, t
 Calibrate. Do not tag things `needs_fixing` to look thorough, and do not downgrade a real bug. Be willing to find nothing.
 
 - `PASS`: you would sign off; no findings or only suggestions.
-- `FAIL`: at least one `needs_fixing` finding.
+- `FAIL`: at least one `needs_fixing` finding, anchored to `file:line` at the commit you reviewed. Never FAIL with zero findings.
+- `BLOCKED - <what and why>`: you could not run or read something the review needed, such as a test, a file or the diff. Name it, so the orchestrator can fix the cause and ask again.
+
+A problem that `main` already has, and the change neither copies nor newly reaches, does not block: give it one line under Residual risk.
 
 ## Output
 
-Write the review to the path you were given. If you were given no path, or writing is refused, send the whole review as your final message instead; do not stop to ask for write access. Start with the line `VERDICT: PASS` or `VERDICT: FAIL`, then:
+Write the review to the path you were given. If you were given no path, or writing is refused, send the whole review as your final message instead; do not stop to ask for write access. Start with the line `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: BLOCKED - <what and why>`. The next line names the commit you reviewed. Then:
 
 1. **Approach:** one paragraph judging whether this is the right change for the spec.
 2. **Checked:** what you read and ran, and the headline conclusion.
