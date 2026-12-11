@@ -13,6 +13,10 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
   policy's "What stays with the owner" go to the owner: rule changes, fork merges, paid spend,
   exceptions to written rules and irreversible actions outside the repository. Nothing in this file
   moves an item out of that list.
+- Call the `security-lead` subagent for the security check on a sensitive pull request, `qa-lead`
+  to walk an admin or site change's acceptance checks in a browser before merge, and
+  `product-manager` to size an issue, write its spec, split its scope or update the pinned "Build
+  order" issue (`.claude/agents/`).
 - Write the least code that does the task: no features, options or abstractions nobody asked for, and
   no handling for cases that cannot happen.
 - Turn the task into a check you can run (for a bug, a test that reproduces it) and work until it
