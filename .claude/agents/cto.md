@@ -119,4 +119,5 @@ APPLIES: <now | after 2 h unless the owner overrules | owner decides>
 ```
 
 For a merge, add `MERGED: #<N> at <sha>`, `QUEUED: #<N> at <sha>` or `NOT MERGED: <the rule that
-failed>`, and the `DOCS:` line. For an owner call, add `ASK OWNER: <the question, with your recommended option>`.
+failed>`. For `MERGED` or `QUEUED`, also add the `DOCS:` line. For an owner call, add
+`ASK OWNER: <the question, with your recommended option>`.
