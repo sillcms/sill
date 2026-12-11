@@ -1,7 +1,12 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 // A modal on the native <dialog>: showModal() traps focus, moves it into the
-// dialog and gives it back on close, and Escape closes it.
+// dialog and gives it back on close, and Escape closes it. It renders on
+// <body> because a dialog's own form inside the entry form is a nested form,
+// and the browser then submits the entry form and reloads the page. React
+// still bubbles a submit through the portal, so the dialog stops it before it
+// reaches the entry form and saves.
 export function Dialog({
   open,
   title,
@@ -23,12 +28,13 @@ export function Dialog({
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
   }, [open]);
-  return (
+  return createPortal(
     <dialog
       ref={ref}
       role={role}
       aria-labelledby={titleId}
       className="dialog"
+      onSubmit={(e) => e.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -40,6 +46,7 @@ export function Dialog({
           {children}
         </>
       )}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

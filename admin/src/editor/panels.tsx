@@ -12,6 +12,7 @@ import {
   settingsQuery,
   translationsQuery,
 } from '../entries';
+import { formatDateTime } from '../format';
 import { languageList, languagesQuery } from '../languages';
 import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
@@ -266,7 +267,7 @@ export function RevisionsPanel({
                 aria-pressed={selected === r.id}
                 onClick={() => setSelected(selected === r.id ? null : r.id)}
               >
-                <span className="ed-rev-t">{new Date(r.created_at).toLocaleString()}</span>
+                <span className="ed-rev-t">{formatDateTime(r.created_at)}</span>
                 <span className="ed-rev-s">
                   {r.status} · {r.title}
                 </span>

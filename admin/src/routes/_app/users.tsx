@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useState } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
+import { formatDate } from '../../format';
 import { showToast } from '../../toast';
 import { Avatar } from '../../ui/Avatar';
 import { Button } from '../../ui/Button';
@@ -123,7 +124,7 @@ function UsersPage() {
                       />
                     )}
                   </td>
-                  <td className="ui-num pg-mut" data-label="Since">{new Date(user.created_at).toLocaleDateString()}</td>
+                  <td className="ui-num pg-mut" data-label="Since">{formatDate(user.created_at)}</td>
                 </tr>
               ))}
             </tbody>

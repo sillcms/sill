@@ -34,7 +34,7 @@ Keep a route file to the route definition and its components. With `autoCodeSpli
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context }) => {
     try {
-      await context.queryClient.ensureQueryData(sessionQuery);
+      await context.queryClient.query({ ...sessionQuery, staleTime: 'static' });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login' });
       throw err;

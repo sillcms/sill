@@ -37,7 +37,7 @@ declare module '@tanstack/react-query' {
     mutationMeta: {
       // false: the mutation shows its own error, as a form's role="alert" summary does.
       errorToast?: false;
-      errorMessage?: string;
+      errorMessage?: string | ((error: Error) => string);
     };
   }
 }
@@ -64,7 +64,8 @@ export function createQueryClient() {
     recheckSession(error);
     if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
     if (error instanceof ApiError && error.status === 401) return;
-    showToast(mutation.meta?.errorMessage ?? writeErrorText(error));
+    const message = mutation.meta?.errorMessage;
+    showToast(typeof message === 'function' ? message(error) : (message ?? writeErrorText(error)));
   }
 
   return queryClient;

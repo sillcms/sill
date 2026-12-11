@@ -1,6 +1,7 @@
 import { Field as BaseField } from '@base-ui/react/field';
 import { CircleAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
+import type { FieldErrors } from 'react-hook-form';
 import { cx } from './cx';
 import { charCount } from './helpers';
 
@@ -50,6 +51,17 @@ export function Field({
       )}
     </BaseField.Root>
   );
+}
+
+// The form's summary of a server error that belongs to no field, which
+// applyServerErrors puts in root.server.
+export function FormAlert({ errors }: { errors: Pick<FieldErrors, 'root'> }) {
+  const message = errors.root?.server?.message;
+  return message ? (
+    <p role="alert" className="pg-alert">
+      {message}
+    </p>
+  ) : null;
 }
 
 export function Input({

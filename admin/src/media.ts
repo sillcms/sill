@@ -86,10 +86,6 @@ export async function uploadMedia(file: File, fetcher: Fetcher = fetch): Promise
   return (await api<{ data: Media }>(`/media/uploads/${grant.id}/complete`, { method: 'POST' }, fetcher)).data;
 }
 
-export function updateAlt(id: string, alt: string, fetcher: Fetcher = fetch) {
-  return api<{ data: Media }>(`/media/${id}`, { method: 'PATCH', body: JSON.stringify({ alt }) }, fetcher).then((r) => r.data);
-}
-
 export type FocalPoint = { x: number; y: number };
 
 // null puts the focal point back at the centre.
