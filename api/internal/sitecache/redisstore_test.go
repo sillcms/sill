@@ -26,8 +26,9 @@ type redisBackend struct {
 	open func(t *testing.T) *RedisStore
 	// purgeRecords counts the tags that keep a purge record.
 	purgeRecords func(t *testing.T) int
-	// hasExpiry reports whether key (without the store prefix) expires.
-	hasExpiry func(t *testing.T, key string) bool
+	// expiry returns key's (without the store prefix) time to live, or 0
+	// when it never expires.
+	expiry func(t *testing.T, key string) time.Duration
 }
 
 // fakeBackend serves every store from one fakeRedis.
@@ -41,11 +42,10 @@ func fakeBackend(t *testing.T) (redisBackend, *fakeRedis) {
 			defer fake.mu.Unlock()
 			return len(fake.zsets[redisPrefix+"purges"])
 		},
-		hasExpiry: func(_ *testing.T, key string) bool {
+		expiry: func(_ *testing.T, key string) time.Duration {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
-			_, ok := fake.expires[redisPrefix+key]
-			return ok
+			return time.Duration(fake.expires[redisPrefix+key]) * time.Second
 		},
 	}, fake
 }
@@ -62,7 +62,8 @@ func realBackend(t *testing.T) redisBackend {
 	}
 	options, err := redis.ParseURL(url)
 	if err != nil {
-		t.Fatalf("parse TEST_REDIS_URL: %v", err)
+		// The parse error quotes the URL, password included.
+		t.Fatal("parse TEST_REDIS_URL: not a valid Redis URL")
 	}
 	client := redis.NewClient(options)
 	t.Cleanup(func() { _ = client.Close() })
@@ -72,9 +73,19 @@ func realBackend(t *testing.T) redisBackend {
 	prefix := "sill:test:" + uuid.NewString() + ":"
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(t.Context())
-		keys, err := client.Keys(ctx, prefix+"*").Result()
-		if err == nil && len(keys) > 0 {
-			_ = client.Del(ctx, keys...).Err()
+		var keys []string
+		iter := client.Scan(ctx, 0, prefix+"*", 100).Iterator()
+		for iter.Next(ctx) {
+			keys = append(keys, iter.Val())
+		}
+		if err := iter.Err(); err != nil {
+			t.Errorf("list test keys for cleanup: %v", err)
+			return
+		}
+		if len(keys) > 0 {
+			if err := client.Del(ctx, keys...).Err(); err != nil {
+				t.Errorf("delete test keys: %v", err)
+			}
 		}
 	})
 	return redisBackend{
@@ -94,12 +105,12 @@ func realBackend(t *testing.T) redisBackend {
 			}
 			return int(n)
 		},
-		hasExpiry: func(t *testing.T, key string) bool {
+		expiry: func(t *testing.T, key string) time.Duration {
 			ttl, err := client.TTL(t.Context(), prefix+key).Result()
 			if err != nil {
 				t.Fatal(err)
 			}
-			return ttl > 0
+			return max(ttl, 0)
 		},
 	}
 }
@@ -244,12 +255,12 @@ func testRedisPurgeStateNeverExpires(t *testing.T, backend redisBackend) {
 	}
 	// volatile-lru evicts only keys with an expiry; the purge state has none.
 	for _, key := range []string{"gen", "purges"} {
-		if backend.hasExpiry(t, key) {
+		if backend.expiry(t, key) != 0 {
 			t.Fatalf("%s has an expiry, want none so eviction cannot drop it", key)
 		}
 	}
-	if !backend.hasExpiry(t, "e:/one/") {
-		t.Fatal("entry has no expiry, want redisRetention")
+	if ttl := backend.expiry(t, "e:/one/"); ttl <= redisRetention-time.Minute || ttl > redisRetention {
+		t.Fatalf("entry expires in %v, want about %v", ttl, redisRetention)
 	}
 	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
 		t.Fatal("entry read fresh after its tag was purged")
