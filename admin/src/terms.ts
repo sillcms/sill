@@ -169,9 +169,12 @@ export function reorderTerms(
   return null;
 }
 
+// A term's seo as stored: older terms can hold a non-string value in any field.
+export type StoredSeo = { [K in keyof TermSeo]?: unknown };
+
 // The seo object to save from the edit form. Other robots directives
 // (nofollow, for one) are kept; only the noindex token is added or removed.
-export function termSeo(stored: TermSeo, values: { title: string; description: string; noindex: boolean }): TermSeo {
+export function termSeo(stored: StoredSeo, values: { title: string; description: string; noindex: boolean }): TermSeo {
   const robots = seoText(stored.robots)
     .split(',')
     .map((d) => d.trim())
@@ -180,13 +183,20 @@ export function termSeo(stored: TermSeo, values: { title: string; description: s
   return { ...stored, title: values.title.trim(), description: values.description.trim(), robots: robots.join(', ') };
 }
 
-export function isNoindex(seo: TermSeo): boolean {
+export function isNoindex(seo: StoredSeo): boolean {
   return seoText(seo.robots).toLowerCase().includes('noindex');
 }
 
 // Older terms can hold a non-string SEO value; the form treats it as empty.
 export function seoText(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+// Whether a finished Move may put focus back on the moved row: only when
+// focus fell to the page (the button was disabled) or is still on the button
+// that started the move, and no dialog is open.
+export function mayRestoreFocus(focus: { onBody: boolean; move?: string | undefined; dialogOpen: boolean }, start: string): boolean {
+  return !focus.dialogOpen && (focus.onBody || focus.move === start);
 }
 
 // The languages a selection can be translated into: the site's active

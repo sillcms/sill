@@ -3,11 +3,11 @@ import { expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
 import {
   type AdminTerm,
-  type TermSeo,
   bulkDeleteTerms,
   bulkTranslateTerms,
   fetchEveryTerm,
   isNoindex,
+  mayRestoreFocus,
   moveTerms,
   presentIds,
   reorderTerms,
@@ -151,7 +151,7 @@ test('termSeo sets and clears noindex and keeps other robots directives', () => 
 });
 
 test('termSeo and isNoindex treat non-string legacy values as empty', () => {
-  const legacy = { title: 42, description: ['x'], robots: { noindex: true } } as unknown as TermSeo;
+  const legacy = { title: 42, description: ['x'], robots: { noindex: true } };
   expect(isNoindex(legacy)).toBe(false);
   expect(termSeo(legacy, { title: 'T', description: '', noindex: true })).toEqual({
     title: 'T',
@@ -160,6 +160,16 @@ test('termSeo and isNoindex treat non-string legacy values as empty', () => {
   });
   expect(seoText(null)).toBe('');
   expect(seoText('kept')).toBe('kept');
+});
+
+test('mayRestoreFocus only takes focus from the page or the button that started the move', () => {
+  expect(mayRestoreFocus({ onBody: true, dialogOpen: false }, 'a:up')).toBe(true);
+  expect(mayRestoreFocus({ onBody: false, move: 'a:up', dialogOpen: false }, 'a:up')).toBe(true);
+  // The editor tabbed to another control, or another row's Move button.
+  expect(mayRestoreFocus({ onBody: false, dialogOpen: false }, 'a:up')).toBe(false);
+  expect(mayRestoreFocus({ onBody: false, move: 'b:up', dialogOpen: false }, 'a:up')).toBe(false);
+  // A dialog opened while the move ran.
+  expect(mayRestoreFocus({ onBody: true, dialogOpen: true }, 'a:up')).toBe(false);
 });
 
 test('translateTargets offers the site languages less every selected term language', () => {

@@ -17,6 +17,7 @@ import {
   deleteTerm,
   everyTermQuery,
   isNoindex,
+  mayRestoreFocus,
   mergeTerm,
   moveTerms,
   presentIds,
@@ -122,7 +123,8 @@ function TermsPage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: termKeys.lists() }),
   });
   // The Move buttons are disabled while a move runs, which drops focus to the
-  // page; once the list is back, focus returns to the moved row.
+  // page; once the list is back, focus returns to the moved row unless the
+  // editor has moved on.
   const moved = move.isPending ? undefined : move.variables;
   useEffect(() => {
     if (moved) focusMoved(moved.id, moved.direction);
@@ -190,7 +192,11 @@ function TermsPage() {
           <ActionMenu
             label="Translate into"
             trigger={
-              <Button size="sm" disabled={translate.isPending}>
+              <Button
+                size="sm"
+                disabled={translate.isPending || targets.length === 0}
+                {...(targets.length === 0 && { title: 'No other language to translate into' })}
+              >
                 <Languages size={14} className="ui-icon" aria-hidden />
                 Translate…
               </Button>
@@ -379,6 +385,13 @@ function TermsPage() {
 // Focuses the same Move button on the moved row, or its other Move button
 // when the row reached the end.
 function focusMoved(id: string, direction: 'up' | 'down') {
+  const active = document.activeElement;
+  const focus = {
+    onBody: active === null || active === document.body,
+    move: active instanceof HTMLElement ? active.dataset['move'] : undefined,
+    dialogOpen: document.querySelector('[role="dialog"], [role="alertdialog"]') !== null,
+  };
+  if (!mayRestoreFocus(focus, `${id}:${direction}`)) return;
   const other = direction === 'up' ? 'down' : 'up';
   for (const d of [direction, other]) {
     const button = document.querySelector<HTMLButtonElement>(`[data-move="${id}:${d}"]`);
