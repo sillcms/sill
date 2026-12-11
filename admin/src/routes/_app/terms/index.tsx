@@ -100,6 +100,7 @@ function TermsPage() {
           label={`Search ${label.plural.toLowerCase()}`}
           placeholder="Search name or slug"
           value={search.q}
+          maxLength={200}
           onCommit={(q) => setFilter({ q })}
         />
         <ActionMenu
@@ -200,6 +201,7 @@ function TermsPage() {
           page={search.page}
           perPage={TERM_PAGE_SIZE}
           total={data.total}
+          busy={isPlaceholderData}
           onPageChange={(page) => void navigate({ search: (prev) => ({ ...prev, page }) })}
         />
       ) : null}

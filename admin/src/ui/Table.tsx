@@ -44,12 +44,17 @@ export function Pagination({
   total,
   onPageChange,
   compact = false,
+  busy = false,
 }: {
   page: number;
   perPage: number;
   total: number;
   onPageChange: (page: number) => void;
   compact?: boolean;
+  // True while the list still shows the previous page's rows (placeholderData).
+  // Every button waits, so a second click cannot skip a page whose total is not
+  // known yet.
+  busy?: boolean;
 }) {
   const pageCount = Math.max(1, Math.ceil(total / perPage));
   return (
@@ -57,10 +62,10 @@ export function Pagination({
       <span className="ui-num">{rangeText(page, perPage, total)}</span>
       {compact ? (
         <div className="ui-pager-pages">
-          <Button size="sm" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+          <Button size="sm" disabled={busy || page <= 1} onClick={() => onPageChange(page - 1)}>
             Previous
           </Button>
-          <Button size="sm" disabled={page >= pageCount} onClick={() => onPageChange(page + 1)}>
+          <Button size="sm" disabled={busy || page >= pageCount} onClick={() => onPageChange(page + 1)}>
             Next
           </Button>
         </div>
@@ -70,7 +75,7 @@ export function Pagination({
             size="sm"
             variant="ghost"
             aria-label="Previous page"
-            disabled={page <= 1}
+            disabled={busy || page <= 1}
             onClick={() => onPageChange(page - 1)}
           >
             <ChevronLeft size={14} className="ui-icon" aria-hidden />
@@ -88,6 +93,7 @@ export function Pagination({
                 variant={item === page ? 'primary' : 'ghost'}
                 aria-label={`Page ${item}`}
                 {...(item === page && { 'aria-current': 'page' })}
+                disabled={busy}
                 onClick={() => onPageChange(item)}
               >
                 {item}
@@ -98,7 +104,7 @@ export function Pagination({
             size="sm"
             variant="ghost"
             aria-label="Next page"
-            disabled={page >= pageCount}
+            disabled={busy || page >= pageCount}
             onClick={() => onPageChange(page + 1)}
           >
             <ChevronRight size={14} className="ui-icon" aria-hidden />

@@ -41,12 +41,16 @@ export function SearchBox({
   onChange,
   onCommit,
   placeholder,
+  maxLength,
 }: {
   label: string;
   value: string | undefined;
   onChange?: (value: string) => void;
   onCommit?: (value: string | undefined) => void;
   placeholder?: string;
+  // Match the route's search schema, so the browser stops input the schema
+  // would silently drop.
+  maxLength?: number;
 }) {
   const commit = (raw: string) => {
     const q = raw.trim() || undefined;
@@ -62,6 +66,7 @@ export function SearchBox({
           key={value ?? ''}
           defaultValue={value ?? ''}
           placeholder={placeholder ?? label}
+          maxLength={maxLength}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit(e.currentTarget.value);
           }}
@@ -72,6 +77,7 @@ export function SearchBox({
           type="search"
           value={value ?? ''}
           placeholder={placeholder ?? label}
+          maxLength={maxLength}
           onChange={(e) => onChange?.(e.target.value)}
         />
       )}
