@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from './api';
-import { cacheActorLabel, cacheKeys, clearCacheErrorMessage, clearSiteCache } from './cache';
+import { cacheActorLabel, clearCacheErrorMessage, clearSiteCache } from './cache';
 
 describe('cache', () => {
   test('cacheActorLabel prefers trimmed name, falls back to email, and handles deleted users', () => {
@@ -42,7 +42,7 @@ describe('cache', () => {
     });
     expect(seenUrl).toBe('/api/v1/admin/cache/clear');
     expect(seenInit?.method).toBe('POST');
+    expect(new Headers(seenInit?.headers).get('X-CMS-CSRF')).toBe('1');
     expect(got).toEqual(status);
-    expect(cacheKeys.status()).toEqual(['cache', 'status']);
   });
 });

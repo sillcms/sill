@@ -106,12 +106,9 @@ func TestCacheClearAPI(t *testing.T) {
 	}
 
 	// Clear queues a debounced deploy with the "site" tag and records who pressed it.
-	status, raw, headers := apiRequestHeader(t, app, http.MethodPost, "/api/v1/admin/cache/clear", adminTok, nil, nil)
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/cache/clear", adminTok, nil)
 	if status != fiber.StatusAccepted {
 		t.Fatalf("POST /cache/clear = %d %s, want 202", status, raw)
-	}
-	if headers.Get("RateLimit-Limit") != "1" || headers.Get("RateLimit-Remaining") != "0" || headers.Get("RateLimit-Reset") == "" {
-		t.Fatalf("202 rate limit headers = %v, want Limit=1 Remaining=0 Reset>0", headers)
 	}
 	cleared := decodeData[settings.CacheStatus](t, raw)
 	if cleared.LastClearedAt == nil || cleared.LastClearedBy == nil || cleared.LastClearedBy.ID != adminID || cleared.LastClearedBy.Name != "Alice Admin" {
@@ -152,7 +149,7 @@ func TestCacheClearAPI(t *testing.T) {
 	}
 
 	// A second clear within the minute is rate-limited with 429 and Retry-After.
-	status, raw, headers = apiRequestHeader(t, app, http.MethodPost, "/api/v1/admin/cache/clear", secondAdminTok, nil, nil)
+	status, raw, headers := apiRequestHeader(t, app, http.MethodPost, "/api/v1/admin/cache/clear", secondAdminTok, nil, nil)
 	if status != fiber.StatusTooManyRequests {
 		t.Fatalf("second POST /cache/clear = %d %s, want 429", status, raw)
 	}

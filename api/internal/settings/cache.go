@@ -14,8 +14,7 @@ import (
 	"gocms/api/internal/logging"
 )
 
-// DefaultCacheClearCooldown is the wait between manual cache clears.
-const DefaultCacheClearCooldown = time.Minute
+const cacheClearCooldown = time.Minute
 
 // CacheClearActor identifies the user who last cleared the page cache.
 type CacheClearActor struct {
@@ -44,14 +43,6 @@ func (e CacheClearRateLimitError) Error() string {
 	return fmt.Sprintf("cache was cleared recently; try again in %d seconds", secs)
 }
 
-// CacheClearCooldownDuration returns the active wait between manual cache clears.
-func (s *Store) CacheClearCooldownDuration() time.Duration {
-	if s.CacheClearCooldown > 0 {
-		return s.CacheClearCooldown
-	}
-	return DefaultCacheClearCooldown
-}
-
 // CacheStatus reads when the site cache was last cleared manually and by whom.
 // Both fields are nil until the cache has been cleared at least once.
 func (s *Store) CacheStatus(ctx context.Context) (CacheStatus, error) {
@@ -62,7 +53,6 @@ func (s *Store) CacheStatus(ctx context.Context) (CacheStatus, error) {
 // the same transaction so the deploy pipeline purges every cached page. It
 // returns CacheClearRateLimitError when called again before the cooldown elapses.
 func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, error) {
-	cooldown := s.CacheClearCooldownDuration()
 	status, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (CacheStatus, error) {
 		if _, err := tx.Exec(ctx, `INSERT INTO cache_clear_state (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
 			return CacheStatus{}, fmt.Errorf("ensure cache clear state: %w", err)
@@ -74,15 +64,11 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 			return CacheStatus{}, fmt.Errorf("lock cache clear state: %w", err)
 		}
 		if lastCleared != nil {
-			if elapsed := dbNow.Sub(*lastCleared); elapsed < cooldown {
-				return CacheStatus{}, CacheClearRateLimitError{RetryAfter: cooldown - elapsed}
+			if elapsed := dbNow.Sub(*lastCleared); elapsed < cacheClearCooldown {
+				return CacheStatus{}, CacheClearRateLimitError{RetryAfter: cacheClearCooldown - elapsed}
 			}
 		}
-		var actorPtr *uuid.UUID
-		if actor != uuid.Nil {
-			actorPtr = &actor
-		}
-		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actorPtr); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actor); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear: %w", err)
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {

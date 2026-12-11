@@ -33,10 +33,6 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		reset := strconv.Itoa(max(1, int(math.Ceil(d.Settings.CacheClearCooldownDuration().Seconds()))))
-		c.Set("RateLimit-Limit", "1")
-		c.Set("RateLimit-Remaining", "0")
-		c.Set("RateLimit-Reset", reset)
 		return sendData(c, fiber.StatusAccepted, status)
 	})
 }

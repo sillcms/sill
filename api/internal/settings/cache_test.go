@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,8 +71,8 @@ func TestClearCachePublishesSiteTagRecordsActorAndRateLimits(t *testing.T) {
 	if !ok {
 		t.Fatalf("second ClearCache err = %v, want CacheClearRateLimitError", err)
 	}
-	if rl.RetryAfter <= 0 || rl.RetryAfter > DefaultCacheClearCooldown {
-		t.Fatalf("RetryAfter = %v, want in (0, %v]", rl.RetryAfter, DefaultCacheClearCooldown)
+	if rl.RetryAfter <= 0 || rl.RetryAfter > cacheClearCooldown {
+		t.Fatalf("RetryAfter = %v, want in (0, %v]", rl.RetryAfter, cacheClearCooldown)
 	}
 	if len(recorded) != 1 {
 		t.Fatalf("publish count after rate-limited clear = %d, want 1", len(recorded))
@@ -132,6 +133,84 @@ func TestClearCacheRollsBackOnPublishFailure(t *testing.T) {
 	}
 	if status.LastClearedAt != nil || status.LastClearedBy != nil {
 		t.Fatalf("CacheStatus after failed clear = %+v, want rolled back to nil", status)
+	}
+}
+
+func TestClearCacheConcurrentRateLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	actorID := testdb.User(t, pool, "administrator")
+
+	var mu sync.Mutex
+	var recorded [][]string
+	notifier := deploy.NotifierFunc(func(ctx context.Context, tx pgx.Tx, tags []string) error {
+		mu.Lock()
+		recorded = append(recorded, slices.Clone(tags))
+		mu.Unlock()
+		return deploy.RecordTagsTx(ctx, tx, tags)
+	})
+	store := NewStore(pool, notifier)
+
+	// Hold a FOR SHARE lock on the singleton row so both concurrent clears pass
+	// INSERT ... ON CONFLICT DO NOTHING and line up on the row lock together:
+	// with FOR UPDATE both block before reading cleared_at; without it both
+	// read nil before blocking on UPDATE and both publish.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin blocker tx: %v", err)
+	}
+	defer func() { _ = blocker.Rollback(ctx) }()
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM cache_clear_state WHERE id = true FOR SHARE`); err != nil {
+		t.Fatalf("lock cache_clear_state FOR SHARE: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			_, err := store.ClearCache(ctx, actorID)
+			errs <- err
+		})
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(errs) == 0 && time.Now().Before(deadline) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			_ = blocker.Rollback(ctx)
+			wg.Wait()
+			t.Fatalf("poll pg_stat_activity: %v", err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		wg.Wait()
+		t.Fatalf("rollback blocker tx: %v", err)
+	}
+	wg.Wait()
+	close(errs)
+
+	var succeeded, rateLimited int
+	for err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		if _, ok := errors.AsType[CacheClearRateLimitError](err); ok {
+			rateLimited++
+			continue
+		}
+		t.Errorf("concurrent ClearCache err = %v, want nil or CacheClearRateLimitError", err)
+	}
+	if succeeded != 1 || rateLimited != 1 {
+		t.Fatalf("succeeded = %d, rateLimited = %d, want 1 and 1", succeeded, rateLimited)
+	}
+	if len(recorded) != 1 || !slices.Equal(recorded[0], []string{"site"}) {
+		t.Fatalf("recorded publish tags = %v, want [[site]]", recorded)
 	}
 }
 
