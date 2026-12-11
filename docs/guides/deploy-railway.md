@@ -97,6 +97,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://cms.example.com/
 
 The readiness endpoint returns `{"status":"ready"}` when the database is reachable. The second command prints a status. A CMS-generated `404` is expected before any home entry exists and still proves the front door and renderer are connected; a `502` is a deployment problem.
 
+TLS for the public domain ends at Railway's edge, so Railway's TLS stack, not the CMS, decides whether visitor and editor traffic gets a quantum-safe key exchange. If you put your own proxy in front of Railway, use one whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The hop from that proxy to Railway still depends on Railway's edge. The CMS serves plain HTTP behind the edge, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
+
 ## Create the first administrator
 
 The operations CLI is not included in the server image. Create the first user from a checkout of this repository on a machine with Go 1.26, using a database connection reachable from that machine. Install and authenticate the Railway CLI, link the checkout to the project with `railway link --project <project-id-or-name>`, and open a private PostgreSQL tunnel without making the database public:
