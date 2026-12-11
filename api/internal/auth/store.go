@@ -56,6 +56,8 @@ type Store struct {
 	totpCipher *totpCipher
 	totpIssuer string
 	passkeys   *passkeyCeremonies
+	// oidc is nil while single sign-on is off.
+	oidc *oidcSignIn
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
 	sessionSealer         *Sealer
 	passwordBreachChecker BreachChecker

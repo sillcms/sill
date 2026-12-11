@@ -1,0 +1,146 @@
+package httpapi
+
+import (
+	"errors"
+	"net/url"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/logging"
+	"gocms/api/internal/sitecache"
+)
+
+const oidcCookiePath = "/api/v1/admin/session/oidc"
+
+// registerOIDCRoutes adds single sign-on. Start and callback are browser
+// navigations, not API calls, so they answer with redirects: failures go to
+// the admin sign-in page with a reason code in ?sso=.
+func registerOIDCRoutes(app *fiber.App, d Deps) {
+	perIP := auth.NewRateLimiter(30, 15*time.Minute)
+
+	app.Get("/api/v1/admin/session/oidc", func(c fiber.Ctx) error {
+		name := d.Auth.OIDCProviderName()
+		return sendData(c, fiber.StatusOK, fiber.Map{"enabled": name != "", "name": name})
+	})
+
+	app.Get("/api/v1/admin/session/oidc/start", func(c fiber.Ctx) error {
+		if d.Auth.OIDCProviderName() == "" {
+			return fiber.ErrNotFound
+		}
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+			return err
+		}
+		start, err := d.Auth.StartOIDCSignIn(c.Context(), c.Query("redirect"))
+		if err != nil {
+			return err
+		}
+		c.Cookie(&fiber.Cookie{
+			Name:     auth.OIDCBindingCookieName,
+			Value:    start.Binding,
+			Path:     oidcCookiePath,
+			MaxAge:   int(auth.OIDCStateLifetime.Seconds()),
+			HTTPOnly: true,
+			Secure:   secureSessionCookie(c, d),
+			// Lax, so the cookie comes back on the provider's top-level
+			// redirect to the callback.
+			SameSite: fiber.CookieSameSiteLaxMode,
+		})
+		return c.Redirect().Status(fiber.StatusSeeOther).To(start.URL)
+	})
+
+	app.Get("/api/v1/admin/session/oidc/callback", func(c fiber.Ctx) error {
+		loginURL := d.Auth.OIDCLoginURL()
+		if loginURL == "" {
+			return fiber.ErrNotFound
+		}
+		binding := c.Cookies(auth.OIDCBindingCookieName)
+		c.Cookie(&fiber.Cookie{
+			Name:     auth.OIDCBindingCookieName,
+			Path:     oidcCookiePath,
+			Expires:  time.Unix(0, 0),
+			HTTPOnly: true,
+			Secure:   secureSessionCookie(c, d),
+			SameSite: fiber.CookieSameSiteLaxMode,
+		})
+		fail := func(reason string) error {
+			return c.Redirect().Status(fiber.StatusSeeOther).To(loginURL + "?sso=" + url.QueryEscape(reason))
+		}
+		if c.Query("error") != "" {
+			return fail("cancelled")
+		}
+		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
+			return fail("rate_limited")
+		}
+		result, err := d.Auth.FinishOIDCSignIn(c.Context(), c.Query("state"), binding, c.Query("code"), loginMetadata(c, d))
+		if err != nil {
+			return fail(oidcFailureReason(c, err))
+		}
+		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
+		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
+		if result.SecondFactor != "" {
+			return c.Redirect().Status(fiber.StatusSeeOther).To(loginURL + "?sso=two_factor")
+		}
+		return c.Redirect().Status(fiber.StatusSeeOther).To(result.ReturnTo)
+	})
+}
+
+// oidcFailureReason maps a callback error to the code the sign-in page
+// explains. Errors that are not the visitor's doing are logged here, because
+// the callback answers with a redirect instead of returning the error.
+func oidcFailureReason(c fiber.Ctx, err error) string {
+	if refusal, ok := errors.AsType[*auth.OIDCRefusal](err); ok {
+		return refusal.Reason
+	}
+	switch {
+	case errors.Is(err, auth.ErrOIDCState):
+		return "expired"
+	case errors.Is(err, auth.ErrAccountLocked):
+		return "locked"
+	case errors.Is(err, auth.ErrOIDCToken):
+		logging.FromContext(c.Context()).WarnContext(c.Context(), "single sign-on response rejected", "event", "auth.oidc.rejected", "err", err)
+		return "failed"
+	}
+	logging.FromContext(c.Context()).ErrorContext(c.Context(), "single sign-on failed", "event", "auth.oidc.failed", "err", err)
+	return "failed"
+}
+
+// oidcSettings is the Security screen's single sign-on section: the provider
+// from the server configuration, read-only, and the editable policy.
+type oidcSettings struct {
+	Provider string `json:"provider"`
+	auth.OIDCPolicy
+}
+
+func registerOIDCPolicyRoutes(adm fiber.Router, d Deps) {
+	adm.Get("/security/oidc-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		p, err := d.Auth.GetOIDCPolicy(c.Context())
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
+	})
+	adm.Put("/security/oidc-policy", auth.Require(auth.CapSettingsManage), func(c fiber.Ctx) error {
+		type oidcPolicyInput struct {
+			AllowedDomains    []string  `json:"allowed_domains"`
+			DefaultRole       auth.Role `json:"default_role"`
+			InviteOnly        bool      `json:"invite_only"`
+			LinkVerifiedEmail bool      `json:"link_verified_email"`
+		}
+		in, err := bindBody[oidcPolicyInput](c)
+		if err != nil {
+			return err
+		}
+		p, err := d.Auth.PutOIDCPolicy(c.Context(), auth.OIDCPolicy{
+			AllowedDomains:    in.AllowedDomains,
+			DefaultRole:       in.DefaultRole,
+			InviteOnly:        in.InviteOnly,
+			LinkVerifiedEmail: in.LinkVerifiedEmail,
+		})
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, oidcSettings{Provider: d.Auth.OIDCProviderName(), OIDCPolicy: p})
+	})
+}

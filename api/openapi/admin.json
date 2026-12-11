@@ -8103,6 +8103,137 @@
         }
       }
     },
+    "/api/v1/admin/session/oidc": {
+      "get": {
+        "operationId": "getOIDCProvider",
+        "summary": "Whether single sign-on is configured, and the provider's name for the sign-in button",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/OIDCProvider"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/oidc/start": {
+      "get": {
+        "operationId": "startOIDCSignIn",
+        "summary": "Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider",
+        "description": "A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "redirect",
+            "in": "query",
+            "required": false,
+            "description": "Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the next page of the sign-in",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/oidc/callback": {
+      "get": {
+        "operationId": "finishOIDCSignIn",
+        "summary": "The provider's redirect back: verifies the sign-in and starts a session",
+        "description": "Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to the next page of the sign-in",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/admin/session/passkey/begin": {
       "post": {
         "operationId": "beginPasskeyLogin",
@@ -9262,6 +9393,96 @@
           "404": {"$ref": "#/components/responses/NotFound"},
           "422": {"$ref": "#/components/responses/ValidationError"},
           "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/oidc-policy": {
+      "get": {
+        "operationId": "getOIDCPolicy",
+        "summary": "Read the single sign-on provider and policy",
+        "tags": [
+          "security"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/OIDCSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putOIDCPolicy",
+        "summary": "Replace the single sign-on policy",
+        "tags": [
+          "security"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OIDCPolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/OIDCSettings"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     },
@@ -13565,6 +13786,104 @@
         "properties": {
           "uri": {"type": "string", "description": "otpauth:// URI to scan or enter in an authenticator app; returned only when enrollment starts"},
           "recovery_codes": {"type": "array", "items": {"type": "string"}, "minItems": 10, "maxItems": 10}
+        }
+      },
+      "OIDCProvider": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "name"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "Provider name for the sign-in button; empty when single sign-on is off."
+          }
+        }
+      },
+      "OIDCPolicyInput": {
+        "type": "object",
+        "required": [
+          "allowed_domains",
+          "default_role",
+          "invite_only",
+          "link_verified_email"
+        ],
+        "properties": {
+          "allowed_domains": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            },
+            "description": "Email domains that may sign in; empty allows any."
+          },
+          "default_role": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "author",
+              "contributor"
+            ],
+            "description": "Role of accounts created at their first sign-in."
+          },
+          "invite_only": {
+            "type": "boolean",
+            "description": "Only existing accounts may sign in; none are created."
+          },
+          "link_verified_email": {
+            "type": "boolean",
+            "description": "A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes."
+          }
+        }
+      },
+      "OIDCSettings": {
+        "type": "object",
+        "required": [
+          "provider",
+          "allowed_domains",
+          "default_role",
+          "invite_only",
+          "link_verified_email",
+          "updated_at"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "Provider name from the server configuration; empty when single sign-on is off."
+          },
+          "allowed_domains": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            },
+            "description": "Email domains that may sign in; empty allows any."
+          },
+          "default_role": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "author",
+              "contributor"
+            ],
+            "description": "Role of accounts created at their first sign-in."
+          },
+          "invite_only": {
+            "type": "boolean",
+            "description": "Only existing accounts may sign in; none are created."
+          },
+          "link_verified_email": {
+            "type": "boolean",
+            "description": "A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "TwoFactorPolicy": {

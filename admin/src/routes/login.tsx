@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -21,9 +21,13 @@ import {
   verifyMutation,
 } from '../auth';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
+import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
 import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/login')({
+  // Set by the single sign-on callback: two_factor when a code is still
+  // needed, otherwise the reason the sign-in failed.
+  validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined) }),
   component: LoginPage,
 });
 
@@ -43,7 +47,12 @@ function errorText(err: unknown) {
 function LoginPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const { sso } = Route.useSearch();
+  const provider = useQuery(ssoProviderQuery);
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(
+    sso === 'two_factor' ? { two_factor_required: true, setup_required: false } : null,
+  );
+  const [ssoNotice, setSsoNotice] = useState(ssoMessage(sso));
   const [forgotOpen, setForgotOpen] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const {
@@ -79,6 +88,7 @@ function LoginPage() {
         onBack={() => {
           signIn.reset();
           setChallenge(null);
+          if (sso) void navigate({ to: '/login', search: {}, replace: true });
         }}
         onExpired={() => {
           signIn.reset();
@@ -103,6 +113,7 @@ function LoginPage() {
         onSubmit={handleSubmit(
           (values) => {
             setTimedOut(false);
+            setSsoNotice('');
             signIn.mutate(values);
           },
           () => {
@@ -117,7 +128,13 @@ function LoginPage() {
           <h1 id="login-title">Sign in</h1>
           <p className="auth-sub">Sill admin</p>
         </div>
-        <div role="alert">{serverError && <AuthError id="login-error">{serverError}</AuthError>}</div>
+        <div role="alert">
+          {serverError ? (
+            <AuthError id="login-error">{serverError}</AuthError>
+          ) : (
+            ssoNotice && <AuthError>{ssoNotice}</AuthError>
+          )}
+        </div>
         <div className="ui-field">
           <label className="ui-label" htmlFor="email">
             Email
@@ -166,6 +183,14 @@ function LoginPage() {
         <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={signIn.isPending}>
           {signIn.isPending ? 'Signing in…' : 'Sign in'}
         </Button>
+        {provider.data?.enabled && (
+          <>
+            <p className="auth-or">or</p>
+            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL('/')}>
+              Sign in with {provider.data.name}
+            </a>
+          </>
+        )}
       </form>
     </AuthLayout>
   );

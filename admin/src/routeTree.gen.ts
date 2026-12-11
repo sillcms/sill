@@ -16,6 +16,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
 import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
+import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppTokensRouteImport } from './routes/_app/tokens'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
@@ -58,6 +59,11 @@ const AppMediaRoute = AppMediaRouteImport.update({
 const AppRedirectsRoute = AppRedirectsRouteImport.update({
   id: '/redirects',
   path: '/redirects',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSecurityRoute = AppSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => AppRoute,
 } as any)
 const AppTokensRoute = AppTokensRouteImport.update({
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
+  '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
   '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
@@ -129,6 +136,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
+  '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
@@ -148,6 +156,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_app/media': typeof AppMediaRoute
   '/_app/redirects': typeof AppRedirectsRoute
+  '/_app/security': typeof AppSecurityRoute
   '/_app/tokens': typeof AppTokensRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
@@ -168,6 +177,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/media'
     | '/redirects'
+    | '/security'
     | '/tokens'
     | '/users'
     | '/entries/$id'
@@ -184,6 +194,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/media'
     | '/redirects'
+    | '/security'
     | '/tokens'
     | '/users'
     | '/'
@@ -202,6 +213,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_app/media'
     | '/_app/redirects'
+    | '/_app/security'
     | '/_app/tokens'
     | '/_app/users'
     | '/_app/'
@@ -270,6 +282,13 @@ declare module '@tanstack/react-router' {
       path: '/redirects'
       fullPath: '/redirects'
       preLoaderRoute: typeof AppRedirectsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/security': {
+      id: '/_app/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof AppSecurityRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/tokens': {
@@ -341,6 +360,7 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppMediaRoute: typeof AppMediaRoute
   AppRedirectsRoute: typeof AppRedirectsRoute
+  AppSecurityRoute: typeof AppSecurityRoute
   AppTokensRoute: typeof AppTokensRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -356,6 +376,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppMediaRoute: AppMediaRoute,
   AppRedirectsRoute: AppRedirectsRoute,
+  AppSecurityRoute: AppSecurityRoute,
   AppTokensRoute: AppTokensRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
