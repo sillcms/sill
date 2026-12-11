@@ -1,11 +1,6 @@
-import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Link,
-  useNavigate,
-  useRouter,
-  useRouterState,
-} from "@tanstack/react-router";
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import {
   Bell,
   Check,
@@ -26,18 +21,12 @@ import {
   PanelLeft,
   Tag,
   Users,
-} from "lucide-react";
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
-import { createPortal } from "react-dom";
-import { logout, type User } from "../api";
-import { leaveAfterSignOut } from "../auth";
-import { entryQuery } from "../entries";
+} from 'lucide-react';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { logout, type User } from '../api';
+import { leaveAfterSignOut } from '../auth';
+import { entryQuery } from '../entries';
 import {
   type AdminSite,
   activeItem,
@@ -53,21 +42,14 @@ import {
   shellKeys,
   shellLanguage,
   siteQuery,
-} from "../nav";
-import { showToast } from "../toast";
-import { Avatar } from "../ui/Avatar";
-import { Button, IconButton } from "../ui/Button";
-import { cx } from "../ui/cx";
-import {
-  Menu,
-  MenuGroup,
-  MenuItem,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-} from "../ui/Menu";
-import { Popover, Tooltip } from "../ui/Overlay";
-import "./shell.css";
+} from '../nav';
+import { showToast } from '../toast';
+import { Avatar } from '../ui/Avatar';
+import { Button, IconButton } from '../ui/Button';
+import { cx } from '../ui/cx';
+import { Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../ui/Menu';
+import { Popover, Tooltip } from '../ui/Overlay';
+import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
@@ -82,15 +64,10 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   key: KeyRound,
 };
 
-const PHONE = "(max-width: 767px)";
+const PHONE = '(max-width: 767px)';
 
-function useStoredState(
-  key: string,
-  fallback: string,
-): [string, (value: string) => void] {
-  const [value, setValue] = useState(
-    () => localStorage.getItem(key) ?? fallback,
-  );
+function useStoredState(key: string, fallback: string): [string, (value: string) => void] {
+  const [value, setValue] = useState(() => localStorage.getItem(key) ?? fallback);
   return [
     value,
     (next) => {
@@ -103,18 +80,12 @@ function useStoredState(
 // Places in the top bar a screen can fill: lead opens the bar (the editor's
 // phone header), crumb follows the breadcrumbs, status sits before the
 // language menu and action after it.
-export type SlotName = "lead" | "crumb" | "status" | "action";
+export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
 const SlotContext = createContext<Slots>({});
 const ContentLanguage = createContext<string | undefined>(undefined);
 
-export function PageSlot({
-  name,
-  children,
-}: {
-  name: SlotName;
-  children: ReactNode;
-}) {
+export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
   const slot = useContext(SlotContext)[name];
   return slot ? createPortal(children, slot) : null;
 }
@@ -131,8 +102,8 @@ export function PageAction({ children }: { children: ReactNode }) {
 }
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
-  const [sidebar, setSidebar] = useStoredState("sill.sidebar", "full");
-  const [storedLang, setLang] = useStoredState("sill.lang", "");
+  const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
+  const [storedLang, setLang] = useStoredState('sill.lang', '');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [leadSlot, setLeadSlot] = useState<HTMLElement | null>(null);
@@ -140,23 +111,15 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const site = useQuery(siteQuery);
   const requestedLang = contentLanguage(storedLang, site.data);
-  const counts = useQuery({
-    ...countsQuery(requestedLang),
-    enabled: !site.isPending,
-  });
+  const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
   const lang = shellLanguage(storedLang, site.data, counts.data?.lang);
   const location = useRouterState({ select: (s) => s.location });
   const groups = navGroups(user.role, counts.data);
   const entryId = entryIdFromPath(location.pathname);
   // Disabled: the editor route's loader fetches the entry; this only reads it.
-  const entry = useQuery({ ...entryQuery(entryId ?? ""), enabled: false });
+  const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
   const type = entryId ? entry.data?.type : location.search.type;
-  const slots = {
-    lead: leadSlot,
-    crumb: crumbSlot,
-    status: statusSlot,
-    action: actionSlot,
-  };
+  const slots = { lead: leadSlot, crumb: crumbSlot, status: statusSlot, action: actionSlot };
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -164,56 +127,32 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
 
   function toggleSidebar() {
     if (window.matchMedia(PHONE).matches) setDrawerOpen(true);
-    else setSidebar(sidebar === "slim" ? "full" : "slim");
+    else setSidebar(sidebar === 'slim' ? 'full' : 'slim');
   }
 
   return (
     <SlotContext.Provider value={slots}>
       <ContentLanguage.Provider value={lang}>
         <div className="shell">
-          <Sidebar
-            groups={groups}
-            user={user}
-            slim={sidebar === "slim"}
-            pathname={location.pathname}
-            type={type}
-          />
-          <BaseDialog.Root
-            open={drawerOpen}
-            onOpenChange={(open: boolean) => setDrawerOpen(open)}
-          >
+          <Sidebar groups={groups} user={user} slim={sidebar === 'slim'} pathname={location.pathname} type={type} />
+          <BaseDialog.Root open={drawerOpen} onOpenChange={(open: boolean) => setDrawerOpen(open)}>
             <BaseDialog.Portal>
               <BaseDialog.Backdrop className="ui-scrim shell-drawer-scrim" />
-              <BaseDialog.Popup
-                className="shell-drawer"
-                aria-label="Admin menu"
-              >
-                <Sidebar
-                  groups={groups}
-                  user={user}
-                  slim={false}
-                  pathname={location.pathname}
-                  type={type}
-                />
+              <BaseDialog.Popup className="shell-drawer" aria-label="Admin menu">
+                <Sidebar groups={groups} user={user} slim={false} pathname={location.pathname} type={type} />
               </BaseDialog.Popup>
             </BaseDialog.Portal>
           </BaseDialog.Root>
           <div className="shell-main">
             <header className="shell-top">
               <IconButton
-                label={
-                  sidebar === "slim" ? "Expand sidebar" : "Collapse sidebar"
-                }
+                label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}
                 className="shell-toggle"
                 onClick={toggleSidebar}
               >
                 <PanelLeft size={16} aria-hidden />
               </IconButton>
-              <IconButton
-                label="Open menu"
-                className="shell-menu"
-                onClick={toggleSidebar}
-              >
+              <IconButton label="Open menu" className="shell-menu" onClick={toggleSidebar}>
                 <MenuIcon size={20} aria-hidden />
               </IconButton>
               <div className="shell-lead" ref={setLeadSlot} />
@@ -227,11 +166,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
               <div className="shell-tools">
                 <Notifications />
                 <div className="shell-status" ref={setStatusSlot} />
-                <LanguageMenu
-                  value={lang ?? ""}
-                  languages={site.data?.languages}
-                  onChange={setLang}
-                />
+                <LanguageMenu value={lang ?? ''} languages={site.data?.languages} onChange={setLang} />
                 <div className="shell-action" ref={setActionSlot} />
               </div>
               <RouteProgress />
@@ -259,10 +194,7 @@ function Sidebar({
 }) {
   const current = activeItem(groups, pathname, type);
   return (
-    <nav
-      aria-label="Admin"
-      className={cx("shell-side", slim && "shell-side-slim")}
-    >
+    <nav aria-label="Admin" className={cx('shell-side', slim && 'shell-side-slim')}>
       <div className="shell-brand">
         <span className="shell-logo" aria-hidden>
           S
@@ -270,12 +202,7 @@ function Sidebar({
         <span className="shell-brand-n">Sill</span>
       </div>
       {groups.map((group) => (
-        <div
-          key={group.label}
-          className="shell-ngrp"
-          role="group"
-          aria-label={group.label}
-        >
+        <div key={group.label} className="shell-ngrp" role="group" aria-label={group.label}>
           <div className="shell-nh" aria-hidden>
             {group.label}
           </div>
@@ -285,16 +212,14 @@ function Sidebar({
               <Link
                 to={item.to}
                 {...(item.type && { search: { type: item.type } })}
-                className={cx("shell-ni", item === current && "shell-ni-on")}
-                aria-current={item === current ? "page" : undefined}
+                className={cx('shell-ni', item === current && 'shell-ni-on')}
+                aria-current={item === current ? 'page' : undefined}
                 aria-label={slim ? item.label : undefined}
                 activeOptions={{ exact: true }}
               >
                 <Icon size={16} className="shell-ic" aria-hidden />
                 <span className="shell-ni-l">{item.label}</span>
-                {item.count !== undefined && (
-                  <span className="shell-cnt">{item.count}</span>
-                )}
+                {item.count !== undefined && <span className="shell-cnt">{item.count}</span>}
               </Link>
             );
             return slim ? (
@@ -316,7 +241,7 @@ function Sidebar({
 
 function useSite() {
   const { data: site } = useQuery(siteQuery);
-  return { site, name: site?.name || "Site" };
+  return { site, name: site?.name || 'Site' };
 }
 
 function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
@@ -328,26 +253,14 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
   const signOut = useMutation({
     mutationFn: logout,
     meta: { errorToast: false },
-    onSuccess: () =>
-      leaveAfterSignOut(
-        (opts) => navigate(opts),
-        () => queryClient.clear(),
-      ),
-    onError: () =>
-      showToast("Could not sign out. Try again.", {
-        label: "Retry",
-        onClick: () => signOut.mutate(),
-      }),
+    onSuccess: () => leaveAfterSignOut((opts) => navigate(opts), () => queryClient.clear()),
+    onError: () => showToast('Could not sign out. Try again.', { label: 'Retry', onClick: () => signOut.mutate() }),
   });
   return (
     <Menu
       label="Account"
       trigger={
-        <button
-          type="button"
-          className="shell-me"
-          aria-label={`Account: ${user.name}`}
-        >
+        <button type="button" className="shell-me" aria-label={`Account: ${user.name}`}>
           <Avatar name={user.name} size="lg" />
           {!slim && (
             <>
@@ -364,11 +277,7 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
       }
     >
       <MenuGroup label={user.email}>
-        <MenuItem
-          icon={<LogOut size={16} aria-hidden />}
-          onClick={() => signOut.mutate()}
-          disabled={signOut.isPending}
-        >
+        <MenuItem icon={<LogOut size={16} aria-hidden />} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </MenuItem>
       </MenuGroup>
@@ -377,7 +286,7 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
 }
 
 function roleName(role: string): string {
-  if (role === "administrator") return "Admin";
+  if (role === 'administrator') return 'Admin';
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
@@ -387,11 +296,7 @@ function SiteSwitcher() {
     <Menu
       label="Sites"
       trigger={
-        <button
-          type="button"
-          className="shell-site"
-          aria-label={`Site: ${name}, switch site`}
-        >
+        <button type="button" className="shell-site" aria-label={`Site: ${name}, switch site`}>
           <span className="shell-fav" aria-hidden>
             {name.charAt(0).toUpperCase()}
           </span>
@@ -408,7 +313,7 @@ function SiteSwitcher() {
           <MenuSeparator />
           <MenuItem
             icon={<ExternalLink size={16} aria-hidden />}
-            onClick={() => window.open(site.site_url, "_blank", "noopener")}
+            onClick={() => window.open(site.site_url, '_blank', 'noopener')}
           >
             Visit site
           </MenuItem>
@@ -446,9 +351,7 @@ function Breadcrumbs({
                 href={c.to}
                 onClick={(e) => {
                   e.preventDefault();
-                  router.history.push(
-                    `${e.currentTarget.pathname}${e.currentTarget.search}`,
-                  );
+                  router.history.push(`${e.currentTarget.pathname}${e.currentTarget.search}`);
                 }}
               >
                 {c.label}
@@ -475,8 +378,7 @@ function Notifications() {
   const unread = data?.unread_count ?? 0;
   const markRead = useMutation({
     mutationFn: markAllNotificationsRead,
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: shellKeys.notifications }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: shellKeys.notifications }),
   });
   return (
     <Popover
@@ -484,12 +386,7 @@ function Notifications() {
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <IconButton
-          label={
-            unread > 0 ? `Notifications, ${unread} unread` : "Notifications"
-          }
-          className="shell-bell"
-        >
+        <IconButton label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'} className="shell-bell">
           <Bell size={16} aria-hidden />
           {unread > 0 && <span className="shell-pip" aria-hidden />}
         </IconButton>
@@ -499,37 +396,24 @@ function Notifications() {
         <div className="shell-nt-h">
           <span>Notifications</span>
           {unread > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => markRead.mutate()}
-              disabled={markRead.isPending}
-            >
+            <Button size="sm" variant="ghost" onClick={() => markRead.mutate()} disabled={markRead.isPending}>
               Mark all read
             </Button>
           )}
         </div>
-        {data && data.items.length === 0 && (
-          <p className="shell-nt-empty">Nothing new.</p>
-        )}
+        {data && data.items.length === 0 && <p className="shell-nt-empty">Nothing new.</p>}
         {data?.items.map((n) => (
           <button
             key={n.id}
             type="button"
-            className={cx(
-              "shell-nt-i",
-              n.read_at === null && "shell-nt-unread",
-            )}
+            className={cx('shell-nt-i', n.read_at === null && 'shell-nt-unread')}
             onClick={() => {
               setOpen(false);
-              if (n.link.startsWith("/") && !n.link.startsWith("//"))
-                router.history.push(n.link);
+              if (n.link.startsWith('/') && !n.link.startsWith('//')) router.history.push(n.link);
             }}
           >
             <span className="shell-nt-t">
-              {n.read_at === null && (
-                <span className="visually-hidden">Unread: </span>
-              )}
+              {n.read_at === null && <span className="visually-hidden">Unread: </span>}
               {n.title}
             </span>
             {n.body && <span className="shell-nt-b">{n.body}</span>}
@@ -546,7 +430,7 @@ function LanguageMenu({
   onChange,
 }: {
   value: string;
-  languages: AdminSite["languages"] | undefined;
+  languages: AdminSite['languages'] | undefined;
   onChange: (lang: string) => void;
 }) {
   if (!value) return null;
@@ -555,26 +439,17 @@ function LanguageMenu({
     <Menu
       label="Language"
       trigger={
-        <Button
-          size="sm"
-          className="shell-lang"
-          aria-label={`Language: ${value.toUpperCase()}, change`}
-        >
+        <Button size="sm" className="shell-lang" aria-label={`Language: ${value.toUpperCase()}, change`}>
           <Languages size={14} aria-hidden />
           {value.toUpperCase()}
           <ChevronDown size={14} className="shell-ic" aria-hidden />
         </Button>
       }
     >
-      <MenuRadioGroup
-        value={value}
-        onValueChange={onChange}
-        label="Content language"
-      >
+      <MenuRadioGroup value={value} onValueChange={onChange} label="Content language">
         {codes.map((code) => (
           <MenuRadioItem key={code} value={code} indicator="tick">
-            {languages?.find((l) => l.code === code)?.name ||
-              code.toUpperCase()}
+            {languages?.find((l) => l.code === code)?.name || code.toUpperCase()}
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>
@@ -583,13 +458,9 @@ function LanguageMenu({
 }
 
 function RouteProgress() {
-  const pending = useRouterState({ select: (s) => s.status === "pending" });
+  const pending = useRouterState({ select: (s) => s.status === 'pending' });
   return pending ? (
-    <span
-      className="shell-progress"
-      role="progressbar"
-      aria-label="Loading page"
-    >
+    <span className="shell-progress" role="progressbar" aria-label="Loading page">
       <span />
     </span>
   ) : null;
