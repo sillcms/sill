@@ -73,7 +73,7 @@ your Never list; those change only in their own sections, which are high.
    start again from step 1.
 6. `gh pr view <N> --json state`. `main` has a merge queue: report `MERGED` only when the state is
    `MERGED`, otherwise `QUEUED`. For a sensitive merge, add `TELL OWNER: #<N> <one line on what
-   changed>`; your caller posts it so the owner can revert.
+   changed>`; your caller posts it to Mission Control so the owner can revert.
 
 ## Never
 

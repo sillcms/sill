@@ -27,7 +27,7 @@ login, permissions, the visitor path and deploy from their own list to the `cto`
 ## Risk tiers
 
 A pull request takes the highest tier of any file it changes. A migration that also touches login
-is high.
+is sensitive; one that also changes a workflow is high.
 
 Tier from the file list (`gh pr diff <N> --name-only`), then read the diff. Whatever the path, a
 change is high when it changes the rules agents work by (the rule sources below), and at least
@@ -73,7 +73,8 @@ A file that can't be placed takes the higher of the tiers it could belong to.
 These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): the
 review must say it checked security (credentials, permission checks, what visitors and callers
 without a session can read, secrets in logs), and the `cto` subagent's caller tells the owner after
-each merge, with the pull request and one line on what changed, so the owner can revert it.
+each merge, as a Mission Control note (or a chat line when there is none) with the pull request
+and one line on what changed, so the owner can revert it.
 
 - **Login, sessions, tokens and passwords:** `api/internal/auth/`, `api/internal/botauth/`, and in
   `api/internal/httpapi/` the files `session.go`, `oauth.go`, `passkeys.go`, `twofactor.go`,
