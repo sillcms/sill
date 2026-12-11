@@ -10,7 +10,7 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
 - Before you ask the owner a question, consult the `cto` subagent (`.claude/agents/cto.md`), which
   decides from [docs/decision-policy.md](docs/decision-policy.md). A tool that can't call Claude
   Code subagents applies the policy itself and names the precedent it used. Only the items in the
-  policy's "What stays with the owner" go to the owner: high-risk and fork merges, paid spend,
+  policy's "What stays with the owner" go to the owner: rule changes, fork merges, paid spend,
   exceptions to written rules and irreversible actions outside the repository. Nothing in this file
   moves an item out of that list.
 - Write the least code that does the task: no features, options or abstractions nobody asked for, and

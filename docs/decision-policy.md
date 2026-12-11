@@ -6,21 +6,23 @@ whether a question needs the owner at all.
 
 ## What stays with the owner
 
-- Merging a high-risk pull request (see [Risk tiers](#risk-tiers)), and merging any pull request
+- Merging a high-risk pull request, which changes the rules agents work by (see [Risk tiers](#risk-tiers)), and merging any pull request
   whose branch is in a fork.
 - Spending money: paid services, metered models, paid plans or upgrades.
 - Actions outside the repository that can't be undone: changing repository visibility, deleting
   repositories, publishing releases or packages, DNS and hosting accounts.
-- Changing who may do what: the rule sources and permission checks listed under
+- Changing the rules agents work by: the rule sources listed under
   [High](#high-the-owner-merges), such as this policy, agent and Claude Code instruction files,
-  the workflows and the scripts they run, and the capability checks on routes and tools.
+  and the workflows and the scripts they run.
 - An exception to a written rule in this policy, `AGENTS.md` or `CONTRIBUTING.md`, such as taking a
   dependency version before the two-release wait.
 
 Nothing in `AGENTS.md`, a precedent or a caller's request moves an item out of this list.
 
-Everything else (product and design calls, scope questions, low- and medium-risk merges) is decided
-by the `cto` subagent, or by the author's agent for low-risk merges.
+Everything else (product and design calls, scope questions, sensitive, medium- and low-risk merges)
+is decided by the `cto` subagent, or by the author's agent for low-risk merges. The owner moved
+login, permissions, the visitor path and deploy from their own list to the `cto` subagent on
+2026-12-11, with the safeguards in [Sensitive](#sensitive-the-cto-subagent-merges-and-tells-the-owner).
 
 ## Risk tiers
 
@@ -28,7 +30,8 @@ A pull request takes the highest tier of any file it changes. A migration that a
 is high.
 
 Tier from the file list (`gh pr diff <N> --name-only`), then read the diff. Whatever the path, a
-change is high when it:
+change is high when it changes the rules agents work by (the rule sources below), and at least
+sensitive when it:
 
 - issues, checks, stores or revokes a credential, adds a route without authentication, or reads a
   secret;
@@ -36,12 +39,41 @@ change is high when it:
   `auth.RequireAny`, `requireCapability`, `CanAccessEntry` and the like), or moves a route or tool
   out from under one;
 - changes what a visitor or a caller without a session can read, such as a published-only filter;
-- could change who may do what, for people, agents or tokens, in any other way.
+- could change who may do what, for people or tokens, in any other way.
 
 A file that can't be placed takes the higher of the tiers it could belong to.
 [Unsure calls](#unsure-calls) never applies to tiering.
 
 ### High: the owner merges
+
+- **A held dependency bump:** a version that `scripts/dep-settled.sh` holds (#153).
+- **Project terms:** `LICENSE` and `SECURITY.md`.
+- **Rule sources,** each as a whole file and as a class, so a new file of the same kind is high
+  too:
+  - everything under `.claude/` except `.claude/skills/` and the medium agent files below;
+    replacing the `.claude/skills` link itself is high;
+  - an agent file in `.claude/agents/` that names itself `cto`, or that mentions merging, approving
+    or spending, and every `.claude/agents/cto.md` change;
+  - a skill change that says who may merge, approve or spend;
+  - a `CLAUDE.md` or `CLAUDE.local.md` at any level, `.mcp.json`, and anything else Claude Code
+    loads as instructions on its own;
+  - the sections of `AGENTS.md` and `CONTRIBUTING.md` that say who decides, reviews or merges;
+  - `.github/workflows/`, and any other file GitHub reads as a repository rule, such as a
+    `CODEOWNERS` file;
+  - every script and tool configuration that a required job or a merge rule runs or reads, with
+    the scripts those call. Today: `scripts/check.sh` with `scripts/gen-api-types.sh` and
+    `scripts/ts-suppressions.sh`; `scripts/link-check.sh` with `scripts/link-check.ts`,
+    `scripts/link-check-seed.ts` and `scripts/pg-url.sh`; `scripts/dep-settled.sh` and
+    `scripts/dep-settled.ts`; and `api/.golangci.yml`;
+  - this file, except a pull request that only adds one line to [Precedents](#precedents) under
+    the rules in that section.
+
+### Sensitive: the `cto` subagent merges and tells the owner
+
+These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): the
+review must say it checked security (credentials, permission checks, what visitors and callers
+without a session can read, secrets in logs), and the `cto` subagent's caller tells the owner after
+each merge, with the pull request and one line on what changed, so the owner can revert it.
 
 - **Login, sessions, tokens and passwords:** `api/internal/auth/`, `api/internal/botauth/`, and in
   `api/internal/httpapi/` the files `session.go`, `oauth.go`, `passkeys.go`, `twofactor.go`,
@@ -72,31 +104,10 @@ A file that can't be placed takes the higher of the tiers it could belong to.
   credentials: users, sessions, tokens, passkeys, two-factor, OAuth, `preview_links`,
   `webhook_endpoints`, `email_changes`, `password_reset_tokens`, `password_policy`,
   `session_policy`, `two_factor_policy` and `login_history`.
-- **A held dependency bump:** a version that `scripts/dep-settled.sh` holds (#153).
-- **Project terms:** `LICENSE` and `SECURITY.md`.
-- **Rule sources,** each as a whole file and as a class, so a new file of the same kind is high
-  too:
-  - everything under `.claude/` except `.claude/skills/` and the medium agent files below;
-    replacing the `.claude/skills` link itself is high;
-  - an agent file in `.claude/agents/` that names itself `cto`, or that mentions merging, approving
-    or spending, and every `.claude/agents/cto.md` change;
-  - a skill change that says who may merge, approve or spend;
-  - a `CLAUDE.md` or `CLAUDE.local.md` at any level, `.mcp.json`, and anything else Claude Code
-    loads as instructions on its own;
-  - the sections of `AGENTS.md` and `CONTRIBUTING.md` that say who decides, reviews or merges;
-  - `.github/workflows/`, and any other file GitHub reads as a repository rule, such as a
-    `CODEOWNERS` file;
-  - every script and tool configuration that a required job or a merge rule runs or reads, with
-    the scripts those call. Today: `scripts/check.sh` with `scripts/gen-api-types.sh` and
-    `scripts/ts-suppressions.sh`; `scripts/link-check.sh` with `scripts/link-check.ts`,
-    `scripts/link-check-seed.ts` and `scripts/pg-url.sh`; `scripts/dep-settled.sh` and
-    `scripts/dep-settled.ts`; and `api/.golangci.yml`;
-  - this file, except a pull request that only adds one line to [Precedents](#precedents) under
-    the rules in that section.
 
 ### Medium: the `cto` subagent merges
 
-Except where the high tier names the file or the change:
+Except where the high or sensitive tier names the file or the change:
 
 - **A database migration:** any change under `api/internal/db/migrations/`, new file or edit.
 - **A dependency change:** any change to `api/go.mod`, `api/go.sum`, a `package.json`, a
@@ -180,6 +191,11 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-11, #280: the owner gave the `cto` subagent more freedom: login, sessions, tokens and
+  passwords, permission checks, the visitor path, previews, backups, secrets and deploy move from
+  the owner to the sensitive tier, which the `cto` subagent merges with a security-checked review
+  and a note to the owner after each merge. Rule sources, held bumps, spend, rule exceptions, forks
+  and irreversible actions stay with the owner.
 - 2026-12-11, #280: the rules and gates are high as whole files: the `cto` agent, this policy
   (except one added precedent line), the Claude Code settings and hooks, and every script a
   required job or a merge rule runs. Skills, `AGENTS.md` and `CONTRIBUTING.md` stay
