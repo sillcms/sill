@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { Check, ChevronLeft, Circle, CircleAlert, Eye, History, Languages, Loader, MoreHorizontal, PanelRight, Save, Search, Trash2, Undo2 } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { ApiError, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
@@ -51,8 +51,9 @@ export function EntryEditor({
   const session = useQuery(sessionQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
   const [conflict, setConflict] = useState(false);
+  // flush() checks for a conflict after awaiting a save, before a re-render
+  // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
-  conflictRef.current = conflict;
   const [status, setStatusLine] = useState('');
   const [autosaveFailed, setAutosaveFailed] = useState(false);
   const [changes, setChanges] = useState(0);
@@ -93,9 +94,11 @@ export function EntryEditor({
 
   const [saving, setSaving] = useState(false);
   // The saver lives as long as the editor and outlives it by one flush, so it
-  // reaches this render's entry through a ref.
+  // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
-  entryRef.current = entry;
+  useEffect(() => {
+    entryRef.current = entry;
+  }, [entry]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -124,6 +127,7 @@ export function EntryEditor({
       },
       onError: (err, autosave) => {
         if (err instanceof StaleVersionError) {
+          conflictRef.current = true;
           setConflict(true);
           return;
         }
@@ -150,18 +154,16 @@ export function EntryEditor({
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
   const saveNow = handleSubmit(() => saver.save(false));
-  const saveNowRef = useRef(saveNow);
-  saveNowRef.current = saveNow;
-  useEffect(() => {
-    function onKey(e: globalThis.KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (!conflict) void saveNowRef.current();
-      }
+  const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (!conflict) void saveNow();
     }
+  });
+  useEffect(() => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [conflict]);
+  }, []);
 
   // Publishing and preview act on the stored entry, so edits are saved first,
   // and a save that did not land stops the action. Resolves with the version
@@ -231,7 +233,11 @@ export function EntryEditor({
   const discard = useMutation({
     mutationFn: async () => discardDraft(entry.id, heldVersion(saver.version)),
     meta: { errorToast: false },
-    onSuccess: (fresh) => reload(fresh),
+    onSuccess: (fresh) => {
+      // The list shows the draft marker, which the discard just removed.
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      reload(fresh);
+    },
     onError: (err) => showToast(`Draft not discarded: ${failText(err)}`),
   });
 

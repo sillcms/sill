@@ -276,6 +276,7 @@ function FocalPicker({ src, value, onChange }: { src: string; value: FocalPoint;
           }}
           onPointerMove={(e) => dragging && place(e)}
           onPointerUp={() => setDragging(false)}
+          onPointerCancel={() => setDragging(false)}
           onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
             const next = focalFromKey(value, e.key, e.shiftKey);
             if (!next) return;

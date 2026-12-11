@@ -1,14 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type Ref,
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -51,22 +43,15 @@ export function BodyEditor({
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
-  const slashRef = useRef<Slash | null>(null);
-  slashRef.current = slash;
   const dismissedAt = useRef<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [imageDialog, setImageDialog] = useState<{ mode: 'insert' | 'edit'; attrs: ImageAttrs } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  // The editor keeps the callbacks it was created with; these refs let them
-  // reach the latest props.
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-  const onOutlineChangeRef = useRef(onOutlineChange);
-  onOutlineChangeRef.current = onOutlineChange;
-  const editorRef = useRef<Editor | null>(null);
   const [unsafeLinks] = useState(() => countUnsafeLinks(initial));
 
+  // useEditor hands each event to the options of the latest render, so these
+  // callbacks see the current props and slash state without refs.
   const editor = useEditor({
     extensions: ptExtensions(),
     content: toEditor(initial),
@@ -74,15 +59,14 @@ export function BodyEditor({
       attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor' },
       handleKeyDown: (_view, event) => handleSlashKey(event),
     },
+    onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
     onUpdate: ({ editor }) => {
-      onChangeRef.current(fromEditor(editor.getJSON() as PMNode));
-      onOutlineChangeRef.current?.(buildOutline(editor.state.doc));
+      onChange(fromEditor(editor.getJSON() as PMNode));
+      onOutlineChange?.(buildOutline(editor.state.doc));
       updateSlash(editor);
     },
     onSelectionUpdate: ({ editor }) => updateSlash(editor),
   });
-
-  editorRef.current = editor;
 
   const state = useEditorState({
     editor,
@@ -125,17 +109,15 @@ export function BodyEditor({
   }
 
   function chooseSlash(type: BlockType) {
-    const current = slashRef.current;
-    const editor = editorRef.current;
-    if (!editor || !current) return;
-    editor.chain().focus().deleteRange({ from: current.from, to: current.to }).run();
+    if (!editor || !slash) return;
+    editor.chain().focus().deleteRange({ from: slash.from, to: slash.to }).run();
     setSlash(null);
     if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
     else applyTextType(editor, type);
   }
 
   function handleSlashKey(event: KeyboardEvent): boolean {
-    const current = slashRef.current;
+    const current = slash;
     if (!current) return false;
     const options = matchBlockTypes(current.query);
     if (event.key === 'Escape') {
@@ -179,22 +161,17 @@ export function BodyEditor({
     if (first) first.tabIndex = 0;
   }, []);
 
-  useEffect(() => {
-    if (editor) onOutlineChangeRef.current?.(buildOutline(editor.state.doc));
-  }, [editor]);
-
   useImperativeHandle(
     ref,
     () => ({
       focusAt(pos: number) {
-        const current = editorRef.current;
-        if (!current || current.isDestroyed) return;
-        const selection = resolveOutlineSelection(current.state.doc, pos);
-        if (current.view.dom instanceof HTMLElement) current.view.dom.focus({ preventScroll: true });
-        current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView());
+        if (!editor || editor.isDestroyed) return;
+        const selection = resolveOutlineSelection(editor.state.doc, pos);
+        if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
+        editor.view.dispatch(editor.state.tr.setSelection(selection).scrollIntoView());
       },
     }),
-    [],
+    [editor],
   );
 
   if (!editor || !state) return null;
@@ -348,52 +325,54 @@ function LinkDialog({
   onClose: () => void;
   onApply: (href: string) => void;
 }) {
-  const [href, setHref] = useState(initial);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    if (open) {
-      setHref(initial);
-      setError('');
-    }
-  }, [open, initial]);
   return (
     <Dialog open={open} title="Link" onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const value = href.trim();
-          const safe = value ? safeHref(value) : '';
-          if (safe === null) {
-            setError('Use a site path like /about/, an http(s) address, mailto: or tel:.');
-            return;
-          }
-          onApply(safe);
-        }}
-        noValidate
-      >
-        <label htmlFor="link-href">Address</label>
-        <input
-          id="link-href"
-          value={href}
-          onChange={(e) => setHref(e.target.value)}
-          aria-invalid={error ? true : undefined}
-          aria-describedby="link-help link-error"
-          autoFocus
-        />
-        <p id="link-help" className="hint">
-          Leave empty to remove the link.
-        </p>
-        <p id="link-error" role="alert" className="form-error">
-          {error}
-        </p>
-        <div className="dialog-actions">
-          <button type="submit">Apply</button>
-          <button type="button" className="secondary" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      </form>
+      <LinkForm initial={initial} onClose={onClose} onApply={onApply} />
     </Dialog>
+  );
+}
+
+// Dialog mounts its children only while open, so each opening starts from
+// the current link with no error left over.
+function LinkForm({ initial, onClose, onApply }: { initial: string; onClose: () => void; onApply: (href: string) => void }) {
+  const [href, setHref] = useState(initial);
+  const [error, setError] = useState('');
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = href.trim();
+        const safe = value ? safeHref(value) : '';
+        if (safe === null) {
+          setError('Use a site path like /about/, an http(s) address, mailto: or tel:.');
+          return;
+        }
+        onApply(safe);
+      }}
+      noValidate
+    >
+      <label htmlFor="link-href">Address</label>
+      <input
+        id="link-href"
+        value={href}
+        onChange={(e) => setHref(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby="link-help link-error"
+        autoFocus
+      />
+      <p id="link-help" className="hint">
+        Leave empty to remove the link.
+      </p>
+      <p id="link-error" role="alert" className="form-error">
+        {error}
+      </p>
+      <div className="dialog-actions">
+        <button type="submit">Apply</button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -406,14 +385,31 @@ function ImageDialog({
   onClose: () => void;
   onApply: (attrs: ImageAttrs) => void;
 }) {
-  const [values, setValues] = useState({ src: '', alt: '', decorative: null as boolean | null, width: '', height: '' });
+  return (
+    <Dialog open={state !== null} title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'} onClose={onClose}>
+      {state && <ImageForm state={state} onClose={onClose} onApply={onApply} />}
+    </Dialog>
+  );
+}
+
+function ImageForm({
+  state,
+  onClose,
+  onApply,
+}: {
+  state: { mode: 'insert' | 'edit'; attrs: ImageAttrs };
+  onClose: () => void;
+  onApply: (attrs: ImageAttrs) => void;
+}) {
+  const a = state.attrs;
+  const [values, setValues] = useState({
+    src: a.src,
+    alt: a.alt,
+    decorative: a.decorative,
+    width: a.width ? String(a.width) : '',
+    height: a.height ? String(a.height) : '',
+  });
   const [error, setError] = useState('');
-  useEffect(() => {
-    if (!state) return;
-    const a = state.attrs;
-    setValues({ src: a.src, alt: a.alt, decorative: a.decorative, width: a.width ? String(a.width) : '', height: a.height ? String(a.height) : '' });
-    setError('');
-  }, [state]);
   const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
     <>
       <label htmlFor={`image-${name}`}>{label}</label>
@@ -428,41 +424,39 @@ function ImageDialog({
     </>
   );
   return (
-    <Dialog open={state !== null} title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'} onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const width = Number(values.width);
-          const height = Number(values.height);
-          if (!values.src.startsWith('/media/') || values.src === '/media/') {
-            setError('The image address must be a /media/ path from the media library.');
-          } else if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-            setError('Width and height must be whole numbers of pixels.');
-          } else onApply({ src: values.src, alt: values.decorative === true ? '' : values.alt, decorative: values.decorative, width, height });
-        }}
-        noValidate
-      >
-        {field('src', 'Address (/media/…)')}
-        {field('alt', 'Alternative text')}
-        <label htmlFor="image-decorative">Decorative image</label>
-        <input
-          id="image-decorative"
-          type="checkbox"
-          checked={values.decorative === true}
-          onChange={(e) => setValues({ ...values, decorative: e.target.checked, alt: e.target.checked ? '' : values.alt })}
-        />
-        {field('width', 'Width (px)', 'number')}
-        {field('height', 'Height (px)', 'number')}
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-        <div className="dialog-actions">
-          <button type="submit">{state?.mode === 'edit' ? 'Update' : 'Insert'}</button>
-          <button type="button" className="secondary" onClick={onClose}>
-            Cancel
-          </button>
-        </div>
-      </form>
-    </Dialog>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const width = Number(values.width);
+        const height = Number(values.height);
+        if (!values.src.startsWith('/media/') || values.src === '/media/') {
+          setError('The image address must be a /media/ path from the media library.');
+        } else if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
+          setError('Width and height must be whole numbers of pixels.');
+        } else onApply({ src: values.src, alt: values.decorative === true ? '' : values.alt, decorative: values.decorative, width, height });
+      }}
+      noValidate
+    >
+      {field('src', 'Address (/media/…)')}
+      {field('alt', 'Alternative text')}
+      <label htmlFor="image-decorative">Decorative image</label>
+      <input
+        id="image-decorative"
+        type="checkbox"
+        checked={values.decorative === true}
+        onChange={(e) => setValues({ ...values, decorative: e.target.checked, alt: e.target.checked ? '' : values.alt })}
+      />
+      {field('width', 'Width (px)', 'number')}
+      {field('height', 'Height (px)', 'number')}
+      <p role="alert" className="form-error">
+        {error}
+      </p>
+      <div className="dialog-actions">
+        <button type="submit">{state.mode === 'edit' ? 'Update' : 'Insert'}</button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }

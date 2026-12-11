@@ -15,15 +15,20 @@ there. For each HTML request the front door:
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
 4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain` responses
    that opt in with `X-Cache-Tags`, using the comma-separated tag header and stripping that header before answering,
-5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
-   and `304` for a matching `If-None-Match`,
+5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
+   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
+   and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
+   in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
+   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`.
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
-7. never caches error responses, and serves the last purged or expired copy when the renderer
+7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
-serves them with `Cache-Control: public, max-age=31536000`. It passes on only the URLs the site's
+serves them with `Cache-Control: public, max-age=31536000`. It keeps each one fresh for that same
+year, because an upload never reuses a file name: changed bytes always get a new `/media/` path and
+so new image URLs. Deleting a media item, or changing its text, still purges its images at once. It passes on only the URLs the site's
 images use: an uploaded media file named by its `/media/` path (the renderer reads it from its
 `CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
 widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else
@@ -43,9 +48,11 @@ them to its own store. With `PAGE_CACHE=redis` a page rendered by one instance i
 them. Every instance still applies each purge to the shared store, after reloading its own settings,
 so a page another instance rendered with the old settings in the meantime is purged too.
 
-The Redis driver keeps each page, fresh or purged, for 24 hours so it can still be served when the
-renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
-eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
+The Redis driver keeps each entry, fresh or purged, until the later of 24 hours and the entry's own
+expiry (a year for a resized image, `PAGE_CACHE_TTL` for a page), so a page can still be served when
+the renderer fails. A purge marks an entry stale without removing its bytes; they stay until that
+time or until Redis evicts them. The driver relies on the server's own memory limit for size: set
+`maxmemory` and an eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
 last purge of each tag and a floor) has none, so `volatile-lru` never evicts it. A purge records
 only its tags, and a read compares the page with them, so purging `site` costs the same as purging
 one entry. The driver keeps purge records for the 100,000 most recently purged tags; dropping older
@@ -161,6 +168,15 @@ When the debounce settles, the worker atomically drains all pending tags and run
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
 `deploys`, and the job runs again when new tags arrive while it is working.
 
+### Manual cache clear
+
+An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
+the admin, or with `POST /api/v1/admin/cache/clear`. Clearing records the `site` tag and queues the
+debounced publish job in one transaction, so every configured publisher runs and the run is logged in
+`deploys`. The action is rate-limited to once a minute across all API instances (`429` with
+`Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
+cleared and by whom.
+
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
@@ -240,11 +256,13 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
 
-Media, public API, redirect and `every-publish` tags have no URL form. Those responses, and the
-`/_image/` variants of a changed image, stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs
-out. So does the old address of a deleted entry, and a deleted term's archive and the entry pages
-that showed it, because the URLs are worked out after the term is gone; a term's old archive address
-after a slug change is not purged either.
+Media, public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
+of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
+URLs are worked out after the term is gone; a term's old archive address after a slug change is not
+purged either. Media files and `/_image/` variants carry `max-age=31536000` and no `s-maxage`, so
+they may stay in the CDN for up to a year unless `CDN_PURGE_ALL_URL` is set and a publish sends a
+full purge.
 
 A publish can expand to many URLs: every page shows the language's navigation, so publishing or
 unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands
@@ -295,7 +313,7 @@ A static export served by another host reports its 404s through a beacon instead
 
 ## Cache lifetime and redirects in memory
 
-`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds, and stale-if-error copies are not limited by it.
+`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds and `stale-if-error` at one day or one week (see above), and the front door's own stale copies are not limited by it.
 
 With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory. It loads the table at startup, reloads it when a purge carrying `site` or `redirects` arrives, and reloads it every minute as a backstop, so a redirect change takes effect after the publish debounce (`DEPLOY_DEBOUNCE`) or within a minute. With `PAGE_CACHE=off` every request checks the database.
 

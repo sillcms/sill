@@ -8,6 +8,12 @@ const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
 const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";
 const mediaPublicURL = mediaPublicValue ? new URL(mediaPublicValue) : null;
+// The address of storage key "" under MEDIA_PUBLIC_URL, built the way the API's
+// S3 driver builds public URLs (MEDIA_PUBLIC_URL, then MEDIA_S3_PREFIX).
+const mediaS3Prefix = (process.env.MEDIA_S3_PREFIX || "").replace(/^\/+|\/+$/g, "");
+const mediaPublicBase = mediaPublicURL
+  ? `${mediaPublicValue.trim().replace(/\/+$/, "")}/${mediaS3Prefix ? `${mediaS3Prefix}/` : ""}`
+  : "";
 // An empty port matches any port, so the scheme's default is written out.
 const remotePattern = (url, pathname) => ({
   protocol: url.protocol.slice(0, -1),
@@ -63,6 +69,7 @@ export default defineConfig({
     define: {
       __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),
       __CMS_MEDIA_PUBLIC_ORIGIN__: JSON.stringify(mediaPublicURL ? mediaPublicURL.origin : ""),
+      __CMS_MEDIA_PUBLIC_BASE__: JSON.stringify(mediaPublicBase),
     },
   },
   image: {

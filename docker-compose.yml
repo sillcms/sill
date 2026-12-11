@@ -108,6 +108,7 @@ services:
         <<: *site-env
         CMS_MEDIA_URL: http://api:8080
         MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
+        MEDIA_S3_PREFIX: ${MEDIA_S3_PREFIX:-}
     depends_on:
       api:
         condition: service_healthy

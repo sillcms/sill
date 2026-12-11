@@ -1,6 +1,8 @@
 package media
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,5 +56,42 @@ func TestDeleteRemovesTheKeyTheRowHasWhenDeleted(t *testing.T) {
 	}
 	if _, ok := driver.objects["2026/12/a.png"]; ok {
 		t.Fatal("the live object of the deleted row is still stored")
+	}
+}
+
+// purgeLogDriver records how many purges had been sent when each key was deleted.
+type purgeLogDriver struct {
+	memoryDriver
+	notify    *testdb.Notifier
+	deletedAt map[string]int
+}
+
+func (d *purgeLogDriver) Delete(ctx context.Context, key string) error {
+	d.deletedAt[key] = len(d.notify.Calls())
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// The first purge commits while the object is still stored, so a resized copy
+// rendered in between would live a year. Delete must purge again afterwards.
+func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	driver := &purgeLogDriver{memoryDriver{objects: map[string][]byte{"2026/12/a.png": {1}}}, notify, map[string]int{}}
+	store := NewStore(pool, driver, notify)
+	userID := testdb.User(t, pool, "author")
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','x',$2,'live')`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+		t.Fatal(err)
+	}
+	purgesBefore, ok := driver.deletedAt["2026/12/a.png"]
+	if !ok {
+		t.Fatal("the object was not deleted")
+	}
+	calls := notify.Calls()
+	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) {
+		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media purge after", calls, purgesBefore)
 	}
 }

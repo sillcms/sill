@@ -45,15 +45,27 @@ const (
 	bodyLimit    = 1 << 20
 )
 const imageCacheControl = "public, max-age=31536000"
-const imageCacheTTL = 24 * time.Hour
 
-func cacheControlValue(ttl time.Duration) string {
+// imageCacheTTL matches the browser's year. It holds because the bytes at a
+// media storage key never change: an upload always gets a new key.
+const imageCacheTTL = 365 * 24 * time.Hour
+
+// stale-if-error lets a CDN in front keep serving its copy while the front
+// door answers with errors or not at all; without it the CDN goes down with Sill.
+const (
+	pageStaleIfError  = 24 * time.Hour
+	entryStaleIfError = 7 * 24 * time.Hour
+)
+
+func cacheControlValue(ttl, staleIfError time.Duration) string {
 	seconds := int64(ttl / time.Second)
 	if seconds < 1 {
 		seconds = 1
 	}
-	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600", seconds)
+	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600, stale-if-error=%d", seconds, int64(staleIfError/time.Second))
 }
+
+func isEntryTag(tag string) bool { return strings.HasPrefix(tag, "entry:") }
 
 // RedirectLookup is implemented by redirects.Store.
 type RedirectLookup interface {
@@ -130,6 +142,7 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
+	entryControl     string // cacheControl for entries and their markdown mirrors
 	cdnTagHeader     string
 	cdnTagSep        string
 	now              func() time.Time
@@ -242,7 +255,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
-		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
+		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
 		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
@@ -389,7 +403,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
 	// Browser uploads land under pending/ before they are checked.
-	if strings.HasPrefix(key, "pending/") {
+	if hasPendingSegment(key) {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if tag := mediaTag("/media/" + key); tag != "" {
@@ -813,11 +827,26 @@ func imageHref(href, publicBase string) bool {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
-		return strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/")
+		return strings.HasPrefix(u.Path, "/media/") && !hasPendingSegment(u.Path)
 	}
 	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	// Pending uploads can still be rewritten through their signed URL, so their
+	// bytes must never be cached for an image's year.
 	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
-		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort
+		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort &&
+		!hasPendingSegment(strings.TrimPrefix(href, publicBase))
+}
+
+// hasPendingSegment reports whether any segment of path is "pending" in any
+// case, as the site's mediaHref checks: a store or gateway that folds case
+// would otherwise serve a pending upload under another spelling.
+func hasPendingSegment(path string) bool {
+	for segment := range strings.SplitSeq(path, "/") {
+		if strings.EqualFold(segment, "pending") {
+			return true
+		}
+	}
+	return false
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
@@ -888,7 +917,11 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if slices.ContainsFunc(entry.Tags, isEntryTag) {
+		c.Set(fiber.HeaderCacheControl, d.entryControl)
+	} else {
+		c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	}
 	d.setCDNTags(c, entry.Tags)
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)

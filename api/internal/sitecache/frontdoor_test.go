@@ -156,7 +156,7 @@ func TestCacheHitMissETagAndConditional(t *testing.T) {
 	if got := header.Get("X-Cache-Tags"); got != "" {
 		t.Fatalf("X-Cache-Tags leaked to visitor: %q", got)
 	}
-	if got, want := header.Get("Cache-Control"), cacheControlValue(defaultCacheTTL); got != want {
+	if got, want := header.Get("Cache-Control"), cacheControlValue(defaultCacheTTL, entryStaleIfError); got != want {
 		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 	etag := header.Get("ETag")
@@ -202,7 +202,7 @@ func TestConfiguredCacheTTLControlsFreshnessAndHeader(t *testing.T) {
 	if !strings.Contains(string(body), "render 1") {
 		t.Fatalf("first body = %q", body)
 	}
-	if got, want := header.Get("Cache-Control"), "public, s-maxage=2, stale-while-revalidate=600"; got != want {
+	if got, want := header.Get("Cache-Control"), "public, s-maxage=2, stale-while-revalidate=600, stale-if-error=604800"; got != want {
 		t.Fatalf("Cache-Control = %q, want %q", got, want)
 	}
 
@@ -485,7 +485,7 @@ func TestNonHTMLAssetsProxyWithoutCaching(t *testing.T) {
 	if string(first) == string(second) || renders.Load() != 2 {
 		t.Fatalf("asset responses %q then %q renders %d; asset was cached", first, second, renders.Load())
 	}
-	if got := header.Get("Cache-Control"); got == cacheControlValue(defaultCacheTTL) {
+	if got := header.Get("Cache-Control"); got == cacheControlValue(defaultCacheTTL, pageStaleIfError) {
 		t.Fatalf("asset got page-cache Cache-Control %q", got)
 	}
 }
@@ -514,6 +514,26 @@ func TestImageEndpointCachesByFullURL(t *testing.T) {
 	status, _, _ := request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", map[string]string{"If-None-Match": firstHeader.Get("ETag")})
 	if status != http.StatusNotModified {
 		t.Fatalf("conditional image request = %d, want 304", status)
+	}
+}
+
+// A resized image stays fresh in the front door as long as browsers keep it.
+func TestImageEndpointCachesForTheBrowserLifetime(t *testing.T) {
+	origin := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "webp")
+	})
+	store := NewMemoryStore(1 << 20)
+	app := newImageTestDoor(t, origin, store)
+	request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", nil)
+	if len(store.entries) != 1 {
+		t.Fatalf("cached entries = %d, want 1", len(store.entries))
+	}
+	for _, element := range store.entries {
+		entry := element.Value.(*memoryItem).entry
+		if got := entry.ExpiresAt.Sub(entry.StoredAt); got != 31536000*time.Second {
+			t.Fatalf("image fresh for %v, want the browser's max-age of a year", got)
+		}
 	}
 }
 
@@ -1037,6 +1057,14 @@ func TestImageHrefOnPublicMediaOrigin(t *testing.T) {
 		"HTTPS://media.example.com/site" + name:                                               false,
 		"https://media.example.com:443/site" + name:                                           false,
 		"https://media.example.com/site/2026/%31%32/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png": false,
+		"https://media.example.com/site/pending" + name:                                       false,
+		"https://media.example.com/site/Pending" + name:                                       false,
+		"https://media.example.com/site/PENDING" + name:                                       false,
+		"/media" + name:                   true,
+		"/media/pending" + name:           false,
+		"/media/Pending" + name:           false,
+		"/media/PENDING" + name:           false,
+		"/media/2026/pEnDiNg/12/x" + name: false,
 	} {
 		if got := imageHref(href, base); got != want {
 			t.Errorf("imageHref(%q) = %v, want %v", href, got, want)
