@@ -50,6 +50,15 @@ func markCredentials(ctx *fasthttp.RequestCtx) {
 	}
 }
 
+// edgeCacheHeaders are the CDN tag and cache-lifetime headers a private
+// response loses, besides CDN_TAG_HEADER. Fastly, Cloudflare and Akamai let Surrogate-Control,
+// Cloudflare-CDN-Cache-Control and Edge-Control override Cache-Control at the
+// edge, so any of them could get a private page cached there.
+var edgeCacheHeaders = []string{
+	"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key",
+	"Surrogate-Control", "Cloudflare-CDN-Cache-Control", "Edge-Control",
+}
+
 // applyPrivate rewrites the cache headers of a response to a private request.
 // It deletes every Cache-Control field first: the renderer may send several,
 // and Set would replace only the first.
@@ -58,11 +67,13 @@ func applyPrivate(ctx *fasthttp.RequestCtx, cdnTagHeader string) {
 		return
 	}
 	header := &ctx.Response.Header
-	for _, name := range []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", cdnTagHeader, fiber.HeaderCacheControl} {
-		if name != "" {
-			header.Del(name)
-		}
+	for _, name := range edgeCacheHeaders {
+		header.Del(name)
 	}
+	if cdnTagHeader != "" {
+		header.Del(cdnTagHeader)
+	}
+	header.Del(fiber.HeaderCacheControl)
 	header.Set(fiber.HeaderCacheControl, privateCacheControl)
 }
 
