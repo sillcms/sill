@@ -70,8 +70,8 @@ A file that can't be placed takes the higher of the tiers it could belong to.
 
 ### Sensitive: the `cto` subagent merges and tells the owner
 
-These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): the
-review must say it checked security (credentials, permission checks, what visitors and callers
+These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): a
+security check of the head commit (credentials, permission checks, what visitors and callers
 without a session can read, secrets in logs), and the `cto` subagent's caller tells the owner after
 each merge, as a Mission Control note (or a chat line when there is none) with the pull request
 and one line on what changed, so the owner can revert it.
@@ -142,6 +142,13 @@ Every merge, whatever the tier, needs:
    a new push means tiering and review again.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
+A sensitive pull request also needs a security check that names the head commit and is posted on
+the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
+succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
+that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
+check adds to the review in rule 3 and never replaces it, whoever built the code. As with owner decisions, a member's account that an agent uses
+can post or trim a block; the policy doesn't guard against that.
+
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
 a decision, whatever its tier.
 
@@ -177,6 +184,13 @@ organization (`gh api orgs/sillcms/members/<login>` succeeds). It then sets dire
 precedent on a similar question, and never decides an item in What stays with the owner. The
 repository is public, so anyone can write such a comment. The check tells members from outsiders,
 not the owner from an agent: an agent posting with a member's account passes it too.
+
+Three subagents in `.claude/agents/` work under the same rules and none of them merges, approves or
+spends: `security-lead` writes the security check for sensitive pull requests, `qa-lead` walks an
+issue's acceptance checks in a browser before merge, and `product-manager` sizes issues, writes
+their specs, splits scope and proposes the build order in the pinned "Build order" issue. It sends
+scope and order calls the precedents don't settle to the `cto` subagent, never closes an issue, and
+never writes as the owner.
 
 ## Precedents
 
