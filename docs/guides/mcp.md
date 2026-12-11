@@ -44,6 +44,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | Tool | Capability | Effect |
 | --- | --- | --- |
 | `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status` and `limit` filters |
+| `search_entries` | `entries:read` | Full-text search over titles and bodies, best match first, in any status but trash. `query` is required; optional `lang`, `mode` (only `keyword` for now) and `limit` (default 20, max 100). Each result has `id`, `title`, `lang`, `status`, a short `snippet` and `rank` |
 | `get_entry` | `entries:read` | Reads one entry |
 | `list_terms` | `terms:manage` | Lists categories and tags |
 | `list_menus` | `menus:manage` | Lists menus |
