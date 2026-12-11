@@ -208,6 +208,11 @@ func TestEveryToolResultValidatesAgainstItsOutputSchema(t *testing.T) {
 	id := entry.ID.String()
 	call("get_entry", map[string]any{"id": id})
 	call("list_entries", map[string]any{"q": slug})
+	var hits []content.EntryHit
+	decode(call("search_entries", map[string]any{"query": "Structured", "limit": 1}), &hits)
+	if len(hits) != 1 {
+		t.Fatalf("search_entries returned %d hits, want 1", len(hits))
+	}
 	args["id"] = id
 	args["title"] = "Structured again"
 	decode(call("update_entry", args), &entry)
