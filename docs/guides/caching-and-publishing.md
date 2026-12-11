@@ -73,6 +73,16 @@ not retain its NOTIFY, when the process restarted while a retry was pending, or 
 the generation waits in PostgreSQL, and after Redis recovers the old page is a miss rather than a
 fresh hit.
 
+A request that carries the `cms_session` cookie or an `Authorization` header (even an empty one), or
+whose path the router sends to the preview handler (`/preview/<token>`, matched without regard to
+case or a trailing slash), always gets `Cache-Control: private, no-store`, on every front-door route (`SITE_LISTEN_ADDR`; the admin API and `/mcp` listen elsewhere) and every
+status, including errors Fiber sends before routing, whatever the renderer or the cache set. Its
+response has no `Cache-Tag`, `CDN-Cache-Control`, `Surrogate-Key` or `CDN_TAG_HEADER` header, and the
+front door never stores it in the page cache, so only an anonymous request fills the cache. A
+signed-in editor can still be served a page an anonymous visit cached, because the front door renders
+pages without the visitor's credentials, but no browser or CDN keeps that answer. `CDN_TAG_HEADER`
+cannot be `Cache-Control`.
+
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.

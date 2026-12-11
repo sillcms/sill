@@ -83,7 +83,7 @@ func (d *frontDoor) handleSearchPage(c fiber.Ctx, method string) error {
 		entry := d.entryFromResponse(resp)
 		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = append(entry.Tags, publicAPITag)
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, head)
 	}
 	return writeOriginResponse(c, resp, head)
