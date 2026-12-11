@@ -101,6 +101,7 @@ PATCH /api/v1/admin/users/:id none=401 administrator=passed author=403 contribut
 POST /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/:id/restore none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/cache/cdn/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/clear none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/email-change/confirm none=403 administrator=403 author=403 contributor=403 editor=403
@@ -153,6 +154,7 @@ POST /api/v1/admin/users/:id/deactivate none=401 administrator=passed author=403
 POST /api/v1/admin/users/:id/password-reset none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/users/:id/reactivate none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/webhooks none=401 administrator=passed author=403 contributor=403 editor=403
+PUT /api/v1/admin/cache/cdn none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
