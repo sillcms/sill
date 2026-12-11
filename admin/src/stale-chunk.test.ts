@@ -19,16 +19,18 @@ describe('reloadForStaleChunk', () => {
     expect(reloads).toBe(2);
   });
 
-  test('reloads when storage is blocked', () => {
-    const blocked = {
-      getItem: () => {
-        throw new Error('SecurityError');
-      },
-      setItem: () => {},
+  test('does not reload when storage is blocked, since the cooldown cannot be kept', () => {
+    const throws = () => {
+      throw new Error('SecurityError');
     };
     let reloads = 0;
-    expect(reloadForStaleChunk(blocked, () => reloads++, 1_000)).toBe(true);
-    expect(reloads).toBe(1);
+    for (const blocked of [
+      { getItem: throws, setItem: () => {} },
+      { getItem: () => null, setItem: throws },
+    ]) {
+      expect(reloadForStaleChunk(blocked, () => reloads++, 1_000)).toBe(false);
+    }
+    expect(reloads).toBe(0);
   });
 });
 
@@ -38,7 +40,7 @@ describe('installStaleChunkReload', () => {
     const storage = memoryStorage();
     let reloads = 0;
     let now = 1_000;
-    installStaleChunkReload(target as unknown as Window, () => reloadForStaleChunk(storage, () => reloads++, now));
+    installStaleChunkReload(target, () => reloadForStaleChunk(storage, () => reloads++, now));
 
     const first = new Event('vite:preloadError', { cancelable: true });
     target.dispatchEvent(first);

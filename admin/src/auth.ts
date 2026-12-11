@@ -2,7 +2,7 @@ import { mutationOptions, type QueryClient } from '@tanstack/react-query';
 import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
-import { loginSearch } from './return-path';
+import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
 
 // requireSession is the session guard in routes/_app.tsx. Signed out, it
 // sends the editor to /login with href as the page to come back to.
@@ -13,6 +13,19 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
     if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
     throw err;
   }
+}
+
+// finishSignIn ends every sign-in route: password, two-step code and single
+// sign-on. The sign-in answer is the bare user; dropping any cached session
+// makes the shell load the full profile, which carries the password-change
+// reminder. href, not to: a return path is any admin path, not a typed route.
+export function finishSignIn(
+  queryClient: QueryClient,
+  navigate: (options: { href: string }) => Promise<void>,
+  returnPath: string | undefined,
+): Promise<void> {
+  queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
+  return navigate({ href: returnPath ?? DEFAULT_RETURN_PATH });
 }
 
 // Lengths copy the two-step request body in api/openapi/admin.json.

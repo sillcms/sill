@@ -14,7 +14,8 @@ type ReloadStorage = Pick<Storage, 'getItem' | 'setItem'>;
 // reloadForStaleChunk reloads onto the new build at most once per cooldown, so
 // a chunk missing for another reason (the server is down) shows the error
 // screen instead of reloading forever. The time lives in sessionStorage
-// because the reload clears every variable.
+// because the reload clears every variable; when storage is blocked there is
+// no way to keep the cooldown, so it does not reload at all.
 export function reloadForStaleChunk(
   storage: ReloadStorage = sessionStorage,
   reload = () => window.location.reload(),
@@ -25,7 +26,7 @@ export function reloadForStaleChunk(
     if (last && now - last < COOLDOWN_MS) return false;
     storage.setItem(KEY, String(now));
   } catch {
-    // Storage blocked: reload anyway; the cooldown cannot be kept.
+    return false;
   }
   reload();
   return true;
@@ -34,7 +35,7 @@ export function reloadForStaleChunk(
 // installStaleChunkReload handles vite:preloadError, which Vite fires when a
 // tab opened before a deploy asks for a chunk the deploy removed.
 export function installStaleChunkReload(
-  target: Pick<Window, 'addEventListener'> = window,
+  target: Pick<EventTarget, 'addEventListener'> = window,
   reloadOnce: () => boolean = reloadForStaleChunk,
 ) {
   target.addEventListener('vite:preloadError', (event) => {

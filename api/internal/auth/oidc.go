@@ -198,6 +198,23 @@ func (o *oidcSignIn) returnURL(target string) (string, bool) {
 	return u.String(), true
 }
 
+// OIDCTwoFactorURL returns the sign-in page that asks for the two-step code
+// after a provider sign-in. When returnTo is a page in the admin it rides
+// along as ?redirect=, so the code step returns the editor there; a target on
+// another allowed origin is dropped, because the admin only navigates within
+// itself. It is "" when single sign-on is off.
+func (s *Store) OIDCTwoFactorURL(returnTo string) string {
+	login := s.OIDCLoginURL()
+	if login == "" {
+		return ""
+	}
+	q := url.Values{"sso": {"two_factor"}}
+	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && path != "/" {
+		q.Set("redirect", path)
+	}
+	return login + "?" + q.Encode()
+}
+
 // OIDCStart is a started sign-in: send the browser to URL and keep Binding in
 // the OIDCBindingCookieName cookie until the callback.
 type OIDCStart struct {

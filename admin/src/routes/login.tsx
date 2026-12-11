@@ -7,7 +7,6 @@ import { z } from 'zod';
 import {
   ApiError,
   login,
-  sessionQuery,
   type TwoFactorChallenge,
   type TwoFactorEnrollment,
 } from '../api';
@@ -15,6 +14,7 @@ import {
   type CodeForm,
   CodeSchema,
   enrollMutation,
+  finishSignIn,
   setupKey,
   signInExpired,
   signInTimedOut,
@@ -70,13 +70,7 @@ function LoginPage() {
     resolver: zodResolver(LoginSchema),
     defaultValues: { email: '', password: '' },
   });
-  // The sign-in answer is the bare user; drop any cached session so the shell
-  // loads the full profile, which carries the password-change reminder.
-  // href, not to: a return path is any admin path, not a typed route.
-  const signedIn = () => {
-    queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
-    void navigate({ href: redirect ?? '/' });
-  };
+  const signedIn = () => void finishSignIn(queryClient, navigate, redirect);
   const signIn = useMutation({
     mutationFn: (values: LoginForm) => login(values.email, values.password),
     // The variables hold the password; drop them as soon as the page unmounts.
@@ -94,14 +88,14 @@ function LoginPage() {
         onBack={() => {
           signIn.reset();
           setChallenge(null);
-          if (sso) void navigate({ to: '/login', search: {}, replace: true });
+          if (sso) void navigate({ to: '/login', search: { redirect }, replace: true });
         }}
         onExpired={() => {
           signIn.reset();
           setValue('password', '');
           setTimedOut(true);
           setChallenge(null);
-          if (sso) void navigate({ to: '/login', search: {}, replace: true });
+          if (sso) void navigate({ to: '/login', search: { redirect }, replace: true });
         }}
       />
     );

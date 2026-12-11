@@ -21,9 +21,23 @@ export function safeReturnPath(value: unknown): string {
   }
   if (url.origin !== PROBE_ORIGIN) return DEFAULT_RETURN_PATH;
   // Dot segments can leave a protocol-relative path: "/.//evil.example" becomes "//evil.example".
-  // The login page itself would land the editor on the form again.
-  if (url.pathname.startsWith('//') || url.pathname === '/login') return DEFAULT_RETURN_PATH;
-  return `${url.pathname}${url.search}${url.hash}`;
+  if (url.pathname.startsWith('//') || isLoginPath(url.pathname)) return DEFAULT_RETURN_PATH;
+  // A backslash left in the query or hash is harmless here, but the API's
+  // single sign-on start refuses any backslash, so send it encoded.
+  return `${url.pathname}${url.search}${url.hash}`.replaceAll('\\', '%5C');
+}
+
+// isLoginPath matches the login page as the router does: percent-decoded,
+// without a trailing slash and in any case, so "/LOGIN/" and "/%6cogin" do
+// not land the editor on the form again.
+function isLoginPath(pathname: string): boolean {
+  let path: string;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
+  return path.replace(/\/+$/, '').toLowerCase() === '/login';
 }
 
 // returnPathParam is the ?redirect= field of the /login search. It checks the
