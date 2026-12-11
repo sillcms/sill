@@ -91,7 +91,9 @@ func (s *Store) ResolveOAuthToken(ctx context.Context, plaintext string) (*User,
 	return &u, err
 }
 
-func (s *Store) CreateAuthorizationCode(ctx context.Context, user *User, clientID, redirectURI string, scopes []string, challenge string) (string, error) {
+// CreateAuthorizationCode issues a code for user, whose browser session
+// sessionID approved the request.
+func (s *Store) CreateAuthorizationCode(ctx context.Context, user *User, sessionID uuid.UUID, clientID, redirectURI string, scopes []string, challenge string) (string, error) {
 	if err := s.ValidateOAuthRequest(ctx, user, clientID, redirectURI, scopes, challenge); err != nil {
 		return "", err
 	}
@@ -100,10 +102,19 @@ func (s *Store) CreateAuthorizationCode(ctx context.Context, user *User, clientI
 		return "", err
 	}
 	hash := sha256.Sum256([]byte(code))
-	_, err = s.pool.Exec(ctx, `INSERT INTO oauth_authorization_codes
-		(code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, hash[:], clientID, user.ID, redirectURI, scopes, challenge, time.Now().Add(OAuthCodeLifetime))
-	return code, err
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := holdSignIns(ctx, tx, user.ID, Credential{SessionID: sessionID}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO oauth_authorization_codes
+			(code_hash, client_id, user_id, redirect_uri, scopes, code_challenge, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, hash[:], clientID, user.ID, redirectURI, scopes, challenge, time.Now().Add(OAuthCodeLifetime))
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return code, nil
 }
 
 func (s *Store) BeginOAuthAuthorization(ctx context.Context, user *User, sessionID uuid.UUID, clientID, redirectURI string, scopes []string, challenge string) (string, error) {
@@ -188,9 +199,18 @@ func (s *Store) ExchangeAuthorizationCode(ctx context.Context, code, clientID, r
 	result, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (exchangeResult, error) {
 		familyID := uuid.New()
 		var userID uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT user_id FROM oauth_authorization_codes WHERE code_hash = $1`, hash[:]).Scan(&userID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return exchangeResult{}, err
+		}
+		if err == nil {
+			if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
+				return exchangeResult{}, err
+			}
+		}
 		var scopes []string
 		var challenge string
-		err := tx.QueryRow(ctx, `UPDATE oauth_authorization_codes SET used_at = now(), family_id = $4
+		err = tx.QueryRow(ctx, `UPDATE oauth_authorization_codes SET used_at = now(), family_id = $4
 			WHERE code_hash = $1 AND client_id = $2 AND redirect_uri = $3 AND expires_at > now() AND used_at IS NULL
 			RETURNING user_id, scopes, code_challenge`, hash[:], clientID, redirectURI, familyID).Scan(&userID, &scopes, &challenge)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -238,12 +258,15 @@ func (s *Store) RotateRefreshToken(ctx context.Context, refreshToken, clientID s
 		var familyID, userID uuid.UUID
 		var scopes []string
 		var usedAt *time.Time
-		err := tx.QueryRow(ctx, `SELECT family_id FROM oauth_refresh_tokens
-			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now()`, hash[:], clientID).Scan(&familyID)
+		err := tx.QueryRow(ctx, `SELECT family_id, user_id FROM oauth_refresh_tokens
+			WHERE token_hash = $1 AND client_id = $2 AND expires_at > now()`, hash[:], clientID).Scan(&familyID, &userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return rotateResult{}, ErrInvalidToken
 		}
 		if err != nil {
+			return rotateResult{}, err
+		}
+		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
 			return rotateResult{}, err
 		}
 		if err := lockOAuthFamily(ctx, tx, familyID); err != nil {

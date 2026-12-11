@@ -10,7 +10,6 @@ import {
   sessionQuery,
   type TwoFactorChallenge,
   type TwoFactorEnrollment,
-  type User,
 } from '../api';
 import {
   type CodeForm,
@@ -57,8 +56,10 @@ function LoginPage() {
     resolver: zodResolver(LoginSchema),
     defaultValues: { email: '', password: '' },
   });
-  const signedIn = (user: User) => {
-    queryClient.setQueryData(sessionQuery.queryKey, user);
+  // The sign-in answer is the bare user; drop any cached session so the shell
+  // loads the full profile, which carries the password-change reminder.
+  const signedIn = () => {
+    queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
     void navigate({ to: '/' });
   };
   const signIn = useMutation({
@@ -66,7 +67,7 @@ function LoginPage() {
     // The variables hold the password; drop them as soon as the page unmounts.
     gcTime: 0,
     meta: { errorToast: false },
-    onSuccess: (result) => ('user' in result ? signedIn(result.user) : setChallenge(result.challenge)),
+    onSuccess: (result) => ('user' in result ? signedIn() : setChallenge(result.challenge)),
   });
 
   if (challenge) {
@@ -182,7 +183,7 @@ function TwoStep({
 }: {
   setup: boolean;
   password: string;
-  onDone: (user: User) => void;
+  onDone: () => void;
   onBack: () => void;
   onExpired: () => void;
 }) {
@@ -224,9 +225,9 @@ function TwoStep({
         onSubmit={handleSubmit(
           (values) =>
             verify.mutate(values, {
-              onSuccess: (user) => {
+              onSuccess: () => {
                 verify.reset();
-                onDone(user);
+                onDone();
               },
               onError,
             }),

@@ -11,6 +11,7 @@ const esc = (s: string) =>
 const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
+const MAX_LIST_LEVEL = 8;
 const styles = new Map([["normal", "p"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["blockquote", "blockquote"]]);
 
 export type PTImage = {
@@ -61,25 +62,40 @@ function spans(block: PTBlock): string {
 
 export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = () => {}): string {
   let out = "";
-  let openList: string | null = null;
+  // One open list per level, innermost last; each has an open <li> that a
+  // deeper list nests inside.
+  const lists: string[] = [];
+  const closeList = () => {
+    out += `</li></${lists.pop()}>`;
+  };
   for (const b of blocks) {
     const listTag = b.listItem === "number" ? "ol" : b.listItem === "bullet" ? "ul" : null;
-    if (openList && openList !== listTag) {
-      out += `</${openList}>`;
-      openList = null;
+    if (!listTag || b._type !== "block") {
+      while (lists.length) closeList();
     }
     if (b._type !== "block") {
       onUnknown(b._type);
       continue;
     }
     if (listTag) {
-      if (!openList) out += `<${(openList = listTag)}>`;
-      out += `<li>${spans(b)}</li>`;
+      // A stored level may be anything: at most one level deeper than the
+      // open lists, and never past MAX_LIST_LEVEL, as the API validates.
+      const requested = Number.isFinite(b.level) ? Math.trunc(b.level ?? 1) : 1;
+      const level = Math.max(1, Math.min(requested, lists.length + 1, MAX_LIST_LEVEL));
+      while (lists.length > level) closeList();
+      if (lists.length === level && lists[level - 1] !== listTag) closeList();
+      if (lists.length === level) out += "</li>";
+      while (lists.length < level) {
+        out += `<${listTag}>`;
+        lists.push(listTag);
+        if (lists.length < level) out += "<li>";
+      }
+      out += `<li>${spans(b)}`;
       continue;
     }
     const tag = styles.get(b.style ?? "normal") ?? "p";
     out += `<${tag}>${spans(b)}</${tag}>`;
   }
-  if (openList) out += `</${openList}>`;
+  while (lists.length) closeList();
   return out;
 }

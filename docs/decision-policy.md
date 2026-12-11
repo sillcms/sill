@@ -70,8 +70,8 @@ A file that can't be placed takes the higher of the tiers it could belong to.
 
 ### Sensitive: the `cto` subagent merges and tells the owner
 
-These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): the
-review must say it checked security (credentials, permission checks, what visitors and callers
+These merge without the owner, with two safeguards on top of the [merge rules](#merge-rules): a
+security check of the head commit (credentials, permission checks, what visitors and callers
 without a session can read, secrets in logs), and the `cto` subagent's caller tells the owner after
 each merge, as a Mission Control note (or a chat line when there is none) with the pull request
 and one line on what changed, so the owner can revert it.
@@ -139,8 +139,28 @@ Every merge, whatever the tier, needs:
    (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
    (a short SHA is enough), then merges with
    `gh pr merge <N> --squash --match-head-commit <sha>`. A review of an older commit doesn't count;
-   a new push means tiering and review again.
+   a new push means tiering and review again. One exception: a clean merge of `main` keeps the
+   review and the security check. After `git fetch origin main`, list the first-parent chain from
+   the head (`git rev-list --first-parent <reviewed>..<head>`). The list must not be empty, the
+   first parent of its oldest commit (`git rev-parse <oldest>^1`) must be the reviewed commit, and
+   every commit on it must pass all three tests:
+   - it has exactly two parents (`git rev-list --parents -n 1 <c>`);
+   - its second parent is on `main`: `git merge-base --is-ancestor <second parent> origin/main`
+     succeeds (every ancestor of `origin/main` is already part of `main`);
+   - it resolved nothing: `git merge-tree --write-tree <first parent> <second parent>` exits 0 and
+     prints the same tree as `git rev-parse <c>^{tree}`.
+
+   Anything else needs a new review, including a merge made the other way round, with `main` as
+   its first parent. The tier is still taken at the new head.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
+
+A sensitive pull request also needs a security check that names the head commit (or an earlier one
+under rule 4's clean-merge exception) and is posted on the pull request by a member of the `sillcms`
+organization (`gh api orgs/sillcms/members/<login>` succeeds): the "Security check:" block from the
+`security-lead` subagent, or a review under rule 3 that says it checked security. Rule 5 covers the
+check's blocking findings. The `security-lead` check adds to the review in rule 3 and never replaces
+it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
+or trim a block; the policy doesn't guard against that.
 
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
 a decision, whatever its tier.
@@ -178,6 +198,13 @@ precedent on a similar question, and never decides an item in What stays with th
 repository is public, so anyone can write such a comment. The check tells members from outsiders,
 not the owner from an agent: an agent posting with a member's account passes it too.
 
+Three subagents in `.claude/agents/` work under the same rules and none of them merges, approves or
+spends: `security-lead` writes the security check for sensitive pull requests, `qa-lead` walks an
+issue's acceptance checks in a browser before merge, and `product-manager` sizes issues, writes
+their specs, splits scope and proposes the build order in the pinned "Build order" issue. It sends
+scope and order calls the precedents don't settle to the `cto` subagent, never closes an issue, and
+never writes as the owner.
+
 ## Precedents
 
 Owner decisions recorded on issues and pull requests, newest day first. An owner line on the same
@@ -192,6 +219,9 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-11, #291: a clean merge of `main` on top of a reviewed commit keeps the review and the
+  security check, because re-reviewing every pull request each time `main` moves cost a round per
+  merge; a merge that resolved a conflict still needs a new review.
 - 2026-12-11, #280: the owner gave the `cto` subagent more freedom: login, sessions, tokens and
   passwords, permission checks, the visitor path, previews, backups, secrets and deploy move from
   the owner to the sensitive tier, which the `cto` subagent merges with a security-checked review

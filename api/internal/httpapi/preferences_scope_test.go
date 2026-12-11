@@ -42,7 +42,7 @@ func TestPreferencesNeedOAuthScope(t *testing.T) {
 	digest := sha256.Sum256([]byte(verifier))
 	accessToken := func(scope auth.Capability) string {
 		t.Helper()
-		code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+		code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
 		if err != nil {
 			t.Fatal(err)
 		}

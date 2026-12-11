@@ -67,7 +67,7 @@ GET /api/v1/admin/redirects/export none=401 administrator=passed author=403 cont
 GET /api/v1/admin/redirects/suggestions none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/search none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/passkeys none=401 administrator=403 author=403 contributor=403 editor=403
-GET /api/v1/admin/security/password-policy none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/security/password-policy none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403
 GET /api/v1/admin/security/two-factor-policy none=401 administrator=passed author=403 contributor=403 editor=403
@@ -117,7 +117,9 @@ POST /api/v1/admin/menus/:location/:lang/copy-from/:source_lang none=401 adminis
 POST /api/v1/admin/not-found/:path/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/ignore none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/not-found/seen none=401 administrator=passed author=403 contributor=403 editor=passed
+POST /api/v1/admin/password-check none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/password-reset none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/password-reset/request none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/redirects none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/redirects/bulk none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/redirects/import none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -157,6 +159,7 @@ PUT /api/v1/admin/security/password-policy none=401 administrator=passed author=
 PUT /api/v1/admin/security/session-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/security/two-factor-policy none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/session/avatar none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/session/password none=401 administrator=403 author=403 contributor=403 editor=403
 PUT /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/users/:id/role none=401 administrator=passed author=403 contributor=403 editor=403

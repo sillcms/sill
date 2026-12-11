@@ -1,15 +1,23 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { Copy, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { Dialog } from '../../../editor/Dialog';
+import { ApiError } from '../../../api';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
-import { ApiError } from '../../../api';
 import { copyMenu, createMenu, deleteMenu, type Menu, menuKeys, menuListQuery } from '../../../menus';
 import { showToast } from '../../../toast';
+import { Badge } from '../../../ui/Badge';
+import { Button, IconButton } from '../../../ui/Button';
+import { Field, Input } from '../../../ui/Field';
+import { Menu as ActionMenu, MenuItem, MenuSeparator } from '../../../ui/Menu';
+import { Dialog, DialogClose } from '../../../ui/Overlay';
+import { EmptyState, LoadError, NewAction, Page, PageHeader, SkeletonRows } from '../../../ui/Page';
+import { Table } from '../../../ui/Table';
+import '../../../screens.css';
 
 export const Route = createFileRoute('/_app/menus/')({
   loader: ({ context }) => {
@@ -21,87 +29,110 @@ export const Route = createFileRoute('/_app/menus/')({
 type Open = { kind: 'create' } | { kind: 'copy' | 'delete'; menu: Menu } | null;
 
 function MenusPage() {
-  const { data, isPending, isError, isSuccess } = useQuery(menuListQuery);
+  const { data, isPending, isError, isSuccess, refetch } = useQuery(menuListQuery);
   const known = useQuery(languagesQuery);
+  const navigate = useNavigate();
   const [open, setOpen] = useState<Open>(null);
   const menus = data ?? [];
   const languages = languageList(known.data, menus.map((m) => m.lang));
+  const close = () => setOpen(null);
+  const count = menus.filter((m) => m.id).length;
 
   return (
-    <section className="entries">
-      <h1>Menus</h1>
-      <div className="filters">
-        <button type="button" disabled={!isSuccess} onClick={() => setOpen({ kind: 'create' })}>
-          New menu
-        </button>
-      </div>
-      {isPending ? (
-        <p>Loading…</p>
-      ) : isError ? (
-        <p role="alert">Could not load menus.</p>
+    <Page>
+      <NewAction label="New menu" disabled={!isSuccess} onClick={() => setOpen({ kind: 'create' })} />
+      <PageHeader title="Menus" sub={isSuccess ? `${count} ${count === 1 ? 'menu' : 'menus'}` : undefined} />
+      {isError && !data ? (
+        <div className="ui-tbl-wrap">
+          <LoadError what="menus" onRetry={() => void refetch()} />
+        </div>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Location</th>
-              <th scope="col">Language</th>
-              <th scope="col">Updated</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {menus.length === 0 && (
+        <div className="pg-tbl pg-wide pg-stack">
+          <Table label="Menus">
+            <thead>
               <tr>
-                <td colSpan={5}>No menus yet.</td>
+                <th scope="col">Name</th>
+                <th scope="col">Location</th>
+                <th scope="col">Language</th>
+                <th scope="col" className="ui-num">
+                  Updated
+                </th>
+                <th scope="col" className="pg-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
               </tr>
-            )}
-            {menus.map((menu) =>
-              menu.id ? (
-                <tr key={menu.id}>
-                  <td>
-                    <Link to="/menus/$id" params={{ id: menu.id }}>
-                      {menu.name}
-                    </Link>
-                    {menu.description && <div className="hint">{menu.description}</div>}
-                  </td>
-                  <td>{menu.location}</td>
-                  <td>{menu.lang}</td>
-                  <td>{menu.updated_at && new Date(menu.updated_at).toLocaleString()}</td>
-                  <td className="row-actions">
-                    <button type="button" onClick={() => setOpen({ kind: 'copy', menu })}>
-                      Copy to language
-                    </button>
-                    <button type="button" onClick={() => setOpen({ kind: 'delete', menu })}>
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ) : null,
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {isPending && <SkeletonRows cols={5} rows={3} />}
+              {menus.map((menu) => {
+                const id = menu.id;
+                if (!id) return null;
+                return (
+                  <tr key={id}>
+                    <td>
+                      <Link className="mn-name" to="/menus/$id" params={{ id }}>
+                        {menu.name}
+                      </Link>
+                      {menu.description && <span className="pg-sub">{menu.description}</span>}
+                    </td>
+                    <td>
+                      <span className="pg-mono">{menu.location}</span>
+                    </td>
+                    <td>
+                      <Badge>{menu.lang.toUpperCase()}</Badge>
+                    </td>
+                    <td className="ui-num pg-mut" data-label="Updated">{menu.updated_at && new Date(menu.updated_at).toLocaleString()}</td>
+                    <td className="pg-act">
+                      <ActionMenu
+                        label={`Actions for ${menu.name}`}
+                        trigger={
+                          <IconButton label={`Actions for ${menu.name}`}>
+                            <MoreHorizontal size={16} aria-hidden />
+                          </IconButton>
+                        }
+                      >
+                        <MenuItem
+                          icon={<Pencil size={16} className="ui-icon" aria-hidden />}
+                          onClick={() => void navigate({ to: '/menus/$id', params: { id } })}
+                        >
+                          Edit
+                        </MenuItem>
+                        <MenuItem
+                          icon={<Copy size={16} className="ui-icon" aria-hidden />}
+                          onClick={() => setOpen({ kind: 'copy', menu })}
+                        >
+                          Copy to language…
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem
+                          danger
+                          icon={<Trash2 size={16} className="ui-icon" aria-hidden />}
+                          onClick={() => setOpen({ kind: 'delete', menu })}
+                        >
+                          Delete…
+                        </MenuItem>
+                      </ActionMenu>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+          {isSuccess && count === 0 && <EmptyState title="No menus yet." />}
+        </div>
       )}
 
-      <Dialog open={open?.kind === 'create'} title="New menu" onClose={() => setOpen(null)}>
-        {open?.kind === 'create' && (
-          <CreateMenuForm
-            menus={menus}
-            languages={languages}
-            defaultLang={defaultLanguage(known.data) ?? languages[0] ?? ''}
-            onDone={() => setOpen(null)}
-          />
-        )}
-      </Dialog>
-      <Dialog open={open?.kind === 'copy'} title="Copy menu to another language" onClose={() => setOpen(null)}>
-        {open?.kind === 'copy' && (
-          <CopyMenuForm menu={open.menu} menus={menus} languages={languages} onDone={() => setOpen(null)} />
-        )}
-      </Dialog>
-      <Dialog open={open?.kind === 'delete'} role="alertdialog" title="Delete menu" onClose={() => setOpen(null)}>
-        {open?.kind === 'delete' && <DeleteMenu menu={open.menu} onDone={() => setOpen(null)} />}
-      </Dialog>
-    </section>
+      {open?.kind === 'create' && (
+        <CreateMenuForm
+          menus={menus}
+          languages={languages}
+          defaultLang={defaultLanguage(known.data) ?? languages[0] ?? ''}
+          onDone={close}
+        />
+      )}
+      {open?.kind === 'copy' && <CopyMenuForm menu={open.menu} menus={menus} languages={languages} onDone={close} />}
+      {open?.kind === 'delete' && <DeleteMenu menu={open.menu} onDone={close} />}
+    </Page>
   );
 }
 
@@ -117,6 +148,19 @@ const CreateSchema = z.object({
 });
 type CreateValues = z.infer<typeof CreateSchema>;
 const createFields = ['name', 'location', 'lang'] as const;
+
+function FormFooter({ form, label, busy }: { form: string; label: string; busy: boolean }) {
+  return (
+    <>
+      <DialogClose>
+        <Button>Cancel</Button>
+      </DialogClose>
+      <Button type="submit" form={form} variant="primary" disabled={busy}>
+        {label}
+      </Button>
+    </>
+  );
+}
 
 function CreateMenuForm({
   menus,
@@ -170,47 +214,39 @@ function CreateMenuForm({
     create.mutate(values);
   }
 
-  const field = (name: (typeof createFields)[number]) => ({
-    id: `${id}-${name}`,
-    'aria-invalid': errors[name] ? true : undefined,
-    'aria-describedby': errors[name] ? `${id}-${name}-error` : undefined,
-  });
-  const fieldError = (name: (typeof createFields)[number]) =>
-    errors[name] && (
-      <p id={`${id}-${name}-error`} className="form-error">
-        {errors[name].message}
-      </p>
-    );
-
   return (
-    <form noValidate onSubmit={handleSubmit(submit)}>
-      <div role="alert" className="form-error">
-        {errors.root?.server?.message}
-      </div>
-      <label htmlFor={`${id}-name`}>Name</label>
-      <input {...field('name')} {...register('name')} />
-      {fieldError('name')}
-      <label htmlFor={`${id}-location`}>Location</label>
-      <input {...field('location')} {...register('location')} />
-      <p className="hint">The theme places a menu by its location, such as main or footer.</p>
-      {fieldError('location')}
-      <label htmlFor={`${id}-lang`}>Language</label>
-      <input {...field('lang')} list={`${id}-langs`} {...register('lang')} />
-      <datalist id={`${id}-langs`}>
-        {languages.map((l) => (
-          <option key={l} value={l} />
-        ))}
-      </datalist>
-      {fieldError('lang')}
-      <div className="dialog-actions">
-        <button type="submit" disabled={create.isPending}>
-          Create
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      title="New menu"
+      footer={<FormFooter form={id} label="Create" busy={create.isPending} />}
+    >
+      <form id={id} className="rd-form" noValidate onSubmit={handleSubmit(submit)}>
+        {errors.root?.server?.message && (
+          <p role="alert" className="pg-alert">
+            {errors.root.server.message}
+          </p>
+        )}
+        <Field label="Name" error={errors.name?.message}>
+          <Input {...register('name')} />
+        </Field>
+        <Field
+          label="Location"
+          error={errors.location?.message}
+          description="The theme places a menu by its location, such as main or footer."
+        >
+          <Input className="pg-mono" {...register('location')} />
+        </Field>
+        <Field label="Language" error={errors.lang?.message}>
+          <Input list={`${id}-langs`} {...register('lang')} />
+        </Field>
+        <datalist id={`${id}-langs`}>
+          {languages.map((l) => (
+            <option key={l} value={l} />
+          ))}
+        </datalist>
+      </form>
+    </Dialog>
   );
 }
 
@@ -258,41 +294,29 @@ function CopyMenuForm({
   });
 
   return (
-    <form noValidate onSubmit={handleSubmit((values) => copy.mutate(values))}>
-      <p>
-        Creates the {menu.location} menu in another language from the {menu.lang} one. Links to entries point at their
-        translations where one exists.
-      </p>
-      <div role="alert" className="form-error">
-        {errors.root?.server?.message}
-      </div>
-      <label htmlFor={`${id}-lang`}>Language</label>
-      <input
-        id={`${id}-lang`}
-        list={`${id}-langs`}
-        aria-invalid={errors.lang ? true : undefined}
-        aria-describedby={errors.lang ? `${id}-lang-error` : undefined}
-        {...register('lang')}
-      />
-      <datalist id={`${id}-langs`}>
-        {free.map((l) => (
-          <option key={l} value={l} />
-        ))}
-      </datalist>
-      {errors.lang && (
-        <p id={`${id}-lang-error`} className="form-error">
-          {errors.lang.message}
-        </p>
-      )}
-      <div className="dialog-actions">
-        <button type="submit" disabled={copy.isPending}>
-          Copy
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </form>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      title="Copy menu to another language"
+      description={`Creates the ${menu.location} menu in another language from the ${menu.lang} one. Links to entries point at their translations where one exists.`}
+      footer={<FormFooter form={id} label="Copy" busy={copy.isPending} />}
+    >
+      <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => copy.mutate(values))}>
+        {errors.root?.server?.message && (
+          <p role="alert" className="pg-alert">
+            {errors.root.server.message}
+          </p>
+        )}
+        <Field label="Language" error={errors.lang?.message}>
+          <Input list={`${id}-langs`} {...register('lang')} />
+        </Field>
+        <datalist id={`${id}-langs`}>
+          {free.map((l) => (
+            <option key={l} value={l} />
+          ))}
+        </datalist>
+      </form>
+    </Dialog>
   );
 }
 
@@ -308,18 +332,26 @@ function DeleteMenu({ menu, onDone }: { menu: Menu; onDone: () => void }) {
     },
   });
   return (
-    <>
-      <p>
-        Delete “{menu.name}” ({menu.location}, {menu.lang}) and all its items? The site stops showing it.
-      </p>
-      <div className="dialog-actions">
-        <button type="button" disabled={remove.isPending || !menu.id} onClick={() => menu.id && remove.mutate(menu.id)}>
-          Delete
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
-      </div>
-    </>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      size="sm"
+      title="Delete menu"
+      description={`Delete “${menu.name}” (${menu.location}, ${menu.lang}) and all its items? The site stops showing it.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="danger"
+            disabled={remove.isPending || !menu.id}
+            onClick={() => menu.id && remove.mutate(menu.id)}
+          >
+            Delete
+          </Button>
+        </>
+      }
+    />
   );
 }

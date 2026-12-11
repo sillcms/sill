@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
+import { ArrowDown, ArrowUp, Heading, Link2, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { Dialog } from '../../../editor/Dialog';
 import { applyServerErrors } from '../../../form-errors';
 import {
   depths,
@@ -24,6 +24,14 @@ import {
   subtreeEnd,
   toTree,
 } from '../../../menus';
+import { Badge } from '../../../ui/Badge';
+import { Button, IconButton } from '../../../ui/Button';
+import { Checkbox } from '../../../ui/Choice';
+import { Field, Input, Textarea } from '../../../ui/Field';
+import { Dialog } from '../../../ui/Overlay';
+import { Card, Page, PageHeader } from '../../../ui/Page';
+import { Select } from '../../../ui/Select';
+import '../../../screens.css';
 
 export const Route = createFileRoute('/_app/menus/$id')({
   loader: ({ context, params }) => context.queryClient.query({ ...menuQuery(params.id), staleTime: 'static' }),
@@ -118,200 +126,202 @@ function MenuEditor({ menu }: { menu: Menu }) {
   const itemsError = errors.items?.message ?? errors.items?.root?.message;
 
   return (
-    <section className="menu-editor">
-      <p>
-        <Link to="/menus">← All menus</Link>
-      </p>
-      <h1>
-        Menu: {menu.location} <span className="hint">({menu.lang})</span>
-      </h1>
-      <form className="entry-form" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
-        <div role="alert" className="form-error">
-          {errors.root?.server?.message}
-        </div>
-        <label htmlFor="menu-name">Name</label>
-        <input
-          id="menu-name"
-          {...register('name')}
-          aria-invalid={errors.name ? true : undefined}
-          aria-describedby={errors.name ? 'menu-name-error' : undefined}
-        />
-        {errors.name && (
-          <p id="menu-name-error" className="form-error">
-            {errors.name.message}
-          </p>
-        )}
-        <label htmlFor="menu-description">Description</label>
-        <textarea
-          id="menu-description"
-          rows={2}
-          {...register('description')}
-          aria-invalid={errors.description ? true : undefined}
-          aria-describedby={`menu-description-help${errors.description ? ' menu-description-error' : ''}`}
-        />
-        <p id="menu-description-help" className="hint">
-          Help text for editors about where this menu shows.
-        </p>
-        {errors.description && (
-          <p id="menu-description-error" className="form-error">
-            {errors.description.message}
-          </p>
-        )}
+    <Page className="mn-edit">
+      <PageHeader
+        title={
+          <>
+            Menu: <span className="pg-mono mn-loc">{menu.location}</span>
+          </>
+        }
+        sub={
+          <>
+            <Link to="/menus">All menus</Link> · {menu.lang.toUpperCase()}
+          </>
+        }
+      />
+      <div className="mn-cols">
+        <form className="mn-main" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
+          <Card
+            title="Details"
+            footer={
+              <>
+                <span aria-live="polite" className="pg-note mn-status">
+                  {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes.' : status}
+                </span>
+                <Button type="submit" variant="primary" disabled={save.isPending}>
+                  {save.isPending ? 'Saving…' : 'Save menu'}
+                </Button>
+              </>
+            }
+          >
+            {errors.root?.server?.message && (
+              <p role="alert" className="pg-alert">
+                {errors.root.server.message}
+              </p>
+            )}
+            <Field label="Name" error={errors.name?.message}>
+              <Input {...register('name')} />
+            </Field>
+            <Field
+              label="Description"
+              error={errors.description?.message}
+              description="Help text for editors about where this menu shows."
+            >
+              <Textarea rows={2} {...register('description')} />
+            </Field>
 
-        <h2 id="items-title">Items</h2>
-        {itemsError && (
-          <p role="alert" className="form-error">
-            {itemsError}
-          </p>
-        )}
-        {fields.length === 0 && <p className="hint">No items yet. Add a page, a link or a heading below.</p>}
-        <ol className="menu-items" aria-labelledby="items-title">
-          {fields.map((field, i) => {
-            const d = depth[i] ?? 1;
-            const label = labelOf(field.key);
-            const itemErrors = errors.items?.[i];
-            const siblings = fields.filter((f) => f.parent === field.parent);
-            const at = siblings.findIndex((f) => f.key === field.key);
-            return (
-              <li key={field.id} className={`menu-item depth-${d}`}>
-                <div className="menu-item-row">
-                  <label>
-                    Label
-                    <input
-                      {...register(`items.${i}.label`)}
-                      aria-invalid={itemErrors?.label ? true : undefined}
-                    />
-                  </label>
-                  {field.kind === 'url' && (
-                    <label>
-                      Address
-                      <input
-                        {...register(`items.${i}.url`)}
-                        placeholder="/about or https://…"
-                        aria-invalid={itemErrors?.url ? true : undefined}
+            <h2 id="items-title" className="mn-h2">
+              Items
+            </h2>
+            {itemsError && (
+              <p role="alert" className="pg-alert">
+                {itemsError}
+              </p>
+            )}
+            {fields.length === 0 && <p className="pg-note">No items yet. Add a page, a link or a heading.</p>}
+            <ol className="mn-items" aria-labelledby="items-title">
+              {fields.map((field, i) => {
+                const d = depth[i] ?? 1;
+                const label = labelOf(field.key);
+                const itemErrors = errors.items?.[i];
+                const siblings = fields.filter((f) => f.parent === field.parent);
+                const at = siblings.findIndex((f) => f.key === field.key);
+                const broken = field.kind === 'entry' && (field.entry_deleted || !field.entry_id);
+                return (
+                  <li key={field.id} className={`mn-item mn-d${d}`}>
+                    <div className="mn-item-row">
+                      <Field label="Label" error={itemErrors?.label?.message} className="mn-grow">
+                        <Input {...register(`items.${i}.label`)} />
+                      </Field>
+                      {field.kind === 'url' && (
+                        <Field label="Address" error={itemErrors?.url?.message} className="mn-grow">
+                          <Input {...register(`items.${i}.url`)} placeholder="/about or https://…" />
+                        </Field>
+                      )}
+                      <Select
+                        label="Parent"
+                        className="mn-parent"
+                        value={field.parent}
+                        onValueChange={(v) => restructure((flat) => setParent(flat, i, v))}
+                        options={parentOptions(fields, i).map((key) => ({
+                          value: key,
+                          label: key === '' ? 'Top level' : labelOf(key),
+                        }))}
                       />
-                    </label>
-                  )}
-                  {field.kind === 'entry' && (
-                    <span className={field.entry_deleted || !field.entry_id ? 'form-error' : 'hint'}>
-                      {field.entry_deleted || !field.entry_id
-                        ? 'The linked entry was deleted. Remove this item or turn it into a link.'
-                        : `Entry: ${field.entry?.title ?? field.entry_id}${field.entry && field.entry.status !== 'published' ? ` (${field.entry.status}, hidden on the site)` : ''}`}
-                    </span>
-                  )}
-                  {field.kind === 'heading' && <span className="hint">Heading, not a link</span>}
-                  {field.kind !== 'heading' && (
-                    <label className="inline">
-                      <input type="checkbox" {...register(`items.${i}.new_tab`)} />
-                      New tab
-                    </label>
-                  )}
-                </div>
-                {(itemErrors?.label || itemErrors?.url) && (
-                  <p className="form-error">{itemErrors.label?.message ?? itemErrors.url?.message}</p>
-                )}
-                <div className="row-actions">
-                  <label>
-                    Parent
-                    <select
-                      value={field.parent}
-                      onChange={(e) => restructure((flat) => setParent(flat, i, e.target.value))}
-                    >
-                      {parentOptions(fields, i).map((key) => (
-                        <option key={key} value={key}>
-                          {key === '' ? 'Top level' : labelOf(key)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={at <= 0}
-                    aria-label={`Move ${label} up`}
-                    onClick={() => restructure((flat) => moveItem(flat, i, -1))}
-                  >
-                    Up
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={at === siblings.length - 1}
-                    aria-label={`Move ${label} down`}
-                    onClick={() => restructure((flat) => moveItem(flat, i, 1))}
-                  >
-                    Down
-                  </button>
-                  {field.kind === 'entry' && (field.entry_deleted || !field.entry_id) && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        restructure((flat) => flat.map((f, j) => (j === i ? { ...f, kind: 'url', entry_id: undefined } : f)))
-                      }
-                    >
-                      Turn into link
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="secondary"
-                    aria-label={`Remove ${label}${subtreeEnd(fields, i) > i + 1 ? ' and its sub-items' : ''}`}
-                    onClick={() => restructure((flat) => removeItem(flat, i))}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                    </div>
+                    <div className="mn-item-row mn-item-meta">
+                      {field.kind === 'entry' &&
+                        (broken ? (
+                          <span className="ui-error">The linked entry was deleted. Remove this item or turn it into a link.</span>
+                        ) : (
+                          <span className="pg-note">
+                            <Badge tone="info">Entry</Badge> {field.entry?.title ?? field.entry_id}
+                            {field.entry && field.entry.status !== 'published' && ` (${field.entry.status}, hidden on the site)`}
+                          </span>
+                        ))}
+                      {field.kind === 'url' && <Badge>Link</Badge>}
+                      {field.kind === 'heading' && <Badge>Heading, not a link</Badge>}
+                      {field.kind !== 'heading' && (
+                        <Controller
+                          control={control}
+                          name={`items.${i}.new_tab`}
+                          render={({ field: f }) => (
+                            <Checkbox checked={f.value} onCheckedChange={f.onChange}>
+                              New tab
+                            </Checkbox>
+                          )}
+                        />
+                      )}
+                      <span className="pg-grow" />
+                      {broken && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            restructure((flat) => flat.map((f, j) => (j === i ? { ...f, kind: 'url', entry_id: undefined } : f)))
+                          }
+                        >
+                          Turn into link
+                        </Button>
+                      )}
+                      <IconButton
+                        bordered
+                        label={`Move ${label} up`}
+                        disabled={at <= 0}
+                        onClick={() => restructure((flat) => moveItem(flat, i, -1))}
+                      >
+                        <ArrowUp size={14} aria-hidden />
+                      </IconButton>
+                      <IconButton
+                        bordered
+                        label={`Move ${label} down`}
+                        disabled={at === siblings.length - 1}
+                        onClick={() => restructure((flat) => moveItem(flat, i, 1))}
+                      >
+                        <ArrowDown size={14} aria-hidden />
+                      </IconButton>
+                      <IconButton
+                        bordered
+                        label={`Remove ${label}${subtreeEnd(fields, i) > i + 1 ? ' and its sub-items' : ''}`}
+                        onClick={() => restructure((flat) => removeItem(flat, i))}
+                      >
+                        <Trash2 size={14} aria-hidden />
+                      </IconButton>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
+        </form>
 
-        <div className="save-bar">
-          <button type="submit" disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save menu'}
-          </button>
-          <span aria-live="polite" className="hint">
-            {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes.' : status}
-          </span>
-        </div>
-      </form>
+        <section className="mn-side" aria-labelledby="add-title">
+          <Card title={<span id="add-title">Add items</span>}>
+            {full && <p className="pg-note">This menu has the most items a menu can hold.</p>}
+            <div className="pg-row">
+              <Button size="sm" disabled={full} onClick={() => add({ kind: 'url', label: '' })}>
+                <Link2 size={14} className="ui-icon" aria-hidden />
+                Add link
+              </Button>
+              <Button size="sm" disabled={full} onClick={() => add({ kind: 'heading', label: '' })}>
+                <Heading size={14} className="ui-icon" aria-hidden />
+                Add heading
+              </Button>
+            </div>
+            <EntryPicker
+              lang={menu.lang}
+              disabled={full}
+              onPick={(entry) =>
+                add(
+                  {
+                    kind: 'entry',
+                    label: entry.title,
+                    entry_id: entry.id,
+                    entry: { title: entry.title, status: entry.status, lang: entry.lang },
+                  },
+                  false,
+                )
+              }
+            />
+          </Card>
+        </section>
+      </div>
 
-      <section className="panel menu-add" aria-labelledby="add-title">
-        <h2 id="add-title">Add items</h2>
-        {full && <p className="hint">This menu has the most items a menu can hold.</p>}
-        <div className="row-actions">
-          <button type="button" disabled={full} onClick={() => add({ kind: 'url', label: '' })}>
-            Add link
-          </button>
-          <button type="button" disabled={full} onClick={() => add({ kind: 'heading', label: '' })}>
-            Add heading
-          </button>
-        </div>
-        <EntryPicker
-          lang={menu.lang}
-          disabled={full}
-          onPick={(entry) =>
-            add(
-              { kind: 'entry', label: entry.title, entry_id: entry.id, entry: { title: entry.title, status: entry.status, lang: entry.lang } },
-              false,
-            )
-          }
-        />
-      </section>
-
-      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
-        <p>{save.isPending ? 'A save is still running.' : 'You have changes to this menu that are not saved yet.'}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => blocker.reset?.()}>
-            Stay
-          </button>
-          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
-            Leave
-          </button>
-        </div>
-      </Dialog>
-    </section>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => !open && blocker.reset?.()}
+        size="sm"
+        title="Leave without saving?"
+        description={save.isPending ? 'A save is still running.' : 'You have changes to this menu that are not saved yet.'}
+        footer={
+          <>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+          </>
+        }
+      />
+    </Page>
   );
 }
 
@@ -327,38 +337,42 @@ function EntryPicker({
   const [q, setQ] = useState('');
   const results = useQuery(entrySearchQuery(lang, q));
   return (
-    <div className="entry-picker">
-      <label htmlFor="entry-search">Add a page or post ({lang})</label>
-      <input
-        id="entry-search"
-        type="search"
-        maxLength={200}
-        defaultValue={q}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') setQ(e.currentTarget.value.trim());
-        }}
-        onBlur={(e) => setQ(e.currentTarget.value.trim())}
-        aria-describedby="entry-search-help"
-      />
-      <p id="entry-search-help" className="hint">
-        Press Enter to search titles and slugs. The item follows the entry when its address changes.
-      </p>
+    <div className="mn-picker">
+      <Field
+        label={`Add a page or post (${lang})`}
+        description="Press Enter to search titles and slugs. The item follows the entry when its address changes."
+      >
+        <Input
+          type="search"
+          maxLength={200}
+          defaultValue={q}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') setQ(e.currentTarget.value.trim());
+          }}
+          onBlur={(e) => setQ(e.currentTarget.value.trim())}
+        />
+      </Field>
       {results.isPending ? (
-        <p>Loading…</p>
+        <p className="pg-note">Loading…</p>
       ) : results.isError ? (
-        <p role="alert">Could not search entries.</p>
+        <p role="alert" className="pg-alert">
+          Could not search entries.
+        </p>
       ) : results.data.length === 0 ? (
-        <p className="hint">No entries match.</p>
+        <p className="pg-note">No entries match.</p>
       ) : (
-        <ul className="picker-results">
+        <ul className="mn-results">
           {results.data.map((entry) => (
             <li key={entry.id}>
-              <span>
-                {entry.title} <span className="hint">/{entry.slug} · {entry.status}</span>
+              <span className="mn-result-text">
+                <span>{entry.title}</span>
+                <span className="pg-mono">
+                  /{entry.slug} · {entry.status}
+                </span>
               </span>
-              <button type="button" className="secondary" disabled={disabled} onClick={() => onPick(entry)}>
+              <Button size="sm" disabled={disabled} onClick={() => onPick(entry)}>
                 Add
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
