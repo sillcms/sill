@@ -1,0 +1,76 @@
+import { PanelRight, X } from 'lucide-react';
+import type { Entry } from '../entries';
+import type { PTObject } from '../pt/convert';
+import { IconButton } from '../ui/Button';
+import { TabPanel, Tabs } from '../ui/Tabs';
+import { AnalysisPanel } from './AnalysisPanel';
+import { OutlinePanel } from './OutlinePanel';
+import type { OutlineHeading } from './outline';
+import { LanguagePanel, RevisionsPanel, SeoPanel } from './panels';
+
+export type PanelTab = 'seo' | 'history' | 'language';
+
+const TABS = [
+  { value: 'seo', label: 'SEO' },
+  { value: 'history', label: 'History' },
+  { value: 'language', label: 'Language' },
+];
+
+const isTab = (v: string): v is PanelTab => v === 'seo' || v === 'history' || v === 'language';
+
+// The right panel on a desktop, a full-screen sheet on a phone. Publishing
+// lives in the top bar; outline and content analysis sit under SEO, revisions
+// under History, translations under Language.
+export function SidePanel({
+  entry,
+  tab,
+  onTab,
+  sheet,
+  onClose,
+  title,
+  body,
+  dirty,
+  outline,
+  onOutlineSelect,
+  onRestored,
+}: {
+  entry: Entry;
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
+  sheet: boolean;
+  onClose: () => void;
+  title: string;
+  body: PTObject[];
+  dirty: boolean;
+  outline: OutlineHeading[];
+  onOutlineSelect: (pos: number) => void;
+  onRestored: (entry: Entry) => void;
+}) {
+  return (
+    <aside className="ed-side" aria-label="Entry details" data-sheet={sheet || undefined}>
+      <div className="ed-side-tabs">
+        <Tabs label="Panels" variant="panel" tabs={TABS} value={tab} onValueChange={(v) => isTab(v) && onTab(v)}>
+          <IconButton label="Close panel" className="ed-side-close" onClick={onClose}>
+            <PanelRight size={16} aria-hidden className="ed-desk" />
+            <X size={18} aria-hidden className="ed-phone" />
+          </IconButton>
+          <div className="ed-side-body">
+            <TabPanel value="seo">
+              <SeoPanel entry={entry} defaultTitle={title} />
+              <div className="ed-side-extra">
+                <OutlinePanel headings={outline} onSelect={onOutlineSelect} />
+                <AnalysisPanel />
+              </div>
+            </TabPanel>
+            <TabPanel value="history">
+              <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+            </TabPanel>
+            <TabPanel value="language">
+              <LanguagePanel entry={entry} />
+            </TabPanel>
+          </div>
+        </Tabs>
+      </div>
+    </aside>
+  );
+}

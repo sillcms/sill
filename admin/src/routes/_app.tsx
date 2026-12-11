@@ -1,7 +1,10 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import { ApiError, sessionQuery } from '../api';
+import { mountPasswordReminder, passwordReminderId } from '../password-reminder';
 import { Shell } from '../shell/Shell';
+import { closeToast, showToast } from '../toast';
 
 export const Route = createFileRoute('/_app')({
   beforeLoad: async ({ context }) => {
@@ -17,6 +20,18 @@ export const Route = createFileRoute('/_app')({
 
 function AppShell() {
   const { data: user } = useSuspenseQuery(sessionQuery);
+  // A reminder only: closing the toast or choosing Later hides it until the
+  // browser session ends; signing out closes it without that. There is no change-password or profile screen yet,
+  // so the toast offers no Change action.
+  useEffect(
+    () =>
+      mountPasswordReminder(user, sessionStorage, {
+        show: (message, onLater, onClose) =>
+          showToast(message, { label: 'Later', onClick: onLater }, { id: passwordReminderId, onClose }),
+        close: closeToast,
+      }),
+    [user],
+  );
   return (
     <Shell user={user}>
       <Outlet />

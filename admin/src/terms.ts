@@ -3,6 +3,7 @@ import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, type Fetcher } from './api';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
+export type Term = components['schemas']['Term'];
 export type TermDetail = components['schemas']['TermDetail'];
 export type TermInput = components['schemas']['TermInput'];
 export type TermMergeResult = components['schemas']['TermMergeResult'];
@@ -100,4 +101,26 @@ export function termTree(terms: readonly AdminTerm[]): { term: AdminTerm; depth:
   }
   walk('', 0);
   return out;
+}
+
+export const entryTermsKey = (entryId: string) => ['entries', 'detail', entryId, 'terms'] as const;
+
+export const entryTermsQuery = (entryId: string) =>
+  queryOptions({
+    queryKey: entryTermsKey(entryId),
+    queryFn: async ({ signal }) => (await api<{ data: Term[] }>(`/entries/${entryId}/terms`, { signal })).data,
+  });
+
+// PUT replaces every term on the entry, categories included, so the caller
+// sends the whole set.
+export function setEntryTerms(entryId: string, termIds: string[]) {
+  return api<{ data: Term[] }>(`/entries/${entryId}/terms`, {
+    method: 'PUT',
+    body: JSON.stringify({ term_ids: termIds }),
+  }).then((r) => r.data);
+}
+
+// The term ids to send when the entry's tags become `tagIds`: its other terms stay.
+export function withTags(current: readonly Pick<Term, 'id' | 'taxonomy'>[], tagIds: readonly string[]): string[] {
+  return [...current.filter((t) => t.taxonomy !== 'tag').map((t) => t.id), ...tagIds];
 }

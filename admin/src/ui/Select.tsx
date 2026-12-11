@@ -16,6 +16,7 @@ export function Select({
   description,
   name,
   disabled,
+  hideLabel = false,
   className,
 }: {
   label: string;
@@ -27,6 +28,8 @@ export function Select({
   description?: ReactNode;
   name?: string;
   disabled?: boolean;
+  // In a table row the column header names the control; the label stays for screen readers.
+  hideLabel?: boolean;
   className?: string;
 }) {
   return (
@@ -43,7 +46,7 @@ export function Select({
         {...(name !== undefined && { name })}
         {...(disabled !== undefined && { disabled })}
       >
-        <BaseSelect.Label className="ui-label">{label}</BaseSelect.Label>
+        <BaseSelect.Label className={hideLabel ? 'ui-sr' : 'ui-label'}>{label}</BaseSelect.Label>
         <BaseSelect.Trigger className="ui-inp ui-selb">
           <BaseSelect.Value {...(placeholder !== undefined && { placeholder })} />
           <BaseSelect.Icon className="ui-icon">

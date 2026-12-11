@@ -106,7 +106,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -344,7 +344,7 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
@@ -462,6 +462,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries that use a file
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
+         */
+        get: operations["getMediaUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}/translations/{lang}": {
         parameters: {
             query?: never;
@@ -502,8 +522,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text, caption or folder
-         * @description Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required.
+         * Change default-language alt text, caption, folder or focal point
+         * @description Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -777,6 +797,66 @@ export interface paths {
         put?: never;
         /** Set a new password with a one-time reset token */
         post: operations["resetPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/password-reset/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a password reset link to the account with this address, if there is one
+         * @description Answers 202 whether or not the email has an account, and does the same work either way, so it cannot be used to find out who has one. A queued job looks the address up and mails a single-use link that expires in an hour. Limited per client IP and per email address.
+         */
+        post: operations["requestPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/password-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a candidate password against the password policy as the user types
+         * @description Reports every rule the password breaks. The breach lookup runs only when the policy enables it and the length is acceptable; when the breach service cannot be reached, breach_checked is false and the check does not fail. Nothing is stored.
+         */
+        post: operations["checkPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change my password; signs out my other sessions
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
+         */
+        put: operations["changePassword"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2291,7 +2371,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read password policy */
+        /**
+         * Read password policy; users without settings.manage get a summary
+         * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
+         */
         get: operations["getPasswordPolicy"];
         /** Replace password policy */
         put: operations["putPasswordPolicy"];
@@ -2595,6 +2678,8 @@ export interface components {
             draft_publish_at?: string;
             /** @description Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled. */
             draft_needs_review?: boolean;
+            /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
+            imported_html_count?: number;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -3124,6 +3209,19 @@ export interface components {
             /** @enum {string} */
             reason: "close_match" | "similar_words";
         };
+        MediaUse: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            type: string;
+            lang: string;
+            /** @enum {string} */
+            status: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @enum {string} */
+            slot: "cover" | "body" | "share image";
+            /** Format: date-time */
+            updated_at: string;
+        };
         Media: {
             /** Format: uuid */
             id: string;
@@ -3143,6 +3241,10 @@ export interface components {
             caption: string;
             /** Format: uuid */
             folder_id: string | null;
+            /** @description Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre. */
+            focal_x: number | null;
+            /** @description Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre. */
+            focal_y: number | null;
         };
         MediaDetail: components["schemas"]["Media"] & {
             /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
@@ -3245,6 +3347,10 @@ export interface components {
             avatar_url: string | null;
             /** @description The identity provider that owns the email address, which is then read-only; null when the CMS manages it */
             email_managed_by: string | null;
+            /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
+            password_change_due: boolean;
+            /** @description Whole days since the password was set; null unless password_change_due is true */
+            password_age_days: number | null;
         };
         ProfileInput: {
             name?: string;
@@ -3732,11 +3838,39 @@ export interface components {
             /** @description Maximum length in characters accepted by the server */
             max_length: number;
         };
+        PasswordCheck: {
+            /** @description True when the password breaks no rule that was checked */
+            ok: boolean;
+            failures: {
+                /** @enum {string} */
+                code: "too_short" | "too_long" | "contains_name" | "breached";
+                message: string;
+            }[];
+            /** @description False when the policy does not check breaches, the length failed, or the breach service could not be reached */
+            breach_checked: boolean;
+            /** @description Times the password appears in the Pwned Passwords corpus; present only when breach_checked is true */
+            breach_count?: number;
+        };
+        /** @description What any signed-in user may read about the password policy; lockout and scheduled-change settings are left out */
+        PasswordPolicySummary: {
+            min_length: number;
+            max_length: number;
+            breach_check: boolean;
+            block_site_name: boolean;
+        };
         PasswordPolicy: {
             /** @description Minimum length in characters for a new password */
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days: number;
             /** Format: date-time */
             updated_at: string;
         };
@@ -3745,6 +3879,14 @@ export interface components {
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name?: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts?: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes?: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days?: number;
         };
     };
     responses: {
@@ -4132,6 +4274,8 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description true lists only entries whose body holds an importedHtml block left by an import; false excludes them */
+                imported_html?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
                 /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
@@ -4716,6 +4860,10 @@ export interface operations {
                 q?: string;
                 /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
                 folder_id?: string;
+                /** @description image lists image files only; document lists every other file. Omitted lists both. */
+                type?: "image" | "document";
+                /** @description true lists only images whose alt text in lang is empty. */
+                missing_alt?: boolean;
             };
             header?: never;
             path?: never;
@@ -5059,6 +5207,37 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    getMediaUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaUse"][];
+                        /** @description Entries that use the file but the caller may not open. */
+                        hidden: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getMediaTranslation: {
         parameters: {
             query?: never;
@@ -5201,6 +5380,11 @@ export interface operations {
                      * @description Moves the file into this folder; null moves it to the library root.
                      */
                     folder_id?: string | null;
+                    /** @description The point kept in view when the image is cropped; null resets it to the centre. */
+                    focal_point?: {
+                        x: number;
+                        y: number;
+                    } | null;
                 };
             };
         };
@@ -5739,6 +5923,113 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestPasswordReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted; an email follows only if the address has an active account */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PasswordCheck"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                    /** @description Must satisfy the active password policy; minLength here is the lowest configurable minimum */
+                    new_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
@@ -9271,7 +9562,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["PasswordPolicy"];
+                        data: components["schemas"]["PasswordPolicy"] | components["schemas"]["PasswordPolicySummary"];
                     };
                 };
             };

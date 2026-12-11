@@ -240,7 +240,7 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 // CreateToken returns the plaintext token once plus its stored metadata. The
 // token can read and write with the owner's full role.
 func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, expiresAt *time.Time) (string, Token, error) {
-	return s.IssueToken(ctx, userID, NewToken{Name: name, ExpiresAt: expiresAt})
+	return s.IssueToken(ctx, userID, Credential{}, NewToken{Name: name, ExpiresAt: expiresAt})
 }
 
 func (s *Store) ListTokens(ctx context.Context, userID uuid.UUID) ([]Token, error) {

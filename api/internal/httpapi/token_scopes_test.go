@@ -20,7 +20,7 @@ type createdTokenBody struct {
 
 func issue(t *testing.T, store *auth.Store, userID uuid.UUID, spec auth.NewToken) string {
 	t.Helper()
-	plaintext, _, err := store.IssueToken(t.Context(), userID, spec)
+	plaintext, _, err := store.IssueToken(t.Context(), userID, auth.Credential{}, spec)
 	if err != nil {
 		t.Fatalf("issue token: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRotateTokenReplacesTheSecret(t *testing.T) {
 	app, pool := newApp(t)
 	userID := testdb.User(t, pool, "editor")
 	expires := time.Now().Add(48 * time.Hour)
-	plaintext, old, err := auth.NewStore(pool).IssueToken(t.Context(), userID, auth.NewToken{
+	plaintext, old, err := auth.NewStore(pool).IssueToken(t.Context(), userID, auth.Credential{}, auth.NewToken{
 		Name: "ci", ExpiresAt: &expires, Access: auth.AccessRead, Scopes: []string{string(auth.CapEntriesRead)},
 	})
 	if err != nil {
@@ -153,7 +153,7 @@ func TestRenameTokenAndSiteWideList(t *testing.T) {
 	app, pool := newApp(t)
 	store := auth.NewStore(pool)
 	userID := testdb.User(t, pool, "editor")
-	plaintext, tok, err := store.IssueToken(t.Context(), userID, auth.NewToken{Name: "old name"})
+	plaintext, tok, err := store.IssueToken(t.Context(), userID, auth.Credential{}, auth.NewToken{Name: "old name"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestRotateRetryWithTheSameKeyDoesNotRotateAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tok, err := store.IssueToken(t.Context(), admin.ID, auth.NewToken{Name: "automation"})
+	_, tok, err := store.IssueToken(t.Context(), admin.ID, auth.Credential{}, auth.NewToken{Name: "automation"})
 	if err != nil {
 		t.Fatal(err)
 	}

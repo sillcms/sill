@@ -98,6 +98,13 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.ScheduledChange = &scheduled
 		}
+		if raw := c.Query("imported_html"); raw != "" {
+			imported, err := strconv.ParseBool(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "imported_html must be true or false", Field: "imported_html"}
+			}
+			f.ImportedHTML = &imported
+		}
 		if raw := c.Query("assignee"); raw != "" {
 			assignee, err := uuid.Parse(raw)
 			if err != nil {

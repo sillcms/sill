@@ -44,7 +44,7 @@ func TestOAuthRevocationWaitsForInFlightRotation(t *testing.T) {
 			verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 			digest := sha256.Sum256([]byte(verifier))
 			scopes := []string{string(auth.CapEntriesRead)}
-			code, err := store.CreateAuthorizationCode(ctx, user, clientID, redirectURI, scopes, base64.RawURLEncoding.EncodeToString(digest[:]))
+			code, err := store.CreateAuthorizationCode(ctx, user, uuid.Nil, clientID, redirectURI, scopes, base64.RawURLEncoding.EncodeToString(digest[:]))
 			if err != nil {
 				t.Fatal(err)
 			}

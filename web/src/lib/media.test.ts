@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
+import { readFileSync } from "node:fs";
+import { focalClass, heroImageSrc, imageWidths, mediaAvailable, mediaSrc, responsiveImage } from "./media";
 
 test("media paths resolve against the media origin", () => {
   expect(mediaSrc("/media/2026/12/a.png", "http://api:8080")).toBe("http://api:8080/media/2026/12/a.png");
@@ -133,4 +134,26 @@ test("a small original keeps the display box, so sizes matches the layout, and g
     widths: [640],
     sizes: "(min-width: 1200px) 1200px, 100vw",
   });
+});
+
+test("focalClass snaps the focal point to the 5% grid and leaves the centre out", () => {
+  expect(focalClass({ focal_x: 0.25, focal_y: 0.75 })).toBe("cms-focal-x-25 cms-focal-y-75");
+  expect(focalClass({ focal_x: 0.123, focal_y: 0.98 })).toBe("cms-focal-x-10 cms-focal-y-100");
+  expect(focalClass({ focal_x: 0.5, focal_y: 0.49 })).toBeUndefined();
+  expect(focalClass({ focal_x: 0.3 })).toBeUndefined();
+  expect(focalClass(null)).toBeUndefined();
+  expect(focalClass({ focal_x: -1, focal_y: 2 })).toBe("cms-focal-x-0 cms-focal-y-100");
+});
+
+test("cms-image.css positions every focal class focalClass can return", () => {
+  const css = readFileSync(new URL("../components/cms-image.css", import.meta.url), "utf8");
+  for (let i = 0; i <= 20; i++) {
+    for (const name of focalClass({ focal_x: i / 20, focal_y: 0 })?.split(" ") ?? []) {
+      expect(css).toContain(`.${name} {`);
+    }
+    for (const name of focalClass({ focal_x: 0, focal_y: i / 20 })?.split(" ") ?? []) {
+      expect(css).toContain(`.${name} {`);
+    }
+  }
+  expect(css).toContain("object-position: var(--cms-focal-x, 50%) var(--cms-focal-y, 50%)");
 });

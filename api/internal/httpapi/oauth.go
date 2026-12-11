@@ -53,7 +53,7 @@ func registerOAuthRoutes(app *fiber.App, d Deps) {
 		if c.FormValue("decision") != "allow" {
 			return oauthRedirect(c, c.FormValue("redirect_uri"), c.FormValue("state"), "", "access_denied")
 		}
-		code, err := d.Auth.CreateAuthorizationCode(c.Context(), u, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"))
+		code, err := d.Auth.CreateAuthorizationCode(c.Context(), u, sess.ID, c.FormValue("client_id"), c.FormValue("redirect_uri"), scopes, c.FormValue("code_challenge"))
 		if err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, "invalid authorization request")
 		}

@@ -1,0 +1,258 @@
+/* Per-screen rules for the site and settings screens (#256). The shared frame
+   is in ui/page.css. */
+
+/* Redirects */
+
+.rd-path {
+  display: block;
+  color: var(--ink);
+}
+
+.rd-ref {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8) var(--sp-16);
+  font-size: var(--text-base);
+}
+
+.rd-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.rd-discard {
+  width: 100%;
+  justify-content: flex-end;
+  font-size: var(--text-sm);
+}
+
+.rd-discard span {
+  margin-right: auto;
+}
+
+/* Menus */
+
+.mn-name {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.mn-name:hover {
+  text-decoration: underline;
+}
+
+.mn-loc {
+  font-size: inherit;
+  color: inherit;
+}
+
+.mn-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--sp-24);
+  align-items: start;
+}
+
+.mn-main,
+.mn-side {
+  min-width: 0;
+}
+
+.mn-h2 {
+  margin: var(--sp-8) 0 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.mn-status {
+  margin-right: auto;
+  align-self: center;
+}
+
+.mn-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.mn-item {
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.mn-d2 {
+  margin-inline-start: 24px;
+}
+
+.mn-d3 {
+  margin-inline-start: 48px;
+}
+
+.mn-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.mn-item-meta {
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.mn-grow {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.mn-parent {
+  flex: 0 1 180px;
+  min-width: 0;
+}
+
+.mn-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.mn-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.mn-results li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-top: 1px solid var(--line2);
+  font-size: var(--text-base);
+}
+
+.mn-results li:first-child {
+  border-top: 0;
+}
+
+.mn-result-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 1023px) {
+  .mn-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .mn-d2 {
+    margin-inline-start: 12px;
+  }
+
+  .mn-d3 {
+    margin-inline-start: 24px;
+  }
+}
+
+/* Categories and tags: child categories indent under their parent. */
+
+.ui-tbl td.tm-d1 {
+  padding-inline-start: 26px;
+}
+
+.ui-tbl td.tm-d2 {
+  padding-inline-start: 42px;
+}
+
+.ui-tbl td.tm-d3 {
+  padding-inline-start: 58px;
+}
+
+/* Translations */
+
+.tr-h2 {
+  margin: var(--sp-8) 0 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ui-tbl th.tr-lang,
+.ui-tbl th.tr-src {
+  background: none;
+  border-bottom: 0;
+  border-top: 1px solid var(--line2);
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--ink);
+  white-space: normal;
+}
+
+.ui-tbl tbody tr:first-child th.tr-lang,
+.ui-tbl tbody tr:first-child th.tr-src {
+  border-top: 0;
+}
+
+.tr-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.tr-bar {
+  width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.tr-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--ok-dot);
+}
+
+.tr-p1 { width: 10%; }
+.tr-p2 { width: 20%; }
+.tr-p3 { width: 30%; }
+.tr-p4 { width: 40%; }
+.tr-p5 { width: 50%; }
+.tr-p6 { width: 60%; }
+.tr-p7 { width: 70%; }
+.tr-p8 { width: 80%; }
+.tr-p9 { width: 90%; }
+.tr-p10 { width: 100%; }
+
+.tr-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  text-decoration: none;
+}

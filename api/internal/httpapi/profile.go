@@ -188,7 +188,7 @@ func verifyCurrentPassword(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userI
 	if err := allowReauthentication(c, d, perUser, userID); err != nil {
 		return err
 	}
-	ok, err := d.Auth.VerifyPassword(c.Context(), userID, password, reauthenticationMetadata(c, d))
+	ok, err := d.Auth.VerifyPassword(c.Context(), userID, password, loginMetadata(c, d))
 	if err != nil {
 		return err
 	}

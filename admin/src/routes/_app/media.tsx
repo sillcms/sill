@@ -1,69 +1,101 @@
-import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createFileRoute } from '@tanstack/react-router';
+import { Check, FileText, ImageOff, Plus, Search, TriangleAlert, Upload, UploadCloud } from 'lucide-react';
 import { type DragEvent, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApiError } from '../../api';
 import { runLimited } from '../../bulk';
-import { Dialog } from '../../editor/Dialog';
-import { type Media, MEDIA_ACCEPT, MEDIA_PAGE_SIZE, mediaKeys, mediaListQuery, updateAlt, uploadMedia } from '../../media';
-import { showToast } from '../../toast';
+import { type Media, MEDIA_ACCEPT, MEDIA_PAGE_SIZE, type MediaFilters, mediaKeys, mediaListQuery, uploadMedia } from '../../media';
+import { MediaDetails } from '../../media-details';
+import {
+  isImage,
+  libraryTotals,
+  objectPosition,
+  tileMeta,
+  type UploadState,
+  typeLabel,
+  uploadProgress,
+} from '../../media-library';
+import '../../media-library.css';
+import { PageAction, useContentLanguage } from '../../shell/Shell';
+import { FilterPill } from '../../ui/Badge';
+import { Button } from '../../ui/Button';
+import { cx } from '../../ui/cx';
+import { Menu, MenuRadioGroup, MenuRadioItem } from '../../ui/Menu';
+import { Pagination } from '../../ui/Table';
 
 const MediaSearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
   q: z.string().min(1).optional().catch(undefined),
+  type: z.enum(['image', 'document']).optional().catch(undefined),
+  alt: z.literal('missing').optional().catch(undefined),
+  file: z.string().uuid().optional().catch(undefined),
 });
+type Search = z.infer<typeof MediaSearch>;
 
 export const Route = createFileRoute('/_app/media')({
   validateSearch: MediaSearch,
-  loaderDeps: ({ search }) => search,
-  loader: ({ context, deps }) => {
-    void context.queryClient.query(mediaListQuery(deps)).catch(noop);
-  },
   component: MediaPage,
 });
 
 const UPLOAD_LIMIT = 3;
-const ALT_MAX = 1000;
+const TYPE_WORDS = { image: 'Images', document: 'Documents' } as const;
 
 function hasFiles(e: DragEvent) {
   return e.dataTransfer.types.includes('Files');
+}
+
+function listFilters(search: Search, lang: string | undefined): MediaFilters {
+  return { page: search.page, q: search.q, type: search.type, missingAlt: search.alt === 'missing', lang };
 }
 
 function MediaPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
-  const { data, isPending, error, isPlaceholderData } = useQuery({ ...mediaListQuery(search), placeholderData: keepPreviousData });
+  const lang = useContentLanguage();
+  const filters = listFilters(search, lang);
+  const list = useQuery({ ...mediaListQuery(filters), placeholderData: keepPreviousData, enabled: lang !== undefined });
   const [dragging, setDragging] = useState(false);
-  const [uploading, setUploading] = useState(0);
-  const [editing, setEditing] = useState<Media | null>(null);
+  const [uploads, setUploads] = useState<UploadState[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const filtered = Boolean(search.q || search.type || search.alt);
+
+  const setSearch = (next: Partial<Search>) =>
+    void navigate({ search: (prev) => ({ ...prev, page: 1, ...next }), replace: next.file !== undefined });
 
   async function upload(files: File[]) {
     if (files.length === 0) return;
-    setUploading((n) => n + files.length);
-    const failed = await runLimited(files, UPLOAD_LIMIT, async (file) => {
-      try {
-        await uploadMedia(file);
-      } catch (err) {
-        showToast(`Could not upload ${file.name}: ${err instanceof Error ? err.message : 'unknown error'}`);
-        throw err;
-      } finally {
-        setUploading((n) => n - 1);
-      }
-    });
-    if (failed.length < files.length) {
-      showToast(`Uploaded ${files.length - failed.length} of ${files.length} files.`);
-      void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
-    }
+    const start = uploads.filter((u) => u.status === 'uploading' || u.status === 'waiting').length ? uploads : [];
+    const offset = start.length;
+    setUploads([...start, ...files.map((f) => ({ name: f.name, status: 'waiting' as const }))]);
+    const mark = (i: number, state: Partial<UploadState>) =>
+      setUploads((all) => all.map((u, j) => (j === offset + i ? { ...u, ...state } : u)));
+    const failed = await runLimited(
+      files.map((file, i) => ({ file, i })),
+      UPLOAD_LIMIT,
+      async ({ file, i }) => {
+        mark(i, { status: 'uploading' });
+        try {
+          await uploadMedia(file);
+          mark(i, { status: 'done' });
+        } catch (err) {
+          mark(i, { status: 'failed', error: err instanceof Error ? err.message : 'Could not upload' });
+          throw err;
+        }
+      },
+    );
+    if (failed.length < files.length) void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
   }
 
-  const items = data ?? [];
+  const pickFiles = () => fileInput.current?.click();
+  const page = list.data;
+  const items = page?.data ?? [];
 
   return (
     <section
-      className="media-library"
-      data-dragging={dragging}
+      className={cx('ml', search.file && 'ml-open')}
+      data-dragging={dragging || undefined}
       onDragOver={(e) => {
         if (!hasFiles(e)) return;
         e.preventDefault();
@@ -80,142 +112,215 @@ function MediaPage() {
         void upload([...e.dataTransfer.files]);
       }}
     >
-      <h1>Media</h1>
-      <div className="media-toolbar">
-        <form className="filters" role="search" aria-label="Search media" onSubmit={(e) => e.preventDefault()}>
-          <label>
-            Search
+      <PageAction>
+        <Button variant="primary" className="ml-upload" onClick={pickFiles}>
+          <Upload size={16} className="ui-icon" aria-hidden />
+          <span className="ml-upload-word">Upload</span>
+        </Button>
+      </PageAction>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        accept={MEDIA_ACCEPT}
+        className="ui-sr"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          void upload([...(e.currentTarget.files ?? [])]);
+          e.currentTarget.value = '';
+        }}
+      />
+
+      <div className="ml-main">
+        <header className="ml-ph">
+          <h1>Media</h1>
+          <p>
+            {page ? `${libraryTotals(page.total, page.total_bytes)} · ` : ''}
+            Drag files anywhere on this page to upload them.
+          </p>
+        </header>
+
+        <div className="ml-bar">
+          <form className="ml-search" role="search" aria-label="Search media" onSubmit={(e) => e.preventDefault()}>
+            <Search size={16} className="ui-icon" aria-hidden />
             <input
               type="search"
-              placeholder="File name, alt text or caption"
+              aria-label="Search media"
+              placeholder="Search by file name or alt text"
               defaultValue={search.q ?? ''}
               key={search.q ?? ''}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void navigate({ search: { page: 1, q: e.currentTarget.value.trim() || undefined } });
+                if (e.key === 'Enter') setSearch({ q: e.currentTarget.value.trim() || undefined });
               }}
               onBlur={(e) => {
                 const q = e.currentTarget.value.trim() || undefined;
-                if (q !== search.q) void navigate({ search: { page: 1, q } });
+                if (q !== search.q) setSearch({ q });
               }}
             />
-          </label>
-        </form>
-        <button type="button" onClick={() => fileInput.current?.click()}>
-          Upload files
-        </button>
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          accept={MEDIA_ACCEPT}
-          className="visually-hidden"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(e) => {
-            void upload([...(e.currentTarget.files ?? [])]);
-            e.currentTarget.value = '';
-          }}
-        />
-        {uploading > 0 && <span aria-live="polite">Uploading {uploading}…</span>}
-      </div>
-      <p className="hint">Drop images or PDFs anywhere on this page to upload them.</p>
+          </form>
+          <div className="ml-pills">
+            <Menu label="Type" trigger={<FilterPill label="Type" {...(search.type && { value: TYPE_WORDS[search.type] })} />}>
+              <MenuRadioGroup
+                label="Type"
+                value={search.type ?? 'all'}
+                onValueChange={(v) => setSearch({ type: v === 'image' || v === 'document' ? v : undefined })}
+              >
+                <MenuRadioItem value="all">All files</MenuRadioItem>
+                <MenuRadioItem value="image">Images</MenuRadioItem>
+                <MenuRadioItem value="document">Documents</MenuRadioItem>
+              </MenuRadioGroup>
+            </Menu>
+            <button
+              type="button"
+              className={cx('ui-fpill', search.alt === 'missing' && 'ui-fpill-on')}
+              aria-pressed={search.alt === 'missing'}
+              onClick={() => setSearch({ alt: search.alt === 'missing' ? undefined : 'missing' })}
+            >
+              {search.alt === 'missing' ? (
+                <Check size={13} className="ui-icon" aria-hidden />
+              ) : (
+                <Plus size={13} className="ui-icon" aria-hidden />
+              )}
+              Missing alt text
+            </button>
+          </div>
+        </div>
 
-      {isPending ? (
-        <p>Loading…</p>
-      ) : error ? (
-        <p role="alert">
-          {error instanceof ApiError && error.status === 403 ? 'Your role cannot manage media.' : 'Could not load media.'}
-        </p>
-      ) : items.length === 0 ? (
-        <p>{search.q ? 'No media match.' : 'No media yet. Drop files here to upload them.'}</p>
-      ) : (
-        <ul className="media-grid" aria-busy={isPlaceholderData}>
-          {items.map((m) => (
-            <li key={m.id}>
-              <button type="button" className="media-tile" onClick={() => setEditing(m)} aria-label={`Edit alt text for ${m.filename}`}>
-                {m.mime.startsWith('image/') ? (
-                  <img src={m.url} alt="" loading="lazy" width={m.width ?? undefined} height={m.height ?? undefined} />
-                ) : (
-                  <span className="media-file">{m.mime === 'application/pdf' ? 'PDF' : m.mime}</span>
-                )}
-              </button>
-              <div className="media-name" title={m.filename}>
-                {m.filename}
-              </div>
-              {m.alt ? <div className="hint media-alt">{m.alt}</div> : <div className="media-missing">No alt text</div>}
-            </li>
-          ))}
-        </ul>
+        {uploads.length > 0 && <UploadPanel uploads={uploads} onClose={() => setUploads([])} />}
+
+        {list.isPending ? (
+          <ul className="ml-grid" aria-label="Loading media" aria-busy="true">
+            {Array.from({ length: 12 }, (_, i) => (
+              <li key={i} className="ml-tile ml-skel">
+                <span className="ml-thumb" />
+                <span className="ml-skel-line" />
+                <span className="ml-skel-line ml-skel-short" />
+              </li>
+            ))}
+          </ul>
+        ) : list.error ? (
+          <div className="ml-state" role="alert">
+            <ImageOff size={20} className="ui-icon" aria-hidden />
+            <h2>{list.error instanceof ApiError && list.error.status === 403 ? 'Your role cannot manage media' : "Couldn't load media"}</h2>
+            <Button onClick={() => void list.refetch()}>Try again</Button>
+          </div>
+        ) : items.length === 0 ? (
+          filtered ? (
+            <div className="ml-state">
+              <Search size={20} className="ui-icon" aria-hidden />
+              <h2>No files match</h2>
+              <p>Search looks at file names, and at alt text and captions in the content language.</p>
+              <Button onClick={() => setSearch({ q: undefined, type: undefined, alt: undefined })}>Clear filters</Button>
+            </div>
+          ) : (
+            <button type="button" className="ml-drop" onClick={pickFiles}>
+              <UploadCloud size={20} className="ui-icon" aria-hidden />
+              <strong>No files yet</strong>
+              <span>Drop images or PDFs here, or choose files to upload.</span>
+            </button>
+          )
+        ) : (
+          <ul className="ml-grid" aria-label="Files" aria-busy={list.isPlaceholderData}>
+            {items.map((m) => (
+              <Tile key={m.id} item={m} selected={m.id === search.file} onOpen={() => setSearch({ file: m.id, page: search.page })} />
+            ))}
+          </ul>
+        )}
+
+        {page && page.total > MEDIA_PAGE_SIZE && (
+          <Pagination
+            page={search.page}
+            perPage={MEDIA_PAGE_SIZE}
+            total={page.total}
+            onPageChange={(p) => void navigate({ search: (prev) => ({ ...prev, page: p }) })}
+          />
+        )}
+      </div>
+
+      {search.file && lang && (
+        <MediaDetails
+          key={search.file}
+          id={search.file}
+          lang={lang}
+          onClose={() => void navigate({ search: (prev) => ({ ...prev, file: undefined }), replace: true })}
+        />
       )}
 
-      <nav className="pager" aria-label="Pages">
-        <Link from={Route.fullPath} to="." search={(prev) => ({ ...prev, page: prev.page - 1 })} disabled={search.page === 1}>
-          Previous
-        </Link>
-        <span>Page {search.page}</span>
-        <Link
-          from={Route.fullPath}
-          to="."
-          search={(prev) => ({ ...prev, page: prev.page + 1 })}
-          disabled={isPlaceholderData || !data || data.length < MEDIA_PAGE_SIZE}
-        >
-          Next
-        </Link>
-      </nav>
-
-      <Dialog open={editing !== null} title="Alt text" onClose={() => setEditing(null)}>
-        {editing && <AltForm key={editing.id} item={editing} onDone={() => setEditing(null)} />}
-      </Dialog>
+      {dragging && (
+        <div className="ml-dropping" aria-hidden>
+          <UploadCloud size={24} className="ui-icon" />
+          Drop to upload
+        </div>
+      )}
     </section>
   );
 }
 
-function AltForm({ item, onDone }: { item: Media; onDone: () => void }) {
-  const queryClient = useQueryClient();
-  const [alt, setAlt] = useState(item.alt);
-  const save = useMutation({
-    mutationFn: () => updateAlt(item.id, alt.trim()),
-    meta: { errorToast: false },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
-      onDone();
-    },
-  });
+function Tile({ item, selected, onOpen }: { item: Media; selected: boolean; onOpen: () => void }) {
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
-      {item.mime.startsWith('image/') && <img className="media-preview" src={item.url} alt="" />}
-      <p className="hint">{item.filename}</p>
-      <label className="label" htmlFor="media-alt">
-        Describe the image for people who cannot see it
-      </label>
-      <textarea
-        id="media-alt"
-        rows={3}
-        maxLength={ALT_MAX}
-        value={alt}
-        aria-invalid={save.isError}
-        aria-describedby="media-alt-error"
-        onChange={(e) => setAlt(e.target.value)}
-      />
-      <span className="counter">
-        {alt.length}/{ALT_MAX}
+    <li className={cx('ml-tile', selected && 'ml-tile-on')}>
+      <button type="button" className="ml-thumb" onClick={onOpen} aria-label={`${item.filename}, show details`} aria-pressed={selected}>
+        {isImage(item) ? (
+          <img src={item.url} alt="" loading="lazy" style={{ objectPosition: objectPosition(item) }} />
+        ) : (
+          <span className="ml-doc">
+            <FileText size={20} className="ui-icon" aria-hidden />
+            {typeLabel(item)}
+          </span>
+        )}
+        {isImage(item) && !item.alt && (
+          <span className="ui-badge ui-badge-warn ml-noalt">
+            <TriangleAlert size={12} className="ui-icon" aria-hidden />
+            No alt text
+          </span>
+        )}
+      </button>
+      <span className="ml-name" title={item.filename}>
+        {item.filename}
       </span>
-      <p id="media-alt-error" className="form-error" role="alert">
-        {save.error?.message ?? ''}
-      </p>
-      <div className="dialog-actions">
-        <button type="submit" disabled={save.isPending}>
-          Save
-        </button>
-        <button type="button" className="secondary" onClick={onDone}>
-          Cancel
-        </button>
+      <span className="ml-meta ui-num">{tileMeta(item)}</span>
+    </li>
+  );
+}
+
+function UploadPanel({ uploads, onClose }: { uploads: UploadState[]; onClose: () => void }) {
+  const progress = uploadProgress(uploads);
+  const finished = progress.done + progress.failed === progress.total;
+  return (
+    <section className="ml-uploads" aria-label="Uploads">
+      <div className="ml-uploads-h">
+        <strong aria-live="polite">
+          {finished
+            ? `Uploaded ${progress.done} of ${progress.total} ${progress.total === 1 ? 'file' : 'files'}`
+            : `Uploading ${progress.done + progress.failed + 1} of ${progress.total}`}
+        </strong>
+        {finished && (
+          <Button size="sm" variant="ghost" onClick={onClose}>
+            Done
+          </Button>
+        )}
       </div>
-    </form>
+      <div
+        className="ml-bar-track"
+        role="progressbar"
+        aria-label="Upload progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.percent}
+      >
+        <span className="ml-bar-fill" style={{ inlineSize: `${progress.percent}%` }} />
+      </div>
+      <ul className="ml-uploads-list">
+        {uploads.map((u, i) => (
+          <li key={`${u.name}-${i}`} data-status={u.status}>
+            <span className="ml-name">{u.name}</span>
+            <span className="ml-up-status">
+              {u.status === 'failed' ? u.error : u.status === 'done' ? 'Uploaded' : u.status === 'uploading' ? 'Uploading…' : 'Waiting'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

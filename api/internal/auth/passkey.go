@@ -302,17 +302,22 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		transports = append(transports, string(transport))
 	}
 	p := Passkey{Name: name, BackupEligible: cred.Flags.BackupEligible, BackupState: cred.Flags.BackupState, Transports: transports}
-	err = s.pool.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
 		attestation_type, attestation_format, transports, aaguid, attachment, sign_count, flags,
 		backup_eligible, backup_state, name)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 		WHERE (SELECT count(*) FROM passkey_credentials WHERE user_id = $2 AND rp_id = $3) < $16
 		ON CONFLICT (rp_id, credential_id) DO NOTHING
 		RETURNING id, created_at`,
-		uuid.New(), userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
-		transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
-		int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
-		Scan(&p.ID, &p.CreatedAt)
+			uuid.New(), userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
+			transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
+			int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
+			Scan(&p.ID, &p.CreatedAt)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var duplicate bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM passkey_credentials WHERE rp_id = $1 AND credential_id = $2)`,
@@ -376,21 +381,22 @@ func (s *Store) recordPasskeyFailure(ctx context.Context, acct *passkeyAccount, 
 	return s.recordLogin(ctx, &acct.userID, acct.email, false, "passkey", cleanLoginMetadata(meta))
 }
 
-// FinishPasskeyLogin verifies a discoverable assertion and returns its owner. A
+// FinishPasskeyLogin verifies a discoverable assertion and returns its owner and
+// the passkey's row ID, which CompletePasskeyLogin checks again. A
 // non-nil user ID with an error means the failure belongs to that user's
 // per-user attempt limit.
-func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginMetadata) (uuid.UUID, error) {
+func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginMetadata) (userID, passkeyID uuid.UUID, err error) {
 	svc, err := s.passkeyService()
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, uuid.Nil, err
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
+		return uuid.Nil, uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	sd, err := s.consumePasskeyChallenge(ctx, passkeyCeremonyLogin, parsed.Response.CollectedClientData.Challenge, nil, nil)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, uuid.Nil, err
 	}
 	var found *passkeyAccount
 	var lookupErr error
@@ -418,21 +424,21 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 	_, cred, err := svc.wa.ValidatePasskeyLogin(lookup, *sd, parsed)
 	if lookupErr != nil {
 		if errors.Is(lookupErr, ErrPasskeyLoginLimited) {
-			return found.userID, lookupErr
+			return found.userID, uuid.Nil, lookupErr
 		}
-		return uuid.Nil, lookupErr
+		return uuid.Nil, uuid.Nil, lookupErr
 	}
 	if err != nil || found == nil {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return foundUserID(found), recErr
+			return foundUserID(found), uuid.Nil, recErr
 		}
-		return foundUserID(found), fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
+		return foundUserID(found), uuid.Nil, fmt.Errorf("%w: %w", ErrPasskeyVerification, err)
 	}
 	if !parsed.Response.AuthenticatorData.Flags.HasUserVerified() {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return found.userID, recErr
+			return found.userID, uuid.Nil, recErr
 		}
-		return found.userID, ErrPasskeyVerification
+		return found.userID, uuid.Nil, ErrPasskeyVerification
 	}
 	var stored *storedPasskeyCredential
 	for i := range found.creds {
@@ -442,24 +448,24 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 	}
 	if stored == nil {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return found.userID, recErr
+			return found.userID, uuid.Nil, recErr
 		}
-		return found.userID, ErrPasskeyVerification
+		return found.userID, uuid.Nil, ErrPasskeyVerification
 	}
 	if stored.cred.Authenticator.CloneWarning {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return found.userID, recErr
+			return found.userID, uuid.Nil, recErr
 		}
-		return found.userID, ErrPasskeyCloned
+		return found.userID, uuid.Nil, ErrPasskeyCloned
 	}
 	if cred.Authenticator.CloneWarning {
 		if _, err := s.pool.Exec(ctx, `UPDATE passkey_credentials SET clone_warning = true WHERE id = $1`, stored.rowID); err != nil {
-			return found.userID, err
+			return found.userID, uuid.Nil, err
 		}
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return found.userID, recErr
+			return found.userID, uuid.Nil, recErr
 		}
-		return found.userID, ErrPasskeyCloned
+		return found.userID, uuid.Nil, ErrPasskeyCloned
 	}
 	// Compare-and-set on the counter: two sign-ins racing with one counter value can't both pass.
 	res, err := s.pool.Exec(ctx, `UPDATE passkey_credentials
@@ -468,15 +474,15 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, body []byte, meta LoginM
 		stored.rowID, int64(cred.Authenticator.SignCount), int16(cred.Flags.ProtocolValue()), cred.Flags.BackupState,
 		int64(stored.cred.Authenticator.SignCount))
 	if err != nil {
-		return found.userID, err
+		return found.userID, uuid.Nil, err
 	}
 	if res.RowsAffected() != 1 {
 		if recErr := s.recordPasskeyFailure(ctx, found, meta); recErr != nil {
-			return found.userID, recErr
+			return found.userID, uuid.Nil, recErr
 		}
-		return found.userID, ErrPasskeyVerification
+		return found.userID, uuid.Nil, ErrPasskeyVerification
 	}
-	return found.userID, nil
+	return found.userID, stored.rowID, nil
 }
 
 func foundUserID(acct *passkeyAccount) uuid.UUID {
@@ -550,8 +556,10 @@ func (s *Store) DeletePasskey(ctx context.Context, userID, passkeyID uuid.UUID) 
 }
 
 // CompletePasskeyLogin creates the same verified browser session a password
-// sign-in uses; a user-verified passkey is itself the second factor.
-func (s *Store) CompletePasskeyLogin(ctx context.Context, userID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
+// sign-in uses; a user-verified passkey is itself the second factor. It returns
+// ErrInvalidCredentials when passkeyID was deleted since FinishPasskeyLogin, for
+// example by a password reset.
+func (s *Store) CompletePasskeyLogin(ctx context.Context, userID, passkeyID uuid.UUID, meta LoginMetadata) (LoginResult, error) {
 	meta = cleanLoginMetadata(meta)
 	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
 	if err != nil {
@@ -563,10 +571,7 @@ func (s *Store) CompletePasskeyLogin(ctx context.Context, userID uuid.UUID, meta
 	}
 	tokenHash := HashToken(plaintext)
 	expiresAt, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (time.Time, error) {
-		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
-			return time.Time{}, err
-		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, tokenHash, meta, "verified")
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, signInProof{passkeyID: passkeyID}, tokenHash, meta, "verified")
 		if err != nil {
 			return time.Time{}, err
 		}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -113,7 +114,13 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Limit: limit, Offset: offset})
+		var missingAlt bool
+		if raw := c.Query("missing_alt"); raw != "" {
+			if missingAlt, err = strconv.ParseBool(raw); err != nil {
+				return media.ValidationError{Msg: "missing_alt must be true or false", Field: "missing_alt"}
+			}
+		}
+		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MissingAlt: missingAlt, Limit: limit, Offset: offset})
 		if err != nil {
 			return err
 		}
@@ -220,20 +227,33 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type mediaPatch struct {
-			Alt      *string            `json:"alt"`
-			Caption  *string            `json:"caption"`
-			FolderID content.OptionalID `json:"folder_id"`
+			Alt        *string             `json:"alt"`
+			Caption    *string             `json:"caption"`
+			FolderID   content.OptionalID  `json:"folder_id"`
+			FocalPoint media.OptionalFocal `json:"focal_point"`
 		}
 		body, err := bindBody[mediaPatch](c)
 		if err != nil {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
-		item, err := d.Media.Update(c.Context(), id, media.Patch{Alt: body.Alt, Caption: body.Caption, SetFolder: body.FolderID.Set, FolderID: body.FolderID.ID}, u)
+		item, err := d.Media.Update(c.Context(), id, media.Patch{Alt: body.Alt, Caption: body.Caption, SetFolder: body.FolderID.Set, FolderID: body.FolderID.ID, Focal: body.FocalPoint}, u)
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, item)
+	})
+	adm.Get("/media/:id/usage", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		usage, err := d.Media.Usage(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(usage)
 	})
 	adm.Get("/media/:id/translations/:lang", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

@@ -327,7 +327,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -384,6 +384,14 @@
               "type": "boolean"
             },
             "description": "true lists only entries whose working draft is scheduled to go live; false excludes them"
+          },
+          {
+            "name": "imported_html",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true lists only entries whose body holds an importedHtml block left by an import; false excludes them"
           },
           {
             "name": "assignee",
@@ -1318,7 +1326,7 @@
         "tags": [
           "media"
         ],
-        "description": "limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.",
+        "description": "limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -1345,6 +1353,25 @@
             "description": "A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "image lists image files only; document lists every other file. Omitted lists both.",
+            "schema": {
+              "type": "string",
+              "enum": ["image", "document"]
+            }
+          },
+          {
+            "name": "missing_alt",
+            "in": "query",
+            "required": false,
+            "description": "true lists only images whose alt text in lang is empty.",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1989,6 +2016,65 @@
         }
       }
     },
+    "/api/v1/admin/media/{id}/usage": {
+      "get": {
+        "operationId": "getMediaUsage",
+        "summary": "List the entries that use a file",
+        "tags": [
+          "media"
+        ],
+        "description": "Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "hidden"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MediaUse"
+                      }
+                    },
+                    "hidden": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Entries that use the file but the caller may not open."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/media/{id}/translations/{lang}": {
       "get": {
         "operationId": "getMediaTranslation",
@@ -2123,7 +2209,7 @@
     "/api/v1/admin/media/{id}": {
       "patch": {
         "operationId": "updateMediaText",
-        "summary": "Change default-language alt text, caption or folder",
+        "summary": "Change default-language alt text, caption, folder or focal point",
         "tags": [
           "media"
         ],
@@ -2154,6 +2240,26 @@
                     ],
                     "format": "uuid",
                     "description": "Moves the file into this folder; null moves it to the library root."
+                  },
+                  "focal_point": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The point kept in view when the image is cropped; null resets it to the centre.",
+                    "required": ["x", "y"],
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    }
                   }
                 }
               }
@@ -2198,7 +2304,7 @@
             "$ref": "#/components/responses/InternalError"
           }
         },
-        "description": "Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required."
+        "description": "Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required."
       },
       "get": {
         "operationId": "getMedia",
@@ -3233,6 +3339,198 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/password-reset/request": {
+      "post": {
+        "operationId": "requestPasswordReset",
+        "summary": "Email a password reset link to the account with this address, if there is one",
+        "description": "Answers 202 whether or not the email has an account, and does the same work either way, so it cannot be used to find out who has one. A queued job looks the address up and mails a single-use link that expires in an hour. Limited per client IP and per email address.",
+        "tags": [
+          "session"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-CMS-CSRF",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Any non-empty value; a cross-site form cannot set it"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted; an email follows only if the address has an active account"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "Email delivery is not configured; nothing was queued",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/password-check": {
+      "post": {
+        "operationId": "checkPassword",
+        "summary": "Check a candidate password against the password policy as the user types",
+        "description": "Reports every rule the password breaks. The breach lookup runs only when the policy enables it and the length is acceptable; when the breach service cannot be reached, breach_checked is false and the check does not fail. Nothing is stored.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PasswordCheck"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/session/password": {
+      "put": {
+        "operationId": "changePassword",
+        "summary": "Change my password; signs out my other sessions",
+        "description": "Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.",
+        "tags": [
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "current_password",
+                  "new_password"
+                ],
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "new_password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128,
+                    "description": "Must satisfy the active password policy; minLength here is the lowest configurable minimum"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -9103,7 +9401,8 @@
     "/api/v1/admin/security/password-policy": {
       "get": {
         "operationId": "getPasswordPolicy",
-        "summary": "Read password policy",
+        "summary": "Read password policy; users without settings.manage get a summary",
+        "description": "Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.",
         "tags": [
           "session"
         ],
@@ -9119,7 +9418,14 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/PasswordPolicy"
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/PasswordPolicy"
+                        },
+                        {
+                          "$ref": "#/components/schemas/PasswordPolicySummary"
+                        }
+                      ]
                     }
                   }
                 }
@@ -10419,6 +10725,10 @@
             "type": "boolean",
             "description": "Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled."
           },
+          "imported_html_count": {
+            "type": "integer",
+            "description": "Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it."
+          },
           "draft_needs_review_reason": {
             "type": "string",
             "description": "Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content."
@@ -11717,6 +12027,37 @@
           "reason"
         ]
       },
+      "MediaUse": {
+        "type": "object",
+        "required": ["entry_id", "title", "type", "lang", "status", "slot", "updated_at"],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "scheduled", "published", "private", "trash"]
+          },
+          "slot": {
+            "type": "string",
+            "enum": ["cover", "body", "share image"]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Media": {
         "type": "object",
         "properties": {
@@ -11775,6 +12116,20 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "focal_x": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre."
+          },
+          "focal_y": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre."
           }
         },
         "required": [
@@ -11790,6 +12145,8 @@
           "uploaded_by",
           "created_at",
           "folder_id",
+          "focal_x",
+          "focal_y",
           "url"
         ]
       },
@@ -12128,6 +12485,17 @@
                   "null"
                 ],
                 "description": "The identity provider that owns the email address, which is then read-only; null when the CMS manages it"
+              },
+              "password_change_due": {
+                "type": "boolean",
+                "description": "True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password."
+              },
+              "password_age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Whole days since the password was set; null unless password_change_due is true"
               }
             },
             "required": [
@@ -12136,7 +12504,9 @@
               "theme",
               "avatar_media_id",
               "avatar_url",
-              "email_managed_by"
+              "email_managed_by",
+              "password_change_due",
+              "password_age_days"
             ]
           }
         ]
@@ -13608,12 +13978,91 @@
           }
         }
       },
+      "PasswordCheck": {
+        "type": "object",
+        "required": [
+          "ok",
+          "failures",
+          "breach_checked"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "True when the password breaks no rule that was checked"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "too_short",
+                    "too_long",
+                    "contains_name",
+                    "breached"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "breach_checked": {
+            "type": "boolean",
+            "description": "False when the policy does not check breaches, the length failed, or the breach service could not be reached"
+          },
+          "breach_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Times the password appears in the Pwned Passwords corpus; present only when breach_checked is true"
+          }
+        }
+      },
+      "PasswordPolicySummary": {
+        "type": "object",
+        "required": [
+          "min_length",
+          "max_length",
+          "breach_check",
+          "block_site_name"
+        ],
+        "properties": {
+          "min_length": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 128
+          },
+          "breach_check": {
+            "type": "boolean"
+          },
+          "block_site_name": {
+            "type": "boolean"
+          }
+        },
+        "description": "What any signed-in user may read about the password policy; lockout and scheduled-change settings are left out"
+      },
       "PasswordPolicy": {
         "type": "object",
         "required": [
           "min_length",
           "breach_check",
-          "updated_at"
+          "updated_at",
+          "block_site_name",
+          "lockout_attempts",
+          "lockout_minutes",
+          "change_every_days"
         ],
         "properties": {
           "min_length": {
@@ -13625,6 +14074,28 @@
           "breach_check": {
             "type": "boolean",
             "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          },
+          "block_site_name": {
+            "type": "boolean",
+            "description": "When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored)"
+          },
+          "lockout_attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on"
+          },
+          "change_every_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "description": "Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked"
           },
           "updated_at": {
             "type": "string",
@@ -13648,6 +14119,28 @@
           "breach_check": {
             "type": "boolean",
             "description": "When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity"
+          },
+          "block_site_name": {
+            "type": "boolean",
+            "description": "When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored)"
+          },
+          "lockout_attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on"
+          },
+          "change_every_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "description": "Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked"
           }
         }
       }

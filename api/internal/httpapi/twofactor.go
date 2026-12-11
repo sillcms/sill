@@ -47,7 +47,7 @@ func registerTwoFactorRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
 			return err
 		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
 		if err != nil {
 			return err
 		}
@@ -136,9 +136,12 @@ func allowReauthentication(c fiber.Ctx, d Deps, perUser *auth.RateLimiter, userI
 	return nil
 }
 
-func reauthenticationMetadata(c fiber.Ctx, d Deps) auth.LoginMetadata {
+// loginMetadata is the client address, rate-limit client key and user agent
+// recorded with a sign-in attempt.
+func loginMetadata(c fiber.Ctx, d Deps) auth.LoginMetadata {
 	return auth.LoginMetadata{
 		IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
+		ClientKey: sitecache.ClientKey(c, d.TrustedProxies),
 		UserAgent: c.Get(fiber.HeaderUserAgent),
 	}
 }
@@ -158,7 +161,7 @@ func requireTwoFactorProof(c fiber.Ctx, d Deps, userID uuid.UUID, perUser *auth.
 	if err := allowReauthentication(c, d, perUser, userID); err != nil {
 		return err
 	}
-	meta := reauthenticationMetadata(c, d)
+	meta := loginMetadata(c, d)
 	if in.Password != "" {
 		ok, err := d.Auth.VerifyPassword(c.Context(), userID, in.Password, meta)
 		if err != nil {
