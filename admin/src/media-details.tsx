@@ -173,6 +173,8 @@ function DetailsBody({
         </div>
       )}
 
+      {/* Above the fields: below them the sticky Save bar would cover it (#326). */}
+      <FormAlert errors={errors} />
       {image && (
         <Field
           label={`Alt text · ${lang.toUpperCase()}`}
@@ -189,7 +191,6 @@ function DetailsBody({
       <Field label={`Caption · ${lang.toUpperCase()}`} error={errors.caption?.message} count={{ length: caption.length, max: 2000 }}>
         <Textarea rows={2} {...register('caption')} />
       </Field>
-      <FormAlert errors={errors} />
       <div className="ml-save">
         <Button type="submit" size="sm" variant="primary" disabled={!isDirty || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save'}
