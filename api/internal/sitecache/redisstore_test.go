@@ -126,6 +126,7 @@ var redisStoreCases = []struct {
 	{"PurgeKeepsStaleCopy", testRedisPurgeKeepsStaleCopy},
 	{"RenderThatRacedAPurgeIsStale", testRedisRenderThatRacedAPurgeIsStale},
 	{"PurgeStateNeverExpires", testRedisPurgeStateNeverExpires},
+	{"KeepsEntryUntilItExpires", testRedisKeepsEntryUntilItExpires},
 	{"PurgeFloorCoversDroppedRecords", testRedisPurgeFloorCoversDroppedRecords},
 	{"AppliesDurablePurgeGenerations", testRedisAppliesDurablePurgeGenerations},
 	{"AppliesPurgeGenerationsInBatches", testRedisAppliesPurgeGenerationsInBatches},
@@ -264,6 +265,19 @@ func testRedisPurgeStateNeverExpires(t *testing.T, backend redisBackend) {
 	}
 	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
 		t.Fatal("entry read fresh after its tag was purged")
+	}
+}
+
+// An entry fresh for longer than redisRetention, a resized image, is kept
+// until it expires rather than dropped after a day.
+func testRedisKeepsEntryUntilItExpires(t *testing.T, backend redisBackend) {
+	store := backend.open(t)
+	now := time.Now()
+	if err := store.Set(t.Context(), "/image", Entry{Body: []byte("webp"), StoredAt: now, ExpiresAt: now.Add(imageCacheTTL)}); err != nil {
+		t.Fatal(err)
+	}
+	if ttl := backend.expiry(t, "e:/image"); ttl <= imageCacheTTL-time.Minute || ttl > imageCacheTTL {
+		t.Fatalf("entry expires in %v, want about %v", ttl, imageCacheTTL)
 	}
 }
 

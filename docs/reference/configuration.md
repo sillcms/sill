@@ -83,7 +83,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MEDIA_S3_ENDPOINT` | AWS endpoint for the region | S3 API endpoint for `s3`; a bare host uses HTTPS, or use an absolute `http(s)` URL. This is not the public media URL |
 | `MEDIA_S3_REGION` | `us-east-1` | S3 region (`auto` for Cloudflare R2) |
 | `MEDIA_S3_BUCKET` | required for `s3` | S3 bucket name |
-| `MEDIA_S3_PREFIX` | empty | Optional key prefix without leading or trailing slashes |
+| `MEDIA_S3_PREFIX` | empty | Optional key prefix without leading or trailing slashes. Also pass it to the site build with `MEDIA_PUBLIC_URL`, so the image renderer knows the public media base |
 | `MEDIA_S3_ACCESS_KEY_ID` | required for `s3` | S3 access key ID |
 | `MEDIA_S3_SECRET_ACCESS_KEY` | required for `s3` | S3 secret access key; never exposed to the browser or static build |
 | `MEDIA_S3_PATH_STYLE` | `false` | Use path-style bucket addressing, commonly needed for MinIO |
