@@ -19,6 +19,7 @@ import {
   Menu as MenuIcon,
   Newspaper,
   PanelLeft,
+  ShieldCheck,
   Tag,
   Users,
 } from 'lucide-react';
@@ -62,6 +63,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   lang: Languages,
   users: Users,
   key: KeyRound,
+  shield: ShieldCheck,
 };
 
 const PHONE = '(max-width: 767px)';

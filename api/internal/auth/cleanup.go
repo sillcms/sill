@@ -50,6 +50,7 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 			`DELETE FROM oauth_authorization_states WHERE expires_at <= now()`,
 			`DELETE FROM oauth_access_tokens WHERE expires_at <= now()`,
 			`DELETE FROM oauth_refresh_tokens WHERE expires_at <= now()`,
+			`DELETE FROM oidc_sign_in_states WHERE expires_at <= now()`,
 		} {
 			if _, err := tx.Exec(ctx, sweep); err != nil {
 				return err

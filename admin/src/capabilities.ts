@@ -7,13 +7,14 @@ export type Capability =
   | 'terms:manage'
   | 'entries:edit_any'
   | 'redirects:manage'
-  | 'users:manage';
+  | 'users:manage'
+  | 'settings:manage';
 
 const ROLE_CAPABILITIES: Record<string, readonly Capability[]> = {
   contributor: [],
   author: ['media:upload'],
   editor: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage'],
-  administrator: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'users:manage'],
+  administrator: ['media:upload', 'menus:manage', 'terms:manage', 'entries:edit_any', 'redirects:manage', 'users:manage', 'settings:manage'],
 };
 
 export function can(role: string, capability: Capability): boolean {

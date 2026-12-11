@@ -56,6 +56,8 @@ type Store struct {
 	totpCipher *totpCipher
 	totpIssuer string
 	passkeys   *passkeyCeremonies
+	// oidc is nil while single sign-on is off.
+	oidc *oidcSignIn
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
 	sessionSealer         *Sealer
 	passwordBreachChecker BreachChecker
@@ -91,6 +93,9 @@ func (s *Store) EnableSessionRotation(secret string) error {
 	s.sessionSealer = sealer
 	return nil
 }
+
+// maxNameBytes is the longest user name, in bytes.
+const maxNameBytes = 200
 
 const userCols = `id, email, name, role, created_at, updated_at, NOT can_publish`
 const tokenCols = `id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at`
@@ -350,7 +355,7 @@ func validateUserInput(email, name string, role Role) error {
 	switch {
 	case err != nil || addr.Address != email || len(email) > 320:
 		return ValidationError{Msg: "email must be a valid email address", Field: "email"}
-	case name == "" || len(name) > 200:
+	case name == "" || len(name) > maxNameBytes:
 		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
 	case !role.Valid():
 		return ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}

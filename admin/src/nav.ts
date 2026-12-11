@@ -8,13 +8,13 @@ export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 export type AdminSite = components['schemas']['AdminSite'];
 
-export type NavIcon = 'home' | 'page' | 'post' | 'image' | 'menu' | 'tag' | 'redirect' | 'lang' | 'users' | 'key';
+export type NavIcon = 'home' | 'page' | 'post' | 'image' | 'menu' | 'tag' | 'redirect' | 'lang' | 'users' | 'key' | 'shield';
 
 export type NavItem = {
   id: string;
   label: string;
   icon: NavIcon;
-  to: '/' | '/entries' | '/media' | '/menus' | '/terms' | '/redirects' | '/translations' | '/users' | '/tokens';
+  to: '/' | '/entries' | '/media' | '/menus' | '/terms' | '/redirects' | '/translations' | '/users' | '/tokens' | '/security';
   type?: 'page' | 'post';
   count?: number | undefined;
 };
@@ -47,6 +47,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
       items: [
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
+        { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
       ],
     },
   ];
@@ -74,6 +75,7 @@ const SECTION_LABELS: Record<string, string> = {
   translations: 'Translations',
   users: 'Users',
   tokens: 'API tokens',
+  security: 'Security',
 };
 
 export type Crumb = { label: string; to?: string };
