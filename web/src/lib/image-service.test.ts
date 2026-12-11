@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AstroRuntimeLogger } from "astro";
-import service, { allowedTransform } from "./image-service";
+import service, { allowedTransform, mediaHref } from "./image-service";
 
 const file = "/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png";
 const allowed = `href=${encodeURIComponent(file)}&w=640&f=webp&q=85`;
@@ -37,4 +37,37 @@ test("the image endpoint takes only the transforms the site uses", async () => {
     expect(allowedTransform(new URLSearchParams(query))).toBe(false);
     expect(service.parseURL(new URL(`https://site.test/_image/?${query}`), imageConfig, logger)).toBeUndefined();
   }
+});
+
+test("a media href is a plain /media/ path or a URL under the public media base, never a pending upload", () => {
+  const name = "2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e11.png";
+  const base = "https://media.example.com/cdn/site/";
+  for (const [href, want] of [
+    [`/media/${name}`, true],
+    [`${base}${name}`, true],
+    ["/media/pending/2026/12/a.png", false],
+    ["/media/%70ending/2026/12/a.png", false],
+    [`/media/2026/12/a.png%3Fx`, false],
+    ["/media//pending/a.png", false],
+    ["/media/2026/../pending/a.png", false],
+    ["/media/2026\\12/a.png", false],
+    [`${base}pending/${name}`, false],
+    [`${base}Pending/${name}`, false],
+    [`${base}%70ending/${name}`, false],
+    [`${base}pending%2F${name}`, false],
+    // A base built without MEDIA_S3_PREFIX still refuses pending keys under the prefix.
+    [`https://media.example.com/cdn/site/pending/${name}`, false],
+    [`https://media.example.com/cdn/${name}`, false],
+    [`https://media.example.com/${name}`, false],
+    [`https://evil.example/cdn/site/${name}`, false],
+    [`${base}${name}?x=1`, false],
+  ] as const) {
+    expect([href, mediaHref(href, base)]).toEqual([href, want]);
+  }
+  expect(mediaHref(`https://media.example.com/cdn/site/pending/${name}`, "https://media.example.com/cdn/")).toBe(false);
+  expect(mediaHref(`${base}${name}`, "")).toBe(false);
+  const query = (href: string) => new URLSearchParams({ href, w: "640", f: "webp", q: "85" });
+  expect(allowedTransform(query(`${base}${name}`), base)).toBe(true);
+  expect(allowedTransform(query(`${base}pending/${name}`), base)).toBe(false);
+  expect(allowedTransform(query(`${base}${name}`), "")).toBe(false);
 });

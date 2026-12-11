@@ -1,6 +1,6 @@
 # Media storage
 
-Uploaded media use immutable, server-generated keys such as `2026/12/<uuid>.png`. The public path is `/media/<key>` whether the object lives on local disk or in an S3-compatible bucket. JPEG, PNG, GIF, WebP, AVIF and PDF files are accepted; bytes are sniffed again after upload rather than trusting a filename or browser type.
+Uploaded media use immutable, server-generated keys such as `2026/12/<uuid>.png`, where `<uuid>` is the media id; a browser (signed) upload adds a directory per completion attempt, as in `2026/12/<attempt>/<uuid>.png`. The file name is always the media id, because the front door and the site take an image's `media:<id>` cache tag from it. The public path is `/media/<key>` whether the object lives on local disk or in an S3-compatible bucket. JPEG, PNG, GIF, WebP, AVIF and PDF files are accepted; bytes are sniffed again after upload rather than trusting a filename or browser type.
 
 ## Local disk
 

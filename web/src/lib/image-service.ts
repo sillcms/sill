@@ -1,21 +1,35 @@
 import type { LocalImageService } from "astro";
 import sharp from "astro/assets/services/sharp";
-import { imageQuality, imageWidths, mediaOrigin, mediaPublicOrigin } from "./media";
+import { imageQuality, imageWidths, mediaOrigin, mediaPublicBase } from "./media";
+
+// mediaHref accepts an uploaded file the way the front door's imageHref does:
+// a /media/ path or a URL under the public media base, written plainly (no
+// percent-encoding, backslashes, empty or dot segments), and never a pending
+// upload, whose bytes can still be rewritten through its signed URL. Any
+// "pending" segment is refused, so a base built without MEDIA_S3_PREFIX still
+// refuses pending keys under the prefix.
+export function mediaHref(href: string, publicBase: string): boolean {
+  if (/[%\\\0?#]/.test(href)) return false;
+  let rest: string;
+  if (href.startsWith("/media/")) {
+    rest = href.slice("/media/".length);
+  } else if (publicBase !== "" && publicBase.endsWith("/") && href.startsWith(publicBase)) {
+    rest = href.slice(publicBase.length);
+  } else {
+    return false;
+  }
+  const segments = rest.split("/");
+  return segments.every((s) => s !== "" && s !== "." && s !== ".." && s.toLowerCase() !== "pending");
+}
 
 // The transforms the site's images use, as the front door checks them. The
 // endpoint applies the same rule itself, whatever path reached it.
-export function allowedTransform(params: URLSearchParams): boolean {
+export function allowedTransform(params: URLSearchParams, publicBase = mediaPublicBase): boolean {
   const names = [...params.keys()];
   if (names.length !== 4 || new Set(names).size !== 4) return false;
-  const href = params.get("href") ?? "";
   const width = params.get("w") ?? "";
-  const media = href.startsWith("/media/") && !href.startsWith("/media/pending/");
-  const publicMedia =
-    mediaPublicOrigin !== "" &&
-    href.startsWith(`${mediaPublicOrigin}/`) &&
-    !href.startsWith(`${mediaPublicOrigin}/pending/`);
   return (
-    (media || publicMedia) &&
+    mediaHref(params.get("href") ?? "", publicBase) &&
     imageWidths.map(String).includes(width) &&
     params.get("f") === "webp" &&
     params.get("q") === String(imageQuality)
