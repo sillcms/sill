@@ -3,6 +3,7 @@ import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
 import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
+import { showToast } from './toast';
 
 // requireSession is the session guard in routes/_app.tsx. Signed out, it
 // sends the editor to /login with href as the page to come back to.
@@ -13,6 +14,28 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
     if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
     throw err;
   }
+}
+
+// leaveExpiredSession sends the editor to /login when the session ends while
+// the admin is open, with the current page to come back to. An unsaved-changes
+// guard may hold the page: on "Stay" the editor can sign in from another tab,
+// which shares the cookie, and the editor's autosave retry then goes through.
+// The cached user goes only once the page is /login: removed while the shell
+// is still mounted, its useSuspenseQuery would refetch, get a 401 and throw to
+// the error screen, and the typed text with it. Already on /login, after
+// "Stay" and a manual sign-in visit, it only drops the cached user.
+export async function leaveExpiredSession(
+  router: {
+    state: { location: { href: string; pathname: string } };
+    navigate: (opts: { to: '/login'; search: { redirect?: string } }) => Promise<void>;
+  },
+  queryClient: QueryClient,
+): Promise<void> {
+  const removeSession = () => queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  if (router.state.location.pathname === '/login') return removeSession();
+  showToast('Your session ended. Sign in again to save your changes.');
+  await router.navigate({ to: '/login', search: loginSearch(router.state.location.href) });
+  if (router.state.location.pathname === '/login') removeSession();
 }
 
 // finishSignIn ends every sign-in route: password, two-step code and single
