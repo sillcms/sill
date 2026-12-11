@@ -172,7 +172,7 @@ export function reorderTerms(
 // The seo object to save from the edit form. Other robots directives
 // (nofollow, for one) are kept; only the noindex token is added or removed.
 export function termSeo(stored: TermSeo, values: { title: string; description: string; noindex: boolean }): TermSeo {
-  const robots = (stored.robots ?? '')
+  const robots = seoText(stored.robots)
     .split(',')
     .map((d) => d.trim())
     .filter((d) => d !== '' && d.toLowerCase() !== 'noindex');
@@ -181,5 +181,24 @@ export function termSeo(stored: TermSeo, values: { title: string; description: s
 }
 
 export function isNoindex(seo: TermSeo): boolean {
-  return (seo.robots ?? '').toLowerCase().includes('noindex');
+  return seoText(seo.robots).toLowerCase().includes('noindex');
+}
+
+// Older terms can hold a non-string SEO value; the form treats it as empty.
+export function seoText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+// The languages a selection can be translated into: the site's active
+// languages, less every language a selected term is already in.
+export function translateTargets(siteLangs: readonly string[], selectedLangs: readonly string[]): string[] {
+  const own = new Set(selectedLangs);
+  return siteLangs.filter((l) => !own.has(l));
+}
+
+// The selected ids still on the page, so a row deleted or merged on its own
+// drops out of the selection.
+export function presentIds(selected: readonly string[], rows: readonly Pick<AdminTerm, 'id'>[]): string[] {
+  const ids = new Set(rows.map((t) => t.id));
+  return selected.filter((id) => ids.has(id));
 }

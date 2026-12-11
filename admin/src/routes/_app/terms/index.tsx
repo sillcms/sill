@@ -2,11 +2,12 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { ArrowDown, ArrowUp, GitMerge, Languages, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
+import { siteQuery } from '../../../nav';
 import { slugify } from '../../../slug';
 import {
   type AdminTerm,
@@ -18,7 +19,9 @@ import {
   isNoindex,
   mergeTerm,
   moveTerms,
+  presentIds,
   reorderTerms,
+  seoText,
   type Taxonomy,
   TAXONOMIES,
   TERM_PAGE_SIZE,
@@ -27,6 +30,7 @@ import {
   termSeo,
   termTree,
   type TermRedirect,
+  translateTargets,
   updateTerm,
 } from '../../../terms';
 import { showToast } from '../../../toast';
@@ -81,18 +85,25 @@ function TermsPage() {
     placeholderData: keepPreviousData,
   });
   const known = useQuery(languagesQuery);
+  const site = useQuery(siteQuery);
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<Open>(null);
   // Selection belongs to the page on screen; a bulk request takes at most 100 ids.
-  const [selected, setSelected] = useState<string[]>([]);
+  const [picked, setSelected] = useState<string[]>([]);
 
   const rows = data?.data ?? [];
+  const selected = presentIds(picked, rows);
+  const chosen = new Set(selected);
+  // GET /languages is settings:manage only, so the targets come from the site's active languages.
+  const targets = translateTargets(
+    site.data?.languages.map((l) => l.code) ?? [],
+    rows.filter((t) => chosen.has(t.id)).map((t) => t.lang),
+  );
   const languages = languageList(known.data, rows.map((t) => t.lang).concat(search.lang ?? []));
   const label = LABELS[search.taxonomy];
   const tree = search.taxonomy === 'category' ? termTree(rows) : rows.map((term) => ({ term, depth: 0 }));
   // `move` orders one taxonomy and language, and a search shows only part of it.
   const moveLang = search.q ? undefined : search.lang;
-  const chosen = new Set(selected);
   const allOnPage = rows.length > 0 && rows.every((t) => chosen.has(t.id));
   const someOnPage = rows.some((t) => chosen.has(t.id));
 
@@ -110,6 +121,12 @@ function TermsPage() {
     meta: { errorMessage: 'Could not change the order. Try again.' },
     onSettled: () => queryClient.invalidateQueries({ queryKey: termKeys.lists() }),
   });
+  // The Move buttons are disabled while a move runs, which drops focus to the
+  // page; once the list is back, focus returns to the moved row.
+  const moved = move.isPending ? undefined : move.variables;
+  useEffect(() => {
+    if (moved) focusMoved(moved.id, moved.direction);
+  }, [moved]);
 
   const translate = useMutation({
     mutationFn: ({ ids, lang }: { ids: string[]; lang: string }) => bulkTranslateTerms(ids, lang),
@@ -179,13 +196,11 @@ function TermsPage() {
               </Button>
             }
           >
-            {languages
-              .filter((l) => l !== search.lang)
-              .map((l) => (
-                <MenuItem key={l} onClick={() => translate.mutate({ ids: selected, lang: l })}>
-                  {l.toUpperCase()}
-                </MenuItem>
-              ))}
+            {targets.map((l) => (
+              <MenuItem key={l} onClick={() => translate.mutate({ ids: selected, lang: l })}>
+                {l.toUpperCase()}
+              </MenuItem>
+            ))}
           </ActionMenu>
           <Button
             size="sm"
@@ -265,6 +280,7 @@ function TermsPage() {
                       <>
                         <IconButton
                           label={`Move ${term.name} up`}
+                          data-move={`${term.id}:up`}
                           disabled={move.isPending || !reorderTerms(rows, term.id, 'up')}
                           onClick={() => move.mutate({ id: term.id, direction: 'up', lang: moveLang })}
                         >
@@ -272,6 +288,7 @@ function TermsPage() {
                         </IconButton>
                         <IconButton
                           label={`Move ${term.name} down`}
+                          data-move={`${term.id}:down`}
                           disabled={move.isPending || !reorderTerms(rows, term.id, 'down')}
                           onClick={() => move.mutate({ id: term.id, direction: 'down', lang: moveLang })}
                         >
@@ -359,6 +376,16 @@ function TermsPage() {
   );
 }
 
+// Focuses the same Move button on the moved row, or its other Move button
+// when the row reached the end.
+function focusMoved(id: string, direction: 'up' | 'down') {
+  const other = direction === 'up' ? 'down' : 'up';
+  for (const d of [direction, other]) {
+    const button = document.querySelector<HTMLButtonElement>(`[data-move="${id}:${d}"]`);
+    if (button && !button.disabled) return button.focus();
+  }
+}
+
 function FormFooter({ form, label, busy }: { form: string; label: string; busy: boolean }) {
   return (
     <>
@@ -424,8 +451,8 @@ function TermForm({
       lang: term?.lang ?? defaultLang,
       parent_id: term?.parent_id ?? '',
       description: term?.description ?? '',
-      seo_title: term?.seo.title ?? '',
-      seo_description: term?.seo.description ?? '',
+      seo_title: seoText(term?.seo.title),
+      seo_description: seoText(term?.seo.description),
       noindex: term ? isNoindex(term.seo) : false,
     },
   });

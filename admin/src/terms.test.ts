@@ -3,14 +3,18 @@ import { expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
 import {
   type AdminTerm,
+  type TermSeo,
   bulkDeleteTerms,
   bulkTranslateTerms,
   fetchEveryTerm,
   isNoindex,
   moveTerms,
+  presentIds,
   reorderTerms,
+  seoText,
   termSeo,
   termTree,
+  translateTargets,
   withTags,
 } from './terms';
 
@@ -144,4 +148,30 @@ test('termSeo sets and clears noindex and keeps other robots directives', () => 
   expect(off).toEqual({ title: '', description: 'Cat description', robots: 'nofollow' });
   expect(isNoindex(off)).toBe(false);
   expect(termSeo({ robots: 'NoIndex' }, { title: '', description: '', noindex: true }).robots).toBe('noindex');
+});
+
+test('termSeo and isNoindex treat non-string legacy values as empty', () => {
+  const legacy = { title: 42, description: ['x'], robots: { noindex: true } } as unknown as TermSeo;
+  expect(isNoindex(legacy)).toBe(false);
+  expect(termSeo(legacy, { title: 'T', description: '', noindex: true })).toEqual({
+    title: 'T',
+    description: '',
+    robots: 'noindex',
+  });
+  expect(seoText(null)).toBe('');
+  expect(seoText('kept')).toBe('kept');
+});
+
+test('translateTargets offers the site languages less every selected term language', () => {
+  // An editor cannot read GET /languages; the site's active languages are the source.
+  expect(translateTargets(['en', 'de', 'fr'], ['en', 'en'])).toEqual(['de', 'fr']);
+  // On All languages a mixed selection never offers a term's own language.
+  expect(translateTargets(['en', 'de', 'fr'], ['en', 'de'])).toEqual(['fr']);
+  expect(translateTargets([], ['en'])).toEqual([]);
+});
+
+test('presentIds drops selected ids whose rows were deleted or merged', () => {
+  const rows = [term('a'), term('c')];
+  expect(presentIds(['a', 'b', 'c'], rows)).toEqual(['a', 'c']);
+  expect(presentIds(['b'], rows)).toEqual([]);
 });
