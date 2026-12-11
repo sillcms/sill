@@ -6,7 +6,7 @@ import { createQueryClient } from './query-client';
 import { RouteError } from './route-error';
 import { routeTree } from './routeTree.gen';
 import { installStaleChunkReload } from './stale-chunk';
-import { Toasts } from './toast';
+import { Toasts } from './Toasts';
 import './ui/fonts';
 import './ui/tokens.css';
 import './ui/ui.css';

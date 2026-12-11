@@ -24,7 +24,7 @@ import {
   Tag,
   Users,
 } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { logout, type User } from '../api';
 import { leaveAfterSignOut } from '../auth';
@@ -123,7 +123,10 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
   const type = entryId ? entry.data?.type : location.search.type;
-  const slots = { lead: leadSlot, crumb: crumbSlot, status: statusSlot, action: actionSlot };
+  const slots = useMemo(
+    () => ({ lead: leadSlot, crumb: crumbSlot, status: statusSlot, action: actionSlot }),
+    [leadSlot, crumbSlot, statusSlot, actionSlot],
+  );
 
   useEffect(() => {
     setDrawerOpen(false);
