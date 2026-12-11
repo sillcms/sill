@@ -9,6 +9,11 @@ export const mediaOrigin: string =
   typeof __CMS_MEDIA_ORIGIN__ === "string" ? __CMS_MEDIA_ORIGIN__ : "http://localhost:4321";
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
+// MEDIA_PUBLIC_URL with MEDIA_S3_PREFIX, ending in "/": a storage key appended
+// to it is that object's public URL, as the API builds it.
+declare const __CMS_MEDIA_PUBLIC_BASE__: string | undefined;
+export const mediaPublicBase: string =
+  typeof __CMS_MEDIA_PUBLIC_BASE__ === "string" ? __CMS_MEDIA_PUBLIC_BASE__ : "";
 
 // The only widths the front door lets the image endpoint make, so each image
 // has a fixed set of copies.
