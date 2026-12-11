@@ -1,10 +1,16 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 func TestGenerateTOTPCodeRFC6238(t *testing.T) {
@@ -76,7 +82,7 @@ func TestTOTPCipherRoundTripAndTamper(t *testing.T) {
 	if strings.Contains(encrypted, "JBSWY3DPEHPK3PXP") {
 		t.Fatal("ciphertext contains the plaintext secret")
 	}
-	plain, err := c.decrypt(encrypted)
+	plain, _, err := c.decrypt(encrypted)
 	if err != nil || plain != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("decrypt = %q, %v", plain, err)
 	}
@@ -84,16 +90,69 @@ func TestTOTPCipherRoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("other cipher: %v", err)
 	}
-	if _, err := other.decrypt(encrypted); err == nil {
+	if _, _, err := other.decrypt(encrypted); err == nil {
 		t.Fatal("different key decrypted the secret")
 	}
 	tampered := []byte(encrypted)
 	tampered[len(tampered)-2] ^= 1
-	if _, err := c.decrypt(string(tampered)); err == nil {
+	if _, _, err := c.decrypt(string(tampered)); err == nil {
 		t.Fatal("tampered ciphertext decrypted")
 	}
 	if _, err := newTOTPCipher(""); err == nil {
 		t.Fatal("empty encryption key accepted")
+	}
+}
+
+// sealWithLegacyKey seals plain the way two-factor secrets were sealed before
+// their key carried a purpose label: XChaCha20-Poly1305 under sha256(secret).
+func sealWithLegacyKey(t *testing.T, secret, plain string) string {
+	t.Helper()
+	key := sha256.Sum256([]byte(secret))
+	aead, err := chacha20poly1305.NewX(key[:])
+	if err != nil {
+		t.Fatalf("legacy cipher: %v", err)
+	}
+	nonce := make([]byte, chacha20poly1305.NonceSizeX)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatalf("nonce: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), nil))
+}
+
+func TestTwoFactorKeyIsLabelled(t *testing.T) {
+	const secret = "test-only shared key"
+	key := twoFactorKey(secret)
+	legacy := sha256.Sum256([]byte(secret))
+	if bytes.Equal(key, legacy[:]) {
+		t.Fatal("two-factor key is the unlabelled sha256 of the secret")
+	}
+	if bytes.Equal(key, RotationKey(secret)) {
+		t.Fatal("two-factor key equals the session-rotation key for the same secret")
+	}
+}
+
+func TestTOTPCipherOpensLegacyCiphertextAndSealsWithNewKey(t *testing.T) {
+	const secret = "test-only two-factor key"
+	c, err := newTOTPCipher(secret)
+	if err != nil {
+		t.Fatalf("newTOTPCipher: %v", err)
+	}
+	legacySealed := sealWithLegacyKey(t, secret, "JBSWY3DPEHPK3PXP")
+	plain, stale, err := c.decrypt(legacySealed)
+	if err != nil || plain != "JBSWY3DPEHPK3PXP" || !stale {
+		t.Fatalf("decrypt(legacy) = %q, stale %v, %v; want the secret, stale true", plain, stale, err)
+	}
+
+	sealed, err := c.encrypt("JBSWY3DPEHPK3PXP")
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	if _, stale, err := c.decrypt(sealed); err != nil || stale {
+		t.Fatalf("decrypt(new) stale %v, %v; want stale false", stale, err)
+	}
+	legacyOnly := &totpCipher{aead: c.legacy}
+	if _, _, err := legacyOnly.decrypt(sealed); err == nil {
+		t.Fatal("new ciphertext opened under the legacy key")
 	}
 }
 

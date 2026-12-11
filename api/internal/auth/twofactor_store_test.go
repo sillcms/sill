@@ -330,3 +330,99 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 		t.Fatalf("disable after clearing policy: %v", err)
 	}
 }
+
+func TestLegacySealedTOTPSecretOpensAndIsResealed(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	ctx := t.Context()
+	u := userWithTestPassword(t, pool, store, "legacy-key@example.test", RoleEditor)
+	enrollment, err := store.StartTwoFactorEnrollment(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("start enrollment: %v", err)
+	}
+	secret := enrollmentSecret(t, enrollment)
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+		t.Fatalf("complete enrollment: %v", err)
+	}
+	legacy := sealWithLegacyKey(t, "test-only two-factor key", secret)
+	if _, err := pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $2 WHERE user_id = $1`, u.ID, legacy); err != nil {
+		t.Fatalf("store legacy ciphertext: %v", err)
+	}
+
+	pending, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("login first step: %v", err)
+	}
+	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, nextCode(t, secret), false, LoginMetadata{}); err != nil {
+		t.Fatalf("code for a legacy-sealed secret: %v", err)
+	}
+
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT secret_ciphertext FROM user_totp WHERE user_id = $1`, u.ID).Scan(&stored); err != nil {
+		t.Fatalf("read ciphertext: %v", err)
+	}
+	if stored == legacy {
+		t.Fatal("secret still sealed under the legacy key after use")
+	}
+	plain, stale, err := store.totpCipher.decrypt(stored)
+	if err != nil || stale || plain != secret {
+		t.Fatalf("re-sealed secret: stale %v, %v; want it opened under the current key", stale, err)
+	}
+}
+
+func TestLegacyResealLostRaceStillAcceptsUnusedCode(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	ctx := t.Context()
+	u := userWithTestPassword(t, pool, store, "legacy-race@example.test", RoleEditor)
+	enrollment, err := store.StartTwoFactorEnrollment(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("start enrollment: %v", err)
+	}
+	secret := enrollmentSecret(t, enrollment)
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+		t.Fatalf("complete enrollment: %v", err)
+	}
+	// Clearing last_used_step leaves the previous and next steps unused, so
+	// both verifications below can succeed.
+	legacy := sealWithLegacyKey(t, "test-only two-factor key", secret)
+	if _, err := pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $2, last_used_step = NULL
+		WHERE user_id = $1`, u.ID, legacy); err != nil {
+		t.Fatalf("store legacy ciphertext: %v", err)
+	}
+
+	// The loser reads the legacy row, then the winner re-seals it before the
+	// loser's re-seal compare-and-set runs.
+	loser, err := store.totpRecord(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("read record: %v", err)
+	}
+	previous := codeAt(t, secret, testNow().Add(-30*time.Second))
+	if err := store.ConsumeTwoFactorCode(ctx, u.ID, previous, LoginMetadata{}); err != nil {
+		t.Fatalf("winning verification: %v", err)
+	}
+	if _, err := store.checkTOTPCode(ctx, u.ID, loser, nextCode(t, secret)); err != nil {
+		t.Fatalf("losing verification: %v", err)
+	}
+
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT secret_ciphertext FROM user_totp WHERE user_id = $1`, u.ID).Scan(&stored); err != nil {
+		t.Fatalf("read ciphertext: %v", err)
+	}
+	if stored == legacy {
+		t.Fatal("winning verification did not re-seal the secret")
+	}
+	if loser.secretCiphertext != stored {
+		t.Fatal("losing verification kept the legacy ciphertext; its compare-and-set can never match")
+	}
+	res, err := pool.Exec(ctx, `UPDATE user_totp SET last_used_step = last_used_step + 1
+		WHERE user_id = $1 AND enabled AND secret_ciphertext = $2`, u.ID, loser.secretCiphertext)
+	if err != nil {
+		t.Fatalf("compare-and-set: %v", err)
+	}
+	if res.RowsAffected() != 1 {
+		t.Fatalf("compare-and-set matched %d rows, want 1", res.RowsAffected())
+	}
+}
