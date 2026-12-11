@@ -173,7 +173,7 @@ func scopedToken(t *testing.T, pool *pgxpool.Pool, role auth.Role, scope auth.Ca
 	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 	digest := sha256.Sum256([]byte(verifier))
 	store := auth.NewStore(pool)
-	code, err := store.CreateAuthorizationCode(t.Context(), &auth.User{ID: id, Role: role}, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	code, err := store.CreateAuthorizationCode(t.Context(), &auth.User{ID: id, Role: role}, uuid.Nil, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
 	if err != nil {
 		t.Fatal(err)
 	}

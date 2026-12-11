@@ -3826,7 +3826,7 @@ export interface components {
             breach_check: boolean;
             /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
             block_site_name: boolean;
-            /** @description Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
             lockout_attempts: number;
             /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
             lockout_minutes: number;
@@ -3842,7 +3842,7 @@ export interface components {
             breach_check: boolean;
             /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
             block_site_name?: boolean;
-            /** @description Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
             lockout_attempts?: number;
             /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
             lockout_minutes?: number;

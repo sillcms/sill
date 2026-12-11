@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base32"
@@ -279,6 +281,73 @@ func TestLoginRateLimitUsesForwardedClientBehindTrustedProxy(t *testing.T) {
 	}
 	if got := attempt("203.0.113.2", 21); got != http.StatusUnauthorized {
 		t.Fatalf("second client behind the same proxy = %d, want 401", got)
+	}
+}
+
+// loginFrom signs in through a trusted proxy that forwards client.
+func loginFrom(t *testing.T, app *fiber.App, client, email, password string) int {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"email": email, "password": password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/session", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.Header.Set("X-Forwarded-For", client)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func newProxiedApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
+	t.Helper()
+	trusted, err := sitecache.ParseTrustedProxies([]string{"0.0.0.0/32"}) // app.Test connects from 0.0.0.0
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newApp(t, func(d *httpapi.Deps) { d.TrustedProxies = trusted })
+}
+
+// A stranger who keeps the per-email limit full from their own address must
+// not keep the owner, signing in from elsewhere with the right password, out.
+func TestLoginEmailLimitCountsEachClientSeparately(t *testing.T) {
+	app, pool := newProxiedApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	for i := range 10 {
+		if got := loginFrom(t, app, "203.0.113.1", "owner@example.test", "wrong password!!"); got != http.StatusUnauthorized {
+			t.Fatalf("stranger attempt %d = %d, want 401", i+1, got)
+		}
+	}
+	if got := loginFrom(t, app, "203.0.113.1", "owner@example.test", sessionPassword); got != http.StatusTooManyRequests {
+		t.Fatalf("stranger's 11th attempt = %d, want 429", got)
+	}
+	if got := loginFrom(t, app, "198.51.100.7", "owner@example.test", sessionPassword); got != http.StatusOK {
+		t.Fatalf("owner from another address = %d, want 200", got)
+	}
+}
+
+// An IPv6 client can pick a fresh address in its /64 for every guess; the
+// password lockout counts the /64, as the rate limiter does.
+func TestPasswordLockoutFoldsIPv6ToItsPrefix(t *testing.T) {
+	app, pool := newProxiedApp(t)
+	personWithPassword(t, pool, "v6@example.test")
+	if _, err := pool.Exec(context.Background(), `UPDATE password_policy SET lockout_attempts = 3, lockout_minutes = 15 WHERE id`); err != nil {
+		t.Fatal(err)
+	}
+	for i, client := range []string{"2001:db8:1:1::1", "2001:db8:1:1::2", "2001:db8:1:1::3"} {
+		if got := loginFrom(t, app, client, "v6@example.test", "wrong password!!"); got != http.StatusUnauthorized {
+			t.Fatalf("guess %d from %s = %d, want 401", i+1, client, got)
+		}
+	}
+	if got := loginFrom(t, app, "2001:db8:1:1::4", "v6@example.test", sessionPassword); got != http.StatusTooManyRequests {
+		t.Fatalf("fresh address in the same /64 = %d, want 429 (locked)", got)
+	}
+	if got := loginFrom(t, app, "2001:db8:1:2::1", "v6@example.test", sessionPassword); got != http.StatusOK {
+		t.Fatalf("address in another /64 = %d, want 200", got)
 	}
 }
 

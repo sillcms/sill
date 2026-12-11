@@ -14,7 +14,7 @@ func TestReadTokenCallsOnlyReadOnlyTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	plaintext, _, err := server.auth.IssueToken(t.Context(), user.ID, auth.NewToken{Name: "reader", Access: auth.AccessRead})
+	plaintext, _, err := server.auth.IssueToken(t.Context(), user.ID, auth.Credential{}, auth.NewToken{Name: "reader", Access: auth.AccessRead})
 	if err != nil {
 		t.Fatalf("issue token: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestScopedTokenToolsFollowScopes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	plaintext, _, err := server.auth.IssueToken(t.Context(), user.ID, auth.NewToken{
+	plaintext, _, err := server.auth.IssueToken(t.Context(), user.ID, auth.Credential{}, auth.NewToken{
 		Name: "entries only", Scopes: []string{string(auth.CapEntriesRead)},
 	})
 	if err != nil {

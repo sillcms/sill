@@ -49,7 +49,7 @@ type OwnedToken struct {
 // database only receives the token's SHA-256 hash. Scopes must be
 // capabilities the owner's role has now; Has also intersects them with the
 // role on every request, so a later demotion still narrows the token.
-func (s *Store) IssueToken(ctx context.Context, userID uuid.UUID, spec NewToken) (string, Token, error) {
+func (s *Store) IssueToken(ctx context.Context, userID uuid.UUID, via Credential, spec NewToken) (string, Token, error) {
 	spec.Name = strings.TrimSpace(spec.Name)
 	if err := validTokenName(spec.Name); err != nil {
 		return "", Token{}, err
@@ -77,6 +77,9 @@ func (s *Store) IssueToken(ctx context.Context, userID uuid.UUID, spec NewToken)
 		token     Token
 	}
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (issued, error) {
+		if err := holdSignIns(ctx, tx, userID, via); err != nil {
+			return issued{}, err
+		}
 		var role string
 		err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, userID).Scan(&role)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -127,6 +130,10 @@ func (s *Store) RotateToken(ctx context.Context, userID, tokenID uuid.UUID) (str
 		token     Token
 	}
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (issued, error) {
+		// A revocation also deletes tokenID, so the DELETE below finds it gone.
+		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
+			return issued{}, err
+		}
 		old, err := scanToken(tx.QueryRow(ctx, `DELETE FROM api_tokens WHERE id = $1 AND user_id = $2
 			RETURNING `+tokenCols, tokenID, userID))
 		if err != nil {

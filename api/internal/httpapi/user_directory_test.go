@@ -112,7 +112,7 @@ func TestUserDirectoryFiltersAndCounts(t *testing.T) {
 
 func TestUserDirectoryWithUsersManageOnlyToken(t *testing.T) {
 	app, pool := newApp(t)
-	scoped, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"),
+	scoped, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"), auth.Credential{},
 		auth.NewToken{Name: "users only", Access: auth.AccessRead, Scopes: []string{string(auth.CapUsersManage)}})
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestDeactivateRevokesAccessAndKeepsContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scopedToken, _, err := auth.NewStore(pool).IssueToken(t.Context(), userID,
+	scopedToken, _, err := auth.NewStore(pool).IssueToken(t.Context(), userID, auth.Credential{},
 		auth.NewToken{Name: "scoped", Access: auth.AccessRead, Scopes: []string{string(auth.CapEntriesRead)}})
 	if err != nil {
 		t.Fatal(err)

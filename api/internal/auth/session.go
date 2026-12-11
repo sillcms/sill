@@ -57,6 +57,10 @@ type Session struct {
 // LoginMetadata is request metadata recorded on a session or login attempt.
 type LoginMetadata struct {
 	IPAddress string
+	// ClientKey groups addresses one client controls (sitecache.ClientKey: the
+	// IPv6 /64). The password lockout counts failures per email and ClientKey.
+	// Empty means IPAddress.
+	ClientKey string
 	UserAgent string
 }
 
@@ -127,9 +131,16 @@ func validHex64(s string) bool {
 
 func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
 	in.IPAddress = strings.TrimSpace(in.IPAddress)
+	in.ClientKey = strings.TrimSpace(in.ClientKey)
 	in.UserAgent = strings.TrimSpace(in.UserAgent)
 	if utf8.RuneCountInString(in.IPAddress) > 100 {
 		in.IPAddress = string([]rune(in.IPAddress)[:100])
+	}
+	if in.ClientKey == "" {
+		in.ClientKey = in.IPAddress
+	}
+	if utf8.RuneCountInString(in.ClientKey) > 100 {
+		in.ClientKey = string([]rune(in.ClientKey)[:100])
 	}
 	if utf8.RuneCountInString(in.UserAgent) > 512 {
 		in.UserAgent = string([]rune(in.UserAgent)[:512])
@@ -168,7 +179,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
-	locked, err := s.lockedOut(ctx, email, meta.IPAddress)
+	locked, err := s.lockedOut(ctx, email, meta.ClientKey)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -295,8 +306,8 @@ func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string
 }
 
 func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
-	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, user_agent, method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, uuid.New(), userID, email, success, meta.IPAddress, meta.UserAgent, method)
+	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, uuid.New(), userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method)
 	return err
 }
 

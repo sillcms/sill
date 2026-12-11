@@ -10,21 +10,21 @@ import (
 )
 
 // lockedOut reports whether the email has failed enough password sign-ins
-// from ipAddress since its last success there, within the lockout window, to
-// be held back. Failures count per email and client address, so an attacker
+// from clientKey since its last success there, within the lockout window, to
+// be held back. Failures count per email and client key (LoginMetadata), so an attacker
 // who knows an administrator's email can only lock out their own address, not
 // the administrator's. Unknown addresses lock too, so the reply does not reveal
 // which emails have accounts.
-func (s *Store) lockedOut(ctx context.Context, email, ipAddress string) (bool, error) {
+func (s *Store) lockedOut(ctx context.Context, email, clientKey string) (bool, error) {
 	var locked bool
 	err := s.pool.QueryRow(ctx, `SELECT count(*) >= p.lockout_attempts
 		FROM password_policy p
-		JOIN login_history h ON h.email = $1 AND h.ip_address = $2 AND NOT h.success AND h.method = 'password'
+		JOIN login_history h ON h.email = $1 AND h.client_key = $2 AND NOT h.success AND h.method = 'password'
 			AND h.created_at > now() - make_interval(mins => p.lockout_minutes)
 			AND h.created_at > COALESCE((SELECT max(ok.created_at) FROM login_history ok
-				WHERE ok.email = $1 AND ok.ip_address = $2 AND ok.success), '-infinity')
+				WHERE ok.email = $1 AND ok.client_key = $2 AND ok.success), '-infinity')
 		WHERE p.id AND p.lockout_attempts > 0
-		GROUP BY p.lockout_attempts`, email, ipAddress).Scan(&locked)
+		GROUP BY p.lockout_attempts`, email, clientKey).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -35,7 +35,16 @@ func (s *Store) lockedOut(ctx context.Context, email, ipAddress string) (bool, e
 // in without the password: OAuth codes and tokens, personal API tokens,
 // passkeys and outstanding reset links. A password change or reset runs it so
 // someone who knew the old password keeps no way back in.
+//
+// It locks the user's row first. Every path that issues one of these
+// credentials takes a share lock on that row (holdSignIns), so issuance and
+// revocation run one after the other: a revocation waits for an issuance in
+// flight and then deletes what it created, and an issuance that waited for a
+// revocation sees it.
 func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
 	for _, table := range []string{
 		"oauth_authorization_codes",
 		"oauth_access_tokens",
@@ -47,6 +56,43 @@ func revokeSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Credential is what authenticated a request: a browser session or a personal
+// API token. The zero value is a trusted caller, such as the command line.
+type Credential struct {
+	SessionID uuid.UUID
+	TokenID   uuid.UUID
+}
+
+// holdSignIns must be the first statement of a transaction that issues a
+// credential for userID: an OAuth code or token, an API token or a passkey. It
+// takes a share lock on the user's row, which waits for a password change or
+// reset in flight (see revokeSignIns). Under READ COMMITTED the transaction's
+// later statements then see what that revocation deleted, including via. It
+// returns ErrInvalidToken when via no longer exists, so a session or token
+// revoked while its request ran cannot mint a replacement.
+func holdSignIns(ctx context.Context, tx pgx.Tx, userID uuid.UUID, via Credential) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return err
+	}
+	if via == (Credential{}) {
+		return nil
+	}
+	var valid bool
+	err := tx.QueryRow(ctx, `SELECT
+		($2 = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (
+			SELECT 1 FROM admin_sessions WHERE id = $2 AND user_id = $1 AND expires_at > now()))
+		AND ($3 = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (
+			SELECT 1 FROM api_tokens WHERE id = $3 AND user_id = $1 AND (expires_at IS NULL OR expires_at > now())))`,
+		userID, via.SessionID, via.TokenID).Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrInvalidToken
 	}
 	return nil
 }

@@ -38,17 +38,18 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		email := strings.ToLower(strings.TrimSpace(in.Email))
-		ip := rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))
+		client := sitecache.ClientKey(c, d.TrustedProxies)
+		ip := rateLimit(perIP, client)
 		if !ip.decision.Allowed {
 			return allow(c, ip)
 		}
-		if err := allow(c, ip, rateLimit(perEmail, email)); err != nil {
+		// Keyed by client as well as email, so a stranger's failed guesses do
+		// not hold the account's owner back from another address.
+		emailKey := email + " " + client
+		if err := allow(c, ip, rateLimit(perEmail, emailKey)); err != nil {
 			return err
 		}
-		result, err := d.Auth.Login(c.Context(), email, in.Password, auth.LoginMetadata{
-			IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
-			UserAgent: c.Get(fiber.HeaderUserAgent),
-		})
+		result, err := d.Auth.Login(c.Context(), email, in.Password, loginMetadata(c, d))
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid email or password")
 		}
@@ -58,7 +59,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		perEmail.Reset(email)
+		perEmail.Reset(emailKey)
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
 		if result.SecondFactor != "" {
@@ -118,10 +119,7 @@ func registerLoginRoutes(app *fiber.App, d Deps) {
 				code = in.RecoveryCode
 				recovery = true
 			}
-			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, auth.LoginMetadata{
-				IPAddress: sitecache.ClientIP(c, d.TrustedProxies),
-				UserAgent: c.Get(fiber.HeaderUserAgent),
-			})
+			result, err := d.Auth.CompleteTwoFactorLogin(c.Context(), cookie, code, recovery, loginMetadata(c, d))
 			if errors.Is(err, auth.ErrInvalidTwoFactorCode) {
 				return fiber.NewError(fiber.StatusUnauthorized, "invalid two-step verification code")
 			}

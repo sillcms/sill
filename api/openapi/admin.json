@@ -13926,7 +13926,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "description": "Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+            "description": "Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
           },
           "lockout_minutes": {
             "type": "integer",
@@ -13971,7 +13971,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "description": "Failed password sign-ins for one email from one client address, since its last success from that address, that hold back further sign-ins from it with 429; other addresses can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
+            "description": "Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way"
           },
           "lockout_minutes": {
             "type": "integer",

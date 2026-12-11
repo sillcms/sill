@@ -47,7 +47,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if len(c.Body()) == 0 {
 			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
 		}
-		userID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), reauthenticationMetadata(c, d))
+		userID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), loginMetadata(c, d))
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
 			return tooManyTwoFactorAttempts(c)
 		}
@@ -55,7 +55,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		perUser.Reset(userID.String())
-		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, reauthenticationMetadata(c, d))
+		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, loginMetadata(c, d))
 		if err != nil {
 			return passkeyHTTPError(err)
 		}
@@ -103,7 +103,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
 			return err
 		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
 			return err
 		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
 		if err != nil {
 			return err
 		}

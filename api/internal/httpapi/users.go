@@ -228,7 +228,7 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		plaintext, tok, err := d.Auth.IssueToken(c.Context(), u.ID, auth.NewToken{
+		plaintext, tok, err := d.Auth.IssueToken(c.Context(), u.ID, requestCredential(c), auth.NewToken{
 			Name: in.Name, ExpiresAt: in.ExpiresAt, Access: in.Access, Scopes: in.Scopes,
 		})
 		if err != nil {
@@ -285,6 +285,17 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 
 // unscopedUser returns the caller for a route that hands out a token secret.
 // A scoped token could otherwise obtain a token with more than its own scopes.
+// requestCredential is the session or API token that authenticated c.
+func requestCredential(c fiber.Ctx) auth.Credential {
+	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
+		return auth.Credential{SessionID: sess.ID}
+	}
+	if tok, ok := auth.TokenFromContext(c); ok && tok != nil {
+		return auth.Credential{TokenID: tok.ID}
+	}
+	return auth.Credential{}
+}
+
 func unscopedUser(c fiber.Ctx) (*auth.User, error) {
 	u, _ := auth.UserFromContext(c)
 	if u.Scopes != nil {

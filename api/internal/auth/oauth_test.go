@@ -42,7 +42,7 @@ func TestOAuthCodeIsSingleUseAndScoped(t *testing.T) {
 	if err := store.ConsumeOAuthState(t.Context(), user, sessionID, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge, csrf); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("second state consumption error = %v, want ErrInvalidToken", err)
 	}
-	code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
 	if err != nil {
 		t.Fatalf("create authorization code: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestOAuthCodeIsSingleUseAndScoped(t *testing.T) {
 	if _, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, "https://agent.example/callback", verifier); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("second code exchange error = %v, want ErrInvalidToken", err)
 	}
-	secondCode, err := store.CreateAuthorizationCode(t.Context(), user, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
+	secondCode, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
 	if err != nil {
 		t.Fatalf("create second authorization code: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestOAuthRefreshReuseRevokesNewestToken(t *testing.T) {
 	user := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 	digest := sha256.Sum256([]byte(verifier))
-	code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, redirectURI, []string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, []string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestOAuthReplayedCodeRevokesIssuedTokens(t *testing.T) {
 	digest := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
 	scopes := []string{string(auth.CapEntriesRead)}
-	code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, redirectURI, scopes, challenge)
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, scopes, challenge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestOAuthReplayedCodeRevokesIssuedTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherCode, err := store.CreateAuthorizationCode(t.Context(), user, clientID, redirectURI, scopes, challenge)
+	otherCode, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, scopes, challenge)
 	if err != nil {
 		t.Fatal(err)
 	}

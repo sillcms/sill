@@ -302,17 +302,22 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		transports = append(transports, string(transport))
 	}
 	p := Passkey{Name: name, BackupEligible: cred.Flags.BackupEligible, BackupState: cred.Flags.BackupState, Transports: transports}
-	err = s.pool.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO passkey_credentials (id, user_id, rp_id, credential_id, public_key,
 		attestation_type, attestation_format, transports, aaguid, attachment, sign_count, flags,
 		backup_eligible, backup_state, name)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 		WHERE (SELECT count(*) FROM passkey_credentials WHERE user_id = $2 AND rp_id = $3) < $16
 		ON CONFLICT (rp_id, credential_id) DO NOTHING
 		RETURNING id, created_at`,
-		uuid.New(), userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
-		transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
-		int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
-		Scan(&p.ID, &p.CreatedAt)
+			uuid.New(), userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
+			transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
+			int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
+			Scan(&p.ID, &p.CreatedAt)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		var duplicate bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM passkey_credentials WHERE rp_id = $1 AND credential_id = $2)`,
