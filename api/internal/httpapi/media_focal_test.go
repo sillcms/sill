@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -235,6 +237,15 @@ func TestMediaUsage(t *testing.T) {
 		t.Errorf("editor usage = %+v, hidden %d; want every entry and none hidden", uses, hidden)
 	}
 
+	// A token scoped to media only can't read entries, so it sees none, even
+	// its own user's.
+	mediaOnlyID := testdb.User(t, pool, "author")
+	mediaOnly := scopedOAuthToken(t, pool, mediaOnlyID, auth.RoleAuthor, auth.CapMediaUpload)
+	insert("media-only-own", "draft", imageBody, "{}", mediaOnlyID)
+	if uses, hidden := usage(mediaOnly, item.ID); len(uses) != 0 || hidden != len(want)+2 {
+		t.Errorf("media-only token usage = %+v, hidden %d; want none visible and %d hidden", uses, hidden, len(want)+2)
+	}
+
 	if got, hidden := usage(author, unused.ID); len(got) != 0 || hidden != 0 {
 		t.Fatalf("unused file usage = %+v hidden %d, want none", got, hidden)
 	}
@@ -251,4 +262,27 @@ func ownerToken(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) string {
 		t.Fatal(err)
 	}
 	return token
+}
+
+// scopedOAuthToken issues an OAuth access token for userID that carries only
+// the given scope.
+func scopedOAuthToken(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, role auth.Role, scope auth.Capability) string {
+	t.Helper()
+	clientID := "media-client-" + uuid.NewString()
+	redirectURI := "https://agent.example/callback"
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Media', $2)`, clientID, []string{redirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	digest := sha256.Sum256([]byte(verifier))
+	store := auth.NewStore(pool)
+	code, err := store.CreateAuthorizationCode(t.Context(), &auth.User{ID: userID, Role: role}, clientID, redirectURI, []string{string(scope)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, redirectURI, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return grant.AccessToken
 }

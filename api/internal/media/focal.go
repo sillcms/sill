@@ -95,8 +95,9 @@ type Usage struct {
 // as their share image, most recently changed first. Slot is "cover", "body"
 // or "share image", the first that applies. It reads each entry's saved
 // draft as well as its live row, so an edit saved but not yet published
-// counts. Entries the user may not open in the admin (auth.CanAccessEntry)
-// are left out of Uses and counted in Hidden.
+// counts. Entries the user may not open in the admin (auth.CanAccessEntry),
+// and every entry when the user lacks entries:read, are left out of Uses and
+// counted in Hidden.
 func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage, error) {
 	var key string
 	err := s.pool.QueryRow(ctx, `SELECT storage_key FROM media WHERE id=$1 AND status='live'`, id).Scan(&key)
@@ -107,9 +108,12 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 		return Usage{}, err
 	}
 	path := "/media/" + key
-	editAny := user != nil && user.Has(auth.CapEntriesEditAny)
+	// A caller without entries:read, such as a token scoped to media only,
+	// sees every use as hidden: the entry API would not show it these entries.
+	canRead := user != nil && user.Has(auth.CapEntriesRead)
+	editAny := canRead && user.Has(auth.CapEntriesEditAny)
 	var userID uuid.UUID
-	if user != nil {
+	if canRead {
 		userID = user.ID
 	}
 	// Visible rows sort first, and the window count runs before LIMIT, so the

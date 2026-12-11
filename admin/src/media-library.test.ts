@@ -93,7 +93,8 @@ test('the delete warning never calls unknown usage unused', () => {
 
 test('cached usage is unknown while it refetches (#283 review)', () => {
   const cached = { data: [], hidden: 0 };
-  expect(knownUsage({ data: cached, isFetching: true })).toBeUndefined();
-  expect(deleteWarning(knownUsage({ data: cached, isFetching: true }))).not.toContain('No entry uses');
-  expect(knownUsage({ data: cached, isFetching: false })).toBe(cached);
+  expect(knownUsage({ data: cached, isFetching: true, isError: false })).toBeUndefined();
+  expect(deleteWarning(knownUsage({ data: cached, isFetching: true, isError: false }))).not.toContain('No entry uses');
+  expect(knownUsage({ data: cached, isFetching: false, isError: true })).toBeUndefined();
+  expect(knownUsage({ data: cached, isFetching: false, isError: false })).toBe(cached);
 });

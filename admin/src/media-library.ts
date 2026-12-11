@@ -92,10 +92,10 @@ export function usageSummary(count: number): string {
   return `Used in ${count} ${count === 1 ? 'place' : 'places'}`;
 }
 
-// The usage the panel may trust: none while a fetch is in flight, because the
-// cached answer may predate an entry that now uses the file.
-export function knownUsage(q: { data: MediaUsage | undefined; isFetching: boolean }): MediaUsage | undefined {
-  return q.isFetching ? undefined : q.data;
+// The usage the panel may trust: none while a fetch is in flight or after one
+// failed, because the cached answer may predate an entry that now uses the file.
+export function knownUsage(q: { data: MediaUsage | undefined; isFetching: boolean; isError: boolean }): MediaUsage | undefined {
+  return q.isFetching || q.isError ? undefined : q.data;
 }
 
 // The delete confirmation's warning. Usage that is loading, refetching or
