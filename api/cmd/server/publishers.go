@@ -52,8 +52,14 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 		if pool != nil {
 			// An unreadable flag purges: a needless purge is only slower.
 			if on, err := sitesettings.CDNPurgeEnabled(ctx, pool); err == nil && !on {
-				slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
-				return nil
+				// Deleted or replaced media still go: the CDN keeps a public
+				// image for a year, and Clear cache does not reach it.
+				event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool { return !strings.HasPrefix(tag, "media:") })
+				if len(event.Tags) == 0 {
+					slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
+					return nil
+				}
+				return cdn.Publish(ctx, event)
 			}
 		}
 		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)

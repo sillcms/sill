@@ -198,6 +198,12 @@ func TestCDNPublisherSkipsPurgeWhenTurnedOff(t *testing.T) {
 	if hits != 1 {
 		t.Fatalf("purges with purging off = %d, want still 1", hits)
 	}
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "media:2"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if hits != 2 {
+		t.Fatalf("purges of a changed image with purging off = %d, want 2", hits)
+	}
 }
 
 func TestCDNConnectionTestSendsOneUnusedItem(t *testing.T) {

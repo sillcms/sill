@@ -144,7 +144,7 @@ function CachePage() {
             </div>
             {data.cdn.configured && (
               <div className="pg-dl-row">
-                <dt>Last purge</dt>
+                <dt>Last publish</dt>
                 <dd>
                   {purgeStatusLabel(data.cdn.last_purge)}
                   {data.cdn.last_purge && (
@@ -171,7 +171,7 @@ function CachePage() {
               {!data.cdn.enabled && (
                 <p className="pg-note">
                   Pages that change while purging is off stay cached at the CDN until they expire. Clear the cache
-                  after turning it back on.
+                  after turning it back on. Deleted or replaced images are still purged.
                 </p>
               )}
             </>
