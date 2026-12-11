@@ -146,8 +146,7 @@ A sensitive pull request also needs a security check that names the head commit 
 the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
 succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
 that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
-check adds to the review in rule 3 and never replaces it, because a Claude check of Claude-built
-code is not from another family. As with owner decisions, a member's account that an agent uses
+check adds to the review in rule 3 and never replaces it, whoever built the code. As with owner decisions, a member's account that an agent uses
 can post or trim a block; the policy doesn't guard against that.
 
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
@@ -189,7 +188,9 @@ not the owner from an agent: an agent posting with a member's account passes it 
 Three subagents in `.claude/agents/` work under the same rules and none of them merges, approves or
 spends: `security-lead` writes the security check for sensitive pull requests, `qa-lead` walks an
 issue's acceptance checks in a browser before merge, and `product-manager` sizes issues, writes
-their specs and splits scope, sending scope calls it can't settle to the `cto` subagent.
+their specs, splits scope and proposes the build order in the pinned "Build order" issue. It sends
+scope and order calls the precedents don't settle to the `cto` subagent, never closes an issue, and
+never writes as the owner.
 
 ## Precedents
 
