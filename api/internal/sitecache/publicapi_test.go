@@ -77,17 +77,21 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	if values := header.Values("Link"); len(values) != 1 || values[0] != publicAPIDiscoveryLink {
 		t.Fatalf("Link headers = %v", values)
 	}
+
+	// The credentialed response was not stored, so the first anonymous
+	// request renders again; the one after it is a cache hit.
+	for range 2 {
+		status, header, body = request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK || !strings.Contains(string(body), `"upstream":2`) {
+			t.Fatalf("anonymous response = %d %s", status, body)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("upstream hits = %d, want 2", hits.Load())
+	}
 	etag := header.Get("ETag")
 	if etag == "" {
 		t.Fatal("missing ETag")
-	}
-
-	status, _, body = request(t, app, http.MethodGet, path, headers)
-	if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
-		t.Fatalf("cached response = %d %s", status, body)
-	}
-	if hits.Load() != 1 {
-		t.Fatalf("upstream hits = %d, want 1", hits.Load())
 	}
 	if sawCredentials.Load() {
 		t.Fatal("visitor Cookie or Authorization reached the API origin")
@@ -100,8 +104,8 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	if got := header.Get("Cache-Control"); got != publicAPICacheControl {
 		t.Fatalf("Cache-Control = %q, want %q", got, publicAPICacheControl)
 	}
-	if hits.Load() != 1 {
-		t.Fatalf("conditional upstream hits = %d, want 1", hits.Load())
+	if hits.Load() != 2 {
+		t.Fatalf("conditional upstream hits = %d, want 2", hits.Load())
 	}
 
 	status, header, _ = request(t, app, http.MethodOptions, path, nil)

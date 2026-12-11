@@ -1,34 +1,90 @@
 package sitecache
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 
 	"gocms/api/internal/auth"
 )
 
 const privateCacheControl = "private, no-store"
 
-// privateResponses makes every response to a request that carries a session
-// cookie, an Authorization header or a preview token private, whatever the
-// route or the upstream set, so no browser or CDN keeps a copy and no CDN can
-// file it under a purge tag. It runs before the recoverer so a panic's 500 is
-// covered too.
-func privateResponses(cdnTagHeader string) fiber.Handler {
-	return func(c fiber.Ctx) error {
-		private := c.Cookies(auth.SessionCookieName) != "" || c.Get(fiber.HeaderAuthorization) != "" ||
-			strings.HasPrefix(c.Path(), "/preview/")
-		err := c.Next()
-		if private {
-			header := &c.Response().Header
-			header.Set(fiber.HeaderCacheControl, privateCacheControl)
-			for _, name := range []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", cdnTagHeader} {
-				if name != "" {
-					header.Del(name)
-				}
+// privateRequestKey is the request user value that marks a request as private:
+// it carries a credential or a preview token. It is set before any handler
+// runs, so every page cache write can see it.
+const privateRequestKey = "sitecache.private"
+
+// privateBoundary wraps the server's request handler, outside Fiber, so it also
+// covers responses Fiber writes before routing (a 501 for an unknown method).
+// A request that carries a session cookie or an Authorization header, even an
+// empty one, is marked private before Fiber sees it; markPreview adds preview
+// paths once Fiber has normalized the path. Every response to a private request
+// gets Cache-Control: private, no-store and loses its CDN cache headers,
+// whatever the route, the renderer or the error handler set, so no browser or
+// CDN keeps a copy and no CDN can file it under a purge tag.
+func privateBoundary(next fasthttp.RequestHandler, cdnTagHeader string) fasthttp.RequestHandler {
+	return func(ctx *fasthttp.RequestCtx) {
+		if hasCredentials(&ctx.Request.Header) {
+			ctx.SetUserValue(privateRequestKey, true)
+		}
+		next(ctx)
+		if marked, _ := ctx.UserValue(privateRequestKey).(bool); !marked {
+			return
+		}
+		header := &ctx.Response.Header
+		for _, name := range []string{"Cache-Tag", "CDN-Cache-Control", "Surrogate-Key", cdnTagHeader} {
+			if name != "" {
+				header.Del(name)
 			}
 		}
-		return err
+		header.Set(fiber.HeaderCacheControl, privateCacheControl)
 	}
+}
+
+// hasCredentials reports whether the request carries an Authorization header
+// or a session cookie. Presence counts, not value: an empty field still marks
+// the request as one a browser sent with credentials.
+func hasCredentials(h *fasthttp.RequestHeader) bool {
+	for key := range h.All() {
+		if bytes.EqualFold(key, []byte(fiber.HeaderAuthorization)) {
+			return true
+		}
+	}
+	for key, value := range h.Cookies() {
+		// A cookie without "=" parses as a value with an empty name.
+		if string(key) == auth.SessionCookieName || (len(key) == 0 && string(value) == auth.SessionCookieName) {
+			return true
+		}
+	}
+	return false
+}
+
+// markPreview marks a request whose path the router would send to
+// /preview/:token: Fiber matches routes case-insensitively, ignores trailing
+// slashes and needs a nonempty token with no slash in it.
+func markPreview(c fiber.Ctx) error {
+	path := strings.TrimRight(strings.ToLower(c.Path()), "/")
+	if token, ok := strings.CutPrefix(path, "/preview/"); ok && token != "" && !strings.Contains(token, "/") {
+		c.RequestCtx().SetUserValue(privateRequestKey, true)
+	}
+	return c.Next()
+}
+
+// privateRequest reports whether the request is private. The page cache must
+// not store a response to it, even one rendered without the credentials.
+func privateRequest(c fiber.Ctx) bool {
+	marked, _ := c.RequestCtx().UserValue(privateRequestKey).(bool)
+	return marked
+}
+
+// store writes entry to the page cache unless the request is private, so a
+// response to a signed-in or token request is never served to a visitor.
+func (d *frontDoor) store(c fiber.Ctx, key string, entry Entry) {
+	if privateRequest(c) {
+		return
+	}
+	_ = d.cache.Set(requestContext(c), key, entry)
 }
