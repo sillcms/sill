@@ -84,10 +84,11 @@
 
 .el-selbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
   min-height: 40px;
-  padding: 0 var(--sp-8) 0 var(--sp-12);
+  padding: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-12);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--muted);
@@ -429,4 +430,30 @@
   .el .ui-pager {
     padding-top: var(--sp-8);
   }
+}
+
+.el-bulk-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--mut);
+}
+
+.el-tag-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 240px;
+}
+
+.el-tag-pop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.el-tag-pop p {
+  margin: 4px;
+  color: var(--mut);
+  font-size: var(--text-sm);
 }
