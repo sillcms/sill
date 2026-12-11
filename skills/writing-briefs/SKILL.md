@@ -20,7 +20,7 @@ A brief written by hand goes out with the wrong issue number, lines left over fr
 | --- | --- | --- |
 | Build an issue from `main` | `templates/build.md` | a builder agent |
 | Fix the blocking findings of a review | `templates/fix-round.md` | a fresh builder agent, with the original brief and the last report |
-| Check a new head against the earlier review | `templates/re-review.md` | a reviewer from another model family |
+| Check a new head against the earlier review | `templates/re-review.md` | the reviewer merge rule 3 in `docs/decision-policy.md` names |
 | Ask for a merge decision | `templates/merge-request.md` | the `cto` subagent |
 
 Start a fix round with a fresh agent. Resume the earlier agent only when the work needs state that lives in it, such as an open checkout or a running process. A first review needs no template: load `skills/reviewing-changes` and give the reviewer the pull request and an output path.
@@ -39,7 +39,7 @@ skills/writing-briefs/scripts/brief.sh <template> --issue N [--pr N] \
 It exits 1 and prints nothing on standard output when:
 
 - a `{{...}}` slot is left unfilled, or a slot's value is empty;
-- a `#N` appears other than the issue, the pull request and each `--allow-ref N`, which catches lines left over from an earlier brief;
+- a `#N` appears other than the issue, the pull request and each `--allow-ref N`, which catches lines left over from an earlier brief; the check covers code spans and URLs too, and `--allow-ref 9` allows `#9` only, never `#99`;
 - the issue is not open;
 - the pull request title does not end with `(#N)` for the issue (`(#90, #91)` passes for either).
 

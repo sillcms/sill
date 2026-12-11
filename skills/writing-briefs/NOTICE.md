@@ -1,6 +1,6 @@
 # Notice
 
-Parts of this skill adapt material from pstack (MIT License, Copyright (c) 2026 Lauren Tan), from its `skills/poteto-mode` and `skills/principle-attack-the-premise` skills. Paths below are relative to `skills/poteto-mode` unless they start with `skills/`.
+Parts of this skill adapt material from pstack (directory `pstack` in the `cursor/plugins` repository on GitHub; MIT License, Copyright (c) 2026 Lauren Tan), from its `skills/poteto-mode` and `skills/principle-attack-the-premise` skills. Paths below are relative to `skills/poteto-mode` unless they start with `skills/`.
 
 **Adapted** (rewritten, not copied):
 

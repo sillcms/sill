@@ -54,22 +54,39 @@ if [ -n "$pr" ]; then
   title=$(gh pr view "$pr" --json title --jq .title)
   title_re="\((#[0-9]+, )*#$issue\)\$"
   [[ $title =~ $title_re ]] || refuse "PR #$pr title does not end with (#$issue): $title"
+  # One gh call per assignment, so set -e stops the script when either fails.
+  head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
+  branch=$(gh pr view "$pr" --json headRefName --jq .headRefName)
   keys+=(PR HEAD_SHA BRANCH)
-  vals+=("$pr" "$(gh pr view "$pr" --json headRefOid --jq .headRefOid)" "$(gh pr view "$pr" --json headRefName --jq .headRefName)")
+  vals+=("$pr" "$head" "$branch")
 fi
 # Values from gh come first, so a --set cannot replace the issue or pull request facts.
 keys+=(${user_keys[@]+"${user_keys[@]}"})
 vals+=(${user_vals[@]+"${user_vals[@]}"})
 
-text=$(cat "$tpl")
-for i in "${!keys[@]}"; do
-  slot="{{${keys[$i]}}}"
-  [[ $text != *"$slot"* ]] && continue
-  [ -n "${vals[$i]}" ] || refuse "$slot is empty; give a value, or skip: <reason>"
-  text=${text//"$slot"/${vals[$i]}}
+# One pass over the template: a value is never scanned again, so a {{SLOT}} inside gh text stays as is.
+rest=$(cat "$tpl")
+text=""
+left=""
+slot_re='\{\{([^}]*)\}\}'
+while [[ $rest =~ $slot_re ]]; do
+  slot=${BASH_REMATCH[0]}
+  text+=${rest%%"$slot"*}
+  rest=${rest#*"$slot"}
+  found=""
+  for i in "${!keys[@]}"; do
+    if [ "${keys[$i]}" = "${BASH_REMATCH[1]}" ]; then found=$i; break; fi
+  done
+  if [ -z "$found" ]; then
+    left+=$'\n'$slot
+    continue
+  fi
+  [ -n "${vals[$found]}" ] || refuse "$slot is empty; give a value, or skip: <reason>"
+  text+=${vals[$found]}
 done
+text+=$rest
 
-left=$(printf '%s\n' "$text" | grep -oE '\{\{[^}]*\}\}' | sort -u | tr '\n' ' ' || true)
+left=$(printf '%s\n' "$left" | sed '/^$/d' | sort -u | tr '\n' ' ')
 [ -z "$left" ] || refuse "unfilled slots: $left"
 
 stray=""

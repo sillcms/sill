@@ -20,9 +20,10 @@ Copy these steps into your todo list word for word, before you start. A step tha
 3. Make the change. Touch only the files the issue needs. A problem you find that `main` already has goes in your report as one line, not in this change.
 4. Run `scripts/check.sh` until it prints `check: ok`.
 5. If an acceptance check needs the running app: run it there, and keep the evidence path.
-6. If `admin/` or `web/` changed: screenshots with `scripts/pr-screenshots.sh` as `CONTRIBUTING.md` describes.
-7. Commit with one plain sentence. Push. Check that `git ls-remote origin {{BRANCH}}` prints your `HEAD`.
-8. Open the pull request ready for review: title ends with `(#{{ISSUE}})`, body says `Closes #{{ISSUE}}` and follows `skills/writing-prs`.
+6. If `admin/` or `web/` changed: take screenshots with `scripts/pr-screenshots.sh` as `CONTRIBUTING.md` describes.
+7. Commit with one plain sentence.
+8. Push. Check that `git ls-remote origin {{BRANCH}}` prints your `HEAD`.
+9. Open the pull request ready for review: title ends with `(#{{ISSUE}})`, body says `Closes #{{ISSUE}}` and follows `skills/writing-prs`.
 
 ## Boundaries
 

@@ -60,7 +60,7 @@ A finding is a verified problem the author should fix before landing. Sort every
 
 - Verified problem: a finding.
 - Missing information that could hide a problem: a question, listed under Residual risk with the evidence that would settle it.
-- A limit of your review (a path you could not run, a file you did not read): Residual risk.
+- A limit of your review (a path you could not run, a file you did not read): Residual risk, unless you cannot judge a changed hunk or an acceptance check without it; then the verdict is BLOCKED.
 - A cleaner alternative, a preference or a speculative future concern: leave it out, unless it is a `suggestion` worth one line.
 
 Every finding names the input or call path that triggers it, the wrong result, the smallest changed line it points to, and a fix direction. Merge repeated symptoms of one root cause into one finding that lists every location. A missing-test finding names the untested scenario and the regression the test would catch; never write "add more tests". Duplicated code is a finding only when it splits one rule (a validation, a cache-tag set) so the copies can drift into a bug.
@@ -74,9 +74,9 @@ Calibrate. Do not tag things `needs_fixing` to look thorough, and do not downgra
 
 - `PASS`: you would sign off; no findings or only suggestions.
 - `FAIL`: at least one `needs_fixing` finding, anchored to `file:line` at the commit you reviewed. Never FAIL with zero findings.
-- `BLOCKED - <what and why>`: you could not run or read something the review needed, such as a test, a file or the diff. Name it, so the orchestrator can fix the cause and ask again.
+- `BLOCKED - <what and why>`: you could not run or read something the review needed, such as a test, a file or the diff, or you stopped with part of the diff unread. Name it, so the orchestrator can fix the cause and ask again. FAIL outranks BLOCKED: with a `needs_fixing` finding the verdict is FAIL, you list the findings so far and name what is unread.
 
-A problem that `main` already has, and the change neither copies nor newly reaches, does not block: give it one line under Residual risk.
+A problem that `main` already has, and the change neither copies nor newly reaches, is not a `needs_fixing` finding: give it one line under Residual risk.
 
 ## Output
 

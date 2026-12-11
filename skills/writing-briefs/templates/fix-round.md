@@ -26,4 +26,10 @@ Copy these steps into your todo list word for word. A step that does not apply s
 
 ## Report
 
-Five lines as in the original brief. RISK lists every `skip:` step. LINK names the replies file.
+Your final message is EXACTLY these five lines, nothing before them:
+OUTCOME: <done | partial | blocked> - <one sentence on what changed>
+PROOF: <the command(s) you ran and their result, or the file/PR that shows it>
+RISK: <what could still be wrong, including every `skip:` step, or "none known">
+DECISION: <the one question the owner must answer, or "none">
+LINK: <the replies file, then the PR or branch>
+Put any longer detail in a file and give its path on LINK. Never claim "done" without PROOF.

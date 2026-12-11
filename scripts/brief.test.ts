@@ -16,7 +16,8 @@ function fake(answers: Record<string, string>) {
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "brief-test-"));
-  writeFileSync(join(dir, "gh"), '#!/bin/sh\ncat "$(dirname "$0")/$1-$5"\n', { mode: 0o755 });
+  // An answer of FAIL makes that gh call exit 1.
+  writeFileSync(join(dir, "gh"), '#!/bin/sh\nf="$(dirname "$0")/$1-$5"\n[ "$(cat "$f")" = FAIL ] && exit 1\ncat "$f"\n', { mode: 0o755 });
   Object.assign(gh, {
     "issue-state": "OPEN\n",
     "issue-title": "Add a widget\n",
@@ -55,6 +56,15 @@ describe("brief.sh renders", () => {
   });
 });
 
+describe("brief.sh treats gh text as data", () => {
+  test("a {{SLOT}} in the issue title is printed as is, not filled", () => {
+    const r = run({ "issue-title": "Explain {{GOAL}} and {{NOPE}}\n" }, ...build);
+    expect(r.code).toBe(0);
+    expect(r.out).toStartWith("# Build #12: Explain {{GOAL}} and {{NOPE}}\n");
+    expect(r.out).toContain("Goal: Show a widget\n");
+  });
+});
+
 describe("brief.sh refuses", () => {
   test("a slot left unfilled", () => {
     const r = run({}, "build", "--issue", "12", "--set", "BASE_SHA=x");
@@ -77,6 +87,24 @@ describe("brief.sh refuses", () => {
     expect(r.err).toContain("references other than #12: #99");
     expect(r.out).toBe("");
     expect(run({}, ...stray, "--allow-ref", "99").code).toBe(0);
+  });
+
+  test("a stray #N inside a code span or a URL, and one that only resembles an allowed reference", () => {
+    for (const goal of ["GOAL=Run `gh issue view #99`", "GOAL=See https://example.com/a#99", "GOAL=Fix #9 not #99"]) {
+      const r = run({}, ...build.map((a) => (a.startsWith("GOAL=") ? goal : a)), "--allow-ref", "9");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("references other than #12: #99");
+      expect(r.out).toBe("");
+    }
+    expect(run({}, ...build.map((a) => (a.startsWith("GOAL=") ? "GOAL=Fix #99, not #9" : a)), "--allow-ref", "99").err).toContain(": #9 ");
+  });
+
+  test("a failed gh call for the pull request's head or branch", () => {
+    for (const field of ["pr-headRefOid", "pr-headRefName"]) {
+      const r = run({ [field]: "FAIL" }, ...build, "--pr", "34");
+      expect(r.code).not.toBe(0);
+      expect(r.out).toBe("");
+    }
   });
 
   test("a closed issue", () => {
