@@ -138,6 +138,28 @@ func TestListPage(t *testing.T) {
 		t.Errorf("tags = %+v, want only the Go tag", row.Tags)
 	}
 
+	// Tag counts ignore the tag filter but honour the others; the category
+	// on a1 is not a tag.
+	if len(page.TagCounts) != 1 || page.TagCounts[0].ID != tag || page.TagCounts[0].Name != "Go" || page.TagCounts[0].Count != 1 {
+		t.Errorf("tag_counts = %+v, want Go 1", page.TagCounts)
+	}
+	tagged, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Tag: &tag})
+	if err != nil {
+		t.Fatalf("ListPage tag: %v", err)
+	}
+	if got := slugs(tagged.Data); !slices.Equal(got, []string{"b1", "a1"}) || tagged.Total != 2 {
+		t.Errorf("tagged = %v of %d, want [b1 a1] of 2", got, tagged.Total)
+	}
+	if tagged.StatusCounts["draft"] != 2 || tagged.StatusCounts["published"] != 0 {
+		t.Errorf("tagged status_counts = %v, want the tag filter applied", tagged.StatusCounts)
+	}
+	if len(tagged.AuthorCounts) != 2 {
+		t.Errorf("tagged author_counts = %+v, want Ann and Bob", tagged.AuthorCounts)
+	}
+	if len(tagged.TagCounts) != 1 || tagged.TagCounts[0].Count != 2 {
+		t.Errorf("tagged tag_counts = %+v, want Go 2", tagged.TagCounts)
+	}
+
 	unfiltered, err := store.ListPage(ctx, content.ListFilter{Lang: "en", Limit: 2})
 	if err != nil {
 		t.Fatalf("ListPage: %v", err)

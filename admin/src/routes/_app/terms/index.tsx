@@ -137,7 +137,7 @@ function TermsPage() {
                 </th>
               </tr>
             </thead>
-            <tbody aria-busy={isPlaceholderData}>
+            <tbody aria-disabled={isPlaceholderData}>
               {isPending && <SkeletonRows cols={5} />}
               {tree.map(({ term, depth }) => (
                 <tr key={term.id}>
@@ -201,7 +201,7 @@ function TermsPage() {
           page={search.page}
           perPage={TERM_PAGE_SIZE}
           total={data.total}
-          busy={isPlaceholderData}
+          disabled={isPlaceholderData}
           onPageChange={(page) => void navigate({ search: (prev) => ({ ...prev, page }) })}
         />
       ) : null}

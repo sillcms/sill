@@ -157,6 +157,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				return Entry{}, err
 			}
 		}
+		if err := recordChangeTx(ctx, tx, id, editor, in.revisionNote(opts.Autosave)); err != nil {
+			return Entry{}, err
+		}
 		var editorID *uuid.UUID
 		if editor != nil {
 			editorID = &editor.ID
@@ -228,7 +231,14 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
 			return Entry{}, err
 		}
-		return applyTx(ctx, tx, id, d.in)
+		e, err := applyTx(ctx, tx, id, d.in)
+		if err != nil {
+			return Entry{}, err
+		}
+		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
+			return Entry{}, err
+		}
+		return e, nil
 	})
 }
 

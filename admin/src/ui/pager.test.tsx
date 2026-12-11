@@ -11,16 +11,16 @@ function buttons(html: string) {
   return { all: all.length, disabled: all.filter((b) => / disabled=""/.test(b)).length };
 }
 
-describe('Pagination busy (#279 review)', () => {
+describe('Pagination disabled while a page loads (#279 review)', () => {
   test('compact pager disables Next while the next page is loading', () => {
     const html = renderToStaticMarkup(
-      <Pagination compact busy page={1} perPage={10} total={50} onPageChange={noop} />,
+      <Pagination compact disabled page={1} perPage={10} total={50} onPageChange={noop} />,
     );
     expect(buttons(html)).toEqual({ all: 2, disabled: 2 });
   });
 
   test('numbered pager disables every page button while loading', () => {
-    const html = renderToStaticMarkup(<Pagination busy page={2} perPage={10} total={50} onPageChange={noop} />);
+    const html = renderToStaticMarkup(<Pagination disabled page={2} perPage={10} total={50} onPageChange={noop} />);
     const b = buttons(html);
     expect(b.all).toBeGreaterThan(2);
     expect(b.disabled).toBe(b.all);
