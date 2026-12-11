@@ -1,6 +1,19 @@
-import { mutationOptions } from '@tanstack/react-query';
+import { mutationOptions, type QueryClient } from '@tanstack/react-query';
+import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
-import { ApiError, completeTwoFactorLogin, startTwoFactorEnrollment } from './api';
+import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
+import { loginSearch } from './return-path';
+
+// requireSession is the session guard in routes/_app.tsx. Signed out, it
+// sends the editor to /login with href as the page to come back to.
+export async function requireSession(queryClient: QueryClient, href: string): Promise<void> {
+  try {
+    await queryClient.ensureQueryData(sessionQuery);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
+    throw err;
+  }
+}
 
 // Lengths copy the two-step request body in api/openapi/admin.json.
 export const CodeSchema = z

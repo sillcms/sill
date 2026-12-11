@@ -59,7 +59,7 @@ export function useUser(): User {
 }
 ```
 
-Screens under `_app` read the user with `useUser()`, so they keep a non-null `User` type. The guard in `beforeLoad` checks for `null` ([router.md](router.md#return-to-the-page-after-login-pattern)). The shell watches the same query and sends the editor to `/login` with a return path when it turns `null`:
+Screens under `_app` read the user with `useUser()`, so they keep a non-null `User` type. The guard in `beforeLoad` checks for `null` ([router.md](router.md#return-to-the-page-after-login)). The shell watches the same query and sends the editor to `/login` with a return path when it turns `null`:
 
 ```tsx
 // routes/_app.tsx

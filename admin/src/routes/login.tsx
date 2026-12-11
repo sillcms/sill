@@ -21,13 +21,15 @@ import {
   verifyMutation,
 } from '../auth';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
+import { returnPathParam } from '../return-path';
 import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
 import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/login')({
   // Set by the single sign-on callback: two_factor when a code is still
-  // needed, otherwise the reason the sign-in failed.
-  validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined) }),
+  // needed, otherwise the reason the sign-in failed. redirect is the page the
+  // session guard came from.
+  validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined), redirect: returnPathParam }),
   component: LoginPage,
 });
 
@@ -47,7 +49,7 @@ function errorText(err: unknown) {
 function LoginPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { sso } = Route.useSearch();
+  const { sso, redirect } = Route.useSearch();
   const provider = useQuery(ssoProviderQuery);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(
     sso === 'two_factor' ? { two_factor_required: true, setup_required: false } : null,
@@ -70,9 +72,10 @@ function LoginPage() {
   });
   // The sign-in answer is the bare user; drop any cached session so the shell
   // loads the full profile, which carries the password-change reminder.
+  // href, not to: a return path is any admin path, not a typed route.
   const signedIn = () => {
     queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
-    void navigate({ to: '/' });
+    void navigate({ href: redirect ?? '/' });
   };
   const signIn = useMutation({
     mutationFn: (values: LoginForm) => login(values.email, values.password),
@@ -190,7 +193,7 @@ function LoginPage() {
         {provider.data?.enabled && (
           <>
             <p className="auth-or">or</p>
-            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL('/')}>
+            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL(redirect)}>
               Sign in with {provider.data.name}
             </a>
           </>
