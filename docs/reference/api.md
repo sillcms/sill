@@ -230,10 +230,11 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `POST /api/v1/admin/not-found/:path/ignore` | editor | Ignore one logged path, escaped as a single segment (`/old/` is `%2Fold%2F`); `404` when it is not in the log |
 | `POST /api/v1/admin/not-found/ignore` | editor | Ignore `{"paths": [...]}` (1 to 100); returns `{"ignored": n}`, the number found in the log |
 | `POST /api/v1/admin/not-found/seen` | editor | Mark every logged path seen, so `not_found_new` drops to 0 |
-| `POST/GET /api/v1/admin/media` | author | Multipart upload and list media. An opaque JPEG or PNG upload, here or through a signed upload, stores a blurhash and dominant colour (skipped, not refused, when the decoded image would exceed 64 MiB), which public entries return on the cover and on body image blocks as `blurhash` and `dominant_color` |
+| `POST/GET /api/v1/admin/media` | author | Multipart upload and list media. An opaque JPEG or PNG upload, here or through a signed upload, stores a blurhash and dominant colour (skipped, not refused, when the decoded image would exceed 64 MiB), which public entries return on the cover and on body image blocks as `blurhash` and `dominant_color`. The list takes `q`, `folder_id`, `type` (`image` or `document`) and `missing_alt=true` (images with no alt text in `lang`) |
 | `POST /api/v1/admin/media/uploads` | author | Create a pending row and a 15-minute signed direct upload from `{"filename","content_type","size"}` (`501` with local storage) |
 | `POST /api/v1/admin/media/uploads/:id/complete` | author | Verify the uploaded object and make the media row live |
-| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change default-language alt text/caption or delete owned media (editors may manage any) |
+| `PATCH/DELETE /api/v1/admin/media/:id` | author | Change default-language alt text/caption, folder or `focal_point` (`{"x","y"}` from 0 to 1, `null` for the centre), or delete owned media (editors may manage any). Public covers and body image blocks carry the focal point as `focal_x` and `focal_y`, and the themes use it as `object-position` where they crop an image |
+| `GET /api/v1/admin/media/:id/usage` | author | The saved entries that use the file as cover, in their body or as share image (`slot`), most recently changed first, at most 50 |
 | `GET/PUT /api/v1/admin/media/:id/translations/:lang` | author | Read or replace alt text and caption for one language; reads fall back to default-language values and mark them with `alt_fallback`/`caption_fallback` |
 | `GET /media/<key>` | none | Public immutable media bytes on the site listener, or a 301 redirect when `MEDIA_PUBLIC_URL` is configured |
 | `GET /preview/<token>/` | share link | The entry's working copy, draft included, in the active theme on the site listener. Every request is rendered and counted as one open; the page is never stored in the page cache and is sent with `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. An expired or turned-off link gets 410, an unknown one 404, and a renderer failure a 503 "not ready" page with `Retry-After`. Request logs show the path as `/preview/[redacted]/`. Not available while the site is in static mode |
@@ -280,9 +281,14 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 | `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
 | `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
 | `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+| `importedHtml` | A block an importer could not convert: `html`? string of at most 256 KiB, the original markup; `blockName` and `attrs`, the source block's name and attributes, are not checked. Review-only: public entry responses (and so the site, feeds and preview links) omit it. Admin entry reads carry `imported_html_count`, and the admin entry list takes `imported_html=true` or `false` |
 
 The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
+
+Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL or a
+`mailto:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
+its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out.
 
 An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
 example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.

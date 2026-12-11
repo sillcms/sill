@@ -16,6 +16,22 @@ export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
 export const imageQuality = 85;
 
 export type ImageBox = { width: number; height: number };
+
+// The point an editor marked to keep in view when an image is cropped, from 0
+// to 1 across and down; the API leaves both out for the centre.
+export type Focal = { focal_x?: number | null | undefined; focal_y?: number | null | undefined };
+
+// The focal point as two classes on a 5% grid, which cms-image.css turns into
+// object-position: the site ships no style attributes, so the position cannot
+// be written on the element. Undefined for the centre, which is the default.
+export function focalClass(focal?: Focal | null): string | undefined {
+  const x = focal?.focal_x;
+  const y = focal?.focal_y;
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+  const step = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 20) * 5;
+  const [px, py] = [step(x), step(y)];
+  return px === 50 && py === 50 ? undefined : `cms-focal-x-${px} cms-focal-y-${py}`;
+}
 // width and height are the size the image is shown at; src is the fallback copy.
 export type ResponsiveImage = ImageBox & { src: ImageBox; widths: number[]; sizes: string };
 

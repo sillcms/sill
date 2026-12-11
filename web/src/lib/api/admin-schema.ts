@@ -106,7 +106,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -344,7 +344,7 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches folder_id and q, not just this page.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
@@ -462,6 +462,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries that use a file
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
+         */
+        get: operations["getMediaUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}/translations/{lang}": {
         parameters: {
             query?: never;
@@ -502,8 +522,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text, caption or folder
-         * @description Updates the default-language text kept on the media row, the file's folder, or both. At least one of alt, caption or folder_id is required.
+         * Change default-language alt text, caption, folder or focal point
+         * @description Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -2733,6 +2753,8 @@ export interface components {
             draft_publish_at?: string;
             /** @description Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled. */
             draft_needs_review?: boolean;
+            /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
+            imported_html_count?: number;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -3262,6 +3284,19 @@ export interface components {
             /** @enum {string} */
             reason: "close_match" | "similar_words";
         };
+        MediaUse: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            type: string;
+            lang: string;
+            /** @enum {string} */
+            status: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @enum {string} */
+            slot: "cover" | "body" | "share image";
+            /** Format: date-time */
+            updated_at: string;
+        };
         Media: {
             /** Format: uuid */
             id: string;
@@ -3281,6 +3316,10 @@ export interface components {
             caption: string;
             /** Format: uuid */
             folder_id: string | null;
+            /** @description Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre. */
+            focal_x: number | null;
+            /** @description Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre. */
+            focal_y: number | null;
         };
         MediaDetail: components["schemas"]["Media"] & {
             /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
@@ -4345,6 +4384,8 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description true lists only entries whose body holds an importedHtml block left by an import; false excludes them */
+                imported_html?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
                 /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
@@ -4929,6 +4970,10 @@ export interface operations {
                 q?: string;
                 /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
                 folder_id?: string;
+                /** @description image lists image files only; document lists every other file. Omitted lists both. */
+                type?: "image" | "document";
+                /** @description true lists only images whose alt text in lang is empty. */
+                missing_alt?: boolean;
             };
             header?: never;
             path?: never;
@@ -5272,6 +5317,37 @@ export interface operations {
             501: components["responses"]["NotImplemented"];
         };
     };
+    getMediaUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaUse"][];
+                        /** @description Entries that use the file but the caller may not open. */
+                        hidden: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getMediaTranslation: {
         parameters: {
             query?: never;
@@ -5414,6 +5490,11 @@ export interface operations {
                      * @description Moves the file into this folder; null moves it to the library root.
                      */
                     folder_id?: string | null;
+                    /** @description The point kept in view when the image is cropped; null resets it to the centre. */
+                    focal_point?: {
+                        x: number;
+                        y: number;
+                    } | null;
                 };
             };
         };

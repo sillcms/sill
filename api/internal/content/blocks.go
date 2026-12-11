@@ -1,6 +1,7 @@
 package content
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -32,7 +33,18 @@ var blockSchemas = map[string][]blockSchema{
 	"button":    {buttonBlockV1},
 	"code":      {codeBlockV1},
 	"codeBlock": {codeBlockV1},
+	// ImportedHTMLType has no renderer: the public API drops it.
+	ImportedHTMLType: {importedHTMLBlockV1},
 }
+
+// ImportedHTMLType is the _type of a block an importer could not convert. Its
+// html field holds the original markup, blockName and attrs the source block's
+// name and attributes. It is kept for editors to review and rewrite; the public
+// API omits it, so its HTML never reaches visitors.
+const ImportedHTMLType = "importedHtml"
+
+// MaxImportedHTML is the largest html an imported HTML block may hold, in bytes.
+const MaxImportedHTML = 256 << 10
 
 func validateBody(blocks []map[string]any) error {
 	for i, b := range blocks {
@@ -74,11 +86,16 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 	return ValidationError{Msg: path + ": " + p.msg, Field: "body", Path: path + p.path, BlockType: blockType}
 }
 
+// MaxListLevel is the deepest list nesting a text block may ask for.
+const MaxListLevel = 8
+
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
-// one block type in Portable Text. Only the JSON types of style, listItem and
-// level are checked: both renderers show values they do not know (such as
-// style "constructor" or level 0) as plain text, and bodies holding them were
-// saved before these schemas existed.
+// one block type in Portable Text. Style and listItem are checked only for
+// their JSON type: both renderers show values they do not know (such as style
+// "constructor") as plain text, and bodies holding them were saved before
+// these schemas existed. Level 0 and below render as level 1 for the same
+// reason, but a level is a whole number no deeper than MaxListLevel, since a
+// renderer opens one list per level.
 func textBlockV1(b map[string]any) *blockProblem {
 	if !optionalString(b, "style") {
 		return &blockProblem{".style", "style must be a string"}
@@ -87,8 +104,12 @@ func textBlockV1(b map[string]any) *blockProblem {
 		return &blockProblem{".listItem", "listItem must be a string"}
 	}
 	if raw, present := b["level"]; present {
-		if _, ok := raw.(float64); !ok {
+		n, ok := raw.(float64)
+		if !ok {
 			return &blockProblem{".level", "level must be a number"}
+		}
+		if n != math.Trunc(n) || n > MaxListLevel {
+			return &blockProblem{".level", fmt.Sprintf("level must be a whole number no greater than %d", MaxListLevel)}
 		}
 	}
 	return nil
@@ -223,6 +244,53 @@ func galleryBlockV1(b map[string]any) *blockProblem {
 }
 
 func dividerBlockV1(map[string]any) *blockProblem { return nil }
+
+func importedHTMLBlockV1(b map[string]any) *blockProblem {
+	if !optionalString(b, "html") {
+		return &blockProblem{".html", "imported html must be a string"}
+	}
+	if html, _ := b["html"].(string); len(html) > MaxImportedHTML {
+		return &blockProblem{".html", fmt.Sprintf("imported html must be at most %d bytes", MaxImportedHTML)}
+	}
+	return nil
+}
+
+// ValidLinkHref reports whether href may be served as a link target: a site
+// path or an absolute http(s) URL, as redirects.ValidTarget allows, or a
+// mailto: address. These are the targets the public renderers link to; any
+// other scheme (javascript:, data:, vbscript:) is refused.
+func ValidLinkHref(href string) bool {
+	if redirects.ValidTarget(href) {
+		return true
+	}
+	addr, ok := cutPrefixFold(href, "mailto:")
+	return ok && addr != "" && !strings.ContainsFunc(href, isSpaceOrControl) && !strings.Contains(href, `\`)
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
+// ImportedHTMLCount is how many imported HTML blocks body holds; 0 when body
+// is not a block array.
+func ImportedHTMLCount(body []byte) int {
+	var blocks []struct {
+		Type string `json:"_type"`
+	}
+	if err := json.Unmarshal(body, &blocks); err != nil {
+		return 0
+	}
+	n := 0
+	for _, b := range blocks {
+		if b.Type == ImportedHTMLType {
+			n++
+		}
+	}
+	return n
+}
 
 func tableBlockV1(b map[string]any) *blockProblem {
 	rows, ok := b["rows"].([]any)

@@ -51,6 +51,7 @@ GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed con
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
+GET /api/v1/admin/media/:id/usage none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/media/folders/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed

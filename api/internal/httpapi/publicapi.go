@@ -534,7 +534,7 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		TranslationGroup: entry.TranslationGroup,
 		URL:              entryURL,
 		Title:            entry.Title,
-		Body:             absoluteImageURLs(entry.Body, site),
+		Body:             publicBody(entry.Body, site),
 		SEO:              absoluteSEOImage(entry.SEO, site),
 		Excerpt:          entry.Excerpt,
 		Cover:            cover,
@@ -556,12 +556,35 @@ func absolutePublicURL(site *url.URL, value string) string {
 	return site.ResolveReference(ref).String()
 }
 
-func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
+// publicBody is body as visitors may see it: imported HTML blocks are
+// dropped, so their raw markup never reaches the site; links and buttons
+// whose target content.ValidLinkHref refuses are dropped, keeping a link's
+// text; and image srcs are made absolute. A body it cannot read is served
+// empty rather than as stored.
+func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
 	if err := json.Unmarshal(body, &blocks); err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	changed := false
+	kept := blocks[:0]
+	for _, block := range blocks {
+		if block["_type"] == content.ImportedHTMLType {
+			changed = true
+			continue
+		}
+		if block["_type"] == "button" {
+			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
+				changed = true
+				continue
+			}
+		}
+		if dropUnsafeMarkDefs(block) {
+			changed = true
+		}
+		kept = append(kept, block)
+	}
+	blocks = kept
 	for _, block := range blocks {
 		if block["_type"] != "image" {
 			continue
@@ -580,9 +603,54 @@ func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
 	}
 	out, err := json.Marshal(blocks)
 	if err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	return out
+}
+
+// dropUnsafeMarkDefs removes from block the mark definitions that carry an
+// href content.ValidLinkHref refuses (and links with no href), and their keys
+// from the spans' marks, so the text stays and the target does not. It
+// reports whether it changed anything.
+func dropUnsafeMarkDefs(block map[string]any) bool {
+	defs, ok := block["markDefs"].([]any)
+	if !ok {
+		return false
+	}
+	dropped := map[string]bool{}
+	keptDefs := make([]any, 0, len(defs))
+	for _, raw := range defs {
+		def, _ := raw.(map[string]any)
+		rawHref, hasHref := def["href"]
+		href, _ := rawHref.(string)
+		if (hasHref || def["_type"] == "link") && !content.ValidLinkHref(href) {
+			if k, ok := def["_key"].(string); ok {
+				dropped[k] = true
+			}
+			continue
+		}
+		keptDefs = append(keptDefs, raw)
+	}
+	if len(keptDefs) == len(defs) {
+		return false
+	}
+	block["markDefs"] = keptDefs
+	children, _ := block["children"].([]any)
+	for _, raw := range children {
+		child, _ := raw.(map[string]any)
+		marks, ok := child["marks"].([]any)
+		if !ok {
+			continue
+		}
+		keptMarks := make([]any, 0, len(marks))
+		for _, m := range marks {
+			if k, _ := m.(string); !dropped[k] {
+				keptMarks = append(keptMarks, m)
+			}
+		}
+		child["marks"] = keptMarks
+	}
+	return true
 }
 
 func absoluteSEOImage(raw json.RawMessage, site *url.URL) json.RawMessage {

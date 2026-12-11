@@ -105,6 +105,9 @@ type Entry struct {
 	// Cover is set on admin and public reads, Author only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
+	// ImportedHTMLCount is set only on admin reads: how many imported HTML
+	// blocks in the body still wait for an editor to rewrite them.
+	ImportedHTMLCount int `json:"imported_html_count,omitempty"`
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -118,6 +121,10 @@ type Cover struct {
 	// Blurhash and DominantColor are nil for files without a placeholder.
 	Blurhash      *string `json:"blurhash,omitempty"`
 	DominantColor *string `json:"dominant_color,omitempty"`
+	// FocalX and FocalY are nil when the editor left the focal point at the
+	// centre.
+	FocalX *float64 `json:"focal_x,omitempty"`
+	FocalY *float64 `json:"focal_y,omitempty"`
 }
 
 // Author is the user an entry is assigned to. Name is the display name when
@@ -356,6 +363,9 @@ type ListFilter struct {
 	// PublishMonth is the first instant of a month; it matches entries
 	// published, or scheduled to publish, within that month.
 	PublishMonth *time.Time
+	// ImportedHTML true lists only entries whose body holds an imported HTML
+	// block; false excludes them.
+	ImportedHTML *bool
 	// Sort is one of ListSorts; empty means newest edit first.
 	Sort   string
 	Limit  int
@@ -434,7 +444,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $15 OFFSET $16`,
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $16 OFFSET $17`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
@@ -991,7 +1001,8 @@ func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 
 func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) {
 	var covers, authors []uuid.UUID
-	for _, e := range list {
+	for i, e := range list {
+		list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}

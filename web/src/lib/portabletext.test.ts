@@ -43,6 +43,29 @@ test("groups bullet and numbered lists and closes them", () => {
   expect(html).toBe("<ul><li>one</li><li>two</li></ul><ol><li>three</li></ol><p>after</p>");
 });
 
+test("nests lists by level inside the parent item", () => {
+  const html = toHTML([
+    textBlock("one", { listItem: "bullet", level: 1 }),
+    textBlock("one.a", { listItem: "number", level: 2 }),
+    textBlock("one.a.i", { listItem: "bullet", level: 3 }),
+    textBlock("one.b", { listItem: "number", level: 2 }),
+    textBlock("two", { listItem: "bullet", level: 1 }),
+    textBlock("after"),
+  ]);
+  expect(html).toBe(
+    "<ul><li>one<ol><li>one.a<ul><li>one.a.i</li></ul></li><li>one.b</li></ol></li><li>two</li></ul><p>after</p>",
+  );
+});
+
+test("opens at most one list level per item, whatever the stored level", () => {
+  expect(toHTML([textBlock("deep", { listItem: "bullet", level: 1e9 })])).toBe("<ul><li>deep</li></ul>");
+  expect(toHTML([textBlock("nan", { listItem: "bullet", level: Number.NaN })])).toBe("<ul><li>nan</li></ul>");
+  expect(toHTML([
+    textBlock("one", { listItem: "bullet", level: 1 }),
+    textBlock("jump", { listItem: "bullet", level: 3 }),
+  ])).toBe("<ul><li>one<ul><li>jump</li></ul></li></ul>");
+});
+
 test("reports unknown blocks without rendering them", () => {
   const unknown: string[] = [];
   const html = toHTML([
@@ -79,4 +102,14 @@ test("rejects hrefs with backslashes or control characters", () => {
 test("marks and styles named after Object properties render as plain text", () => {
   expect(toHTML([textBlock("x", { children: [{ _type: "span", text: "x", marks: ["constructor", "toString"] }] })])).toBe("<p>x</p>");
   expect(toHTML([textBlock("x", { style: "constructor" })])).toBe("<p>x</p>");
+});
+
+test("renders nothing of an imported HTML block", () => {
+  // The public API already drops these blocks; the renderer must not draw one
+  // that slips through either.
+  const imported = { _type: "importedHtml", html: "<script>leak()</script>", blockName: "core/html" };
+  const seen: string[] = [];
+  const html = toHTML([textBlock("Kept"), imported, textBlock("After")], (type) => seen.push(type));
+  expect(html).toBe("<p>Kept</p><p>After</p>");
+  expect(seen).toEqual(["importedHtml"]);
 });

@@ -76,8 +76,13 @@ type ListFilter struct {
 	FolderID *uuid.UUID
 	Lang     string
 	Q        string
-	Limit    int
-	Offset   int
+	// Kind is "image", "document" (every file that is not an image) or "" for
+	// both.
+	Kind string
+	// MissingAlt keeps only images whose alt text in Lang is empty.
+	MissingAlt bool
+	Limit      int
+	Offset     int
 }
 
 // Page is one page of media with totals for the whole filtered set.
@@ -337,7 +342,8 @@ func moveTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, folderID *uuid.UUID
 	return mapFolderErr(err)
 }
 
-// Patch is a change to a file's default-language text, its folder, or both.
+// Patch is a change to a file's default-language text, its folder, its focal
+// point, or any of them.
 // SetFolder tells a move to the root (FolderID nil) from leaving the folder
 // unchanged.
 type Patch struct {
@@ -345,13 +351,18 @@ type Patch struct {
 	Caption   *string
 	SetFolder bool
 	FolderID  *uuid.UUID
+	// Focal sets the focal point when Focal.Set; a nil Point resets it.
+	Focal OptionalFocal
 }
 
 // Update applies p in one transaction, so a rejected folder leaves the text
 // unchanged too.
 func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.User) (Item, error) {
-	if p.Alt == nil && p.Caption == nil && !p.SetFolder {
-		return Item{}, ValidationError{Msg: "alt, caption or folder_id is required"}
+	if p.Alt == nil && p.Caption == nil && !p.SetFolder && !p.Focal.Set {
+		return Item{}, ValidationError{Msg: "alt, caption, folder_id or focal_point is required"}
+	}
+	if err := validateFocal(p.Focal); err != nil {
+		return Item{}, err
 	}
 	current, err := s.Get(ctx, id)
 	if err != nil {
@@ -383,11 +394,23 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.Us
 				return err
 			}
 		}
-		if !changeText {
-			return nil
+		if p.Focal.Set {
+			var x, y *float64
+			if p.Focal.Point != nil {
+				x, y = &p.Focal.Point.X, &p.Focal.Point.Y
+			}
+			if _, err := tx.Exec(ctx, `UPDATE media SET focal_x=$2,focal_y=$3 WHERE id=$1`, id, x, y); err != nil {
+				return err
+			}
+			current.FocalX, current.FocalY = x, y
 		}
-		if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2,caption=$3 WHERE id=$1`, id, current.Alt, current.Caption); err != nil {
-			return err
+		if changeText {
+			if _, err := tx.Exec(ctx, `UPDATE media SET alt=$2,caption=$3 WHERE id=$1`, id, current.Alt, current.Caption); err != nil {
+				return err
+			}
+		}
+		if !changeText && !p.Focal.Set {
+			return nil
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
@@ -426,18 +449,25 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 			return Page{}, err
 		}
 	}
+	switch f.Kind {
+	case "", "image", "document":
+	default:
+		return Page{}, ValidationError{Msg: "type must be image or document", Field: "type"}
+	}
 	const from = `FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
 		WHERE m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)
-		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)`
+		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
+		AND ($6='' OR ($6='image')=(m.mime LIKE 'image/%'))
+		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))`
 	page := Page{}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
-		f.InFolder, f.FolderID, lang, isDefault, pattern).Scan(&page.Total, &page.TotalBytes); err != nil {
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
-		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id
-		`+from+` ORDER BY m.created_at DESC,m.id DESC LIMIT $6 OFFSET $7`,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Limit, f.Offset)
+		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
+		`+from+` ORDER BY m.created_at DESC,m.id DESC LIMIT $8 OFFSET $9`,
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Limit, f.Offset)
 	if err != nil {
 		return Page{}, err
 	}
@@ -452,10 +482,10 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 // when no display name is set.
 func (s *Store) GetDetail(ctx context.Context, id uuid.UUID) (Detail, error) {
 	var d Detail
-	err := s.pool.QueryRow(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,m.alt,m.caption,m.sha256,m.uploaded_by,m.created_at,m.folder_id,
+	err := s.pool.QueryRow(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,m.alt,m.caption,m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y,
 			COALESCE(NULLIF(u.display_name,''),u.name)
 		FROM media m LEFT JOIN users u ON u.id=m.uploaded_by WHERE m.id=$1 AND m.status='live'`, id).
-		Scan(&d.ID, &d.StorageKey, &d.Filename, &d.MIME, &d.Size, &d.Width, &d.Height, &d.Alt, &d.Caption, &d.SHA256, &d.UploadedBy, &d.CreatedAt, &d.FolderID, &d.UploadedByName)
+		Scan(&d.ID, &d.StorageKey, &d.Filename, &d.MIME, &d.Size, &d.Width, &d.Height, &d.Alt, &d.Caption, &d.SHA256, &d.UploadedBy, &d.CreatedAt, &d.FolderID, &d.FocalX, &d.FocalY, &d.UploadedByName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Detail{}, ErrNotFound
 	}
