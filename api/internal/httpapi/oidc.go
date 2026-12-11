@@ -15,9 +15,9 @@ import (
 const oidcCookiePath = "/api/v1/admin/session/oidc"
 
 // registerOIDCRoutes adds single sign-on. Start and callback are browser
-// navigations, not API calls. Start answers a bad request with a Problem;
-// callback failures redirect to the admin sign-in page with a reason code in
-// ?sso=.
+// navigations, not API calls. Start answers an unsafe return target with a
+// Problem; other start and callback failures redirect to the admin sign-in
+// page with a reason code in ?sso=.
 func registerOIDCRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(30, 15*time.Minute)
 
@@ -30,12 +30,18 @@ func registerOIDCRoutes(app *fiber.App, d Deps) {
 		if d.Auth.OIDCProviderName() == "" {
 			return fiber.ErrNotFound
 		}
+		fail := func(reason string) error {
+			return c.Redirect().Status(fiber.StatusSeeOther).To(d.Auth.OIDCLoginURL() + "?sso=" + url.QueryEscape(reason))
+		}
 		if err := allow(c, rateLimit(perIP, sitecache.ClientKey(c, d.TrustedProxies))); err != nil {
-			return err
+			return fail("rate_limited")
 		}
 		start, err := d.Auth.StartOIDCSignIn(c.Context(), c.Query("redirect"))
-		if err != nil {
+		if _, unsafe := errors.AsType[auth.ValidationError](err); unsafe {
 			return err
+		}
+		if err != nil {
+			return fail(oidcFailureReason(c, err))
 		}
 		c.Cookie(&fiber.Cookie{
 			Name:     auth.OIDCBindingCookieName,

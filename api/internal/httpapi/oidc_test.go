@@ -139,3 +139,22 @@ func TestOIDCRoutesWhenOff(t *testing.T) {
 		t.Errorf("PUT administrator default role = %d %s, want 422", status, body)
 	}
 }
+
+func TestOIDCStartRedirectsWhenTheProviderIsDown(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	issuer := down.URL
+	down.Close()
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: issuer, ClientID: "client", ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect=/media")
+	if loc := resp.Header.Get("Location"); resp.StatusCode != fiber.StatusSeeOther || loc != "https://admin.example.test/login?sso=failed" {
+		t.Fatalf("start with the provider down = %d %q, want 303 to the sign-in page with sso=failed", resp.StatusCode, loc)
+	}
+}
