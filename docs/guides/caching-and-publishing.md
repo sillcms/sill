@@ -18,7 +18,8 @@ there. For each HTML request the front door:
 5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
    and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
    and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
-   in front keeps serving its copy while Sill is down,
+   in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
+   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
 7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
