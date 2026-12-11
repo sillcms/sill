@@ -3,11 +3,12 @@ name: verify-sill
 description: >-
   Start an isolated Sill stack for one checkout (its own database and ports, no image builds), drive the
   admin and the public front door with exact recipes from a feature map, and keep the evidence. Use to
-  prove an admin or site change works before a pull request, to walk acceptance checks, to reproduce a
-  bug on a known baseline, or to get a dev database for a worktree (`vs env`). Do NOT use for black-box
-  editor journeys run by a separate tester (ux-acceptance-coordinator), for exploratory browser checks
-  outside the mapped screens (browser-verification), or for Dockerfile and compose changes, which need
-  the compose images (scripts/acceptance-stack.sh).
+  prove a change to a mapped admin screen (entries, media, menus, terms, users, redirects, cache) or to
+  the front door's cache and redirects works before a pull request, to walk those acceptance checks, to
+  reproduce an admin bug on a known baseline, or to get a dev database for a worktree (`vs env`). Do NOT
+  use for black-box editor journeys run by a separate tester (ux-acceptance-coordinator), for rendering
+  checks of the public theme or screens outside the map (browser-verification), or for Dockerfile and
+  compose changes, which need the compose images (scripts/acceptance-stack.sh).
 ---
 
 # Verify Sill
@@ -16,7 +17,7 @@ description: >-
 
 ## Launch
 
-Needs the repository's PostgreSQL (`docker compose up -d` in the main checkout, port 5442), plus `go`, `bun`, `node`, `curl` and `git`.
+Needs the repository's PostgreSQL (`docker compose up -d` in the main checkout, port 5442), reached through its container `go-laravel-postgres-1` (set `VS_PG_CONTAINER` if your checkout folder has another name), plus `docker`, `go`, `bun`, `node`, `curl` and `git`. The first run downloads Playwright 1.65.0 and Chromium into `$TMPDIR/sill-verify/tools`.
 
 ```sh
 skills/verify-sill/scripts/vs up
@@ -39,7 +40,7 @@ eval "$(skills/verify-sill/scripts/vs env)"
 cd api && go run ./cmd/server
 ```
 
-`vs env` creates `cms_dev_<key>` if it is missing. `vs up` and `vs down` drop it, so don't keep data there.
+`vs env` creates `cms_dev_<key>` if it is missing. `vs up` and `vs down` drop it, so don't keep data there. With a stack up, `vs env` prints the stack's own database and ports, so a server you start fails to bind; run `vs down` first to run your own.
 
 ## Doctor
 
@@ -47,7 +48,7 @@ cd api && go run ./cmd/server
 skills/verify-sill/scripts/vs doctor
 ```
 
-Read-only. It checks that every process `vs up` started is still the one it started, the database is a `cms_dev_` database, the stack was built from the current `HEAD`, `/readyz`, the admin and the front door answer, and `admin@verify.test` can sign in. Run it before the first drive and after any drive that failed. Never drive a stack that `vs up` did not start. When doctor fails, `vs down` and `vs up`.
+Changes nothing in the stack, but signs in as `admin@verify.test` on every run, which counts toward the login limit (20 per 15 minutes, see features/users.md). It checks that every process `vs up` started is still running with the expected command (`./server`, `bun`, Chromium), the database recorded in `run.json` is a `cms_dev_` database, the stack was built from the current `HEAD`, `/readyz`, the admin and the front door answer, and `admin@verify.test` can sign in. Run it before the first drive and after any drive that failed. Never drive a stack that `vs up` did not start. When doctor fails, `vs down` and `vs up`.
 
 ## Drive
 
@@ -98,15 +99,15 @@ skills/verify-sill/scripts/vs affected origin/main [HEAD]
 
 Prints the IDs of the features whose `sources:` globs match a file changed between the two refs, or `(no mapped feature)`.
 
-`bun test skills/verify-sill/scripts/vs.test.ts` checks the feature files' shape and that every admin route file is mapped or listed as not mapped yet.
+`bun test skills/verify-sill/scripts` checks the feature files' shape and that every admin route file is mapped or listed as not mapped yet. `scripts/check.sh` does not run it yet, so run it by hand until a follow-up wires it in.
 
 ## Who uses it
 
-- **Builders.** Before running a server in a worktree, `eval "$(vs env)"`. Before opening a pull request that changes the admin or the site: `vs up`, `vs affected origin/main`, drive those features' recipes, `vs down`, and put the evidence path in the pull request.
-- **qa-lead.** From a worktree at the pull request's head: `vs up`, `vs doctor`, then for each acceptance check the recipe of the feature it touches; the `Proof` step of every other affected feature as a regression pass; `vs down`. A check no recipe covers is driven by hand and reported as `map gap: <feature>`. The report adds one line: `Map drift: <feature: what the map said / what the app does>` or `none`.
+- **Builders.** Before running a server in a worktree, `eval "$(vs env)"`. Before opening a pull request that changes a mapped admin screen or the front door: `vs up`, `vs affected origin/main`, drive those features' recipes, `vs down`, and put the evidence path in the pull request.
+- **qa-lead (intended).** qa-lead.md governs until a follow-up changes it to use this skill; then it runs, from a worktree at the pull request's head: `vs up`, `vs doctor`, then for each acceptance check the recipe of the feature it touches; the `Proof` step of every other affected feature as a regression pass; `vs down`. A check no recipe covers is driven by hand and reported as `map gap: <feature>`. The report adds one line: `Map drift: <feature: what the map said / what the app does>` or `none`.
 
 ## Keeping the map current
 
-- **When the admin changes on purpose,** the pull request that changes it updates the feature file in the same commit: names, steps and Gotchas, and `last-verified` once driven. A new admin screen gets a feature file or a line under "Not mapped yet"; the test fails otherwise.
+- **When the admin changes on purpose,** the pull request that changes it updates the feature file in the same commit: names, steps and Gotchas, and `last-verified` once driven. A new admin screen gets a feature file or a line under "Not mapped yet"; `bun test skills/verify-sill/scripts` fails otherwise (run it by hand, see Helpers).
 - **When a recipe fails,** decide which side is wrong. If the app changed on purpose, fix the recipe. If the app is broken, report the bug with the failing step and its evidence, and leave the recipe as it is. Never change a recipe so that broken behavior passes.
 - **A maintenance pass** (after each wave of merges, or weekly) drives every feature file on a fresh stack, sets `last-verified`, and ships one pull request limited to `skills/verify-sill/` with the corrections it proved. Product bugs it finds become issues. Its outcome is `clean`, `changed` or `blocked`.

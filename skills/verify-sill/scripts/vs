@@ -77,17 +77,24 @@ ensure_playwright() {
 
 cmd_env() {
   psql_admin "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 || psql_admin "CREATE DATABASE $db"
+  local database_url api site renderer media
   if [ -f "$run_json" ]; then
-    echo "# vs: this checkout's stack is up; these are its database and ports" >&2
-    printf 'export DATABASE_URL=%q\n' "$(json_field database_url)"
-    return
+    # The stack's own ports: a second server started with them fails to bind instead of
+    # falling back to the default ports.
+    echo "# vs: this checkout's stack is up; these are its database and ports. Run 'vs down' before starting your own server." >&2
+    database_url=$(json_field database_url)
+    api=$(json_field api_url) site=$(json_field site_url) renderer=$(json_field renderer_url)
+    api=${api##*:} site=${site##*:} renderer=${renderer##*:} media="$stack/media"
+  else
+    database_url="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
+    # shellcheck disable=SC2046
+    set -- $(free_ports 3)
+    api=$1 site=$2 renderer=$3 media="$base/dev-media"
   fi
-  # shellcheck disable=SC2046
-  set -- $(free_ports 3)
-  printf 'export DATABASE_URL=%q\n' "postgres://cms:cms@localhost:5442/$db?sslmode=disable"
-  printf 'export LISTEN_ADDR=127.0.0.1:%s SITE_LISTEN_ADDR=127.0.0.1:%s\n' "$1" "$2"
-  printf 'export CMS_API_URL=http://127.0.0.1:%s SITE_URL=http://127.0.0.1:%s CMS_MEDIA_URL=http://127.0.0.1:%s\n' "$1" "$2" "$2"
-  printf 'export RENDER_ORIGIN_URL=http://127.0.0.1:%s MEDIA_DIR=%q\n' "$3" "$base/dev-media"
+  printf 'export DATABASE_URL=%q\n' "$database_url"
+  printf 'export LISTEN_ADDR=127.0.0.1:%s SITE_LISTEN_ADDR=127.0.0.1:%s\n' "$api" "$site"
+  printf 'export CMS_API_URL=http://127.0.0.1:%s SITE_URL=http://127.0.0.1:%s CMS_MEDIA_URL=http://127.0.0.1:%s\n' "$api" "$site" "$site"
+  printf 'export RENDER_ORIGIN_URL=http://127.0.0.1:%s MEDIA_DIR=%q\n' "$renderer" "$media"
 }
 
 cmd_up() {

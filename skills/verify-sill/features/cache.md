@@ -27,7 +27,7 @@ Preconditions:
 - **Warm.** `vs drive http GET /about/` twice. The first answer may say `"rendered":true`; the second says `"rendered":false`: the cache served it.
 - **Open.** `vs drive open /cache --as admin`. Heading `Cache`, `Last cleared` `Never`, and `CDN purging` `Not configured`.
 - **Clear.** `vs drive click --role button --name "Clear cache"`, then `vs drive expect --text "Cache clear queued."`. `Last cleared` shows the time and `Cleared by` `Verify admin`. Cross-check: `vs drive api GET /api/v1/admin/cache` has `last_cleared_by` with `"name":"Verify admin"`.
-- **Missed after clear.** `vs drive http GET /about/` says `"rendered":true`, then `"rendered":false` on the next request.
+- **Missed after clear.** The clear is queued, so wait a second, then `vs drive http GET /about/` says `"rendered":true`, then `"rendered":false` on the next request.
 - **Proof.** `vs drive shot --path cache/after-clear.png` and the `http` outputs (`--out cache/<step>.json`).
 
 ## Gotchas

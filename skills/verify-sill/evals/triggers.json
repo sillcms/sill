@@ -13,6 +13,6 @@
     { "kind": "should-ignore", "prompt": "Add an /archive page to the Astro public site that lists posts by month.", "instead": "building-cms-site" },
     { "kind": "edge", "trigger": false, "prompt": "Check that the public site's new footer renders correctly in Safari-sized mobile and dark mode.", "instead": "browser-verification", "why": "an exploratory rendering check of the public theme has no recipe in the admin feature map" },
     { "kind": "edge", "trigger": true, "prompt": "A user reports that deleting a menu in Arabic deletes the English one too. Reproduce it on a clean stack.", "why": "reproducing an admin bug on a known baseline is what the stack and the menus recipe are for" },
-    { "kind": "edge", "trigger": false, "prompt": "The api Dockerfile changed; check the compose images still start and serve the admin.", "instead": "ux-acceptance-coordinator", "why": "image changes need the compose images, which verify-sill does not build" }
+    { "kind": "edge", "trigger": false, "prompt": "The api Dockerfile changed; check the compose images still start and serve the admin.", "why": "image changes need the compose images, which verify-sill does not build; scripts/acceptance-stack.sh covers them, and no skill does" }
   ]
 }

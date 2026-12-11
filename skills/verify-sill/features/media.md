@@ -19,7 +19,7 @@ Editors and authors upload images and files, find them by name or alt text, and 
 
 - Sidebar link `Media`, or `/media`.
 - The `Upload` button in the page header; dragging files onto the page.
-- From an entry's `Cover image` or the SEO panel's `Share image` (`Choose from media`), covered in entries.md.
+- From an entry's `Cover image` or the SEO panel's `Share image` (`Choose from media`); not covered by a recipe yet.
 
 ## Driving it with verify-sill
 
