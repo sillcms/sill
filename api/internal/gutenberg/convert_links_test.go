@@ -70,6 +70,10 @@ func TestConvertKeepsSafeLinks(t *testing.T) {
 		{"mailto", `<!-- wp:paragraph --><p><a href="mailto:ann@example.com">x</a></p><!-- /wp:paragraph -->`, `"href":"mailto:ann@example.com"`},
 		{"classic image linked to its file", `<p><a href="https://old.example/a.jpg"><img src="https://old.example/a-300x200.jpg" alt=""></a></p>`, `"_type":"image"`},
 		{"gallery linked to media files", `<!-- wp:gallery {"linkTo":"media"} --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"media"} --><figure class="wp-block-image"><a href="https://old.example/a"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, `"_type":"gallery"`},
+		{"image linked to its attachment page by ID", `<p><a href="https://old.example/?attachment_id=4"><img class="wp-image-4" src="https://old.example/a.jpg" alt=""></a></p>`, `"_type":"image"`},
+		{"image block linked to its scaled file", `<!-- wp:image {"id":4} --><figure class="wp-block-image"><a href="https://old.example/a-scaled.jpg"><img src="https://old.example/a-1024x768.jpg" alt="" class="wp-image-4"/></a></figure><!-- /wp:image -->`, `"_type":"image"`},
+		{"quote citation with a link", `<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Words</p><!-- /wp:paragraph --><cite>By <a href="https://example.com/source">Source</a></cite></blockquote><!-- /wp:quote -->`, `"href":"https://example.com/source"`},
+		{"modern cover", `<!-- wp:cover {"url":"https://old.example/bg.jpg","id":7} --><div class="wp-block-cover"><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><img class="wp-block-cover__image-background wp-image-7" alt="" src="https://old.example/bg.jpg" data-object-fit="cover"/><div class="wp-block-cover__inner-container"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div></div><!-- /wp:cover -->`, `"src":"https://old.example/bg.jpg"`},
 		{"empty group", `<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->`, `[]`},
 	}
 	for _, tt := range tests {

@@ -43,6 +43,20 @@ test("groups bullet and numbered lists and closes them", () => {
   expect(html).toBe("<ul><li>one</li><li>two</li></ul><ol><li>three</li></ol><p>after</p>");
 });
 
+test("nests lists by level inside the parent item", () => {
+  const html = toHTML([
+    textBlock("one", { listItem: "bullet", level: 1 }),
+    textBlock("one.a", { listItem: "number", level: 2 }),
+    textBlock("one.a.i", { listItem: "bullet", level: 3 }),
+    textBlock("one.b", { listItem: "number", level: 2 }),
+    textBlock("two", { listItem: "bullet", level: 1 }),
+    textBlock("after"),
+  ]);
+  expect(html).toBe(
+    "<ul><li>one<ol><li>one.a<ul><li>one.a.i</li></ul></li><li>one.b</li></ol></li><li>two</li></ul><p>after</p>",
+  );
+});
+
 test("reports unknown blocks without rendering them", () => {
   const unknown: string[] = [];
   const html = toHTML([

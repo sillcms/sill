@@ -15,9 +15,9 @@ import (
 )
 
 // HTMLBlockType is the _type of a block kept as HTML, content's imported HTML
-// block. Its html field holds the block's saved markup, or the block comment
-// for a dynamic block that saves none; blockName and attrs hold the original
-// block name and attributes.
+// block. Its html field holds the block's content as written, inner block
+// delimiters included, or the block comment for a dynamic block that saves
+// none; blockName and attrs hold the original block name and attributes.
 const HTMLBlockType = content.ImportedHTMLType
 
 // ImageRef is a WordPress image found in the content.
@@ -129,26 +129,72 @@ func (c *converter) key() string {
 	return "k" + strconv.Itoa(c.keys)
 }
 
-// try runs a block converter and keeps its output, or keeps the whole block
-// as HTML when the converter met something it cannot represent.
-func (c *converter) try(b *rawBlock, convert func() ([]ptBlock, bool)) {
-	images := len(c.images)
-	out, ok := convert()
-	if !ok {
-		c.images = c.images[:images]
+// try runs a converter that reads a block's whole markup, inner blocks
+// included, and keeps its output. It keeps the whole block as HTML instead
+// when the converter met something it cannot represent, when the output does
+// not account for all of the markup (see accounted), or when an inner block is
+// dynamic: it saves no HTML, so reading the markup would skip it.
+func (c *converter) try(b *rawBlock, mediaLinks bool, convert func() ([]ptBlock, bool)) {
+	if hasDynamicInner(b) {
 		c.fallback(b)
 		return
 	}
-	c.body = append(c.body, out...)
+	if out, ok := c.convertMarkup(b, b.html(), mediaLinks, convert); ok {
+		c.body = append(c.body, out...)
+	}
 }
 
+// own runs a converter that reads only a block's own markup, the caller then
+// converting the inner blocks one by one. When the output does not account
+// for that markup the whole block, inner blocks included, is kept as HTML
+// and own returns false.
+func (c *converter) own(b *rawBlock, mediaLinks bool, convert func() ([]ptBlock, bool)) ([]ptBlock, bool) {
+	return c.convertMarkup(b, b.ownHTML(), mediaLinks, convert)
+}
+
+func (c *converter) convertMarkup(b *rawBlock, markup string, mediaLinks bool, convert func() ([]ptBlock, bool)) ([]ptBlock, bool) {
+	images := len(c.images)
+	out, ok := convert()
+	if ok {
+		ok = accounted(parseFragment(markup), out, c.images[images:], mediaLinks)
+	}
+	if !ok {
+		c.images = c.images[:images]
+		c.fallback(b)
+		return nil, false
+	}
+	return out, true
+}
+
+func hasDynamicInner(b *rawBlock) bool {
+	for _, in := range b.inner {
+		if strings.TrimSpace(in.html()) == "" || hasDynamicInner(in) {
+			return true
+		}
+	}
+	return false
+}
+
+// fallback keeps a block as HTML: its content as written, with inner block
+// delimiters, so a dynamic inner block survives as its comment. Dynamic inner
+// blocks are counted for review too, since nothing of theirs shows as HTML.
 func (c *converter) fallback(b *rawBlock) {
-	markup := b.html()
-	if strings.TrimSpace(markup) == "" {
+	markup := strings.TrimSpace(b.source())
+	if markup == "" {
 		markup = b.comment
 	}
-	c.body = append(c.body, c.htmlBlock(b.name, b.attrs, strings.TrimSpace(markup)))
+	c.body = append(c.body, c.htmlBlock(b.name, b.attrs, markup))
 	c.fallbacks[b.name]++
+	c.countDynamic(b)
+}
+
+func (c *converter) countDynamic(b *rawBlock) {
+	for _, in := range b.inner {
+		if strings.TrimSpace(in.html()) == "" {
+			c.fallbacks[in.name]++
+		}
+		c.countDynamic(in)
+	}
 }
 
 func (c *converter) htmlBlock(name string, attrs map[string]any, markup string) ptBlock {
@@ -162,7 +208,7 @@ func (c *converter) htmlBlock(name string, attrs map[string]any, markup string) 
 func (c *converter) block(b *rawBlock) {
 	name := b.name
 	if provider, ok := strings.CutPrefix(name, "core-embed/"); ok {
-		c.try(b, func() ([]ptBlock, bool) { return c.embed(b, provider) })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.embed(b, provider) })
 		return
 	}
 	switch name {
@@ -172,22 +218,19 @@ func (c *converter) block(b *rawBlock) {
 		c.classic(b.html())
 	case "core/paragraph", "core/heading", "core/list", "core/pullquote", "core/code",
 		"core/preformatted", "core/table", "core/separator":
-		c.try(b, func() ([]ptBlock, bool) { return c.fromHTML(b.html()) })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.fromHTML(b.html()) })
 	case "core/image":
-		c.try(b, func() ([]ptBlock, bool) {
-			w := &walker{c: c, style: "normal", ok: true, mediaLinks: mediaLinkTarget(b.attrs, "linkDestination")}
-			return w.convert(parseFragment(b.html()))
-		})
+		c.try(b, mediaLinkTarget(b.attrs, "linkDestination"), func() ([]ptBlock, bool) { return c.fromHTML(b.html()) })
 	case "core/verse":
-		c.try(b, func() ([]ptBlock, bool) { return c.verse(b.html()) })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.verse(b.html()) })
 	case "core/quote":
 		c.quote(b)
 	case "core/gallery":
-		c.try(b, func() ([]ptBlock, bool) { return c.gallery(b) })
+		c.try(b, galleryMediaLinks(b), func() ([]ptBlock, bool) { return c.gallery(b) })
 	case "core/embed":
-		c.try(b, func() ([]ptBlock, bool) { return c.embed(b, "") })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.embed(b, "") })
 	case "core/button":
-		c.try(b, func() ([]ptBlock, bool) { return c.button(b.html()) })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.button(b.html()) })
 	case "core/buttons", "core/columns", "core/column", "core/group":
 		c.container(b, false)
 	case "core/cover":
@@ -206,14 +249,9 @@ func (c *converter) block(b *rawBlock) {
 // container drops a layout block's wrapper and converts its inner blocks. A
 // wrapper holding text or media of its own (malformed markup, or a plugin
 // block that saves static content around its inner blocks) is kept whole as
-// HTML instead, so that content is not lost; so is a wrapper with no inner
-// blocks that is not empty.
+// HTML instead, so that content is not lost.
 func (c *converter) container(b *rawBlock, unknown bool) {
-	if hasOwnContent(b.ownHTML(), 0) {
-		c.fallback(b)
-		return
-	}
-	if len(b.inner) == 0 {
+	if _, ok := c.own(b, false, func() ([]ptBlock, bool) { return nil, true }); !ok || len(b.inner) == 0 {
 		return
 	}
 	if unknown {
@@ -222,29 +260,6 @@ func (c *converter) container(b *rawBlock, unknown bool) {
 	for _, inner := range b.inner {
 		c.block(inner)
 	}
-}
-
-// hasOwnContent reports whether markup holds text, or an element other than
-// a plain wrapper, outside elements named skip.
-func hasOwnContent(markup string, skip atom.Atom) bool {
-	found := false
-	for _, n := range parseFragment(markup) {
-		walkNodes(n, func(e *html.Node) bool {
-			switch {
-			case found:
-				return false
-			case e.Type == html.TextNode:
-				found = strings.TrimSpace(e.Data) != ""
-			case e.Type != html.ElementNode:
-			case skip != 0 && e.DataAtom == skip:
-				return false
-			case !containers[e.DataAtom] && e.DataAtom != atom.Span && e.DataAtom != atom.Br && e.DataAtom != atom.Blockquote:
-				found = true
-			}
-			return !found
-		})
-	}
-	return found
 }
 
 // mediaLinkTarget reports whether a block's link setting (core/image's
@@ -256,6 +271,22 @@ func mediaLinkTarget(attrs map[string]any, key string) bool {
 		return true
 	}
 	return false
+}
+
+// galleryMediaLinks reports whether a gallery's images link to their files or
+// attachment pages. An image with a custom link makes it false.
+func galleryMediaLinks(b *rawBlock) bool {
+	media := mediaLinkTarget(b.attrs, "linkTo")
+	for _, in := range b.inner {
+		switch v, _ := in.attrs["linkDestination"].(string); {
+		case v == "" || v == "none":
+		case mediaLinkTarget(in.attrs, "linkDestination"):
+			media = true
+		default:
+			return false
+		}
+	}
+	return media
 }
 
 // classic converts freeform HTML one top-level node at a time, so one
@@ -296,10 +327,8 @@ func (c *converter) classic(markup string) {
 		nodes := run
 		run = nil
 		for _, para := range splitParagraphs(nodes) {
-			images := len(c.images)
-			out, ok := c.convertNodes(para)
+			out, ok := c.convertChunk(para)
 			if !ok {
-				c.images = c.images[:images]
 				pending = append(pending, para...)
 				continue
 			}
@@ -310,10 +339,8 @@ func (c *converter) classic(markup string) {
 	for _, n := range nodes {
 		if n.Type == html.ElementNode && isBlockElement(n.DataAtom) {
 			flushRun()
-			images := len(c.images)
-			out, ok := c.convertNodes([]*html.Node{n})
+			out, ok := c.convertChunk([]*html.Node{n})
 			if !ok {
-				c.images = c.images[:images]
 				pending = append(pending, n)
 				continue
 			}
@@ -358,6 +385,20 @@ func splitParagraphs(nodes []*html.Node) [][]*html.Node {
 
 var blankLines = regexp.MustCompile(`\n[ \t\r\f]*\n\s*`)
 
+// convertChunk converts a run of classic HTML, under the same rule as a
+// block: the output must account for all of it.
+func (c *converter) convertChunk(nodes []*html.Node) ([]ptBlock, bool) {
+	images := len(c.images)
+	out, ok := c.convertNodes(nodes)
+	if ok {
+		ok = accounted(nodes, out, c.images[images:], false)
+	}
+	if !ok {
+		c.images = c.images[:images]
+	}
+	return out, ok
+}
+
 func (c *converter) fromHTML(markup string) ([]ptBlock, bool) {
 	return c.convertNodes(parseFragment(markup))
 }
@@ -398,11 +439,11 @@ func (c *converter) verse(markup string) ([]ptBlock, bool) {
 // (older posts), and gives every plain paragraph the blockquote style.
 func (c *converter) quote(b *rawBlock) {
 	if len(b.inner) == 0 {
-		c.try(b, func() ([]ptBlock, bool) { return c.fromHTML(b.html()) })
+		c.try(b, false, func() ([]ptBlock, bool) { return c.fromHTML(b.html()) })
 		return
 	}
-	if hasOwnContent(b.ownHTML(), atom.Cite) {
-		c.fallback(b)
+	cite, ok := c.own(b, false, func() ([]ptBlock, bool) { return c.cite(b.ownHTML()) })
+	if !ok {
 		return
 	}
 	start := len(c.body)
@@ -414,23 +455,25 @@ func (c *converter) quote(b *rawBlock) {
 			blk["style"] = "blockquote"
 		}
 	}
-	if cite := citeText(b.ownHTML()); cite != "" {
-		c.body = append(c.body, c.textBlock("blockquote", "— "+cite))
-	}
+	c.body = append(c.body, cite...)
 }
 
-func citeText(markup string) string {
-	var found string
+// cite converts the citation in a quote's own markup, links and all.
+func (c *converter) cite(markup string) ([]ptBlock, bool) {
+	w := &walker{c: c, style: "blockquote", ok: true}
 	for _, n := range parseFragment(markup) {
 		walkElements(n, func(e *html.Node) bool {
-			if e.DataAtom == atom.Cite {
-				found = collapse(textContent(e))
-				return false
+			if e.DataAtom != atom.Cite {
+				return true
 			}
-			return true
+			if strings.TrimSpace(textContent(e)) != "" {
+				w.node(e)
+			}
+			return false
 		})
 	}
-	return strings.TrimSpace(found)
+	w.flush()
+	return w.out, w.ok
 }
 
 func (c *converter) textBlock(style, text string) ptBlock {
@@ -446,31 +489,18 @@ func (c *converter) textBlock(style, text string) ptBlock {
 // gallery handles both the WordPress 5.9+ shape (inner image blocks) and the
 // older one (a list of figures in the gallery's own markup).
 func (c *converter) gallery(b *rawBlock) ([]ptBlock, bool) {
-	// Gallery images and captions have no links: a custom link on an image,
-	// or a caption holding a link or image, keeps the gallery as HTML.
-	for _, inner := range b.inner {
-		if v, _ := inner.attrs["linkDestination"].(string); v != "" && v != "none" && !mediaLinkTarget(inner.attrs, "linkDestination") {
-			return nil, false
-		}
-	}
-	mediaLinks := mediaLinkTarget(b.attrs, "linkTo")
+	// Gallery images and captions are plain strings: a caption holding a link
+	// or an image fails here, and anything else the gallery holds is missing
+	// from the output, so try keeps the gallery as HTML.
 	var images []any
 	ok := true
 	for _, n := range parseFragment(b.html()) {
 		walkElements(n, func(e *html.Node) bool {
-			if !ok {
-				return false
-			}
-			if isUnparsed(e) || (e.DataAtom == atom.Figcaption && !plainCell(e)) {
+			if e.DataAtom == atom.Figcaption && !plainCell(e) {
 				ok = false
-				return false
 			}
-			if e.DataAtom != atom.Img {
-				return true
-			}
-			if a := enclosingLink(e); a != nil && !mediaLinks && !isMediaLink(strings.TrimSpace(attr(a, "href"))) {
-				ok = false
-				return false
+			if !ok || e.DataAtom != atom.Img {
+				return ok
 			}
 			img := c.image(e, nil)
 			if fig := enclosingFigure(e); fig != nil && !hasClass(fig, "wp-block-gallery") {
@@ -573,15 +603,27 @@ func (c *converter) cover(b *rawBlock) {
 		c.fallback(b)
 		return
 	}
-	if u, _ := b.attrs["url"].(string); u != "" {
+	background := func() []ptBlock {
+		u, _ := b.attrs["url"].(string)
+		if u == "" {
+			return nil
+		}
 		alt, _ := b.attrs["alt"].(string)
-		c.body = append(c.body, c.imageBlock(ImageRef{URL: u, ID: intAttr(b.attrs, "id"), Alt: alt}, ""))
+		return []ptBlock{c.imageBlock(ImageRef{URL: u, ID: intAttr(b.attrs, "id"), Alt: alt}, "")}
 	}
 	if len(b.inner) == 0 {
 		// Covers saved before WordPress 5.3 hold their text in the markup.
-		c.try(b, func() ([]ptBlock, bool) { return c.coverText(b.html()) })
+		c.try(b, false, func() ([]ptBlock, bool) {
+			text, ok := c.coverText(b.html())
+			return append(background(), text...), ok
+		})
 		return
 	}
+	bg, ok := c.own(b, false, func() ([]ptBlock, bool) { return background(), true })
+	if !ok {
+		return
+	}
+	c.body = append(c.body, bg...)
 	for _, inner := range b.inner {
 		c.block(inner)
 	}
@@ -612,29 +654,30 @@ func (c *converter) mediaText(b *rawBlock) {
 		c.fallback(b)
 		return
 	}
-	var imgNode *html.Node
-	for _, n := range parseFragment(b.ownHTML()) {
-		walkElements(n, func(e *html.Node) bool {
-			if imgNode == nil && e.DataAtom == atom.Img {
-				imgNode = e
-			}
-			return imgNode == nil
-		})
-	}
-	if imgNode != nil {
-		if a := enclosingLink(imgNode); a != nil && !mediaLinkTarget(b.attrs, "linkDestination") && !isMediaLink(strings.TrimSpace(attr(a, "href"))) {
-			c.fallback(b)
-			return
+	media, ok := c.own(b, mediaLinkTarget(b.attrs, "linkDestination"), func() ([]ptBlock, bool) {
+		var imgNode *html.Node
+		for _, n := range parseFragment(b.ownHTML()) {
+			walkElements(n, func(e *html.Node) bool {
+				if imgNode == nil && e.DataAtom == atom.Img {
+					imgNode = e
+				}
+				return imgNode == nil
+			})
 		}
+		if imgNode != nil {
+			return []ptBlock{c.image(imgNode, b.attrs)}, true
+		}
+		if u, _ := b.attrs["mediaUrl"].(string); u != "" {
+			return []ptBlock{c.imageBlock(ImageRef{URL: u, ID: intAttr(b.attrs, "mediaId")}, "")}, true
+		}
+		return nil, true
+	})
+	if !ok {
+		return
 	}
 	var img ptBlock
-	if imgNode != nil {
-		img = c.image(imgNode, b.attrs)
-	}
-	if img == nil {
-		if u, _ := b.attrs["mediaUrl"].(string); u != "" {
-			img = c.imageBlock(ImageRef{URL: u, ID: intAttr(b.attrs, "mediaId")}, "")
-		}
+	if len(media) > 0 {
+		img = media[0]
 	}
 	right, _ := b.attrs["mediaPosition"].(string)
 	if img != nil && right != "right" {
@@ -657,14 +700,7 @@ func (c *converter) image(e *html.Node, blockAttrs map[string]any) ptBlock {
 		Width:  atoiPx(attr(e, "width")),
 		Height: atoiPx(attr(e, "height")),
 	}
-	for _, cls := range strings.Fields(attr(e, "class")) {
-		if id, ok := strings.CutPrefix(cls, "wp-image-"); ok {
-			ref.ID, _ = strconv.Atoi(id)
-		}
-	}
-	if ref.ID == 0 {
-		ref.ID, _ = strconv.Atoi(attr(e, "data-id"))
-	}
+	ref.ID = imageID(e)
 	if ref.ID == 0 {
 		ref.ID = intAttr(blockAttrs, "id")
 		if ref.ID == 0 {
@@ -775,15 +811,6 @@ func hasClass(n *html.Node, class string) bool {
 func enclosingFigure(n *html.Node) *html.Node {
 	for p := n.Parent; p != nil; p = p.Parent {
 		if p.DataAtom == atom.Figure {
-			return p
-		}
-	}
-	return nil
-}
-
-func enclosingLink(n *html.Node) *html.Node {
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Type == html.ElementNode && p.DataAtom == atom.A && strings.TrimSpace(attr(p, "href")) != "" {
 			return p
 		}
 	}

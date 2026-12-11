@@ -358,7 +358,7 @@ https://twitter.com/x/status/1
 <p>Hi</p>
 <!-- /wp:paragraph --></div></div>
 <!-- /wp:cover -->`,
-			want:          `[{"_type":"importedHtml","html":"<div class=\"wp-block-cover\"><video class=\"wp-block-cover__video-background\" autoplay muted loop playsinline src=\"https://old.example/bg.mp4\"></video><div class=\"wp-block-cover__inner-container\">\n<p>Hi</p>\n</div></div>","blockName":"core/cover","attrs":{"url":"https://old.example/bg.mp4","backgroundType":"video"}}]`,
+			want:          `[{"_type":"importedHtml","html":"<div class=\"wp-block-cover\"><video class=\"wp-block-cover__video-background\" autoplay muted loop playsinline src=\"https://old.example/bg.mp4\"></video><div class=\"wp-block-cover__inner-container\"><!-- wp:paragraph -->\n<p>Hi</p>\n<!-- /wp:paragraph --></div></div>","blockName":"core/cover","attrs":{"url":"https://old.example/bg.mp4","backgroundType":"video"}}]`,
 			wantFallbacks: []gutenberg.Count{{Name: "core/cover", Count: 1}},
 		},
 		{

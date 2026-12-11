@@ -61,25 +61,37 @@ function spans(block: PTBlock): string {
 
 export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = () => {}): string {
   let out = "";
-  let openList: string | null = null;
+  // One open list per level, innermost last; each has an open <li> that a
+  // deeper list nests inside.
+  const lists: string[] = [];
+  const closeList = () => {
+    out += `</li></${lists.pop()}>`;
+  };
   for (const b of blocks) {
     const listTag = b.listItem === "number" ? "ol" : b.listItem === "bullet" ? "ul" : null;
-    if (openList && openList !== listTag) {
-      out += `</${openList}>`;
-      openList = null;
+    if (!listTag || b._type !== "block") {
+      while (lists.length) closeList();
     }
     if (b._type !== "block") {
       onUnknown(b._type);
       continue;
     }
     if (listTag) {
-      if (!openList) out += `<${(openList = listTag)}>`;
-      out += `<li>${spans(b)}</li>`;
+      const level = Math.max(1, Math.trunc(b.level ?? 1));
+      while (lists.length > level) closeList();
+      if (lists.length === level && lists[level - 1] !== listTag) closeList();
+      if (lists.length === level) out += "</li>";
+      while (lists.length < level) {
+        out += `<${listTag}>`;
+        lists.push(listTag);
+        if (lists.length < level) out += "<li>";
+      }
+      out += `<li>${spans(b)}`;
       continue;
     }
     const tag = styles.get(b.style ?? "normal") ?? "p";
     out += `<${tag}>${spans(b)}</${tag}>`;
   }
-  if (openList) out += `</${openList}>`;
+  while (lists.length) closeList();
   return out;
 }

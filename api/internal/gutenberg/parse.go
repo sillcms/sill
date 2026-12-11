@@ -19,6 +19,9 @@ type rawBlock struct {
 	inner   []*rawBlock
 	// comment is the opening delimiter as written, kept for dynamic blocks.
 	comment string
+	// closer is the closing delimiter as written, empty for a void block or
+	// one the content never closed.
+	closer string
 }
 
 // html returns the block's saved HTML with its inner blocks' HTML in place.
@@ -32,6 +35,28 @@ func (b *rawBlock) html() string {
 		}
 		if i < len(b.inner) {
 			sb.WriteString(b.inner[i].html())
+			i++
+		}
+	}
+	return sb.String()
+}
+
+// source returns the block's content as written: its HTML with each inner
+// block in place, delimiters included, so a dynamic inner block that saves
+// no HTML is still there.
+func (b *rawBlock) source() string {
+	var sb strings.Builder
+	i := 0
+	for _, c := range b.content {
+		if c != nil {
+			sb.WriteString(*c)
+			continue
+		}
+		if i < len(b.inner) {
+			in := b.inner[i]
+			sb.WriteString(in.comment)
+			sb.WriteString(in.source())
+			sb.WriteString(in.closer)
 			i++
 		}
 	}
@@ -114,6 +139,7 @@ func parse(doc string) []*rawBlock {
 			}
 			b := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
+			b.closer = comment
 			addBlock(b)
 		default:
 			stack = append(stack, &rawBlock{name: d.name, attrs: d.attrs, comment: comment})

@@ -1,8 +1,6 @@
 package gutenberg
 
 import (
-	"net/url"
-	"path"
 	"slices"
 	"strings"
 
@@ -26,11 +24,6 @@ type walker struct {
 	level    int
 	preserve bool
 	ok       bool
-	// links holds the hrefs of the links being walked, innermost last.
-	links []string
-	// mediaLinks is set when the block says its image links to the image
-	// file or attachment page, a link Sill can drop without losing content.
-	mediaLinks bool
 }
 
 type span struct {
@@ -98,16 +91,15 @@ func (w *walker) node(n *html.Node) {
 	case a == atom.Br:
 		w.spans = append(w.spans, span{text: "\n", marks: slices.Clone(w.marks)})
 	case a == atom.Img:
-		// An image block has no link, so a linked image would lose its
-		// destination; only a link to the image itself may be dropped.
-		if len(w.links) > 0 && !w.mediaLinks && !isMediaLink(w.links[len(w.links)-1]) {
+		// An image block has no link; whether a link around it may be
+		// dropped is for accounted to decide. One without a src it can read
+		// (only srcset or a lazy-loading data-src) keeps the block as HTML.
+		if strings.TrimSpace(attr(n, "src")) == "" {
 			w.ok = false
 			return
 		}
 		w.flush()
-		if attr(n, "src") != "" {
-			w.out = append(w.out, w.c.image(n, nil))
-		}
+		w.out = append(w.out, w.c.image(n, nil))
 	case headingStyles[a] != "":
 		w.block(func() {
 			saved := w.style
@@ -204,9 +196,7 @@ func (w *walker) link(n *html.Node) {
 	}
 	k := w.c.key()
 	w.defs = append(w.defs, ptBlock{"_type": "link", "_key": k, "href": href})
-	w.links = append(w.links, href)
 	w.withMark(k, n)
-	w.links = w.links[:len(w.links)-1]
 }
 
 func (w *walker) text(s string) {
@@ -443,24 +433,6 @@ func merged(td *html.Node) bool {
 		if v := strings.TrimSpace(attr(td, k)); v != "" && v != "1" {
 			return true
 		}
-	}
-	return false
-}
-
-// isMediaLink reports whether href points at an image file or a WordPress
-// attachment page: the "link to media file" and "link to attachment page"
-// choices, which a Sill image block can drop without losing anything.
-func isMediaLink(href string) bool {
-	u, err := url.Parse(href)
-	if err != nil {
-		return false
-	}
-	if u.Query().Has("attachment_id") {
-		return true
-	}
-	switch strings.ToLower(path.Ext(u.Path)) {
-	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".svg", ".bmp", ".tif", ".tiff", ".heic":
-		return true
 	}
 	return false
 }
