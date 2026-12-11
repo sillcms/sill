@@ -25,7 +25,7 @@ skills/verify-sill/scripts/vs up
 
 It prints `vs: ready in <n>s` and the admin, front door and API URLs, the database name and the evidence folder.
 
-- **Database.** `cms_dev_<key>`, where `<key>` is the `cksum` of the checkout path, as `scripts/check.sh` names `cms_test_<key>`. `vs up` drops and recreates it, then seeds the baseline in [features/README.md](features/README.md). `vs` connects to the `postgres` maintenance database to create and drop it, and never to `cms`.
+- **Database.** `cms_dev_<key>`, where `<key>` is the first 16 hex digits of the SHA-256 of the checkout's real path. Before creating it, `vs` writes `$TMPDIR/sill-verify/<key>/owner.json` naming the database and the checkout, and it drops only a database that record names for this checkout, never `cms` or a name outside `cms_dev_`. `vs up` drops and recreates it, then seeds the baseline in [features/README.md](features/README.md). `vs` connects to the `postgres` maintenance database to create and drop it, and never to `cms`.
 - **Ports.** Five free ports, picked fresh each time: API, front door, Astro, admin, and Chromium's debugging port.
 - **No image builds.** `go build` and `bun install --frozen-lockfile` reuse Go's build cache and Bun's package cache, so a stack starts in seconds. Measured on an Apple-silicon laptop: 8 to 11 seconds for a checkout that had started before, 16 to 23 seconds with a second stack running, and 19 seconds for the first start of a new worktree, `bun install` included.
 - **Ready** means the API's `/readyz` answers, the admin's `/login` answers, Chromium answers, the seed finished and the front door served `/`.
@@ -52,7 +52,7 @@ Changes nothing in the stack, but signs in as `admin@verify.test` on every run, 
 
 ## Drive
 
-`vs drive <command>` acts on one browser page that stays open between commands, so a form filled by one command is still filled for the next. Every command prints one JSON line and appends it to `steps.log` in the evidence folder; a failure prints `{"error": ...}` and exits 1.
+`vs drive <command>` acts on one browser page that stays open between commands, so a form filled by one command is still filled for the next. Every command prints one JSON line and appends it to `steps.log` in the evidence folder, with passwords, tokens, secrets and keys in the command, `--body` and the result replaced by `[redacted]` (stdout keeps them); a failure prints `{"error": ...}` and exits 1.
 
 ```text
 open <path> [--as admin|editor|author|signed-out] [--site]   admin path, or a front-door path with --site
@@ -75,7 +75,7 @@ Pick the recipes to run with `vs affected` (see Helpers), then follow each featu
 
 ## Evidence
 
-Everything goes under `$TMPDIR/sill-verify/<key>/evidence/`: `steps.log`, and the snapshots, screenshots and `--out` files at the paths you give, one folder per feature (`media/list.png`). `vs down` keeps it.
+Everything goes under `$TMPDIR/sill-verify/<key>/evidence/`: `steps.log`, and the snapshots, screenshots and `--out` files at the paths you give, one folder per feature (`media/list.png`). Paths are relative to the evidence folder; an absolute path or `..` is refused. `--out` files are redacted like `steps.log`. `vs down` keeps it.
 
 - Drive the user's path in the admin. An API write in place of a UI step is not proof of the UI.
 - Capture the state after each action, not only the last screen.
@@ -89,7 +89,7 @@ Everything goes under `$TMPDIR/sill-verify/<key>/evidence/`: `steps.log`, and th
 skills/verify-sill/scripts/vs down
 ```
 
-Stops only the processes in the stack's `run.json`, after checking each one's command line, drops `cms_dev_<key>`, deletes the stack folder (binaries, logs, media, browser profile) and prints the evidence path. Copy a log you need out of the stack folder first. Run it after every failed `vs up` too.
+Stops only the processes in the stack's `run.json`, after checking each one's command line, drops `cms_dev_<key>` when `owner.json` records it for this checkout, deletes the stack folder (binaries, logs, media, browser profile) and prints the evidence path. Without that record it leaves the database in place and exits 1. Copy a log you need out of the stack folder first. A failed `vs up` cleans up after itself: it stops what it started, drops its database, removes the stack folder and keeps the logs in `$TMPDIR/sill-verify/<key>/failed-up/`.
 
 ## Helpers
 

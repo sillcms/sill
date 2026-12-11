@@ -1,8 +1,9 @@
 // Browser and HTTP commands for `vs drive`, run by Node (Bun's WebSocket cannot hold a CDP connection).
 // Each call attaches to the stack's long-lived Chromium, acts on its one page and detaches, so the page and
-// its session cookie carry over to the next call. Every call appends a line to <evidence>/steps.log.
+// its session cookie carry over to the next call. Every call appends a redacted line to <evidence>/steps.log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
 
 const password = "verify-sill-password";
 
@@ -67,7 +68,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
   const [command, ...rest] = args;
   const { pos, flags } = parse(rest);
   const evidencePath = (p: string) => {
-    const full = resolve(run.evidence, p);
+    const full = evidenceFile(run.evidence, p);
     mkdirSync(dirname(full), { recursive: true });
     return full;
   };
@@ -87,7 +88,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       body = text ? JSON.parse(text) : null;
     } catch {}
     const result = { status: res.status, body };
-    if (typeof flags.out === "string") writeFileSync(evidencePath(flags.out), JSON.stringify(result, null, 2));
+    if (typeof flags.out === "string") writeFileSync(evidencePath(flags.out), JSON.stringify(redactValue(result), null, 2));
     return result;
   }
   if (command === "http") {
@@ -107,7 +108,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       "cache-control": res.headers.get("cache-control"),
       title: html.match(/<title>([^<]*)<\/title>/)?.[1] ?? null,
     };
-    if (typeof flags.out === "string") writeFileSync(evidencePath(flags.out), JSON.stringify(result, null, 2));
+    if (typeof flags.out === "string") writeFileSync(evidencePath(flags.out), JSON.stringify(redactValue(result), null, 2));
     return result;
   }
 
@@ -219,13 +220,16 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
 
 const [runPath, ...args] = process.argv.slice(2);
 const run: Run = JSON.parse(readFileSync(runPath, "utf8"));
-const line: Record<string, unknown> = { at: new Date().toISOString(), command: args };
+// steps.log is evidence others read: secrets in the command or its result are redacted there, not on stdout.
+const line: Record<string, unknown> = { at: new Date().toISOString(), command: redactArgs(args) };
 try {
-  line.result = await drive(run, dirname(runPath), args);
-  console.log(JSON.stringify(line.result));
+  const result = await drive(run, dirname(runPath), args);
+  console.log(JSON.stringify(result));
+  line.result = redactValue(result);
 } catch (e) {
-  line.error = e instanceof Error ? e.message.split("\n")[0] : String(e);
-  console.log(JSON.stringify({ error: line.error }));
+  const error = e instanceof Error ? e.message.split("\n")[0] : String(e);
+  console.log(JSON.stringify({ error }));
+  line.error = redactValue(error);
   process.exitCode = 1;
 } finally {
   mkdirSync(run.evidence, { recursive: true });

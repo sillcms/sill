@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { affected, loadFeatures } from "./vs.ts";
+import { affected, buildRun, loadFeatures, ownsDatabase } from "./vs.ts";
 
 const root = join(import.meta.dir, "..", "..", "..");
 const features = loadFeatures();
@@ -55,5 +55,33 @@ describe("affected", () => {
       "redirects",
     ]);
     expect(affected(["README.md"], features)).toEqual([]);
+  });
+});
+
+describe("run.json", () => {
+  test("round-trips paths with quotes and backslashes", () => {
+    const root = '/tmp/we"ird\\path $x';
+    const run = buildRun(["root", root, "evidence", `${root}/evidence`, "pid.api", "12", "pid.web", "13"]);
+    expect(JSON.parse(JSON.stringify(run))).toEqual({ root, evidence: `${root}/evidence`, pids: { api: 12, web: 13 } });
+  });
+  test("refuses a PID that is not a number", () => {
+    expect(() => buildRun(["pid.api", ""])).toThrow();
+    expect(() => buildRun(["root"])).toThrow();
+  });
+});
+
+describe("ownsDatabase", () => {
+  const db = "cms_dev_0123456789abcdef";
+  const root = "/work/sill";
+  test("needs a record naming this database and this checkout", () => {
+    expect(ownsDatabase({ database: db, root }, db, root)).toBe(true);
+    expect(ownsDatabase(undefined, db, root)).toBe(false);
+    expect(ownsDatabase({ database: db, root: "/work/other" }, db, root)).toBe(false);
+    expect(ownsDatabase({ database: "cms_dev_fedcba9876543210", root }, db, root)).toBe(false);
+  });
+  test("never owns cms or a name outside cms_dev_", () => {
+    for (const name of ["cms", "cms_test_0123456789abcdef", "cms_dev_123", "cms_dev_0123456789abcdef; DROP DATABASE cms"]) {
+      expect(ownsDatabase({ database: name, root }, name, root)).toBe(false);
+    }
   });
 });

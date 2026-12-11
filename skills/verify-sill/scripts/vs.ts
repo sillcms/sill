@@ -1,6 +1,7 @@
-// Seeds the baseline, checks sign-in and lists affected features for the vs shell script, which is the
-// entry point; run it, not this file. drive.ts holds the browser commands.
-import { readdirSync, readFileSync } from "node:fs";
+// Seeds the baseline, checks sign-in, writes run.json and the database ownership record, and lists affected
+// features for the vs shell script, which is the entry point; run it, not this file. drive.ts holds the browser
+// commands.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const password = "verify-sill-password";
@@ -110,6 +111,43 @@ async function seed(runPath: string) {
   console.log("seeded");
 }
 
+// Builds run.json from the shell's name/value pairs; names starting "pid." go under pids as numbers.
+export function buildRun(pairs: string[]): Record<string, unknown> {
+  if (pairs.length % 2 !== 0) throw new Error("write-run takes name value pairs");
+  const run: Record<string, unknown> = {};
+  const pids: Record<string, number> = {};
+  for (let i = 0; i < pairs.length; i += 2) {
+    const [name, value] = [pairs[i], pairs[i + 1]];
+    if (name.startsWith("pid.")) {
+      if (!/^[0-9]+$/.test(value)) throw new Error(`${name} is not a PID: ${value}`);
+      pids[name.slice(4)] = Number(value);
+    } else run[name] = value;
+  }
+  run.pids = pids;
+  return run;
+}
+
+export type Owner = { database: string; root: string };
+
+// Only names vs itself makes: cms_dev_ and the 16 hex digits of the checkout path's hash.
+export const ownedName = /^cms_dev_[0-9a-f]{16}$/;
+
+// True only when the record vs wrote before creating the database names this database and this checkout.
+export function ownsDatabase(record: unknown, database: string, root: string): boolean {
+  if (!ownedName.test(database)) return false;
+  if (!record || typeof record !== "object") return false;
+  const r = record as Partial<Owner>;
+  return r.database === database && r.root === root;
+}
+
+function readJSON(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 export type Feature = { id: string; sources: string[]; file: string; body: string };
 
 export function loadFeatures(dir = featuresDir): Feature[] {
@@ -137,6 +175,15 @@ if (import.meta.main) {
   const [action, ...args] = process.argv.slice(2);
   try {
     if (action === "seed") await seed(args[0]);
+    else if (action === "write-run") writeFileSync(args[0], `${JSON.stringify(buildRun(args.slice(1)), null, 2)}\n`, { mode: 0o600 });
+    else if (action === "owner-write") {
+      const [file, database, root] = args;
+      if (!ownedName.test(database)) throw new Error(`refusing to own ${database}: not a vs database name`);
+      writeFileSync(file, `${JSON.stringify({ database, root } satisfies Owner)}\n`, { mode: 0o600 });
+    } else if (action === "owner-check") {
+      const [file, database, root] = args;
+      if (!ownsDatabase(readJSON(file), database, root)) throw new Error(`${file} does not record ${database} for ${root}`);
+    }
     else if (action === "signin-check") await session(readRun(args[0]));
     else if (action === "affected") {
       const [root, base, head = "HEAD"] = args;
