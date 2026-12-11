@@ -127,9 +127,11 @@ code in `api/` outside the paths above.
 
 Every merge, whatever the tier, needs:
 
-1. Every required check green (`scope`, `check`, `link-check` and `linked-issue`), and the branch
-   up to date with `main`. `link-check` counts as green when it is skipped because `scope` found
-   no code changes; no other skipped check counts.
+1. Every required check green (`scope`, `check`, `link-check` and `linked-issue`). `link-check`
+   counts as green when it is skipped because `scope` found no code changes; no other skipped check
+   counts. The branch need not be up to date with `main`: the merge queue runs the checks again on
+   the pull request on top of the latest `main` and lands it only if they pass. A branch that
+   conflicts with `main` needs `main` merged in first (see rule 4).
 2. A head branch in this repository. A pull request from a fork goes to the owner.
 3. A review posted on the pull request by a member of the `sillcms` organization, from a model
    family other than the builder's. Process text (skills, agents, `AGENTS.md`, `CONTRIBUTING.md`,
@@ -219,6 +221,9 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-11, #336: the merge queue, not an up-to-date branch, proves a pull request works on the
+  latest `main`, because merging `main` into each branch and waiting for CI before every merge
+  cost about ten minutes a merge and kept merges one at a time.
 - 2026-12-11, #291: a clean merge of `main` on top of a reviewed commit keeps the review and the
   security check, because re-reviewing every pull request each time `main` moves cost a round per
   merge; a merge that resolved a conflict still needs a new review.

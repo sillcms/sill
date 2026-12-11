@@ -40,8 +40,8 @@ prefixes. Add a body when the why is not obvious.
   design has both. `scripts/pr-screenshots.sh` captures them (`--color-scheme dark` for dark mode,
   a `design=` file or URL per row for the design column), publishes them to the public `pr-screenshots` branch and prints the tables; from a
   fork, run it with `--dry-run` and drag the images into the pull request.
-- **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
-  `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
+- **Checks:** the `check` job (`scripts/check.sh`) must pass. The branch need not be up to date with
+  `main`: the merge queue runs the checks again on top of the latest `main` before it merges. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
   that issue's number; it skips Dependabot's version-bump pull requests. The `link-check` job (`scripts/link-check.sh`) seeds content in two
   languages, builds the site with `OUTPUT=static` and fails on internal links that 404, redirect or
   miss the trailing slash, wrong canonicals or hreflang, and sitemap or `robots.txt` gaps. Run it
