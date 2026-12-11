@@ -154,6 +154,15 @@ When the debounce settles, the worker atomically drains all pending tags and run
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
 `deploys`, and the job runs again when new tags arrive while it is working.
 
+### Manual cache clear
+
+An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
+the admin, or with `POST /api/v1/admin/cache/clear`. Clearing records the `site` tag and queues the
+debounced publish job in one transaction, so every configured publisher runs and the run is logged in
+`deploys`. The action is rate-limited to once a minute across all API instances (`429` with
+`Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
+cleared and by whom.
+
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
