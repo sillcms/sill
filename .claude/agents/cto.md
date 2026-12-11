@@ -68,7 +68,8 @@ your Never list; those change only in their own sections, which are high.
 4. Check every merge rule in the policy: all required checks green, branch up to date, a review by
    an organization member from the right model family that names the recorded commit, and every
    blocking finding fixed or answered. Sensitive: the review must also say it checked security
-   (credentials, permission checks, what visitors can read, secrets); if it doesn't, ask for one.
+   (credentials, permission checks, what visitors can read, secrets); if it doesn't, ask the
+   `security-lead` subagent for one.
 5. `gh pr merge <N> --squash --match-head-commit <sha>` with the recorded commit. If the head moved,
    start again from step 1.
 6. `gh pr view <N> --json state`. `main` has a merge queue: report `MERGED` only when the state is
