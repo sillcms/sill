@@ -23,7 +23,9 @@ there. For each HTML request the front door:
 
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
-serves them with `Cache-Control: public, max-age=31536000`. It passes on only the URLs the site's
+serves them with `Cache-Control: public, max-age=31536000`. It keeps each one fresh for that same
+year, because an upload never reuses a file name: changed bytes always get a new `/media/` path and
+so new image URLs. Deleting a media item, or changing its text, still purges its images at once. It passes on only the URLs the site's
 images use: an uploaded media file named by its `/media/` path (the renderer reads it from its
 `CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
 widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else
@@ -43,8 +45,8 @@ them to its own store. With `PAGE_CACHE=redis` a page rendered by one instance i
 them. Every instance still applies each purge to the shared store, after reloading its own settings,
 so a page another instance rendered with the old settings in the meantime is purged too.
 
-The Redis driver keeps each page, fresh or purged, for 24 hours so it can still be served when the
-renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
+The Redis driver keeps each page, fresh or purged, for 24 hours (a resized image until its year
+runs out) so it can still be served when the renderer fails, and relies on the server's own memory limit for size: set `maxmemory` and an
 eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
 last purge of each tag and a floor) has none, so `volatile-lru` never evicts it. A purge records
 only its tags, and a read compares the page with them, so purging `site` costs the same as purging

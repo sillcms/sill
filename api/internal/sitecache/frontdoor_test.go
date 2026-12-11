@@ -517,6 +517,26 @@ func TestImageEndpointCachesByFullURL(t *testing.T) {
 	}
 }
 
+// A resized image stays fresh in the front door as long as browsers keep it.
+func TestImageEndpointCachesForTheBrowserLifetime(t *testing.T) {
+	origin := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "webp")
+	})
+	store := NewMemoryStore(1 << 20)
+	app := newImageTestDoor(t, origin, store)
+	request(t, app, http.MethodGet, "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85", nil)
+	if len(store.entries) != 1 {
+		t.Fatalf("cached entries = %d, want 1", len(store.entries))
+	}
+	for _, element := range store.entries {
+		entry := element.Value.(*memoryItem).entry
+		if got := entry.ExpiresAt.Sub(entry.StoredAt); got != 31536000*time.Second {
+			t.Fatalf("image fresh for %v, want the browser's max-age of a year", got)
+		}
+	}
+}
+
 func TestRendersAreAnonymousAndPrivateResponsesAreNotShared(t *testing.T) {
 	var renders atomic.Int64
 	var sawCredentials atomic.Bool

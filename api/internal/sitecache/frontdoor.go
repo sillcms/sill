@@ -45,7 +45,10 @@ const (
 	bodyLimit    = 1 << 20
 )
 const imageCacheControl = "public, max-age=31536000"
-const imageCacheTTL = 24 * time.Hour
+
+// imageCacheTTL matches the browser's year. It holds because the bytes at a
+// media storage key never change: an upload always gets a new key.
+const imageCacheTTL = 365 * 24 * time.Hour
 
 func cacheControlValue(ttl time.Duration) string {
 	seconds := int64(ttl / time.Second)
