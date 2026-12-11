@@ -181,17 +181,34 @@ func consumeRecoveryCode(stored, code string) (remaining string, ok bool, err er
 	return "", false, nil
 }
 
-func (s *Store) checkTOTPCode(rec *totpRecord, code string) (int64, error) {
+// checkTOTPCode returns the time step of a valid code. A secret sealed under
+// the legacy key is re-sealed under the current one once a code proves it, and
+// rec.secretCiphertext is updated so the caller's compare-and-set still matches.
+func (s *Store) checkTOTPCode(ctx context.Context, userID uuid.UUID, rec *totpRecord, code string) (int64, error) {
 	if err := s.twoFactorReady(); err != nil {
 		return 0, err
 	}
-	secret, err := s.totpCipher.decrypt(rec.secretCiphertext)
+	secret, stale, err := s.totpCipher.decrypt(rec.secretCiphertext)
 	if err != nil {
 		return 0, ErrTwoFactorKeyChanged
 	}
 	step, ok := validTOTPCode(secret, strings.TrimSpace(code), time.Now())
 	if !ok {
 		return 0, ErrInvalidTwoFactorCode
+	}
+	if stale {
+		sealed, err := s.totpCipher.encrypt(secret)
+		if err != nil {
+			return 0, err
+		}
+		res, err := s.pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $3
+			WHERE user_id = $1 AND secret_ciphertext = $2`, userID, rec.secretCiphertext, sealed)
+		if err != nil {
+			return 0, fmt.Errorf("re-seal two-factor secret: %w", err)
+		}
+		if res.RowsAffected() == 1 {
+			rec.secretCiphertext = sealed
+		}
 	}
 	return step, nil
 }
@@ -209,7 +226,7 @@ func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUI
 	if rec.enabled {
 		return ErrTwoFactorAlreadyOn
 	}
-	step, err := s.checkTOTPCode(rec, code)
+	step, err := s.checkTOTPCode(ctx, userID, rec, code)
 	if err != nil {
 		return err
 	}
@@ -261,7 +278,7 @@ func (s *Store) ConsumeTwoFactorCode(ctx context.Context, userID uuid.UUID, code
 	if rec == nil || !rec.enabled {
 		return ErrTwoFactorNotEnabled
 	}
-	step, err := s.checkTOTPCode(rec, code)
+	step, err := s.checkTOTPCode(ctx, userID, rec, code)
 	if err != nil {
 		if errors.Is(err, ErrInvalidTwoFactorCode) {
 			if recordErr := s.recordReauthenticationFailure(ctx, userID, "reauth_totp", meta); recordErr != nil {

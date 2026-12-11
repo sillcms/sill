@@ -330,3 +330,43 @@ func TestTwoFactorPolicyRequiresEnrollmentAndBlocksDisable(t *testing.T) {
 		t.Fatalf("disable after clearing policy: %v", err)
 	}
 }
+
+func TestLegacySealedTOTPSecretOpensAndIsResealed(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	configureTestTwoFactor(t, store)
+	ctx := t.Context()
+	u := userWithTestPassword(t, pool, store, "legacy-key@example.test", RoleEditor)
+	enrollment, err := store.StartTwoFactorEnrollment(ctx, u.ID)
+	if err != nil {
+		t.Fatalf("start enrollment: %v", err)
+	}
+	secret := enrollmentSecret(t, enrollment)
+	if err := store.CompleteTwoFactorEnrollment(ctx, u.ID, currentCode(t, secret)); err != nil {
+		t.Fatalf("complete enrollment: %v", err)
+	}
+	legacy := sealWithLegacyKey(t, "test-only two-factor key", secret)
+	if _, err := pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $2 WHERE user_id = $1`, u.ID, legacy); err != nil {
+		t.Fatalf("store legacy ciphertext: %v", err)
+	}
+
+	pending, err := store.Login(ctx, u.Email, "correct horse battery", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("login first step: %v", err)
+	}
+	if _, err := store.CompleteTwoFactorLogin(ctx, pending.SessionToken, nextCode(t, secret), false, LoginMetadata{}); err != nil {
+		t.Fatalf("code for a legacy-sealed secret: %v", err)
+	}
+
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT secret_ciphertext FROM user_totp WHERE user_id = $1`, u.ID).Scan(&stored); err != nil {
+		t.Fatalf("read ciphertext: %v", err)
+	}
+	if stored == legacy {
+		t.Fatal("secret still sealed under the legacy key after use")
+	}
+	plain, stale, err := store.totpCipher.decrypt(stored)
+	if err != nil || stale || plain != secret {
+		t.Fatalf("re-sealed secret: stale %v, %v; want it opened under the current key", stale, err)
+	}
+}
