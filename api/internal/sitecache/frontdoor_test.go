@@ -1058,6 +1058,13 @@ func TestImageHrefOnPublicMediaOrigin(t *testing.T) {
 		"https://media.example.com:443/site" + name:                                           false,
 		"https://media.example.com/site/2026/%31%32/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.png": false,
 		"https://media.example.com/site/pending" + name:                                       false,
+		"https://media.example.com/site/Pending" + name:                                       false,
+		"https://media.example.com/site/PENDING" + name:                                       false,
+		"/media" + name:                   true,
+		"/media/pending" + name:           false,
+		"/media/Pending" + name:           false,
+		"/media/PENDING" + name:           false,
+		"/media/2026/pEnDiNg/12/x" + name: false,
 	} {
 		if got := imageHref(href, base); got != want {
 			t.Errorf("imageHref(%q) = %v, want %v", href, got, want)

@@ -195,8 +195,10 @@ func TestMediaNeverServesUncheckedUploads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _, body := request(t, app, http.MethodGet, "/media/pending/2026/05/a.png", nil); status != http.StatusNotFound {
-		t.Fatalf("pending upload = %d %q, want 404", status, body)
+	for _, path := range []string{"/media/pending/2026/05/a.png", "/media/Pending/2026/05/a.png", "/media/PENDING/2026/05/a.png"} {
+		if status, _, body := request(t, app, http.MethodGet, path, nil); status != http.StatusNotFound {
+			t.Fatalf("pending upload %s = %d %q, want 404", path, status, body)
+		}
 	}
 }
 

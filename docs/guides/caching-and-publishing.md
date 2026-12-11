@@ -19,7 +19,7 @@ there. For each HTML request the front door:
    and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
    and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
    in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
-   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`,
+   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`.
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
 7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
@@ -246,11 +246,13 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
 
-Media, public API, redirect and `every-publish` tags have no URL form. Those responses, and the
-`/_image/` variants of a changed image, stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs
-out. So does the old address of a deleted entry, and a deleted term's archive and the entry pages
-that showed it, because the URLs are worked out after the term is gone; a term's old archive address
-after a slug change is not purged either.
+Media, public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
+of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
+URLs are worked out after the term is gone; a term's old archive address after a slug change is not
+purged either. Media files and `/_image/` variants carry `max-age=31536000` and no `s-maxage`, so
+they may stay in the CDN for up to a year unless `CDN_PURGE_ALL_URL` is set and a publish sends a
+full purge.
 
 A publish can expand to many URLs: every page shows the language's navigation, so publishing or
 unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands

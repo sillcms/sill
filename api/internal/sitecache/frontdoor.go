@@ -399,7 +399,7 @@ func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
 	// Browser uploads land under pending/ before they are checked.
-	if strings.HasPrefix(key, "pending/") {
+	if hasPendingSegment(key) {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	if tag := mediaTag("/media/" + key); tag != "" {
@@ -823,14 +823,26 @@ func imageHref(href, publicBase string) bool {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
-		return strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/")
+		return strings.HasPrefix(u.Path, "/media/") && !hasPendingSegment(u.Path)
 	}
 	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	// Pending uploads can still be rewritten through their signed URL, so their
 	// bytes must never be cached for an image's year.
 	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
 		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort &&
-		!strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(href, publicBase), "/"), "pending/")
+		!hasPendingSegment(strings.TrimPrefix(href, publicBase))
+}
+
+// hasPendingSegment reports whether any segment of path is "pending" in any
+// case, as the site's mediaHref checks: a store or gateway that folds case
+// would otherwise serve a pending upload under another spelling.
+func hasPendingSegment(path string) bool {
+	for segment := range strings.SplitSeq(path, "/") {
+		if strings.EqualFold(segment, "pending") {
+			return true
+		}
+	}
+	return false
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
