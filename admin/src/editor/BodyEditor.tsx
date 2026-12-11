@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useId, useImperativeHandle, useRef, useState } from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -13,7 +13,10 @@ import {
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { countUnsafeLinks, safeHref } from '../pt/href';
-import { Dialog } from './Dialog';
+import { Button } from '../ui/Button';
+import { Checkbox } from '../ui/Choice';
+import { Dialog } from '../ui/Overlay';
+import { Select } from '../ui/Select';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 
 export type BodyEditorHandle = {
@@ -142,8 +145,7 @@ export function BodyEditor({
   // A toolbar is one tab stop; arrow keys move between its controls.
   function toolbarKeys(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
-    if ((e.target as HTMLElement).tagName === 'SELECT' && (e.key === 'Home' || e.key === 'End')) return;
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select')];
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
     const at = items.indexOf(e.target as HTMLElement);
     if (at < 0) return;
     e.preventDefault();
@@ -155,11 +157,6 @@ export function BodyEditor({
     item.tabIndex = 0;
     item.focus();
   }
-
-  useEffect(() => {
-    const first = wrapRef.current?.querySelector<HTMLElement>('[role="toolbar"] select');
-    if (first) first.tabIndex = 0;
-  }, []);
 
   useImperativeHandle(
     ref,
@@ -183,24 +180,21 @@ export function BodyEditor({
   return (
     <div className="body-editor" ref={wrapRef}>
       <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys}>
-        <select
-          aria-label="Block type"
-          tabIndex={0}
+        <Select
+          label="Block type"
+          hideLabel
           value={state.block?.id ?? ''}
-          onChange={(e) => {
-            const type = BLOCK_TYPES.find((t) => t.id === e.target.value);
+          options={[
+            ...(state.block ? [] : [{ value: '', label: '—' }]),
+            ...BLOCK_TYPES.map((t) => ({ value: t.id, label: t.kind === 'image' ? `Insert ${t.label.toLowerCase()}…` : t.label })),
+          ]}
+          onValueChange={(id) => {
+            const type = BLOCK_TYPES.find((t) => t.id === id);
             if (!type) return;
             if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
             else applyTextType(editor, type);
           }}
-        >
-          {!state.block && <option value="">—</option>}
-          {BLOCK_TYPES.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.kind === 'image' ? `Insert ${t.label.toLowerCase()}…` : t.label}
-            </option>
-          ))}
-        </select>
+        />
         {MARK_BUTTONS.map((b) => (
           <button
             key={b.mark}
@@ -326,19 +320,36 @@ function LinkDialog({
   onApply: (href: string) => void;
 }) {
   return (
-    <Dialog open={open} title="Link" onClose={onClose}>
-      <LinkForm initial={initial} onClose={onClose} onApply={onApply} />
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title="Link"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="link-form" variant="primary">
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <LinkForm initial={initial} onApply={onApply} />
     </Dialog>
   );
 }
 
-// Dialog mounts its children only while open, so each opening starts from
+// The dialog mounts its content only while open, so each opening starts from
 // the current link with no error left over.
-function LinkForm({ initial, onClose, onApply }: { initial: string; onClose: () => void; onApply: (href: string) => void }) {
+function LinkForm({ initial, onApply }: { initial: string; onApply: (href: string) => void }) {
   const [href, setHref] = useState(initial);
   const [error, setError] = useState('');
   return (
     <form
+      id="link-form"
+      className="ui-field"
       onSubmit={(e) => {
         e.preventDefault();
         const value = href.trim();
@@ -351,27 +362,23 @@ function LinkForm({ initial, onClose, onApply }: { initial: string; onClose: () 
       }}
       noValidate
     >
-      <label htmlFor="link-href">Address</label>
+      <label className="ui-label" htmlFor="link-href">
+        Address
+      </label>
       <input
         id="link-href"
+        className="ui-inp"
         value={href}
         onChange={(e) => setHref(e.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby="link-help link-error"
-        autoFocus
       />
-      <p id="link-help" className="hint">
+      <p id="link-help" className="ui-help">
         Leave empty to remove the link.
       </p>
       <p id="link-error" role="alert" className="form-error">
         {error}
       </p>
-      <div className="dialog-actions">
-        <button type="submit">Apply</button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
     </form>
   );
 }
@@ -386,22 +393,28 @@ function ImageDialog({
   onApply: (attrs: ImageAttrs) => void;
 }) {
   return (
-    <Dialog open={state !== null} title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'} onClose={onClose}>
-      {state && <ImageForm state={state} onClose={onClose} onApply={onApply} />}
+    <Dialog
+      open={state !== null}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="image-form" variant="primary">
+            {state?.mode === 'edit' ? 'Update' : 'Insert'}
+          </Button>
+        </>
+      }
+    >
+      {state && <ImageForm attrs={state.attrs} onApply={onApply} />}
     </Dialog>
   );
 }
 
-function ImageForm({
-  state,
-  onClose,
-  onApply,
-}: {
-  state: { mode: 'insert' | 'edit'; attrs: ImageAttrs };
-  onClose: () => void;
-  onApply: (attrs: ImageAttrs) => void;
-}) {
-  const a = state.attrs;
+function ImageForm({ attrs: a, onApply }: { attrs: ImageAttrs; onApply: (attrs: ImageAttrs) => void }) {
   const [values, setValues] = useState({
     src: a.src,
     alt: a.alt,
@@ -411,20 +424,25 @@ function ImageForm({
   });
   const [error, setError] = useState('');
   const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
-    <>
-      <label htmlFor={`image-${name}`}>{label}</label>
+    <div className="ui-field">
+      <label className="ui-label" htmlFor={`image-${name}`}>
+        {label}
+      </label>
       <input
         id={`image-${name}`}
+        className="ui-inp"
         type={type}
         min={type === 'number' ? 1 : undefined}
         value={values[name]}
         disabled={name === 'alt' && values.decorative === true}
         onChange={(e) => setValues({ ...values, [name]: e.target.value })}
       />
-    </>
+    </div>
   );
   return (
     <form
+      id="image-form"
+      className="dialog-form"
       onSubmit={(e) => {
         e.preventDefault();
         const width = Number(values.width);
@@ -439,24 +457,17 @@ function ImageForm({
     >
       {field('src', 'Address (/media/…)')}
       {field('alt', 'Alternative text')}
-      <label htmlFor="image-decorative">Decorative image</label>
-      <input
-        id="image-decorative"
-        type="checkbox"
+      <Checkbox
         checked={values.decorative === true}
-        onChange={(e) => setValues({ ...values, decorative: e.target.checked, alt: e.target.checked ? '' : values.alt })}
-      />
+        onCheckedChange={(checked) => setValues({ ...values, decorative: checked, alt: checked ? '' : values.alt })}
+      >
+        Decorative image
+      </Checkbox>
       {field('width', 'Width (px)', 'number')}
       {field('height', 'Height (px)', 'number')}
       <p role="alert" className="form-error">
         {error}
       </p>
-      <div className="dialog-actions">
-        <button type="submit">{state.mode === 'edit' ? 'Update' : 'Insert'}</button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
     </form>
   );
 }

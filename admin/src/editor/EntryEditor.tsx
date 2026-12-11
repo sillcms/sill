@@ -18,9 +18,9 @@ import { slugify } from '../slug';
 import { showToast } from '../toast';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
+import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
 import { Details } from './Details';
-import { Dialog } from './Dialog';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
@@ -487,29 +487,43 @@ export function EntryEditor({
         />
       )}
 
-      <Dialog open={conflict} role="alertdialog" title="Changed elsewhere" onClose={() => undefined}>
+      <Dialog
+        open={conflict}
+        onOpenChange={() => undefined}
+        size="sm"
+        role="alertdialog"
+        title="Changed elsewhere"
+        footer={
+          <Button variant="primary" onClick={() => reload()}>
+            Reload their version
+          </Button>
+        }
+      >
         <p>
           Someone else saved this entry, in another tab or as another editor, after you opened it. Your changes were not
           saved and nothing was overwritten.
         </p>
         <p>Reload to see their version. Copy anything of yours you want to keep first.</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => reload()}>
-            Reload their version
-          </button>
-        </div>
       </Dialog>
 
-      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        size="sm"
+        role="alertdialog"
+        title="Leave without saving?"
+        footer={
+          <>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+          </>
+        }
+      >
         <p>{saving ? 'A save is still running.' : 'You have changes that are not saved yet.'}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => blocker.reset?.()}>
-            Stay
-          </button>
-          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
-            Leave
-          </button>
-        </div>
       </Dialog>
     </FormProvider>
   );
