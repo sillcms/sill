@@ -106,7 +106,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -2658,6 +2658,8 @@ export interface components {
             draft_publish_at?: string;
             /** @description Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled. */
             draft_needs_review?: boolean;
+            /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
+            imported_html_count?: number;
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -4235,6 +4237,8 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description true lists only entries whose body holds an importedHtml block left by an import; false excludes them */
+                imported_html?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
                 /** @description Lists only this author's entries; a value that is not a UUID is a 422 */

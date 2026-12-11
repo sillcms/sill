@@ -276,9 +276,14 @@ here, including `_key`, are kept as they are. A `null` body is stored as `[]`.
 | `table` | `rows`: non-empty array of `{"_key"?:string,"cells":[string]}`; `headerRow`? boolean |
 | `button` | Button link: `text` non-blank string; `href` site path or absolute http(s) URL |
 | `code`, `codeBlock` | `code`? string, read instead of the span `children` when present; `language`? string |
+| `importedHtml` | A block an importer could not convert: `html`? string of at most 256 KiB, the original markup; `blockName` and `attrs`, the source block's name and attributes, are not checked. Review-only: public entry responses (and so the site, feeds and preview links) omit it. Admin entry reads carry `imported_html_count`, and the admin entry list takes `imported_html=true` or `false` |
 
 The schemas are versioned on the server. When a block shape changes, the older version stays registered and a block
 that matches any version is accepted, so a body saved under an older shape can still be saved back.
+
+Public entry responses serve only link targets the site can follow: a site path, an absolute http(s) URL or a
+`mailto:` address. A `markDefs` entry with any other `href` (such as `javascript:` or `data:`) is left out, along with
+its key in the spans' `marks`, so the text stays without the link; a `button` with such an `href` is left out.
 
 An invalid block is a `422` validation problem. Its `errors` entry has `field` `body`, `path` locating the value (for
 example `body[2].images[0].src`) and `block_type`, the block's `_type`, omitted when the block has none.

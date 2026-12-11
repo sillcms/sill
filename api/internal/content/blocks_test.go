@@ -3,6 +3,7 @@ package content
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,10 @@ func TestBlockSchemas(t *testing.T) {
 		{"level string", `{"_type":"block","listItem":"bullet","level":"2"}`, "body[0].level", "block", false},
 		{"zero level", `{"_type":"block","listItem":"number","level":0}`, "", "", true},
 		{"list item", `{"_type":"block","listItem":"bullet","level":2}`, "", "", true},
+		{"deepest list level", `{"_type":"block","listItem":"bullet","level":8}`, "", "", true},
+		{"list level past the deepest", `{"_type":"block","listItem":"bullet","level":9}`, "body[0].level", "block", false},
+		{"huge list level", `{"_type":"block","listItem":"bullet","level":1e9}`, "body[0].level", "block", false},
+		{"fractional list level", `{"_type":"block","listItem":"bullet","level":1.5}`, "body[0].level", "block", false},
 		{"child text path", `{"_type":"block","children":[{"_type":"span","text":"a"},{"_type":"span","text":1}]}`, "body[0].children[1].text", "block", false},
 		{"child without _type", `{"_type":"block","children":[{"text":"hello"}]}`, "", "", true},
 		{"child without _type, bad text", `{"_type":"block","children":[{"text":1}]}`, "body[0].children[0].text", "block", false},
@@ -57,6 +62,10 @@ func TestBlockSchemas(t *testing.T) {
 		{"divider bad markDefs", `{"_type":"divider","markDefs":{}}`, "body[0].markDefs", "divider", false},
 		{"gallery bad child", `{"_type":"gallery","images":[` + img + `],"children":[1]}`, "body[0].children[0]", "gallery", false},
 		{"table bad markDef", `{"_type":"table","rows":[{"cells":[]}],"markDefs":[{"_key":"k"}]}`, "body[0].markDefs[0]", "table", false},
+		{"imported html", `{"_type":"importedHtml","html":"<marquee>hi</marquee>","blockName":"core/html","attrs":{"a":1}}`, "", "", true},
+		{"imported html without html", `{"_type":"importedHtml","blockName":"acme/map"}`, "", "", true},
+		{"imported html number", `{"_type":"importedHtml","html":1}`, "body[0].html", "importedHtml", false},
+		{"imported html too large", `{"_type":"importedHtml","html":"` + strings.Repeat("x", MaxImportedHTML+1) + `"}`, "body[0].html", "importedHtml", false},
 		{"button bad child text", `{"_type":"button","text":"Go","href":"/go/","children":[{"_type":"span","text":1}]}`, "body[0].children[0].text", "button", false},
 		{"codeBlock bad span", `{"_type":"codeBlock","children":[{"_type":"span","text":1}]}`, "body[0].children[0].text", "codeBlock", false},
 		{"unknown type", `{"_type":"embedHTML","html":"<script>"}`, "body[0]._type", "embedHTML", false},
@@ -103,5 +112,47 @@ func TestBlockSchemaOlderVersionStillAccepted(t *testing.T) {
 	var ve ValidationError
 	if !errors.As(err, &ve) || ve.Path != "body[0].style" {
 		t.Fatalf("error = %v, want the newest version's problem at body[0].style", err)
+	}
+}
+
+func TestImportedHTMLCount(t *testing.T) {
+	tests := []struct {
+		body string
+		want int
+	}{
+		{`[]`, 0},
+		{`not json`, 0},
+		{`[{"_type":"block"},{"_type":"importedHtml","html":"a"},{"_type":"importedHtml"}]`, 2},
+	}
+	for _, tt := range tests {
+		if got := ImportedHTMLCount([]byte(tt.body)); got != tt.want {
+			t.Errorf("ImportedHTMLCount(%s) = %d, want %d", tt.body, got, tt.want)
+		}
+	}
+}
+
+func TestValidLinkHref(t *testing.T) {
+	for href, want := range map[string]bool{
+		"https://example.com/a":       true,
+		"http://example.com":          true,
+		"/about/":                     true,
+		"mailto:ann@example.com":      true,
+		"MAILTO:ann@example.com":      true,
+		"mailto:":                     false,
+		"mailto:a b@example.com":      false,
+		"javascript:alert(1)":         false,
+		"JavaScript:alert(1)":         false,
+		"data:text/html,x":            false,
+		"vbscript:msgbox":             false,
+		"//evil.example/":             false,
+		"/\\evil.example/":            false,
+		"#top":                        false,
+		"about.html":                  false,
+		"":                            false,
+		"https://example.com/\x00bad": false,
+	} {
+		if got := ValidLinkHref(href); got != want {
+			t.Errorf("ValidLinkHref(%q) = %v, want %v", href, got, want)
+		}
 	}
 }
