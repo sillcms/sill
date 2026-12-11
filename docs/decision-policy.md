@@ -139,7 +139,11 @@ Every merge, whatever the tier, needs:
    (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
    (a short SHA is enough), then merges with
    `gh pr merge <N> --squash --match-head-commit <sha>`. A review of an older commit doesn't count;
-   a new push means tiering and review again.
+   a new push means tiering and review again. One exception: when every commit after the reviewed
+   one is a merge of `main` that resolved no conflict, the review and the security check still
+   count. Check it per merge: `git merge-tree --write-tree <first parent> <main parent>` prints the
+   merge commit's own tree (`git rev-parse <merge>^{tree}`). A merge that resolved a conflict, or
+   any other commit, needs a new review.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
 A sensitive pull request also needs a security check that names the head commit and is posted on
@@ -206,6 +210,9 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-11, #291: a clean merge of `main` on top of a reviewed commit keeps the review and the
+  security check, because re-reviewing every pull request each time `main` moves cost a round per
+  merge; a merge that resolved a conflict still needs a new review.
 - 2026-12-11, #280: the owner gave the `cto` subagent more freedom: login, sessions, tokens and
   passwords, permission checks, the visitor path, previews, backups, secrets and deploy move from
   the owner to the sensitive tier, which the `cto` subagent merges with a security-checked review
