@@ -256,3 +256,56 @@
   gap: var(--sp-4);
   text-decoration: none;
 }
+
+.tm-selbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+  min-height: 40px;
+  padding: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--muted);
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+.tm-grow {
+  flex: 1;
+}
+
+.pg-tbl .tm-ck {
+  width: 40px;
+  padding-inline-end: 0;
+}
+
+.pg-tbl .pg-act.tm-act {
+  width: auto;
+  white-space: nowrap;
+}
+
+.tm-h3 {
+  margin: var(--sp-8) 0 0;
+  font-size: var(--text-base);
+}
+
+@media (max-width: 767px) {
+  .pg-stack .ui-tbl tbody td.tm-ck {
+    flex: none;
+    width: auto;
+  }
+
+  /* The checkbox shows the selection; a tint on each wrapped cell reads as patches. */
+  .pg-stack .ui-tbl tbody tr[aria-selected='true'] td {
+    background: none;
+  }
+
+  .pg-stack .ui-tbl tbody td.tm-name {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: var(--text-base);
+    color: var(--ink);
+  }
+}
