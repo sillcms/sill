@@ -145,12 +145,15 @@ function EntriesPage() {
 
   async function bulk(status: EntryStatus, verb: string) {
     setBulkBusy(true);
-    const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
-    setSelected(failed);
-    setBulkBusy(false);
-    invalidateEntryWrites(queryClient, entryKeys.all);
-    if (failed.length > 0) {
-      showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
+    try {
+      const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
+      setSelected(failed);
+      if (failed.length > 0) {
+        showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
+      }
+    } finally {
+      setBulkBusy(false);
+      invalidateEntryWrites(queryClient, entryKeys.all);
     }
   }
 
