@@ -258,9 +258,12 @@ func (s *Store) Create(ctx context.Context, in Input, createdBy *uuid.UUID) (Sav
 		return Saved{}, err
 	}
 	return s.save(ctx, uuid.Nil, in, func(tx pgx.Tx) (uuid.UUID, error) {
-		var id uuid.UUID
-		err := tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status, created_by)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`, uuid.New(), in.SourcePath, in.Target, in.Status, createdBy).Scan(&id)
+		id, err := db.NewID()
+		if err != nil {
+			return uuid.Nil, err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status, created_by)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`, id, in.SourcePath, in.Target, in.Status, createdBy).Scan(&id)
 		return id, err
 	})
 }
@@ -405,11 +408,15 @@ func RecordEntryMoveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, before
 	}
 	// A row owned by anything else at the old path shadowed the entry, so the
 	// entry never served that path and the row is left alone.
+	id, err := db.NewID()
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, entry_id)
 		VALUES ($1, $2, $3, 301, $4)
 		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
 		WHERE redirects.entry_id = EXCLUDED.entry_id`,
-		uuid.New(), from, to, entryID)
+		id, from, to, entryID)
 	return err
 }
 

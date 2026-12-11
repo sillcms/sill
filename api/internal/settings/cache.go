@@ -11,10 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
 )
 
 const cacheClearCooldown = time.Minute
+
+const cdnTestTimeout = 10 * time.Second
 
 // CacheClearActor identifies the user who last cleared the page cache.
 type CacheClearActor struct {
@@ -23,10 +26,52 @@ type CacheClearActor struct {
 	Email string    `json:"email"`
 }
 
-// CacheStatus reports when the site cache was last cleared manually and by whom.
+// CacheStatus reports when the site cache was last cleared manually and by
+// whom, and the state of CDN purging.
 type CacheStatus struct {
 	LastClearedAt *time.Time       `json:"last_cleared_at"`
 	LastClearedBy *CacheClearActor `json:"last_cleared_by"`
+	CDN           CDNStatus        `json:"cdn"`
+}
+
+// CDNStatus reports whether CDN purging is configured (CDN_PURGE_* with cdn in
+// PUBLISHERS) and turned on, and how the latest deploy run, which carries the
+// purge, ended.
+type CDNStatus struct {
+	Configured bool         `json:"configured"`
+	Enabled    bool         `json:"enabled"`
+	LastPurge  *PurgeResult `json:"last_purge"`
+}
+
+// PurgeResult is the latest row of deploys.
+type PurgeResult struct {
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// CDNTestResult is the outcome of a CDN connection test. Error is a class
+// from deploy.CDNErrorClass, empty when OK.
+type CDNTestResult struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// ErrCDNNotConfigured refuses CDN purge actions when no CDN is configured.
+var ErrCDNNotConfigured = db.Conflict("CDN purging is not configured: set CDN_PURGE_URL and add cdn to PUBLISHERS")
+
+// CDNTestRateLimitError is returned when TestCDN is called again before the
+// cooldown after the previous test has elapsed.
+type CDNTestRateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e CDNTestRateLimitError) Error() string {
+	secs := max(1, int(math.Ceil(e.RetryAfter.Seconds())))
+	if secs == 1 {
+		return "the CDN connection was tested recently; try again in 1 second"
+	}
+	return fmt.Sprintf("the CDN connection was tested recently; try again in %d seconds", secs)
 }
 
 // CacheClearRateLimitError is returned when ClearCache is called before the
@@ -46,7 +91,7 @@ func (e CacheClearRateLimitError) Error() string {
 // CacheStatus reads when the site cache was last cleared manually and by whom.
 // Both fields are nil until the cache has been cleared at least once.
 func (s *Store) CacheStatus(ctx context.Context) (CacheStatus, error) {
-	return readCacheStatus(ctx, s.pool)
+	return s.readCacheStatus(ctx, s.pool)
 }
 
 // ClearCache records the clear with actor and publishes the "site" tag inside
@@ -74,7 +119,7 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return CacheStatus{}, fmt.Errorf("queue cache clear: %w", err)
 		}
-		return readCacheStatus(ctx, tx)
+		return s.readCacheStatus(ctx, tx)
 	})
 	if err != nil {
 		return CacheStatus{}, err
@@ -83,17 +128,92 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 	return status, nil
 }
 
-func readCacheStatus(ctx context.Context, q querier) (CacheStatus, error) {
-	var out CacheStatus
-	var actorID *uuid.UUID
-	var actorName, actorEmail *string
-	err := q.QueryRow(ctx, `SELECT c.cleared_at, u.id, u.name, u.email
-		FROM cache_clear_state c
-		LEFT JOIN users u ON u.id = c.cleared_by
-		WHERE c.id = true`).Scan(&out.LastClearedAt, &actorID, &actorName, &actorEmail)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return CacheStatus{}, nil
+// SetCDNPurge turns CDN purging on or off. It calls no deploy notifier: the
+// flag changes no page, only whether later publishes reach the CDN. Pages that
+// changed while purging was off stay cached at the CDN until they expire or the
+// cache is cleared. updated_at is left alone so an open settings form does not
+// go stale.
+func (s *Store) SetCDNPurge(ctx context.Context, actor uuid.UUID, on bool) (CacheStatus, error) {
+	if s.CDNTest == nil {
+		return CacheStatus{}, ErrCDNNotConfigured
 	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, $1)
+		ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = EXCLUDED.cdn_purge_enabled`, on); err != nil {
+		return CacheStatus{}, fmt.Errorf("set cdn purge: %w", err)
+	}
+	logging.FromContext(ctx).InfoContext(ctx, "cdn purge toggled", "event", "cache.cdn_purge_toggled", "enabled", on, "actor_id", actor)
+	return s.readCacheStatus(ctx, s.pool)
+}
+
+// TestCDN runs the configured connection test at most once a minute across
+// API instances. The cooldown is taken before the CDN call, so a slow or
+// failing CDN cannot be hit by repeated presses.
+func (s *Store) TestCDN(ctx context.Context, actor uuid.UUID) (CDNTestResult, error) {
+	if s.CDNTest == nil {
+		return CDNTestResult{}, ErrCDNNotConfigured
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO cache_clear_state (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+			return fmt.Errorf("ensure cache clear state: %w", err)
+		}
+		var last *time.Time
+		var dbNow time.Time
+		if err := tx.QueryRow(ctx, `SELECT cdn_tested_at, now() FROM cache_clear_state WHERE id = true FOR UPDATE`).
+			Scan(&last, &dbNow); err != nil {
+			return fmt.Errorf("lock cache clear state: %w", err)
+		}
+		if last != nil {
+			if elapsed := dbNow.Sub(*last); elapsed < cacheClearCooldown {
+				return CDNTestRateLimitError{RetryAfter: cacheClearCooldown - elapsed}
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cdn_tested_at = now() WHERE id = true`); err != nil {
+			return fmt.Errorf("record cdn test: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return CDNTestResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, cdnTestTimeout)
+	defer cancel()
+	if err := s.CDNTest(ctx); err != nil {
+		class := deploy.CDNErrorClass(err)
+		logging.FromContext(ctx).WarnContext(ctx, "cdn connection test failed", "event", "cache.cdn_test_failed", "class", class, "actor_id", actor)
+		return CDNTestResult{Error: class}, nil
+	}
+	logging.FromContext(ctx).InfoContext(ctx, "cdn connection test passed", "event", "cache.cdn_test_passed", "actor_id", actor)
+	return CDNTestResult{OK: true}, nil
+}
+
+// CDNPurgeEnabled reads the CDN purge flag for the deploy worker. A site that
+// never saved it purges.
+func CDNPurgeEnabled(ctx context.Context, q querier) (bool, error) {
+	var on bool
+	err := q.QueryRow(ctx, `SELECT cdn_purge_enabled FROM site_settings`).Scan(&on)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("read cdn purge flag: %w", err)
+	}
+	return on, nil
+}
+
+func (s *Store) readCacheStatus(ctx context.Context, q querier) (CacheStatus, error) {
+	out := CacheStatus{CDN: CDNStatus{Configured: s.CDNTest != nil}}
+	var actorID *uuid.UUID
+	var actorName, actorEmail, purgeStatus *string
+	var purgeStarted *time.Time
+	var purgeFinished *time.Time
+	err := q.QueryRow(ctx, `SELECT c.cleared_at, u.id, u.name, u.email,
+			COALESCE((SELECT cdn_purge_enabled FROM site_settings), true),
+			d.status, d.started_at, d.finished_at
+		FROM (SELECT 1) one
+		LEFT JOIN cache_clear_state c ON c.id = true
+		LEFT JOIN users u ON u.id = c.cleared_by
+		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 1) d ON true`).
+		Scan(&out.LastClearedAt, &actorID, &actorName, &actorEmail, &out.CDN.Enabled, &purgeStatus, &purgeStarted, &purgeFinished)
 	if err != nil {
 		return CacheStatus{}, fmt.Errorf("read cache clear state: %w", err)
 	}
@@ -103,6 +223,9 @@ func readCacheStatus(ctx context.Context, q querier) (CacheStatus, error) {
 			Name:  deref(actorName),
 			Email: deref(actorEmail),
 		}
+	}
+	if purgeStatus != nil && purgeStarted != nil {
+		out.CDN.LastPurge = &PurgeResult{Status: *purgeStatus, StartedAt: *purgeStarted, FinishedAt: purgeFinished}
 	}
 	return out, nil
 }

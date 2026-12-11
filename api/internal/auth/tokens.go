@@ -112,10 +112,14 @@ func (s *Store) insertToken(ctx context.Context, tx pgx.Tx, userID uuid.UUID, sp
 		return "", Token{}, err
 	}
 	hash := HashToken(plaintext)
+	id, err := db.NewID()
+	if err != nil {
+		return "", Token{}, err
+	}
 	tok, err := scanToken(tx.QueryRow(ctx, `INSERT INTO api_tokens
 		(id, user_id, name, token_hash, token_prefix, token_last4, access, scopes, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+tokenCols,
-		uuid.New(), userID, spec.Name, hash[:], TokenPrefix, plaintext[len(plaintext)-4:],
+		id, userID, spec.Name, hash[:], TokenPrefix, plaintext[len(plaintext)-4:],
 		string(spec.Access), spec.Scopes, spec.ExpiresAt))
 	return plaintext, tok, mapErr(err)
 }

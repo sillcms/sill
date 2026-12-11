@@ -170,3 +170,61 @@ func TestCDNPublisherKeepsTaggedEntryWhenCapped(t *testing.T) {
 		}
 	}
 }
+
+func TestCDNPublisherSkipsPurgeWhenTurnedOff(t *testing.T) {
+	pool := testdb.Open(t)
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer server.Close()
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, CDNPurgeURL: logging.Secret(server.URL),
+		CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
+	}, pool, deploy.Settings{}, nil)
+	publish := func() {
+		t.Helper()
+		if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1"}}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	}
+	publish()
+	if hits != 1 {
+		t.Fatalf("purges with the flag unset = %d, want 1", hits)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, cdn_purge_enabled) VALUES (true, false)
+		ON CONFLICT (id) DO UPDATE SET cdn_purge_enabled = false`); err != nil {
+		t.Fatal(err)
+	}
+	publish()
+	if hits != 1 {
+		t.Fatalf("purges with purging off = %d, want still 1", hits)
+	}
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: []string{"entry:1", "media:2"}}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if hits != 2 {
+		t.Fatalf("purges of a changed image with purging off = %d, want 2", hits)
+	}
+}
+
+func TestCDNConnectionTestSendsOneUnusedItem(t *testing.T) {
+	var got map[string][]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+	}))
+	defer server.Close()
+	if cdnConnectionTest(config.Config{Publishers: []string{"cache"}}) != nil {
+		t.Fatal("connection test without the cdn publisher, want nil")
+	}
+	test := cdnConnectionTest(config.Config{
+		Publishers: []string{"cdn"}, SiteURL: "https://www.example.com/", CDNPurgeMode: "urls",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+	})
+	if err := test(t.Context()); err != nil {
+		t.Fatalf("connection test: %v", err)
+	}
+	if want := []string{"https://www.example.com/sill-connection-test/"}; !slices.Equal(got["files"], want) {
+		t.Fatalf("test body = %v, want files %v", got, want)
+	}
+}

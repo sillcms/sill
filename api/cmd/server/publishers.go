@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/purgeurls"
+	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
 )
 
@@ -43,20 +46,22 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 // URLs of the pages carrying them. Static files carry only the site tag, and a
 // static publish rebuilds every page.
 func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error)) deploy.Publisher {
-	settings := deploy.CDNPurgeSettings{
-		URL: cfg.CDNPurgeURL, Method: cfg.CDNPurgeMethod,
-		AuthHeader: cfg.CDNPurgeAuthHeader, Auth: cfg.CDNPurgeAuth, Field: cfg.CDNPurgeField,
-		Batch: cfg.CDNPurgeBatch,
-	}
-	if cfg.CDNPurgeMode == "urls" {
-		settings.MaxURLs, settings.PurgeAllURL, settings.PurgeAllBody = cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllURL, cfg.CDNPurgeAllBody
-		settings.URLs = func(ctx context.Context, tags []string) ([]string, error) {
-			return purgeurls.Expand(ctx, pool, cfg.SiteURL, tags)
-		}
-	}
-	cdn := deploy.NewCDNPurgePublisher(settings)
+	cdn := deploy.NewCDNPurgePublisher(cdnPurgeSettings(cfg, pool))
 	static := slices.Contains(cfg.Publishers, "static")
 	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
+		if pool != nil {
+			// An unreadable flag purges: a needless purge is only slower.
+			if on, err := sitesettings.CDNPurgeEnabled(ctx, pool); err == nil && !on {
+				// Deleted or replaced media still go: the CDN keeps a public
+				// image for a year, and Clear cache does not reach it.
+				event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool { return !strings.HasPrefix(tag, "media:") })
+				if len(event.Tags) == 0 {
+					slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
+					return nil
+				}
+				return cdn.Publish(ctx, event)
+			}
+		}
 		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)
 		if static {
 			// Like StaticPublisher, no mode check means always static. An
@@ -72,6 +77,35 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 		}
 		return cdn.Publish(ctx, event)
 	})
+}
+
+// cdnConnectionTest purges one tag or URL that no page carries, so Settings >
+// Cache can check the CDN credentials. It is nil when no CDN is configured.
+func cdnConnectionTest(cfg config.Config) func(context.Context) error {
+	if !slices.Contains(cfg.Publishers, "cdn") {
+		return nil
+	}
+	cdn := deploy.NewCDNPurgePublisher(cdnPurgeSettings(cfg, nil))
+	item := "sill-connection-test"
+	if cfg.CDNPurgeMode == "urls" {
+		item = strings.TrimSuffix(cfg.SiteURL, "/") + "/sill-connection-test/"
+	}
+	return func(ctx context.Context) error { return cdn.Test(ctx, item) }
+}
+
+func cdnPurgeSettings(cfg config.Config, pool *pgxpool.Pool) deploy.CDNPurgeSettings {
+	settings := deploy.CDNPurgeSettings{
+		URL: cfg.CDNPurgeURL, Method: cfg.CDNPurgeMethod,
+		AuthHeader: cfg.CDNPurgeAuthHeader, Auth: cfg.CDNPurgeAuth, Field: cfg.CDNPurgeField,
+		Batch: cfg.CDNPurgeBatch,
+	}
+	if cfg.CDNPurgeMode == "urls" {
+		settings.MaxURLs, settings.PurgeAllURL, settings.PurgeAllBody = cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllURL, cfg.CDNPurgeAllBody
+		settings.URLs = func(ctx context.Context, tags []string) ([]string, error) {
+			return purgeurls.Expand(ctx, pool, cfg.SiteURL, tags)
+		}
+	}
+	return settings
 }
 
 // cdnTagHeader names the response header that carries page tags to the CDN, so

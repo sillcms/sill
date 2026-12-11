@@ -229,7 +229,10 @@ func (s *Store) CreateFolder(ctx context.Context, in FolderInput) (FolderDetail,
 	if err != nil {
 		return FolderDetail{}, err
 	}
-	id := uuid.New()
+	id, err := db.NewID()
+	if err != nil {
+		return FolderDetail{}, err
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO media_folders (id,name,parent_id) VALUES ($1,$2,$3)`, id, name, in.ParentID); err != nil {
 		return FolderDetail{}, mapFolderWriteErr(err)
 	}

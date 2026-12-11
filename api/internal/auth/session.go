@@ -318,6 +318,10 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 	if err := deleteExpiredSessions(ctx, tx, userID); err != nil {
 		return time.Time{}, err
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return time.Time{}, err
+	}
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
 		SELECT $1, $2, $3,
@@ -325,7 +329,7 @@ func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof 
 				ELSE now() + make_interval(secs => $7) END,
 			$4, $5, $6
 		FROM session_policy p
-		RETURNING expires_at`, uuid.New(), userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
+		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
 		secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
 	return expiresAt, err
 }
@@ -339,8 +343,12 @@ func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string
 }
 
 func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
-	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, uuid.New(), userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method)
+	id, err := db.NewID()
+	if err != nil {
+		return err
+	}
+	_, err = ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method)
 	return err
 }
 
@@ -647,8 +655,12 @@ func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) 
 		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
-			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), userID, hash[:], ResetTokenLifetime.Seconds())
+		id, err := db.NewID()
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, id, userID, hash[:], ResetTokenLifetime.Seconds())
 		return err
 	})
 	if err != nil {
