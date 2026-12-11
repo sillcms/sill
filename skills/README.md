@@ -14,6 +14,7 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [writing-comments](writing-comments/SKILL.md) | Write or edit Go doc comments and inline comments. |
 | [triaging-bugs](triaging-bugs/SKILL.md) | Reproduce, diagnose and fix a reported bug with a regression test. |
 | [writing-prs](writing-prs/SKILL.md) | Write a pull request title and description. |
+| [writing-briefs](writing-briefs/SKILL.md) | Render the brief for a delegated build, fix round, re-review or merge request from a template, filled from `gh`. |
 | [documenting-changes](documenting-changes/SKILL.md) | Copy the docs a merged pull request changed into the public docs site (sillcms/docs), or report docs missing in sill, on a free model. |
 | [landing-branches](landing-branches/SKILL.md) | Merge a finished task branch onto main after others landed, resolving conflicts in shared files and fixing the check. |
 | [building-alternatives](building-alternatives/SKILL.md) | Build an independent second solution to a task, for comparison. |
