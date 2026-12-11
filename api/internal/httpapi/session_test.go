@@ -299,7 +299,9 @@ func loginFrom(t *testing.T, app *fiber.App, client, email, password string) int
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return resp.StatusCode
 }
 
