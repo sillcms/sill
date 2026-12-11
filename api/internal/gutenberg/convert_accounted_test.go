@@ -13,10 +13,9 @@ import (
 )
 
 // A block converts only when its output accounts for everything in its
-// markup. Each case is content a converter used to drop silently; the body
-// must still hold every word, link and image source of the input, either
-// converted or inside the block kept as imported HTML. fallback, when set,
-// names the block that must be listed for review.
+// markup. The body must still hold every word, link and image source of the
+// input, either converted or inside the block kept as imported HTML.
+// fallback, when set, names the block that must be listed for review.
 func TestConvertAccountsForAllMarkup(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -26,14 +25,34 @@ func TestConvertAccountsForAllMarkup(t *testing.T) {
 		// delimiter.
 		keep string
 	}{
-		// Review round 2, finding 1: custom links that end in an image extension.
+		// A link around an image is dropped only when it surely leads to that
+		// image; any other destination keeps the block as HTML.
 		{"custom image link to another image file", `<!-- wp:image {"linkDestination":"custom"} --><figure><a href="https://example.com/coupon.jpg"><img src="https://old.example/a.jpg" alt=""></a></figure><!-- /wp:image -->`, "core/image", ""},
 		{"classic image linked to a different image", `<p><a href="https://example.com/coupon.jpg"><img src="https://old.example/a.jpg" alt=""></a></p>`, "core/freeform", ""},
 		{"attachment link for another image", `<p><a href="https://old.example/?attachment_id=9"><img class="wp-image-4" src="https://old.example/a.jpg" alt=""></a></p>`, "core/freeform", ""},
 		{"media-text custom link to an image file", `<!-- wp:media-text {"mediaId":3,"linkDestination":"custom"} --><div class="wp-block-media-text"><figure class="wp-block-media-text__media"><a href="https://example.com/coupon.png"><img src="https://old.example/m.jpg" alt=""/></a></figure><div class="wp-block-media-text__content"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div></div><!-- /wp:media-text -->`, "core/media-text", ""},
 		{"gallery image custom link to an image file", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"custom"} --><figure class="wp-block-image"><a href="https://example.com/coupon.jpg"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", ""},
+		{"custom link to the same path on another host", customImageLink("https://other.example/a.jpg"), "core/image", ""},
+		{"custom link to an attachment on another site", customImageLink("https://other.example/?attachment_id=4"), "core/image", ""},
+		{"custom link to the image file with a query", customImageLink("https://old.example/a.jpg?product=5"), "core/image", ""},
+		{"custom link to a size variant with a fragment", customImageLink("https://old.example/a-scaled.jpg#credits"), "core/image", ""},
+		{"custom link to another route with the image's ID", customImageLink("https://old.example/unrelated?attachment_id=4"), "core/image", ""},
+		{"custom link to the image's own file", customImageLink("https://old.example/a.jpg"), "core/image", ""},
+		{"custom link on another host", `<!-- wp:image {"linkDestination":"custom"} --><figure class="wp-block-image"><a href="https://shop.example/a.jpg"><img src="https://old.example/a.jpg" alt=""/></a></figure><!-- /wp:image -->`, "core/image", ""},
+		{"custom link with a query", `<!-- wp:image {"linkDestination":"custom"} --><figure class="wp-block-image"><a href="https://old.example/a.jpg?buy=1"><img src="https://old.example/a.jpg" alt=""/></a></figure><!-- /wp:image -->`, "core/image", ""},
+		{"media-text custom link on another host", `<!-- wp:media-text {"mediaId":3,"linkDestination":"custom"} --><div class="wp-block-media-text"><figure class="wp-block-media-text__media"><a href="https://shop.example/m.jpg"><img src="https://old.example/m.jpg" alt=""/></a></figure><div class="wp-block-media-text__content"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div></div><!-- /wp:media-text -->`, "core/media-text", ""},
+		{"gallery image custom link on another host", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"custom"} --><figure class="wp-block-image"><a href="https://shop.example/a.jpg"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", ""},
+		{"classic image linked to the same path on another host", `<p><a href="https://shop.example/wp-content/uploads/a.jpg"><img src="https://old.example/wp-content/uploads/a.jpg" alt=""></a></p>`, "core/freeform", ""},
+		{"classic image linked to an attachment on another site", `<p><a href="https://evil.example/?attachment_id=4"><img class="wp-image-4" src="https://old.example/a.jpg" alt=""></a></p>`, "core/freeform", ""},
+		{"classic query image linked to a home page", `<p><a href="https://example.com/"><img src="https://old.example/?img=1" alt=""></a></p>`, "core/freeform", ""},
+		{"classic query image linked to another query", `<p><a href="https://old.example/file.php?id=999"><img src="https://old.example/file.php?id=123" alt=""></a></p>`, "core/freeform", ""},
+		{"gallery sibling with a media link", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"media"} --><figure class="wp-block-image"><a href="https://old.example/a.jpg"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --><!-- wp:image {"id":2} --><figure class="wp-block-image"><a href="https://example.com/sponsor"><img src="https://old.example/b.jpg" alt="" class="wp-image-2"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", ""},
+		{"media gallery with an unlinked-setting image", `<!-- wp:gallery {"linkTo":"media"} --><figure class="wp-block-gallery"><!-- wp:image {"id":1,"linkDestination":"none"} --><figure class="wp-block-image"><a href="https://example.com/sponsor"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", ""},
+		{"gallery image with a javascript link", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1} --><figure class="wp-block-image"><a href="javascript:/a.jpg"><img src="https://old.example/a.jpg" alt=""/></a></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", ""},
+		{"link around text and an image", `<!-- wp:paragraph --><p><a href="https://example.com/promo">intro<img src="https://old.example/a.jpg" alt="">after</a></p><!-- /wp:paragraph -->`, "core/paragraph", ""},
+		{"link around text ending in an image", `<!-- wp:paragraph --><p><a href="https://example.com/promo">Buy now <img src="https://old.example/a.jpg" alt=""></a></p><!-- /wp:paragraph -->`, "core/paragraph", ""},
 
-		// Finding 2: an <img> with no usable src.
+		// An <img> with no usable src.
 		{"classic image with only srcset", `<p><img srcset="https://old.example/a.jpg 1x" alt="A"></p>`, "core/freeform", "a.jpg"},
 		{"image block with only srcset", `<!-- wp:image --><figure class="wp-block-image"><img srcset="https://old.example/a.jpg 1x" alt="A"/></figure><!-- /wp:image -->`, "core/image", "a.jpg"},
 		{"lazy-loaded data-src image", `<!-- wp:image --><figure class="wp-block-image"><img data-src="https://old.example/a.jpg" alt="A"/></figure><!-- /wp:image -->`, "core/image", "a.jpg"},
@@ -41,7 +60,7 @@ func TestConvertAccountsForAllMarkup(t *testing.T) {
 		{"gallery image with only data-src", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1} --><figure class="wp-block-image"><img data-src="https://old.example/a.jpg" alt="" class="wp-image-1"/></figure><!-- /wp:image --></figure><!-- /wp:gallery -->`, "core/gallery", "a.jpg"},
 		{"media-text image with only srcset", `<!-- wp:media-text --><div class="wp-block-media-text"><figure class="wp-block-media-text__media"><img srcset="https://old.example/m.jpg 1x" alt=""/></figure><div class="wp-block-media-text__content"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div></div><!-- /wp:media-text -->`, "core/media-text", "m.jpg"},
 
-		// Finding 3: specialized converters and markup they did not read.
+		// Specialized converters and markup they do not read.
 		{"quote citation with a link", `<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Words</p><!-- /wp:paragraph --><cite><a href="https://example.com/source">Source</a></cite></blockquote><!-- /wp:quote -->`, "", ""},
 		{"quote with loose text beside its citation", `<!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>Words</p><!-- /wp:paragraph -->Loose<cite>Ann</cite></blockquote><!-- /wp:quote -->`, "core/quote", ""},
 		{"old cover text with a link", `<!-- wp:cover {"url":"https://old.example/bg.jpg"} --><div class="wp-block-cover-image"><p class="wp-block-cover-image-text">Hello <a href="https://example.com">link</a></p></div><!-- /wp:cover -->`, "core/cover", ""},
@@ -57,6 +76,12 @@ func TestConvertAccountsForAllMarkup(t *testing.T) {
 		{"paragraph with an iframe", `<!-- wp:paragraph --><p>Hi<iframe src="https://example.com/f"></iframe></p><!-- /wp:paragraph -->`, "core/paragraph", "example.com/f"},
 		{"heading with a form field", `<!-- wp:heading --><h2>Hi <input value="x"></h2><!-- /wp:heading -->`, "core/heading", ""},
 		{"list with a dynamic inner block", `<!-- wp:list --><ul><!-- wp:list-item --><li>A</li><!-- /wp:list-item --><!-- wp:acme/counter {"n":1} /--></ul><!-- /wp:list -->`, "core/list", `wp:acme/counter {"n":1}`},
+		{"list with a plugin block saving a comment", `<!-- wp:list --><ul><!-- wp:list-item --><li>A</li><!-- /wp:list-item --><!-- wp:acme/counter {"n":1} --><!-- placeholder --><!-- /wp:acme/counter --></ul><!-- /wp:list -->`, "acme/counter", `wp:acme/counter {"n":1}`},
+		{"gallery with a plugin block saving an empty element", `<!-- wp:gallery --><figure class="wp-block-gallery"><!-- wp:image {"id":1} --><figure class="wp-block-image"><img src="https://old.example/a.jpg" alt="" class="wp-image-1"/></figure><!-- /wp:image --><!-- wp:acme/lightbox {"id":9} --><div class="acme-lightbox"></div><!-- /wp:acme/lightbox --></figure><!-- /wp:gallery -->`, "acme/lightbox", `wp:acme/lightbox {"id":9}`},
+		{"list holding a paragraph block", `<!-- wp:list --><ul><!-- wp:list-item --><li>A</li><!-- /wp:list-item --><!-- wp:paragraph --><p>B</p><!-- /wp:paragraph --></ul><!-- /wp:list -->`, "core/list", `<!-- wp:paragraph -->`},
+		{"list nested past the deepest level", `<!-- wp:list -->` + strings.Repeat("<ul><li>x", 9) + strings.Repeat("</li></ul>", 9) + `<!-- /wp:list -->`, "core/list", ""},
+		{"video URL masking loose text", `<!-- wp:embed {"url":"https://www.youtube.com/watch?v=abc123","type":"video","providerNameSlug":"youtube"} --><figure class="wp-block-embed"><div class="wp-block-embed__wrapper"></div><p>watch</p></figure><!-- /wp:embed -->`, "core/embed", ""},
+		{"gallery figure with two images and one caption", `<!-- wp:gallery --><figure class="wp-block-gallery"><figure><img src="https://old.example/a.jpg" alt=""><img src="https://old.example/b.jpg" alt=""><figcaption>Hello</figcaption></figure><p>Hello</p></figure><!-- /wp:gallery -->`, "core/gallery", ""},
 		{"table with loose text beside it", `<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>A</td></tr></tbody></table>Loose</figure><!-- /wp:table -->`, "", ""},
 		{"code with loose text", `<!-- wp:code --><pre class="wp-block-code"><code>x := 1</code></pre>Loose<!-- /wp:code -->`, "", ""},
 		{"separator with loose text", `<!-- wp:separator --><hr class="wp-block-separator"/>Loose<!-- /wp:separator -->`, "", ""},
@@ -65,7 +90,7 @@ func TestConvertAccountsForAllMarkup(t *testing.T) {
 		{"image with a picture source", `<!-- wp:image --><figure class="wp-block-image"><picture><source srcset="https://old.example/a.webp"><img src="https://old.example/a.jpg" alt=""></picture></figure><!-- /wp:image -->`, "core/image", "a.webp"},
 		{"classic paragraph with a video", `<p>Before <video src="https://old.example/v.mp4"></video> after</p>`, "core/freeform", "v.mp4"},
 
-		// Finding 4: a fallback keeps nested dynamic blocks.
+		// A fallback keeps nested dynamic blocks.
 		{"group with loose text and a dynamic block", `<!-- wp:group --><div>Loose text<!-- wp:latest-posts {"postsToShow":3} /--></div><!-- /wp:group -->`, "core/group", `<!-- wp:latest-posts {"postsToShow":3} /-->`},
 		{"columns fallback keeps nested delimiters", `<!-- wp:columns --><div class="wp-block-columns">Loose<!-- wp:column --><div class="wp-block-column"><!-- wp:archives /--></div><!-- /wp:column --></div><!-- /wp:columns -->`, "core/columns", `<!-- wp:column --><div class="wp-block-column"><!-- wp:archives /--></div><!-- /wp:column -->`},
 	}
@@ -86,6 +111,11 @@ func TestConvertAccountsForAllMarkup(t *testing.T) {
 			}
 		})
 	}
+}
+
+// customImageLink is an image block whose custom link leads to href.
+func customImageLink(href string) string {
+	return `<!-- wp:image {"linkDestination":"custom"} --><figure><a href="` + href + `"><img class="wp-image-4" src="https://old.example/a.jpg"></a></figure><!-- /wp:image -->`
 }
 
 // A container kept as HTML lists the dynamic blocks inside it for review too.

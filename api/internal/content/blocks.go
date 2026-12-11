@@ -86,11 +86,16 @@ func blockError(path, blockType string, p *blockProblem) ValidationError {
 	return ValidationError{Msg: path + ": " + p.msg, Field: "body", Path: path + p.path, BlockType: blockType}
 }
 
+// MaxListLevel is the deepest list nesting a text block may ask for.
+const MaxListLevel = 8
+
 // textBlockV1 covers paragraphs, headings, quotes and list items, which share
-// one block type in Portable Text. Only the JSON types of style, listItem and
-// level are checked: both renderers show values they do not know (such as
-// style "constructor" or level 0) as plain text, and bodies holding them were
-// saved before these schemas existed.
+// one block type in Portable Text. Style and listItem are checked only for
+// their JSON type: both renderers show values they do not know (such as style
+// "constructor") as plain text, and bodies holding them were saved before
+// these schemas existed. Level 0 and below render as level 1 for the same
+// reason, but a level is a whole number no deeper than MaxListLevel, since a
+// renderer opens one list per level.
 func textBlockV1(b map[string]any) *blockProblem {
 	if !optionalString(b, "style") {
 		return &blockProblem{".style", "style must be a string"}
@@ -99,8 +104,12 @@ func textBlockV1(b map[string]any) *blockProblem {
 		return &blockProblem{".listItem", "listItem must be a string"}
 	}
 	if raw, present := b["level"]; present {
-		if _, ok := raw.(float64); !ok {
+		n, ok := raw.(float64)
+		if !ok {
 			return &blockProblem{".level", "level must be a number"}
+		}
+		if n != math.Trunc(n) || n > MaxListLevel {
+			return &blockProblem{".level", fmt.Sprintf("level must be a whole number no greater than %d", MaxListLevel)}
 		}
 	}
 	return nil

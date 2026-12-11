@@ -57,6 +57,15 @@ test("nests lists by level inside the parent item", () => {
   );
 });
 
+test("opens at most one list level per item, whatever the stored level", () => {
+  expect(toHTML([textBlock("deep", { listItem: "bullet", level: 1e9 })])).toBe("<ul><li>deep</li></ul>");
+  expect(toHTML([textBlock("nan", { listItem: "bullet", level: Number.NaN })])).toBe("<ul><li>nan</li></ul>");
+  expect(toHTML([
+    textBlock("one", { listItem: "bullet", level: 1 }),
+    textBlock("jump", { listItem: "bullet", level: 3 }),
+  ])).toBe("<ul><li>one<ul><li>jump</li></ul></li></ul>");
+});
+
 test("reports unknown blocks without rendering them", () => {
   const unknown: string[] = [];
   const html = toHTML([

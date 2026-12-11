@@ -11,6 +11,7 @@ const esc = (s: string) =>
 const safeHref = (href = "") => (/^(https?:|mailto:|\/(?!\/))/i.test(href) && !/[\\\x00-\x1f\x7f]/.test(href) ? href : "#");
 
 const decorators = new Map([["strong", "strong"], ["em", "em"], ["code", "code"], ["underline", "u"]]);
+const MAX_LIST_LEVEL = 8;
 const styles = new Map([["normal", "p"], ["h2", "h2"], ["h3", "h3"], ["h4", "h4"], ["blockquote", "blockquote"]]);
 
 export type PTImage = {
@@ -77,7 +78,10 @@ export function toHTML(blocks: PTBlock[], onUnknown: (type: string) => void = ()
       continue;
     }
     if (listTag) {
-      const level = Math.max(1, Math.trunc(b.level ?? 1));
+      // A stored level may be anything: at most one level deeper than the
+      // open lists, and never past MAX_LIST_LEVEL, as the API validates.
+      const requested = Number.isFinite(b.level) ? Math.trunc(b.level ?? 1) : 1;
+      const level = Math.max(1, Math.min(requested, lists.length + 1, MAX_LIST_LEVEL));
       while (lists.length > level) closeList();
       if (lists.length === level && lists[level - 1] !== listTag) closeList();
       if (lists.length === level) out += "</li>";

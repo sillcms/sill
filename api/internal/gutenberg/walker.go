@@ -131,6 +131,10 @@ func (w *walker) node(n *html.Node) {
 				w.listItem = "number"
 			}
 			w.level++
+			if w.level > content.MaxListLevel {
+				w.ok = false
+				return
+			}
 			w.children(n)
 			w.flush()
 			w.listItem, w.level = savedItem, savedLevel
@@ -222,14 +226,20 @@ func (w *walker) flush() {
 	}
 	w.spans = nil
 	defs := w.defs
+	// A link still open goes on into the next block (an <a> around block
+	// elements), which needs its definition too.
 	w.defs = nil
+	for _, d := range defs {
+		if slices.Contains(w.marks, d.(ptBlock)["_key"].(string)) {
+			w.defs = append(w.defs, d)
+		}
+	}
 	if len(spans) == 0 {
 		return
 	}
 	children := make([]any, 0, len(spans))
 	used := map[string]bool{}
 	for _, s := range spans {
-		w.c.countShortcodes(s.text)
 		marks := make([]any, len(s.marks))
 		for i, m := range s.marks {
 			marks[i] = m
