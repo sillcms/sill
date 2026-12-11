@@ -124,3 +124,62 @@ export function setEntryTerms(entryId: string, termIds: string[]) {
 export function withTags(current: readonly Pick<Term, 'id' | 'taxonomy'>[], tagIds: readonly string[]): string[] {
   return [...current.filter((t) => t.taxonomy !== 'tag').map((t) => t.id), ...tagIds];
 }
+
+export type TermSeo = components['schemas']['TermSeo'];
+
+// Each term's position becomes its index in `termIds`. Terms left out keep
+// their old position and can tie with listed ones, so send the whole list.
+export function moveTerms(termIds: readonly string[], fetcher?: Fetcher) {
+  return api<void>('/terms/move', { method: 'POST', body: JSON.stringify({ term_ids: termIds }) }, fetcher);
+}
+
+export function bulkDeleteTerms(termIds: readonly string[], fetcher?: Fetcher) {
+  return api<void>('/terms/bulk-delete', { method: 'POST', body: JSON.stringify({ term_ids: termIds }) }, fetcher);
+}
+
+// Returns only the translations it created; a term that already has one in
+// `lang` is skipped.
+export function bulkTranslateTerms(termIds: readonly string[], lang: string, fetcher?: Fetcher) {
+  return api<{ data: Term[] }>(
+    '/terms/bulk-translate',
+    { method: 'POST', body: JSON.stringify({ term_ids: termIds, lang }) },
+    fetcher,
+  ).then((r) => r.data);
+}
+
+// The ids of `terms` (one taxonomy and language, in position order) after
+// `id` swaps places with its previous or next sibling, or null when it has
+// none on that side. Siblings share a parent, so a category moves within its
+// branch and the tree keeps its shape.
+export function reorderTerms(
+  terms: readonly Pick<AdminTerm, 'id' | 'parent_id'>[],
+  id: string,
+  direction: 'up' | 'down',
+): string[] | null {
+  const at = terms.findIndex((t) => t.id === id);
+  if (at < 0) return null;
+  const parent = terms[at]?.parent_id ?? '';
+  const step = direction === 'up' ? -1 : 1;
+  for (let i = at + step; i >= 0 && i < terms.length; i += step) {
+    if ((terms[i]?.parent_id ?? '') !== parent) continue;
+    const ids = terms.map((t) => t.id);
+    [ids[at], ids[i]] = [ids[i] ?? id, id];
+    return ids;
+  }
+  return null;
+}
+
+// The seo object to save from the edit form. Other robots directives
+// (nofollow, for one) are kept; only the noindex token is added or removed.
+export function termSeo(stored: TermSeo, values: { title: string; description: string; noindex: boolean }): TermSeo {
+  const robots = (stored.robots ?? '')
+    .split(',')
+    .map((d) => d.trim())
+    .filter((d) => d !== '' && d.toLowerCase() !== 'noindex');
+  if (values.noindex) robots.unshift('noindex');
+  return { ...stored, title: values.title.trim(), description: values.description.trim(), robots: robots.join(', ') };
+}
+
+export function isNoindex(seo: TermSeo): boolean {
+  return (seo.robots ?? '').toLowerCase().includes('noindex');
+}
