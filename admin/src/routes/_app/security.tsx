@@ -1,22 +1,25 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { createFileRoute, useBlocker } from '@tanstack/react-router';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { sessionQuery } from '../../api';
+import { can } from '../../capabilities';
 import { applyServerErrors } from '../../form-errors';
 import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery } from '../../sso';
 import { showToast } from '../../toast';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/Choice';
 import { Field, Textarea } from '../../ui/Field';
-import { Card, LoadError, Page, PageHeader, SkeletonRows } from '../../ui/Page';
+import { Dialog } from '../../ui/Overlay';
+import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
 import { ROLES } from '../../users';
 
 export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
-    void context.queryClient.query(ssoPolicyQuery).catch(noop);
+    const me = context.queryClient.getQueryData(sessionQuery.queryKey);
+    if (me && can(me.role, 'settings:manage')) void context.queryClient.query(ssoPolicyQuery).catch(noop);
   },
   component: SecurityPage,
 });
@@ -43,7 +46,19 @@ function formValues(s: OIDCSettings): PolicyForm {
 }
 
 function SecurityPage() {
-  const { data, isPending, isError, refetch } = useQuery(ssoPolicyQuery);
+  const { data: me } = useSuspenseQuery(sessionQuery);
+  const allowed = can(me.role, 'settings:manage');
+  const { data, isPending, isError, refetch } = useQuery({ ...ssoPolicyQuery, enabled: allowed });
+  if (!allowed) {
+    return (
+      <Page>
+        <PageHeader title="Security" />
+        <p className="pg-alert" role="alert">
+          Only administrators can change sign-in settings.
+        </p>
+      </Page>
+    );
+  }
   return (
     <Page>
       <PageHeader title="Security" sub="Who can sign in to the admin, and how." />
@@ -51,7 +66,9 @@ function SecurityPage() {
         <LoadError what="the single sign-on settings" onRetry={() => void refetch()} />
       ) : isPending ? (
         <Card title="Single sign-on">
-          <SkeletonRows rows={4} cols={1} />
+          {[0, 1, 2, 3].map((i) => (
+            <span key={i} className="pg-skel" aria-hidden />
+          ))}
         </Card>
       ) : (
         <SSOCard settings={data} />
@@ -70,8 +87,12 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
     setError,
     watch,
     formState: { errors, isDirty },
-  } = useForm<PolicyForm>({ resolver: zodResolver(PolicySchema), defaultValues: formValues(settings) });
-  useEffect(() => reset(formValues(settings)), [settings, reset]);
+  } = useForm<PolicyForm>({
+    resolver: zodResolver(PolicySchema),
+    // A background refetch updates the untouched fields and keeps the edited ones.
+    values: formValues(settings),
+    resetOptions: { keepDirtyValues: true },
+  });
   const inviteOnly = watch('invite_only');
 
   const save = useMutation({
@@ -85,9 +106,17 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
     meta: { errorToast: false },
     onSuccess: (saved) => {
       queryClient.setQueryData(ssoKeys.policy(), saved);
+      reset(formValues(saved));
       showToast('Single sign-on settings saved.');
     },
-    onError: (err) => applyServerErrors(err, setError, ['allowed_domains', 'default_role']),
+    // default_role has no inline error slot, so its error goes to the summary.
+    onError: (err) => applyServerErrors(err, setError, ['allowed_domains']),
+  });
+  const unsaved = isDirty || save.isPending;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
+    enableBeforeUnload: () => unsaved,
+    withResolver: true,
   });
 
   const provider = settings.provider;
@@ -156,6 +185,21 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
           </p>
         )}
       </Card>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => !open && blocker.reset?.()}
+        size="sm"
+        title="Leave without saving?"
+        description={save.isPending ? 'A save is still running.' : 'Your single sign-on changes are not saved yet.'}
+        footer={
+          <>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+          </>
+        }
+      />
     </form>
   );
 }

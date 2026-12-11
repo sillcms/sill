@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS user_identities (
     id              uuid PRIMARY KEY,
     user_id         uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     issuer          text NOT NULL,
-    subject         text NOT NULL,
+    subject         text NOT NULL CHECK (subject <> ''),
     email           text NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
     last_sign_in_at timestamptz NOT NULL DEFAULT now(),

@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth/oidctest"
@@ -150,6 +152,8 @@ func TestOIDCTokenChecks(t *testing.T) {
 		{"wrong audience", map[string]any{"aud": "another-client"}},
 		{"wrong issuer", map[string]any{"iss": "https://evil.example.test"}},
 		{"expired", map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}},
+		{"missing subject", map[string]any{"sub": nil}},
+		{"empty subject", map[string]any{"sub": ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state, start := startOIDC(t, store, "/")
@@ -323,5 +327,171 @@ func TestPutOIDCPolicyValidates(t *testing.T) {
 	}
 	if len(got.AllowedDomains) != 1 || got.AllowedDomains[0] != "example.com" {
 		t.Errorf("AllowedDomains = %v, want [example.com]", got.AllowedDomains)
+	}
+}
+
+// oidcCounts returns the number of users, identities, sessions and accounts
+// marked as managed by a provider.
+func oidcCounts(t *testing.T, pool *pgxpool.Pool) (users, identities, sessions, managed int) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM user_identities),
+		(SELECT count(*) FROM admin_sessions), (SELECT count(*) FROM users WHERE email_managed_by IS NOT NULL)`).
+		Scan(&users, &identities, &sessions, &managed); err != nil {
+		t.Fatal(err)
+	}
+	return users, identities, sessions, managed
+}
+
+func TestOIDCRefusalLeavesNothingBehind(t *testing.T) {
+	p := oidctest.New(t)
+	for _, tc := range []struct {
+		name        string
+		policy      OIDCPolicy
+		existing    bool
+		deactivate  bool
+		requireRole Role
+		want        string
+	}{
+		{"new account in a role that requires two-step setup", OIDCPolicy{}, false, false, RoleContributor, OIDCRefusedTwoFactorSetup},
+		{"linked account in a role that requires two-step setup", OIDCPolicy{LinkVerifiedEmail: true}, true, false, RoleEditor, OIDCRefusedTwoFactorSetup},
+		{"deactivated account", OIDCPolicy{LinkVerifiedEmail: true}, true, true, "", OIDCRefusedAccountUnusable},
+		{"deactivated account in a role that requires two-step setup", OIDCPolicy{LinkVerifiedEmail: true}, true, true, RoleEditor, OIDCRefusedAccountUnusable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, pool := oidcTestStore(t, p, tc.policy)
+			configureTestTwoFactor(t, store)
+			if tc.requireRole != "" {
+				if _, err := pool.Exec(t.Context(), `UPDATE two_factor_policy SET required_roles = $1`, []string{string(tc.requireRole)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantUsers := 0
+			if tc.existing {
+				wantUsers = 1
+				u, err := store.CreateUser(t.Context(), "ada@example.test", "Ada", RoleEditor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.deactivate {
+					if _, err := pool.Exec(t.Context(), `UPDATE users SET deactivated_at = now() WHERE id = $1`, u.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			state, start := startOIDC(t, store, "/")
+			p.Issue(start.URL, "code", nil)
+			_, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code", LoginMetadata{})
+			if got := refusalReason(err); got != tc.want {
+				t.Fatalf("refusal = %q (err %v), want %q", got, err, tc.want)
+			}
+			users, identities, sessions, managed := oidcCounts(t, pool)
+			if users != wantUsers || identities != 0 || sessions != 0 || managed != 0 {
+				t.Fatalf("users, identities, sessions, managed = %d, %d, %d, %d; want %d, 0, 0, 0",
+					users, identities, sessions, managed, wantUsers)
+			}
+		})
+	}
+}
+
+func TestOIDCIdentityRevokedWithPassword(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{})
+	state, start := startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-1", nil)
+	res, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{})
+	if err != nil {
+		t.Fatalf("first sign-in: %v", err)
+	}
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return revokeSignIns(t.Context(), tx, res.User.ID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, start = startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-2", nil)
+	_, err = store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-2", LoginMetadata{})
+	if got := refusalReason(err); got != OIDCRefusedNotLinked {
+		t.Fatalf("sign-in after revocation: refusal = %q (err %v), want %q", got, err, OIDCRefusedNotLinked)
+	}
+	// revokeSignIns keeps browser sessions, so the first sign-in's is the only one.
+	var sessions int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions WHERE user_id = $1`, res.User.ID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 1 {
+		t.Fatalf("sessions = %d, want only the one from before the revocation", sessions)
+	}
+}
+
+func TestOIDCLockoutUsesAccountEmail(t *testing.T) {
+	p := oidctest.New(t)
+	store, pool := oidcTestStore(t, p, OIDCPolicy{LinkVerifiedEmail: true})
+	userWithTestPassword(t, pool, store, "ada@example.test", RoleEditor)
+	state, start := startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-1", nil)
+	if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-1", LoginMetadata{}); err != nil {
+		t.Fatalf("linking sign-in: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE password_policy SET lockout_attempts = 3, lockout_minutes = 15`); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := store.Login(t.Context(), "ada@example.test", "wrong password", LoginMetadata{IPAddress: "192.0.2.9"}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("wrong password err = %v", err)
+		}
+	}
+	// The provider now reports another email for the same identity.
+	state, start = startOIDC(t, store, "/")
+	p.Issue(start.URL, "code-2", map[string]any{"email": "ada.lovelace@example.test"})
+	if _, err := store.FinishOIDCSignIn(t.Context(), state, start.Binding, "code-2", LoginMetadata{IPAddress: "192.0.2.9"}); !errors.Is(err, ErrAccountLocked) {
+		t.Fatalf("err = %v, want ErrAccountLocked", err)
+	}
+}
+
+func TestOIDCDisplayNameFitsByteLimit(t *testing.T) {
+	name := oidcDisplayName(strings.Repeat("ש", 150), "ada@example.test")
+	if len(name) > maxNameBytes || !utf8.ValidString(name) {
+		t.Fatalf("name is %d bytes, valid UTF-8 = %v; want at most %d valid bytes", len(name), utf8.ValidString(name), maxNameBytes)
+	}
+	if err := validateUserInput("ada@example.test", name, RoleContributor); err != nil {
+		t.Fatalf("validateUserInput: %v", err)
+	}
+}
+
+func TestConfigureOIDCRequiresName(t *testing.T) {
+	store := NewStore(nil)
+	err := store.ConfigureOIDC(OIDCConfig{
+		IssuerURL: "https://idp.example.test", ClientID: "c", ClientSecret: "s",
+		CallbackURL: "https://admin.example.test/cb", AdminURL: "https://admin.example.test",
+	})
+	if err == nil {
+		t.Fatal("ConfigureOIDC accepted an empty provider name")
+	}
+}
+
+func TestResetRestoresOIDCPolicy(t *testing.T) {
+	pool := testdb.Open(t)
+	store := NewStore(pool)
+	if _, err := store.PutOIDCPolicy(t.Context(), OIDCPolicy{DefaultRole: RoleEditor, AllowedDomains: []string{"example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StartOIDCSignIn(t.Context(), "/"); !errors.Is(err, ErrOIDCDisabled) {
+		t.Fatalf("StartOIDCSignIn err = %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oidc_sign_in_states (state_hash, binding_hash, sealed, redirect_to, expires_at)
+		VALUES ('\x01', '\x02', 's', '/', now())`); err != nil {
+		t.Fatal(err)
+	}
+	testdb.Reset(t, pool)
+	got, err := store.GetOIDCPolicy(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.InviteOnly || got.DefaultRole != RoleContributor || len(got.AllowedDomains) != 0 {
+		t.Errorf("policy after Reset = %+v, want the migration defaults", got)
+	}
+	var states int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM oidc_sign_in_states`).Scan(&states); err != nil || states != 0 {
+		t.Errorf("sign-in states after Reset = %d, %v; want 0", states, err)
 	}
 }

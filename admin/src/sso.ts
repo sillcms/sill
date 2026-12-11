@@ -63,5 +63,6 @@ const SSO_MESSAGES: Record<string, string> = {
 
 export function ssoMessage(reason: string | undefined): string {
   if (!reason || reason === 'two_factor') return '';
-  return SSO_MESSAGES[reason] ?? SSO_MESSAGES.failed ?? '';
+  // hasOwn keeps ?sso=__proto__ or constructor from reading Object.prototype.
+  return (Object.hasOwn(SSO_MESSAGES, reason) ? SSO_MESSAGES[reason] : undefined) ?? SSO_MESSAGES.failed ?? '';
 }

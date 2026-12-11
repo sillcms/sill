@@ -52,7 +52,10 @@ function LoginPage() {
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(
     sso === 'two_factor' ? { two_factor_required: true, setup_required: false } : null,
   );
-  const [ssoNotice, setSsoNotice] = useState(ssoMessage(sso));
+  // Derived from the URL so a history step to another ?sso= shows its own
+  // reason; a password attempt hides the one it was shown for.
+  const [dismissedSso, setDismissedSso] = useState<string>();
+  const ssoNotice = sso === dismissedSso ? '' : ssoMessage(sso);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const {
@@ -95,6 +98,7 @@ function LoginPage() {
           setValue('password', '');
           setTimedOut(true);
           setChallenge(null);
+          if (sso) void navigate({ to: '/login', search: {}, replace: true });
         }}
       />
     );
@@ -113,7 +117,7 @@ function LoginPage() {
         onSubmit={handleSubmit(
           (values) => {
             setTimedOut(false);
-            setSsoNotice('');
+            setDismissedSso(sso);
             signIn.mutate(values);
           },
           () => {

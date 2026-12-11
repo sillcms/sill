@@ -42,3 +42,15 @@ func TestLoadOIDC(t *testing.T) {
 		t.Fatalf("Load with a return origin path err = %v", err)
 	}
 }
+
+func TestLoadOIDCRequiresAdminURLInProduction(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("ADMIN_URL", "")
+	t.Setenv("OIDC_ISSUER_URL", "https://accounts.google.com")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("OIDC_CLIENT_SECRET", "shh")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_URL") {
+		t.Fatalf("Load in production without ADMIN_URL err = %v", err)
+	}
+}

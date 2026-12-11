@@ -179,7 +179,7 @@ func (s *Store) login(ctx context.Context, email, password string, meta LoginMet
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
-	locked, err := s.lockedOut(ctx, email, meta.ClientKey)
+	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -292,7 +292,8 @@ type signInProof struct {
 }
 
 // insertLoginSession must run before a sign-in's transaction takes any other
-// lock, apart from a password hash upgrade on the same row. It takes a share lock on the user's row,
+// lock, apart from one on the same user row (a password hash upgrade, or single
+// sign-on finding or linking the account). It takes a share lock on the user's row,
 // which waits out a password change, reset or deactivation in flight (see
 // revokeSignIns and DeactivateUser). A later statement then checks, against
 // what that change committed, that the user is still active and that proof

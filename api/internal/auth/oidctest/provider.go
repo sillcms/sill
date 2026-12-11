@@ -76,7 +76,12 @@ func New(t *testing.T) *Provider {
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 			return
 		}
-		writeJSON(w, map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600, "id_token": p.sign(c.claims)})
+		idToken, err := p.sign(c.claims)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600, "id_token": idToken})
 	})
 	p.srv = httptest.NewServer(mux)
 	t.Cleanup(p.srv.Close)
@@ -88,21 +93,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (p *Provider) sign(claims map[string]any) string {
-	enc := func(v any) string {
-		b, err := json.Marshal(v)
-		if err != nil {
-			p.t.Fatal(err)
-		}
-		return base64.RawURLEncoding.EncodeToString(b)
+// sign runs in the server's handler goroutine, so it returns errors rather
+// than failing the test.
+func (p *Provider) sign(claims map[string]any) (string, error) {
+	header, err := json.Marshal(map[string]any{"alg": "RS256", "kid": "k1", "typ": "JWT"})
+	if err != nil {
+		return "", err
 	}
-	signing := enc(map[string]any{"alg": "RS256", "kid": "k1", "typ": "JWT"}) + "." + enc(claims)
+	body, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	signing := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(body)
 	sum := sha256.Sum256([]byte(signing))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, p.key, crypto.SHA256, sum[:])
 	if err != nil {
-		p.t.Fatal(err)
+		return "", err
 	}
-	return signing + "." + base64.RawURLEncoding.EncodeToString(sig)
+	return signing + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 // Issue registers code for the sign-in started at authURL. The ID token

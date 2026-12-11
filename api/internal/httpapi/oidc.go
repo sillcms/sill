@@ -15,8 +15,9 @@ import (
 const oidcCookiePath = "/api/v1/admin/session/oidc"
 
 // registerOIDCRoutes adds single sign-on. Start and callback are browser
-// navigations, not API calls, so they answer with redirects: failures go to
-// the admin sign-in page with a reason code in ?sso=.
+// navigations, not API calls. Start answers a bad request with a Problem;
+// callback failures redirect to the admin sign-in page with a reason code in
+// ?sso=.
 func registerOIDCRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(30, 15*time.Minute)
 

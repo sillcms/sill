@@ -97,8 +97,8 @@ type oidcSignIn struct {
 // sealing key is derived from the client secret, so rotating the secret only
 // fails sign-ins started before the rotation.
 func (s *Store) ConfigureOIDC(cfg OIDCConfig) error {
-	if cfg.IssuerURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.CallbackURL == "" || cfg.AdminURL == "" {
-		return errors.New("oidc: issuer, client id, client secret, callback URL and admin URL are required")
+	if cfg.Name == "" || cfg.IssuerURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.CallbackURL == "" || cfg.AdminURL == "" {
+		return errors.New("oidc: name, issuer, client id, client secret, callback URL and admin URL are required")
 	}
 	admin, err := url.Parse(cfg.AdminURL)
 	if err != nil || (admin.Scheme != "http" && admin.Scheme != "https") || admin.Host == "" {
@@ -139,18 +139,26 @@ func (s *Store) OIDCLoginURL() string {
 	return s.oidc.cfg.AdminURL + "/login"
 }
 
+// discover does not hold mu across the discovery request, so a slow provider
+// does not queue every sign-in behind it; concurrent first calls may each
+// fetch, and the first to finish is kept.
 func (o *oidcSignIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.provider != nil {
-		return o.provider, nil
+	p := o.provider
+	o.mu.Unlock()
+	if p != nil {
+		return p, nil
 	}
 	p, err := oidc.NewProvider(oidc.ClientContext(ctx, o.cfg.HTTPClient), o.cfg.IssuerURL)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
 	}
-	o.provider = p
-	return p, nil
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.provider == nil {
+		o.provider = p
+	}
+	return o.provider, nil
 }
 
 func (o *oidcSignIn) oauth(p *oidc.Provider) *oauth2.Config {
@@ -328,6 +336,11 @@ func (s *Store) FinishOIDCSignIn(ctx context.Context, state, binding, code strin
 	if err != nil {
 		return OIDCResult{}, fmt.Errorf("%w: %w", ErrOIDCToken, err)
 	}
+	// go-oidc does not require sub; an empty one would make every such token
+	// the same identity.
+	if idToken.Subject == "" {
+		return OIDCResult{}, fmt.Errorf("%w: missing subject", ErrOIDCToken)
+	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(nonce)) != 1 {
 		return OIDCResult{}, fmt.Errorf("%w: nonce mismatch", ErrOIDCToken)
 	}
@@ -363,20 +376,12 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, issuer, subje
 	if len(policy.AllowedDomains) > 0 && !slices.Contains(policy.AllowedDomains, domain) {
 		return LoginResult{}, &OIDCRefusal{Reason: OIDCRefusedDomain}
 	}
-	locked, err := s.lockedOut(ctx, email, meta.ClientKey)
+	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
 	if err != nil {
 		return LoginResult{}, err
 	}
 	if locked {
 		return LoginResult{}, ErrAccountLocked
-	}
-	userID, err := s.oidcUser(ctx, o.cfg.Name, issuer, subject, email, claims.Name, policy)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
-	if err != nil {
-		return LoginResult{}, err
 	}
 
 	plaintext, err := randomHex()
@@ -385,10 +390,33 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, issuer, subje
 	}
 	tokenHash := HashToken(plaintext)
 	type outcome struct {
+		user         User
 		expiresAt    time.Time
 		secondFactor string
 	}
+	// Finding, linking or creating the account shares the session's
+	// transaction, so a refusal below leaves no account, identity or
+	// email_managed_by change behind.
 	out, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (outcome, error) {
+		userID, err := oidcUser(ctx, tx, o.cfg.Name, issuer, subject, email, claims.Name, policy)
+		if err != nil {
+			return outcome{}, err
+		}
+		u, err := scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, userID))
+		if err != nil {
+			return outcome{}, err
+		}
+		// Password failures are recorded under the account's email, which
+		// differs from the provider's once the provider email changes.
+		if u.Email != email {
+			locked, err := lockedOut(ctx, tx, u.Email, meta.ClientKey)
+			if err != nil {
+				return outcome{}, err
+			}
+			if locked {
+				return outcome{}, ErrAccountLocked
+			}
+		}
 		state, secondFactor, err := s.secondFactorState(ctx, tx, u)
 		if err != nil {
 			return outcome{}, err
@@ -410,69 +438,99 @@ func (s *Store) signInWithOIDC(ctx context.Context, o *oidcSignIn, issuer, subje
 				return outcome{}, err
 			}
 		}
-		return outcome{expiresAt: expiresAt, secondFactor: secondFactor}, nil
+		return outcome{user: u, expiresAt: expiresAt, secondFactor: secondFactor}, nil
 	})
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.secondFactor}, nil
+	return LoginResult{SessionToken: plaintext, User: out.user, ExpiresAt: out.expiresAt, SecondFactor: out.secondFactor}, nil
 }
 
-// oidcUser finds the account a provider identity signs in to. A known
-// identity signs in to its account. Otherwise an account with the same email
-// is linked only when the policy trusts the provider's verified emails, since
-// a provider that does not own the mailbox could otherwise take the account
-// over. Without an account, one is created unless the policy is invite-only.
-func (s *Store) oidcUser(ctx context.Context, provider, issuer, subject, email, name string, policy OIDCPolicy) (uuid.UUID, error) {
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (uuid.UUID, error) {
-		var userID uuid.UUID
-		err := tx.QueryRow(ctx, `UPDATE user_identities SET email = $3, last_sign_in_at = now()
-			WHERE issuer = $1 AND subject = $2 RETURNING user_id`, issuer, subject, email).Scan(&userID)
-		if err == nil {
-			return userID, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+// oidcUser finds the account a provider identity signs in to, and refuses a
+// deactivated one. A known identity signs in to its account. Otherwise an
+// account with the same email is linked only when the policy trusts the
+// provider's verified emails, since a provider that does not own the mailbox
+// could otherwise take the account over. Without an account, one is created
+// unless the policy is invite-only.
+//
+// The user's row is locked before the identity row is touched, the order
+// revokeSignIns uses, so the two cannot deadlock.
+func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, name string, policy OIDCPolicy) (uuid.UUID, error) {
+	var userID uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE issuer = $1 AND subject = $2`,
+		issuer, subject).Scan(&userID)
+	if err == nil {
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL FROM users WHERE id = $1 FOR SHARE`, userID).Scan(&active); err != nil {
 			return uuid.Nil, err
 		}
-		err = tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&userID)
-		switch {
-		case err == nil:
-			if !policy.LinkVerifiedEmail {
-				return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
-			}
-			if _, err := tx.Exec(ctx, `UPDATE users SET email_managed_by = $2, updated_at = now() WHERE id = $1`,
-				userID, provider); err != nil {
-				return uuid.Nil, err
-			}
-		case errors.Is(err, pgx.ErrNoRows):
-			if policy.InviteOnly {
-				return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotInvited}
-			}
-			name = oidcDisplayName(name, email)
-			if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
-				return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
-			}
-			userID = uuid.New()
-			if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, email_managed_by)
-				VALUES ($1, $2, $3, $4, $5)`, userID, email, name, string(policy.DefaultRole), provider); err != nil {
-				return uuid.Nil, mapErr(err)
-			}
-		default:
+		if !active {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+		}
+		// A password change or reset may have removed the identity while
+		// this transaction waited for the row lock.
+		tag, err := tx.Exec(ctx, `UPDATE user_identities SET email = $3, last_sign_in_at = now()
+			WHERE issuer = $1 AND subject = $2 AND user_id = $4`, issuer, subject, email, userID)
+		if err != nil {
 			return uuid.Nil, err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-			VALUES ($1, $2, $3, $4, $5)`, uuid.New(), userID, issuer, subject, email)
-		return userID, mapErr(err)
-	})
+		if tag.RowsAffected() == 0 {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
+		}
+		return userID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&userID)
+	switch {
+	case err == nil:
+		if !policy.LinkVerifiedEmail {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotLinked}
+		}
+		var active bool
+		err := tx.QueryRow(ctx, `UPDATE users SET email_managed_by = $2, updated_at = now() WHERE id = $1
+			RETURNING deactivated_at IS NULL`, userID, provider).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+		}
+		if err != nil {
+			return uuid.Nil, err
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+		if policy.InviteOnly {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedNotInvited}
+		}
+		name = oidcDisplayName(name, email)
+		if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
+			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
+		}
+		userID = uuid.New()
+		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, email_managed_by)
+			VALUES ($1, $2, $3, $4, $5)`, userID, email, name, string(policy.DefaultRole), provider); err != nil {
+			return uuid.Nil, mapErr(err)
+		}
+	default:
+		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, uuid.New(), userID, issuer, subject, email)
+	return userID, mapErr(err)
 }
 
+// oidcDisplayName falls back to the email's local part and cuts the name to
+// the 200 bytes validateUserInput allows, on a character boundary.
 func oidcDisplayName(name, email string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name, _, _ = strings.Cut(email, "@")
 	}
-	if utf8.RuneCountInString(name) > 200 {
-		name = string([]rune(name)[:200])
+	if len(name) > maxNameBytes {
+		cut := maxNameBytes
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
 	}
 	return name
 }
