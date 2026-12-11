@@ -262,6 +262,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		IdleTimeout:  idleTimeout,
 		BodyLimit:    bodyLimit,
 	})
+	app.Use(privateResponses(cfg.CDNTagHeader))
 	app.Use(recoverMiddleware())
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())

@@ -66,6 +66,13 @@ not retain its NOTIFY, when the process restarted while a retry was pending, or 
 the generation waits in PostgreSQL, and after Redis recovers the old page is a miss rather than a
 fresh hit.
 
+A request that carries the `cms_session` cookie, an `Authorization` header or a preview token (a
+`/preview/<token>/` path) always gets `Cache-Control: private, no-store`, on every route and whatever
+the renderer or the cache set, and its response has no `Cache-Tag`, `CDN-Cache-Control`,
+`Surrogate-Key` or `CDN_TAG_HEADER` header. A signed-in editor can still be served a cached page,
+because the front door renders pages without the visitor's credentials, but no browser or CDN keeps
+that answer.
+
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
 carries the same date.

@@ -62,8 +62,8 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(body), `"upstream":1`) {
 		t.Fatalf("first response = %d %s", status, body)
 	}
-	if got := header.Get("Cache-Control"); got != publicAPICacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, publicAPICacheControl)
+	if got := header.Get("Cache-Control"); got != privateCacheControl {
+		t.Fatalf("credentialed Cache-Control = %q, want %q", got, privateCacheControl)
 	}
 	if got := header.Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("Access-Control-Allow-Origin = %q", got)
@@ -93,9 +93,12 @@ func TestPublicAPICacheCORSHeadersAndCredentialStripping(t *testing.T) {
 		t.Fatal("visitor Cookie or Authorization reached the API origin")
 	}
 
-	status, _, body = request(t, app, http.MethodGet, path, map[string]string{"If-None-Match": etag})
+	status, header, body = request(t, app, http.MethodGet, path, map[string]string{"If-None-Match": etag})
 	if status != http.StatusNotModified || len(body) != 0 {
 		t.Fatalf("conditional response = %d body %q, want 304 empty", status, body)
+	}
+	if got := header.Get("Cache-Control"); got != publicAPICacheControl {
+		t.Fatalf("Cache-Control = %q, want %q", got, publicAPICacheControl)
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("conditional upstream hits = %d, want 1", hits.Load())
