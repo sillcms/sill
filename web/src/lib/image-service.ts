@@ -10,7 +10,10 @@ export function allowedTransform(params: URLSearchParams): boolean {
   const href = params.get("href") ?? "";
   const width = params.get("w") ?? "";
   const media = href.startsWith("/media/") && !href.startsWith("/media/pending/");
-  const publicMedia = mediaPublicOrigin !== "" && href.startsWith(`${mediaPublicOrigin}/`);
+  const publicMedia =
+    mediaPublicOrigin !== "" &&
+    href.startsWith(`${mediaPublicOrigin}/`) &&
+    !href.startsWith(`${mediaPublicOrigin}/pending/`);
   return (
     (media || publicMedia) &&
     imageWidths.map(String).includes(width) &&

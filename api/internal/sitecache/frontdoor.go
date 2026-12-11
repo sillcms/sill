@@ -815,8 +815,11 @@ func imageHref(href, publicBase string) bool {
 		return strings.HasPrefix(u.Path, "/media/") && !strings.HasPrefix(u.Path, "/media/pending/")
 	}
 	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	// Pending uploads can still be rewritten through their signed URL, so their
+	// bytes must never be cached for an image's year.
 	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
-		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort
+		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort &&
+		!strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(href, publicBase), "/"), "pending/")
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
