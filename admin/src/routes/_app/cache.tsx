@@ -1,11 +1,24 @@
 import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { ApiError, sessionQuery } from '../../api';
-import { cacheActorLabel, cacheKeys, cacheStatusQuery, clearCacheErrorMessage, clearSiteCache } from '../../cache';
+import {
+  cacheActorLabel,
+  cacheKeys,
+  cacheStatusQuery,
+  cdnTestErrorMessage,
+  cdnTestResultMessage,
+  clearCacheErrorMessage,
+  clearSiteCache,
+  purgeStatusLabel,
+  setCDNPurge,
+  testCDNConnection,
+} from '../../cache';
 import { can } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { showToast } from '../../toast';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
+import { Switch } from '../../ui/Choice';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 
 export const Route = createFileRoute('/_app/cache')({
@@ -34,6 +47,19 @@ function CachePage() {
         void queryClient.invalidateQueries({ queryKey: cacheKeys.status() });
       }
     },
+  });
+
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => setCDNPurge(enabled),
+    onSuccess: (status) => {
+      queryClient.setQueryData(cacheKeys.status(), status);
+      showToast(status.cdn.enabled ? 'CDN purging turned on.' : 'CDN purging turned off.');
+    },
+  });
+
+  const test = useMutation({
+    mutationFn: () => testCDNConnection(),
+    meta: { errorToast: false },
   });
 
   if (!allowed) {
@@ -88,6 +114,79 @@ function CachePage() {
           {clear.isError && (
             <p role="alert" className="pg-alert">
               {clearCacheErrorMessage(clear.error)}
+            </p>
+          )}
+        </Card>
+      )}
+      {data && (
+        <Card
+          title="CDN purging"
+          description="When content is published, the CDN in front of the site is asked to drop the changed pages. The CDN address and credentials are set on the server."
+          footer={
+            data.cdn.configured && (
+              <Button variant="secondary" onClick={() => test.mutate()} disabled={test.isPending}>
+                {test.isPending ? 'Testing…' : 'Test connection'}
+              </Button>
+            )
+          }
+        >
+          <dl className="pg-dl">
+            <div className="pg-dl-row">
+              <dt>Status</dt>
+              <dd>
+                {!data.cdn.configured ? (
+                  <Badge>Not configured</Badge>
+                ) : data.cdn.enabled ? (
+                  <Badge tone="ok">On</Badge>
+                ) : (
+                  <Badge tone="warn">Off</Badge>
+                )}
+              </dd>
+            </div>
+            {data.cdn.configured && (
+              <div className="pg-dl-row">
+                <dt>Last publish</dt>
+                <dd>
+                  {purgeStatusLabel(data.cdn.last_purge)}
+                  {data.cdn.last_purge && (
+                    <>
+                      {' · '}
+                      <time dateTime={data.cdn.last_purge.finished_at ?? data.cdn.last_purge.started_at}>
+                        {new Date(data.cdn.last_purge.finished_at ?? data.cdn.last_purge.started_at).toLocaleString()}
+                      </time>
+                    </>
+                  )}
+                </dd>
+              </div>
+            )}
+          </dl>
+          {data.cdn.configured ? (
+            <>
+              <Switch
+                checked={data.cdn.enabled}
+                onCheckedChange={(next) => toggle.mutate(next)}
+                disabled={toggle.isPending}
+              >
+                Purge the CDN when content is published
+              </Switch>
+              {!data.cdn.enabled && (
+                <p className="pg-note">
+                  Pages that change while purging is off stay cached at the CDN until they expire. Clear the cache
+                  after turning it back on. Deleted or replaced images are still purged.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="pg-note">Set CDN_PURGE_URL and add cdn to PUBLISHERS on the server to purge a CDN.</p>
+          )}
+          {test.isSuccess && (
+            <p role={test.data.ok ? 'status' : 'alert'} className={test.data.ok ? 'pg-note' : 'pg-alert'}>
+              {cdnTestResultMessage(test.data)}
+            </p>
+          )}
+          {test.isError && (
+            <p role="alert" className="pg-alert">
+              {cdnTestErrorMessage(test.error)}
             </p>
           )}
         </Card>
