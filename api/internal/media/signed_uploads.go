@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -149,11 +150,13 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 
 		// The signed URL stays valid after completion, so live content must live at a
 		// key the URL cannot write: the checked bytes are written to their final key.
+		// Each attempt gets a new key, because a failed attempt's bytes were readable
+		// and a retry may carry different bytes, and the bytes under a key never change.
 		pendingKey = item.StorageKey
-		key := strings.TrimPrefix(pendingKey, pendingKeyPrefix)
-		if key == pendingKey {
+		if !strings.HasPrefix(pendingKey, pendingKeyPrefix) {
 			return Item{}, ValidationError{Msg: "upload is not pending"}
 		}
+		key := storageKey(uuid.New(), time.Now().UTC(), path.Ext(pendingKey))
 		if err := s.driver.Put(ctx, key, bytes.NewReader(data), item.Size, item.MIME); err != nil {
 			return Item{}, err
 		}

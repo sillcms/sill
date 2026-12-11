@@ -372,11 +372,15 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	if err != nil {
 		return err
 	}
-	err = s.driver.Delete(ctx, key)
-	if errors.Is(err, storage.ErrNotFound) {
-		return nil
+	if err := s.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
 	}
-	return err
+	// The purge above commits while the object is still stored, so a request in
+	// between can cache a resized copy for a year. Purging again once the object
+	// is gone drops that copy.
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+	})
 }
 
 func canManage(user *auth.User, owner *uuid.UUID) bool {
