@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/db"
 )
 
 type Revision struct {
@@ -33,13 +34,17 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 	if editor != nil {
 		authorID = &editor.ID
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
 		(id, entry_id, title, slug, status, body, seo, author_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, uuid.New(), before.ID, before.Title,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, before.ID, before.Title,
 		before.Slug, before.Status, before.Body, before.SEO, authorID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
+	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
 		SELECT id FROM entry_revisions WHERE entry_id = $1
 		ORDER BY created_at DESC, id DESC OFFSET 50
 	)`, before.ID)

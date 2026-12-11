@@ -41,6 +41,9 @@ func uploadSigned(t *testing.T, store *Store, driver *signingMemoryDriver, user 
 	if err != nil {
 		t.Fatalf("CreateSignedUpload: %v", err)
 	}
+	if v := grant.ID.Version(); v != 4 {
+		t.Fatalf("signed upload id version = %d, want 4 (random)", v)
+	}
 	var pendingKey string
 	if err := store.pool.QueryRow(t.Context(), `SELECT storage_key FROM media WHERE id=$1`, grant.ID).Scan(&pendingKey); err != nil {
 		t.Fatal(err)

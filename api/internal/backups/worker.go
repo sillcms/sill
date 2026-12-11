@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
 
@@ -476,11 +477,15 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	}
 	var preID uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by)
-			SELECT $1, 'pre_restore', created_by FROM restore_drills WHERE id = $2 RETURNING id`, uuid.New(), id).Scan(&preID); err != nil {
+		newID, err := db.NewID()
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE restore_drills SET pre_restore_backup = $2 WHERE id = $1`, id, preID)
+		if err := tx.QueryRow(ctx, `INSERT INTO backups (id, kind, created_by)
+			SELECT $1, 'pre_restore', created_by FROM restore_drills WHERE id = $2 RETURNING id`, newID, id).Scan(&preID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE restore_drills SET pre_restore_backup = $2 WHERE id = $1`, id, preID)
 		return err
 	})
 	if err != nil {
