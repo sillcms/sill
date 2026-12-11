@@ -1135,7 +1135,10 @@ textarea.ui-inp {
 }
 
 /* Table and pagination */
+/* position: relative keeps visually hidden labels (.ui-sr) inside the scroll
+   box; without it they escape it and widen the page on a phone (#245). */
 .ui-tbl-wrap {
+  position: relative;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   overflow-x: auto;
