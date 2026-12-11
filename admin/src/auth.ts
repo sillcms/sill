@@ -3,6 +3,7 @@ import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
 import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
 import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
+import { showToast } from './toast';
 
 // requireSession is the session guard in routes/_app.tsx. Signed out, it
 // sends the editor to /login with href as the page to come back to.
@@ -16,15 +17,22 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
 }
 
 // leaveExpiredSession sends the editor to /login when the session ends while
-// the admin is open, with the current page to come back to. The session is
-// already gone, so an unsaved-changes guard must not hold the page. The cached
-// user goes after the shell has unmounted, so the guard asks again next time.
+// the admin is open, with the current page to come back to. An unsaved-changes
+// guard may hold the page: on "Stay" the editor can sign in from another tab,
+// which shares the cookie, and the editor's autosave retry then goes through.
+// The cached user goes only once the page is /login: removed while the shell
+// is still mounted, its useSuspenseQuery would refetch, get a 401 and throw to
+// the error screen, and the typed text with it.
 export async function leaveExpiredSession(
-  router: { state: { location: { href: string } }; navigate: (opts: { to: '/login'; search: { redirect?: string }; ignoreBlocker: true }) => Promise<void> },
+  router: {
+    state: { location: { href: string; pathname: string } };
+    navigate: (opts: { to: '/login'; search: { redirect?: string } }) => Promise<void>;
+  },
   queryClient: QueryClient,
 ): Promise<void> {
-  await router.navigate({ to: '/login', search: loginSearch(router.state.location.href), ignoreBlocker: true });
-  queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  showToast('Your session ended. Sign in again to save your changes.');
+  await router.navigate({ to: '/login', search: loginSearch(router.state.location.href) });
+  if (router.state.location.pathname === '/login') queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
 }
 
 // finishSignIn ends every sign-in route: password, two-step code and single

@@ -31,7 +31,7 @@ export function updateEntry(id: string, input: EntryInput) {
 
 ## Session expiry and sign-out (pattern)
 
-Today `sessionQuery` throws `ApiError` on 401 and the guard turns that into a redirect. A session that ends while the editor is already inside `_app` is caught by the query client: the next 401 refetches the session once, and when that answers 401 too, `leaveExpiredSession` in `src/auth.ts` goes to `/login` with the current page as the return path ([query.md](query.md#the-client-setup-pattern)). The pattern below makes "signed out" a value instead of an error, so the shell can react to it.
+Today `sessionQuery` throws `ApiError` on 401 and the guard turns that into a redirect. A session that ends while the editor is already inside `_app` is caught by the query client: the next 401 refetches the session once, and when that answers 401 too, `leaveExpiredSession` in `src/auth.ts` shows a "Your session ended" toast and goes to `/login` with the current page as the return path ([query.md](query.md#the-client-setup-pattern)). That navigation respects the unsaved-changes guard: with edits pending the editor gets "Leave without saving?", and "Stay" keeps the text and the cached user, so the editor can sign in from another tab (the cookie is shared) and the autosave retry goes through. The cached user is removed only once the page is `/login`; removed under the mounted shell, `useSuspenseQuery` would refetch, get a 401 and throw to the error screen with the text. The pattern below makes "signed out" a value instead of an error, so the shell can react to it.
 
 The session query returns `null` on 401 and throws only for other failures:
 
@@ -94,7 +94,7 @@ function AppShell() {
 ```
 
 - **How the session turns `null`.** Any query or mutation that gets a 401 invalidates `['session']` ([query.md](query.md#the-client-setup-pattern)), and the session query also refetches on window focus once it is older than its `staleTime`. Either refetch returns `null` and the effect navigates.
-- **The return path.** The effect passes the current page through `loginSearch`, so after signing in again the editor lands where they were. Unsaved edits on that page are gone; the 401 already lost the write that triggered it.
+- **The return path.** The effect passes the current page through `loginSearch`, so after signing in again the editor lands where they were. The navigation goes through the unsaved-changes guard, so pending edits are not dropped without asking: "Stay" keeps them on screen until the editor signs in again from another tab. Sign-out is different: it ignores the guard, because the editor chose to end the session.
 - **Sign-out navigates first, then clears.** Leaving `_app` first unmounts the shell, so the `null` it would see does not start a second navigation with a return path. `clearSession` then cancels an in-flight session fetch, sets the session to `null` and removes every other cached query, so the next user starts from an empty cache and a late answer cannot restore the old user. It replaces today's `queryClient.clear()`, which also drops the session entry and lets a mounted observer fetch it again.
 
 ## Forms: react-hook-form and zod (exists in `login.tsx` and `form-errors.ts`)

@@ -32,9 +32,14 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
       if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
       return;
     }
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
-    }
+    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return;
+    // A window focus refetches every query on screen and each 401 lands here:
+    // join a session fetch already running instead of restarting it, and skip
+    // a 401 once the session itself answered 401. After "Stay" on the unsaved
+    // changes dialog, only the session's own focus refetch asks again.
+    const session = queryClient.getQueryState(sessionQuery.queryKey);
+    if (error.status === 401 && session?.error instanceof ApiError && session.error.status === 401) return;
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true }, { cancelRefetch: false });
   }
 
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {

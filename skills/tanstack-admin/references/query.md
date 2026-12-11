@@ -61,9 +61,14 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
       if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
       return;
     }
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
-    }
+    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return;
+    // A window focus refetches every query on screen and each 401 lands here:
+    // join a session fetch already running instead of restarting it, and skip
+    // a 401 once the session itself answered 401. After "Stay" on the unsaved
+    // changes dialog, only the session's own focus refetch asks again.
+    const session = queryClient.getQueryState(sessionQuery.queryKey);
+    if (error.status === 401 && session?.error instanceof ApiError && session.error.status === 401) return;
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true }, { cancelRefetch: false });
   }
 
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
@@ -82,7 +87,7 @@ function writeErrorText(error: Error): string {
 }
 ```
 
-- **401 and 403 recheck the session.** The shell reads the user with `useSuspenseQuery(sessionQuery)`, so a refetched role reaches every screen that checks it. When the refetched session answers 401 while a user is still cached, `onSignedOut` runs: `main.tsx` passes `leaveExpiredSession` from `src/auth.ts`, which goes to `/login` with the current page as the return path ([patterns.md](patterns.md#session-expiry-and-sign-out-pattern)). The session query's own errors never invalidate it again, or a 401 would refetch it in a tight loop. A 401 on the first load (no cached user) is left to the guard.
+- **401 and 403 recheck the session.** The shell reads the user with `useSuspenseQuery(sessionQuery)`, so a refetched role reaches every screen that checks it. When the refetched session answers 401 while a user is still cached, `onSignedOut` runs: `main.tsx` passes `leaveExpiredSession` from `src/auth.ts`, which shows a toast and goes to `/login` with the current page as the return path, through the unsaved-changes guard, and drops the cached user only once the page is `/login` ([patterns.md](patterns.md#session-expiry-and-sign-out-pattern)). Another query's 401 joins a session fetch already running (`cancelRefetch: false`) and is skipped once the session itself answered 401, so a window focus that refetches every query on screen sends one `/session`, and after "Stay" only the session's own focus refetch asks again. The session query's own errors never invalidate it again, or a 401 would refetch it in a tight loop. A 401 on the first load (no cached user) is left to the guard.
 - **The toast handler sits on `MutationCache`, not on `defaultOptions.mutations.onError`.** Query merges default options under the mutation's own, so a mutation that sets `onError` (to roll back an optimistic edit, say) replaces the default and its failure would show nothing. Cache callbacks run first and always, and the mutation's own `onError` runs after.
 - **`meta` is typed through `Register`.** The `declare module` block makes `meta: { errorToast: false }` and `errorMessage` checked on every `useMutation`, so a misspelled key is a type error, not a toast that silently still shows.
 - **Which writes opt out.** A form that shows the Problem in its own `role="alert"` summary sets `meta: { errorToast: false }`, otherwise the editor sees the same error twice; `login.tsx` must opt out too, or a wrong password also raises a toast. Background writes whose failure is shown another way (a rolled-back toggle) opt out the same way.
