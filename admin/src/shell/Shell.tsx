@@ -19,6 +19,7 @@ import {
   Menu as MenuIcon,
   Newspaper,
   PanelLeft,
+  RotateCw,
   ShieldCheck,
   Tag,
   Users,
@@ -64,6 +65,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   users: Users,
   key: KeyRound,
   shield: ShieldCheck,
+  refresh: RotateCw,
 };
 
 const PHONE = '(max-width: 767px)';

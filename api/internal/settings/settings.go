@@ -374,6 +374,9 @@ type Store struct {
 	// StaticBuilds reports that the static publisher is configured. Without it
 	// render_mode static is refused, and a stored static reads as live.
 	StaticBuilds bool
+	// CacheClearCooldown is the minimum wait between manual cache clears.
+	// Zero or negative uses DefaultCacheClearCooldown.
+	CacheClearCooldown time.Duration
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
