@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createQueryClient } from './query-client';
 import { routeTree } from './routeTree.gen';
-import { Toasts } from './toast';
+import { Toasts } from './Toasts';
 import './ui/fonts';
 import './ui/tokens.css';
 import './ui/ui.css';
