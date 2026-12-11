@@ -59,8 +59,9 @@ your Never list; those change only in their own sections, which are high.
    place takes the higher tier. High: owner decides. Whatever the path, these are high: a rule
    source (anything under `.claude/` but skills and build or review agents, any `CLAUDE.md`,
    `.mcp.json`, the policy, workflows and what required jobs run); a change that adds, removes or
-   weakens a capability or permission check, or edits the route guard tests; and any change that
-   could alter who may do what, for people, agents or tokens.
+   weakens a capability or permission check, or edits the route guard tests; a change to what a
+   visitor or a caller without a session can read; and any change that could alter who may do
+   what, for people, agents or tokens.
 3. If the pull request adds a precedent line without "(cto)", find the cited decision in a comment
    by an organization member on that issue or pull request. Not found: don't merge.
 4. Check every merge rule in the policy: all required checks green, branch up to date, a review by

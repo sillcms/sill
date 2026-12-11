@@ -35,6 +35,7 @@ change is high when it:
 - adds, removes, weakens or swaps a capability or permission check (`auth.Require`,
   `auth.RequireAny`, `requireCapability`, `CanAccessEntry` and the like), or moves a route or tool
   out from under one;
+- changes what a visitor or a caller without a session can read, such as a published-only filter;
 - could change who may do what, for people, agents or tokens, in any other way.
 
 A file that can't be placed takes the higher of the tiers it could belong to.
@@ -61,8 +62,10 @@ A file that can't be placed takes the higher of the tiers it could belong to.
 - **Backups:** `api/internal/httpapi/backups.go`, `api/internal/backups/`, `scripts/backup.sh`,
   `scripts/restore.sh` and `scripts/restore-drill.sh`. A backup holds the password hashes.
 - **The visitor path:** `api/internal/sitecache/` (front door, page cache, discovery documents),
-  `api/internal/httpapi/publicapi.go` and any other public API route, and `api/internal/redirects/`
-  with `api/internal/httpapi/redirects.go`.
+  `api/internal/httpapi/publicapi.go` and any other public API route, the published-only queries
+  behind them (`api/internal/content/public.go`, `api/internal/content/published_page.go`,
+  `api/internal/terms/public.go`), and `api/internal/redirects/` with
+  `api/internal/httpapi/redirects.go`.
 - **Deploy:** `api/Dockerfile`, `web/Dockerfile`, `docker-compose.yml`, `api/internal/deploy/` and
   `api/internal/httpapi/deploys.go`.
 - **Credential tables:** a new or changed migration that touches a table that holds or governs
