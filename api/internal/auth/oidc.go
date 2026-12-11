@@ -209,7 +209,7 @@ func (s *Store) OIDCTwoFactorURL(returnTo string) string {
 		return ""
 	}
 	q := url.Values{"sso": {"two_factor"}}
-	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && path != "/" {
+	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
 		q.Set("redirect", path)
 	}
 	return login + "?" + q.Encode()

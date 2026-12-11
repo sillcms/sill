@@ -19,6 +19,7 @@ func TestOIDCTwoFactorURLCarriesAnAdminReturnPath(t *testing.T) {
 		{"https://admin.example.test/", "https://admin.example.test/login?sso=two_factor"},
 		{"https://site.example.test/blog", "https://admin.example.test/login?sso=two_factor"},
 		{"https://admin.example.test.evil/x", "https://admin.example.test/login?sso=two_factor"},
+		{"https://admin.example.test//evil.example", "https://admin.example.test/login?sso=two_factor"},
 	} {
 		if got := s.OIDCTwoFactorURL(tc.returnTo); got != tc.want {
 			t.Errorf("OIDCTwoFactorURL(%q) = %q, want %q", tc.returnTo, got, tc.want)
