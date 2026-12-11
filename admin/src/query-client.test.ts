@@ -2,7 +2,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { focusManager, type MutationOptions, type QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
-import { ApiError, api, sessionQuery } from './api';
+import { ApiError, api, type Profile, sessionQuery } from './api';
 import { leaveExpiredSession } from './auth';
 import { createQueryClient } from './query-client';
 import { toastManager } from './toast';
@@ -16,15 +16,38 @@ afterEach(() => {
   add.mockClear();
 });
 
-// Every request answers 401, as after the session was revoked server-side.
-function fakeSignedOut(): { sessionRequests: () => number } {
+const user: Profile = {
+  id: 'u1',
+  email: 'a@b.c',
+  name: 'A',
+  role: 'editor',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+  display_name: '',
+  time_zone: '',
+  theme: 'system',
+  avatar_media_id: null,
+  avatar_url: null,
+  email_managed_by: null,
+  password_change_due: false,
+  password_age_days: null,
+};
+
+// Every request answers 401, as after the session was revoked server-side;
+// with screenStatus 403, other requests answer 403 and the session holds.
+function fakeSignedOut(screenStatus = 401): { sessionRequests: () => number } {
   let sessionRequests = 0;
   globalThis.fetch = Object.assign(
     async (input: string | URL | Request) => {
-      if (String(input).endsWith('/session')) sessionRequests++;
+      const session = String(input).endsWith('/session');
+      if (session) sessionRequests++;
       // A real answer arrives on a later task; an instant one would starve the test's timer.
       await new Promise((resolve) => setTimeout(resolve, 1));
-      return new Response(JSON.stringify({ detail: 'sign in' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      if (session && screenStatus !== 401) return new Response(JSON.stringify({ data: user }), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ detail: 'sign in' }), {
+        status: session ? 401 : screenStatus,
+        headers: { 'Content-Type': 'application/json' },
+      });
     },
     { preconnect: realFetch.preconnect },
   );
@@ -35,7 +58,7 @@ test('a 401 inside the shell refetches the session once and signs out once', asy
   const { sessionRequests } = fakeSignedOut();
   let signedOut = 0;
   const queryClient = createQueryClient(() => signedOut++);
-  queryClient.setQueryData(sessionQuery.queryKey, { id: 'u1', email: 'a@b.c', name: 'A', role: 'admin' } as never);
+  queryClient.setQueryData(sessionQuery.queryKey, user);
   // The shell's useSuspenseQuery keeps the session query active.
   const unsubscribe = new QueryObserver(queryClient, sessionQuery).subscribe(() => {});
 
@@ -45,6 +68,43 @@ test('a 401 inside the shell refetches the session once and signs out once', asy
 
   expect(sessionRequests()).toBe(1);
   expect(signedOut).toBe(1);
+});
+
+test('a 403 inside the shell refetches the session and keeps the editor signed in', async () => {
+  const { sessionRequests } = fakeSignedOut(403);
+  let signedOut = 0;
+  const queryClient = createQueryClient(() => signedOut++);
+  queryClient.setQueryData(sessionQuery.queryKey, user);
+  const unsubscribe = new QueryObserver(queryClient, sessionQuery).subscribe(() => {});
+
+  await queryClient.fetchQuery({ queryKey: ['entries'], queryFn: () => api('/entries'), retry: false }).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  unsubscribe();
+
+  expect(sessionRequests()).toBe(1);
+  expect(signedOut).toBe(0);
+});
+
+test('once the session answered 401, a later 401 elsewhere does not refetch it', async () => {
+  const { sessionRequests } = fakeSignedOut();
+  let signedOut = 0;
+  const queryClient = createQueryClient(() => signedOut++);
+  queryClient.setQueryData(sessionQuery.queryKey, user);
+  const unsubscribe = new QueryObserver(queryClient, sessionQuery).subscribe(() => {});
+  const screen = new QueryObserver(queryClient, { queryKey: ['entries'], queryFn: () => api('/entries'), retry: false, enabled: false });
+  const off = screen.subscribe(() => {});
+
+  await queryClient.refetchQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  expect(signedOut).toBe(1);
+  expect(sessionRequests()).toBe(1);
+
+  await screen.refetch();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  off();
+  unsubscribe();
+
+  expect(screen.getCurrentResult().error).toBeInstanceOf(ApiError);
+  expect(sessionRequests()).toBe(1);
 });
 
 test('a 401 on the first session load is left to the guard', async () => {
@@ -67,12 +127,34 @@ test('an expired session goes to /login with the page as the return path', async
   });
   await router.load();
   const queryClient = createQueryClient();
-  queryClient.setQueryData(sessionQuery.queryKey, { id: 'u1', email: 'a@b.c', name: 'A', role: 'admin' } as never);
+  queryClient.setQueryData(sessionQuery.queryKey, user);
 
   await leaveExpiredSession(router, queryClient);
 
   expect(router.state.location.pathname).toBe('/login');
   expect(router.state.location.search).toEqual({ redirect: '/entries?page=2' });
+  expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeUndefined();
+});
+
+test('an expired session already on /login only drops the cached user', async () => {
+  const root = createRootRoute();
+  const login = createRoute({ getParentRoute: () => root, path: '/login' });
+  const router = createRouter({
+    routeTree: root.addChildren([login]),
+    history: createMemoryHistory({ initialEntries: ['/login?redirect=%2Fentries'] }),
+    isServer: false,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  const navigate = spyOn(router, 'navigate');
+  const queryClient = createQueryClient();
+  queryClient.setQueryData(sessionQuery.queryKey, user);
+
+  await leaveExpiredSession(router, queryClient);
+
+  expect(add).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(router.state.location.search).toEqual({ redirect: '/entries' });
   expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeUndefined();
 });
 
@@ -94,7 +176,6 @@ test('an unsaved-changes guard keeps the page and the cached session, and each f
   // The editor answers "Stay" to every leave.
   const unblock = router.history.block({ blockerFn: () => true });
   const queryClient: QueryClient = createQueryClient(() => void leaveExpiredSession(router, queryClient));
-  const user = { id: 'u1', email: 'a@b.c', name: 'A', role: 'admin' } as never;
   // Older than the session's staleTime, so a focus refetches it; the shell has
   // been mounted for a while, so mounting here must not.
   queryClient.setQueryData(sessionQuery.queryKey, user, { updatedAt: Date.now() - 120_000 });

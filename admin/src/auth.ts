@@ -22,7 +22,8 @@ export async function requireSession(queryClient: QueryClient, href: string): Pr
 // which shares the cookie, and the editor's autosave retry then goes through.
 // The cached user goes only once the page is /login: removed while the shell
 // is still mounted, its useSuspenseQuery would refetch, get a 401 and throw to
-// the error screen, and the typed text with it.
+// the error screen, and the typed text with it. Already on /login, after
+// "Stay" and a manual sign-in visit, it only drops the cached user.
 export async function leaveExpiredSession(
   router: {
     state: { location: { href: string; pathname: string } };
@@ -30,9 +31,11 @@ export async function leaveExpiredSession(
   },
   queryClient: QueryClient,
 ): Promise<void> {
+  const removeSession = () => queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  if (router.state.location.pathname === '/login') return removeSession();
   showToast('Your session ended. Sign in again to save your changes.');
   await router.navigate({ to: '/login', search: loginSearch(router.state.location.href) });
-  if (router.state.location.pathname === '/login') queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  if (router.state.location.pathname === '/login') removeSession();
 }
 
 // finishSignIn ends every sign-in route: password, two-step code and single
