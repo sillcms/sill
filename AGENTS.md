@@ -31,17 +31,19 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
      give a task one supported way, make the safe choice the default, and delete the old way an
      agent would copy.
   2. **A lint or a test.** Add a check that fails on the mistake and whose message names the right
-     thing to do. Show it failing on the real past mistake before you add it.
+     thing to do. Show it in the pull request, failing on the real past mistake.
   3. **A review rule.** Add a candidate category to `skills/reviewing-changes/` or a line to a
      subagent's checklist, for a mistake a check can't judge.
   4. **Skill text.** Add a sentence, with an example of the failure, to the skill the agent was
      using. Use this only for a judgment call none of the levels above can catch.
 
+  The fix is its own issue and pull request, not part of the task where you noticed the repeat.
   Name the level in the pull request and say why the levels above it don't work. When written
   guidance already covers a mistake that happened again, move it up a level instead of rewording
-  it, and add it to [What enforces each rule](#what-enforces-each-rule). A check added to a script
-  or tool configuration that a required job runs, such as `scripts/check.sh`, is a rule source
-  under [docs/decision-policy.md](docs/decision-policy.md), so the owner merges it.
+  it, and add it to [What enforces each rule](#what-enforces-each-rule). A check added to a
+  workflow, or to a script or tool configuration that a required job or a merge rule runs, such as
+  `scripts/check.sh`, is a rule source under [docs/decision-policy.md](docs/decision-policy.md), so
+  the owner merges it.
 - Every changed line traces to the task, and matches the surrounding style. Keep changes to the
   files your task names, and add new files rather than reshaping shared ones. No drive-by refactors
   or edits in unrelated files; remove only the imports and helpers your own change left unused.
@@ -84,7 +86,7 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
 - Never commit `.env`, tokens or deploy hook URLs.
 
 ## What enforces each rule
-Rules not listed here are enforced by review.
+This table lists the rules that have a dedicated check; the rest rely on review.
 
 | Rule | Enforced by | Level |
 | --- | --- | --- |
@@ -93,4 +95,4 @@ Rules not listed here are enforced by review.
 | No `!` or `as` cast to silence a TypeScript error | Review | Review rule |
 | No React Doctor errors new in `admin/` | `scripts/react-doctor.sh`, run by `scripts/check.sh` | Lint |
 | A pull request title ends with `(#N)` and the body closes that issue | The `linked-issue` job (Dependabot pull requests are exempt) | Lint |
-| A dependency version waits for two newer releases | `scripts/dep-settled.sh <pr>`, run by hand before merge | Lint |
+| A dependency version waits for two newer releases | `scripts/dep-settled.sh <pr>`, run by hand before merge (Dependabot pull requests only) | Review rule |
