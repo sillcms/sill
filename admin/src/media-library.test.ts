@@ -13,6 +13,7 @@ import {
   uploadProgress,
   usageSummary,
   deleteWarning,
+  knownUsage,
 } from './media-library';
 
 test('formatBytes reads like a file manager', () => {
@@ -88,4 +89,11 @@ test('the delete warning never calls unknown usage unused', () => {
   expect(deleteWarning({ data: [use('published'), use('draft')], hidden: 0 })).toBe(
     'Used in 2 places, 1 of them published. Those entries will show a broken image.',
   );
+});
+
+test('cached usage is unknown while it refetches (#283 review)', () => {
+  const cached = { data: [], hidden: 0 };
+  expect(knownUsage({ data: cached, isFetching: true })).toBeUndefined();
+  expect(deleteWarning(knownUsage({ data: cached, isFetching: true }))).not.toContain('No entry uses');
+  expect(knownUsage({ data: cached, isFetching: false })).toBe(cached);
 });

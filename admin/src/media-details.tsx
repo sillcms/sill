@@ -32,6 +32,7 @@ import {
   isImage,
   slotLabel,
   typeLabel,
+  knownUsage,
   usageSummary,
 } from './media-library';
 import { showToast } from './toast';
@@ -97,7 +98,7 @@ export function MediaDetails({ id, lang, onClose }: { id: string; lang: string; 
           </Button>
         </div>
       ) : (
-        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} usage={usage.data} usageFailed={usage.isError} onDeleted={onClose} />
+        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} usage={knownUsage(usage)} usageFailed={usage.isError && !usage.isFetching} onDeleted={onClose} />
       )}
     </aside>
   );

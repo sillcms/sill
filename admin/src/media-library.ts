@@ -92,9 +92,16 @@ export function usageSummary(count: number): string {
   return `Used in ${count} ${count === 1 ? 'place' : 'places'}`;
 }
 
-// The delete confirmation's warning. Usage that has not loaded, or failed to,
-// is unknown, so it never reads as "no entry uses this file". Entries the
-// editor may not open still count.
+// The usage the panel may trust: none while a fetch is in flight, because the
+// cached answer may predate an entry that now uses the file.
+export function knownUsage(q: { data: MediaUsage | undefined; isFetching: boolean }): MediaUsage | undefined {
+  return q.isFetching ? undefined : q.data;
+}
+
+// The delete confirmation's warning. Usage that is loading, refetching or
+// failed is unknown (a cached answer may predate an entry that now uses the
+// file), so it never reads as "no entry uses this file". Entries the editor
+// may not open still count.
 export function deleteWarning(usage: MediaUsage | undefined): string {
   if (!usage) return "Couldn't check which entries use this file. Any that do will show a broken image. This cannot be undone.";
   const count = usage.data.length + usage.hidden;
