@@ -392,8 +392,8 @@ function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disa
       </span>
     );
   }
-  const needle = q.trim().toLocaleLowerCase();
-  const options = (tags.data ?? []).filter((t) => t.name.toLocaleLowerCase().includes(needle)).slice(0, 8);
+  const needle = q.trim().toLowerCase();
+  const options = (tags.data ?? []).filter((t) => t.name.toLowerCase().includes(needle)).slice(0, 8);
 
   return (
     <Popover

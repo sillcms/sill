@@ -1,26 +1,26 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import type { Entry } from '../entries';
 import { ApiError } from '../api';
 import {
-  addEntryTerm,
-  createEntryTerm,
+  type EntryTermsChange,
   entryTermsKey,
   entryTermsQuery,
+  entryTermsWrite,
+  entryTermsWriteKey,
   everyTermQuery,
   newTermInput,
-  setEntryTerms,
   type Taxonomy,
   type Term,
   pickerOptions,
   termKeys,
-  withTaxonomy,
 } from '../terms';
 import { Avatar } from '../ui/Avatar';
 import { Chip } from '../ui/Badge';
 import { Popover } from '../ui/Overlay';
+import { LoadError } from '../ui/Page';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
@@ -179,26 +179,22 @@ const NOUNS: Record<Taxonomy, { one: string; many: string; Many: string }> = {
 };
 
 // The entry's categories or tags. They save on their own: the entry's terms
-// are a separate resource, and every save sends the other taxonomy back
-// unchanged. Adding and creating need terms:manage; removing does not.
+// are a separate resource, and every save goes through entryTermsWrite, which
+// runs one write at a time and keeps the other taxonomy's terms. Adding and
+// creating need terms:manage; removing does not.
 function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy; canPick: boolean }) {
   const queryClient = useQueryClient();
   const noun = NOUNS[taxonomy];
   const terms = useQuery(entryTermsQuery(entry.id));
-  const saved = (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next);
-  const remove = useMutation({
-    mutationFn: (ids: string[]) => setEntryTerms(entry.id, withTaxonomy(terms.data ?? [], taxonomy, ids)),
-    onSuccess: saved,
+  const write = useMutation({
+    ...entryTermsWrite(entry.id),
+    onSuccess: (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next),
+    // A created term may exist even when adding it to the entry failed.
+    onSettled: (_data, _error, change) =>
+      'create' in change ? queryClient.invalidateQueries({ queryKey: termKeys.lists() }) : undefined,
   });
-  const add = useMutation({ mutationFn: (termId: string) => addEntryTerm(entry.id, termId), onSuccess: saved });
-  const create = useMutation({
-    mutationFn: (name: string) => createEntryTerm(entry.id, newTermInput(taxonomy, entry.lang, name)),
-    onSuccess: saved,
-    // The term may exist even when adding it to the entry failed.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: termKeys.lists() }),
-  });
-  const busy = remove.isPending || add.isPending || create.isPending;
-  const failed = remove.error ?? add.error ?? create.error;
+  // Busy while either picker's write runs, so neither starts from a stale set.
+  const busy = useIsMutating({ mutationKey: entryTermsWriteKey(entry.id) }) > 0;
 
   if (terms.isPending) return <span className="ed-muted">Loading…</span>;
   if (terms.isError) return <span className="ed-muted">Could not load {noun.many}.</span>;
@@ -206,10 +202,9 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
   const ids = mine.map((t) => t.id);
 
   // Each write clears the last one's error, so an old failure does not stay up.
-  function clearErrors() {
-    remove.reset();
-    add.reset();
-    create.reset();
+  function run(change: EntryTermsChange) {
+    write.reset();
+    write.mutate(change);
   }
 
   return (
@@ -218,10 +213,7 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
         <Chip
           key={t.id}
           {...(!busy && {
-            onRemove: () => {
-              clearErrors();
-              remove.mutate(ids.filter((id) => id !== t.id));
-            },
+            onRemove: () => run({ remove: t.id }),
           })}
         >
           {t.name}
@@ -234,20 +226,14 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
           lang={entry.lang}
           has={ids}
           disabled={busy}
-          onPick={(termId) => {
-            clearErrors();
-            add.mutate(termId);
-          }}
-          onCreate={(name) => {
-            clearErrors();
-            create.mutate(name);
-          }}
+          onPick={(termId) => run({ add: termId })}
+          onCreate={(name) => run({ create: newTermInput(taxonomy, entry.lang, name) })}
         />
       )}
-      {failed && (
+      {write.error && (
         <span className="ed-error" role="alert">
           {noun.Many} not saved
-          {failed instanceof ApiError && failed.message ? `: ${failed.message}` : '.'}
+          {write.error instanceof ApiError && write.error.message ? `: ${write.error.message}` : '.'}
         </span>
       )}
     </>
@@ -275,9 +261,7 @@ function TermPicker({
   const all = useQuery(everyTermQuery(taxonomy, lang));
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const every = all.data ?? [];
-  const { options, create } = pickerOptions(every, taxonomy, has, q);
-  const offerCreate = !all.isPending && create !== undefined;
+  const { options, create } = pickerOptions(all.data, taxonomy, has, q);
 
   function choose(run: () => void) {
     setOpen(false);
@@ -309,8 +293,9 @@ function TermPicker({
           onChange={(e) => setQ(e.target.value)}
         />
         {all.isPending && <p className="ed-muted">Loading…</p>}
-        {!all.isPending && options.length === 0 && !offerCreate && (
-          <p className="ed-muted">{every.length === 0 ? `No ${noun.many} yet. Type a name to create one.` : 'No matches.'}</p>
+        {all.isError && <LoadError what={noun.many} onRetry={() => void all.refetch()} />}
+        {all.isSuccess && options.length === 0 && create === undefined && (
+          <p className="ed-muted">{all.data.length === 0 ? `No ${noun.many} yet. Type a name to create one.` : 'No matches.'}</p>
         )}
         <ul>
           {options.map(({ term, depth }) => (
@@ -325,7 +310,7 @@ function TermPicker({
               </button>
             </li>
           ))}
-          {offerCreate && (
+          {create !== undefined && (
             <li>
               <button type="button" className="ui-mi ed-create" onClick={() => choose(() => onCreate(create))}>
                 <Plus size={14} aria-hidden />

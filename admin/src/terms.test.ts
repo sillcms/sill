@@ -1,12 +1,15 @@
 /// <reference types="bun" />
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'bun:test';
 import {
   type AdminTerm,
   addEntryTerm,
   createEntryTerm,
+  entryTermsWrite,
   fetchEveryTerm,
   newTermInput,
   pickerOptions,
+  removeEntryTerm,
   selectionLanguage,
   termNamed,
   termTree,
@@ -163,12 +166,40 @@ test('createEntryTerm creates the term, then adds it to the entry', async () => 
   expect(api.stored().map((t) => t.id)).toEqual(['t1', 'new']);
 });
 
+test('removeEntryTerm reads the terms and PUTs them without the term', async () => {
+  const api = fakeEntryApi([
+    { id: 'c1', taxonomy: 'category' },
+    { id: 't1', taxonomy: 'tag' },
+  ]);
+  await removeEntryTerm('e1', 'c1', api.fetcher);
+  expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT']);
+  expect(api.stored().map((t) => t.id)).toEqual(['t1']);
+});
+
+// The category and tag pickers each run their own mutation; started together,
+// the second must read the set the first one wrote, or its PUT drops that term.
+test('overlapping term writes on one entry keep both terms', async () => {
+  const api = fakeEntryApi([{ id: 'c1', taxonomy: 'category' }]);
+  const slow = async (url: string, init: RequestInit) => {
+    await Bun.sleep(5);
+    return api.fetcher(url, init);
+  };
+  const client = new QueryClient();
+  const write = () => new MutationObserver(client, entryTermsWrite('e1', slow));
+  await Promise.all([write().mutate({ add: 'c2' }), write().mutate({ add: 't1' }), write().mutate({ remove: 'c1' })]);
+  expect(api.stored().map((t) => t.id)).toEqual(['c2', 't1']);
+});
+
 test('selectionLanguage is the one language of the selection', () => {
   const langOf = { a: 'en', b: 'en', c: 'de' };
   expect(selectionLanguage(['a', 'b'], langOf)).toBe('en');
   expect(selectionLanguage(['a', 'c'], langOf)).toBeUndefined();
   expect(selectionLanguage(['a', 'x'], langOf)).toBeUndefined();
   expect(selectionLanguage([], langOf)).toBeUndefined();
+});
+
+test('pickerOptions offers nothing, not even Create, before the terms load', () => {
+  expect(pickerOptions(undefined, 'tag', [], 'news')).toEqual({ options: [], create: undefined });
 });
 
 test('pickerOptions lists matching terms the entry lacks, categories as a tree', () => {

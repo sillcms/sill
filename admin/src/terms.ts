@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query';
+import { mutationOptions, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { api, type Fetcher } from './api';
 import { slugify } from './slug';
@@ -144,25 +144,28 @@ export function newTermInput(taxonomy: Taxonomy, lang: string, name: string): Te
 // The existing term a typed name means, matched without regard to case, so
 // "News" picks the tag "news" instead of creating a second one.
 export function termNamed<T extends Pick<Term, 'name'>>(terms: readonly T[], name: string): T | undefined {
-  const key = name.trim().toLocaleLowerCase();
+  const key = name.trim().toLowerCase();
   if (key === '') return undefined;
-  return terms.find((t) => t.name.trim().toLocaleLowerCase() === key);
+  return terms.find((t) => t.name.trim().toLowerCase() === key);
 }
 
 // What a term picker lists for the typed text `q`: up to `limit` terms the
 // entry does not have whose name contains it (categories as a tree), and the
-// name to offer to create when no term of the language has that name.
+// name to offer to create when no term of the language has that name. Terms
+// that have not loaded (undefined) give nothing, so a failed read never offers
+// to create a term that may exist.
 export function pickerOptions(
-  terms: readonly AdminTerm[],
+  terms: readonly AdminTerm[] | undefined,
   taxonomy: Taxonomy,
   has: readonly string[],
   q: string,
   limit = 8,
 ): { options: { term: AdminTerm; depth: number }[]; create: string | undefined } {
+  if (terms === undefined) return { options: [], create: undefined };
   const skip = new Set(has);
-  const needle = q.trim().toLocaleLowerCase();
+  const needle = q.trim().toLowerCase();
   const rows = taxonomy === 'category' ? termTree(terms) : terms.map((term) => ({ term, depth: 0 }));
-  const options = rows.filter((r) => !skip.has(r.term.id) && r.term.name.toLocaleLowerCase().includes(needle)).slice(0, limit);
+  const options = rows.filter((r) => !skip.has(r.term.id) && r.term.name.toLowerCase().includes(needle)).slice(0, limit);
   const create = needle !== '' && termNamed(terms, q) === undefined ? q.trim() : undefined;
   return { options, create };
 }
@@ -182,6 +185,39 @@ export async function addEntryTerm(entryId: string, termId: string, fetcher?: Fe
   if (current.some((t) => t.id === termId)) return current;
   return setEntryTerms(entryId, [...current.map((t) => t.id), termId], fetcher);
 }
+
+// Removes one term from an entry and keeps every other term it has, read just
+// before the PUT. Returns the entry's terms afterwards.
+export async function removeEntryTerm(entryId: string, termId: string, fetcher?: Fetcher): Promise<Term[]> {
+  const current = await fetchEntryTerms(entryId, fetcher);
+  if (!current.some((t) => t.id === termId)) return current;
+  return setEntryTerms(
+    entryId,
+    current.filter((t) => t.id !== termId).map((t) => t.id),
+    fetcher,
+  );
+}
+
+export type EntryTermsChange = { add: string } | { remove: string } | { create: TermInput };
+
+export const entryTermsWriteKey = (entryId: string) => [...entryTermsKey(entryId), 'write'] as const;
+
+// One change to an entry's terms. Every picker on the entry shares the scope,
+// so the writes run one at a time and each reads the terms the last one left;
+// two writes in flight together would each PUT a set without the other's term.
+// The pickers show their own error, so no toast.
+export const entryTermsWrite = (entryId: string, fetcher?: Fetcher) =>
+  mutationOptions({
+    mutationKey: entryTermsWriteKey(entryId),
+    scope: { id: `entry-terms:${entryId}` },
+    meta: { errorToast: false },
+    mutationFn: (change: EntryTermsChange) =>
+      'add' in change
+        ? addEntryTerm(entryId, change.add, fetcher)
+        : 'remove' in change
+          ? removeEntryTerm(entryId, change.remove, fetcher)
+          : createEntryTerm(entryId, change.create, fetcher),
+  });
 
 // The one language every selected entry is in, or undefined when the
 // selection spans languages or holds an entry whose language is not known.
