@@ -244,6 +244,13 @@
   list-style: none;
 }
 
+.ed-tag-pop .ed-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
 .ed-tag-pop p {
   margin: 4px;
   font-size: var(--text-sm);

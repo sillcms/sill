@@ -105,6 +105,8 @@ services:
 
 The `8795` mapping is repeated because `!override` replaces the service's whole port list. Compose reads `compose.override.yaml` automatically. Recreate the containers with `docker compose --profile app up -d` after adding the file. Compose already binds `8795`, `4321` and `5442` to loopback. Do not expose PostgreSQL or the renderer publicly.
 
+TLS ends at your reverse proxy, so the proxy decides whether visitor and editor traffic gets a quantum-safe key exchange. Use a proxy whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The CMS serves plain HTTP behind the proxy, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
+
 ## Check readiness
 
 After the proxy is configured, check the front door's readiness endpoint:

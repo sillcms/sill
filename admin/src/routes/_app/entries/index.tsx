@@ -3,7 +3,9 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import { sessionQuery } from '../../../api';
 import { runLimited } from '../../../bulk';
+import { canPickTags } from '../../../editor/view';
 import {
   createEntry,
   duplicateEntry,
@@ -39,6 +41,7 @@ import {
 import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
+import { addEntryTerm, type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
 import { showToast } from '../../../toast';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
@@ -114,6 +117,11 @@ function EntriesPage() {
     enabled: languages.list !== undefined,
   });
   const [selected, setSelected] = useState<string[]>([]);
+  // The language of every entry ever selected, so the bulk bar knows the
+  // selection's language even for entries on another page.
+  const [langOf, setLangOf] = useState<Record<string, string>>({});
+  const session = useQuery(sessionQuery);
+  const canTag = session.data ? canPickTags(session.data.role) : false;
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -151,6 +159,31 @@ function EntriesPage() {
       setSelected(failed);
       if (failed.length > 0) {
         showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
+      }
+    } finally {
+      setBulkBusy(false);
+      invalidateEntryWrites(queryClient, entryKeys.all);
+    }
+  }
+
+  function select(entries: readonly Pick<Entry, 'id' | 'lang'>[], on: boolean) {
+    const ids = new Set(entries.map((e) => e.id));
+    setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
+    if (on) setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
+  }
+
+  // Adds the tag to each selected entry: read its terms, then PUT them with the
+  // tag added. Entries that failed stay selected.
+  async function bulkTag(tag: AdminTerm) {
+    setBulkBusy(true);
+    const count = selected.length;
+    try {
+      const failed = await runLimited(selected, BULK_LIMIT, (id) => addEntryTerm(id, tag.id));
+      setSelected(failed);
+      if (failed.length > 0) {
+        showToast(`Could not add “${tag.name}” to ${failed.length} of the selected entries. They are still selected.`);
+      } else {
+        showToast(`Added “${tag.name}” to ${count === 1 ? '1 entry' : `${count} entries`}.`);
       }
     } finally {
       setBulkBusy(false);
@@ -214,6 +247,7 @@ function EntriesPage() {
           <Button size="sm" disabled={bulkBusy} onClick={() => void bulk('published', 'publish')}>
             Publish
           </Button>
+          {canTag && <BulkAddTag lang={selectionLanguage(selected, langOf)} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
           <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulk('trash', 'trash')}>
             Move to trash
           </Button>
@@ -242,13 +276,7 @@ function EntriesPage() {
                     checked={allOnPage}
                     indeterminate={someOnPage && !allOnPage}
                     disabled={rows.length === 0}
-                    onCheckedChange={(on) =>
-                      setSelected(
-                        on
-                          ? [...new Set([...selected, ...rows.map((r) => r.id)])]
-                          : selected.filter((id) => !rows.some((r) => r.id === id)),
-                      )
-                    }
+                    onCheckedChange={(on) => select(rows, on)}
                   >
                     <span className="ui-sr">Select all on this page</span>
                   </Checkbox>
@@ -303,12 +331,7 @@ function EntriesPage() {
               {rows.map((entry) => (
                 <tr key={entry.id} aria-selected={selected.includes(entry.id)}>
                   <td className="el-ck">
-                    <Checkbox
-                      checked={selected.includes(entry.id)}
-                      onCheckedChange={(on) =>
-                        setSelected(on ? [...selected, entry.id] : selected.filter((id) => id !== entry.id))
-                      }
-                    >
+                    <Checkbox checked={selected.includes(entry.id)} onCheckedChange={(on) => select([entry], on)}>
                       <span className="ui-sr">Select {entry.title}</span>
                     </Checkbox>
                   </td>
@@ -353,12 +376,77 @@ function EntriesPage() {
   );
 }
 
+// "Add tag…" in the bulk bar. Tags belong to one language, so the action is
+// off while the selection spans languages.
+function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disabled: boolean; onPick: (tag: AdminTerm) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const tags = useQuery({ ...everyTermQuery('tag', lang ?? ''), enabled: open && lang !== undefined });
+
+  if (lang === undefined) {
+    return (
+      <span className="el-bulk-note">
+        <Button size="sm" disabled aria-describedby="el-bulk-tag-note">
+          Add tag…
+        </Button>
+        <span id="el-bulk-tag-note">Select entries in one language to add a tag.</span>
+      </span>
+    );
+  }
+  const needle = q.trim().toLowerCase();
+  const options = (tags.data ?? []).filter((t) => t.name.toLowerCase().includes(needle)).slice(0, 8);
+
+  return (
+    <Popover
+      label="Add a tag to the selected entries"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <Button size="sm" disabled={disabled}>
+          Add tag…
+        </Button>
+      }
+    >
+      <div className="el-tag-pop">
+        <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
+        {tags.isPending ? (
+          <p>Loading…</p>
+        ) : tags.isError ? (
+          <p>Could not load tags.</p>
+        ) : options.length === 0 ? (
+          <p>{(tags.data ?? []).length === 0 ? 'No tags in this language yet.' : 'No matches.'}</p>
+        ) : (
+          <ul>
+            {options.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  className="ui-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ('');
+                    onPick(t);
+                  }}
+                >
+                  {t.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
 function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const create = useMutation({
-    mutationFn: (language: string) =>
-      createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
+    mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
@@ -428,11 +516,7 @@ function StageFilter({
 }) {
   return (
     <Menu label="Stage" trigger={<FilterPill label="Stage" {...(value && { value: STAGES[value].label })} />}>
-      <MenuRadioGroup
-        label="Stage"
-        value={value ?? ANY}
-        onValueChange={(next) => onChange(STATUSES.find((s) => s === next))}
-      >
+      <MenuRadioGroup label="Stage" value={value ?? ANY} onValueChange={(next) => onChange(STATUSES.find((s) => s === next))}>
         <MenuRadioItem value={ANY}>Any stage</MenuRadioItem>
         {STATUSES.map((s) => (
           <MenuRadioItem key={s} value={s} meta={page?.status_counts[s]}>
@@ -564,10 +648,7 @@ function ViewMenu({
           <li key={c.id} className="el-col">
             <GripVertical size={14} className="ui-icon" aria-hidden />
             <span className="el-grow">{COLUMN_LABELS[c.id]}</span>
-            <Switch
-              checked={c.shown}
-              onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}
-            >
+            <Switch checked={c.shown} onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}>
               <span className="ui-sr">Show {COLUMN_LABELS[c.id]}</span>
             </Switch>
             <ColumnMover
@@ -600,17 +681,7 @@ function ViewMenu({
   );
 }
 
-function ColumnMover({
-  id,
-  first,
-  last,
-  onMove,
-}: {
-  id: ColumnId;
-  first: boolean;
-  last: boolean;
-  onMove: (by: -1 | 1) => void;
-}) {
+function ColumnMover({ id, first, last, onMove }: { id: ColumnId; first: boolean; last: boolean; onMove: (by: -1 | 1) => void }) {
   const name = COLUMN_LABELS[id];
   return (
     <span className="el-move">

@@ -1,18 +1,32 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, ChevronDown, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import type { Entry } from '../entries';
-import { entryTermsKey, entryTermsQuery, everyTermQuery, setEntryTerms, withTags } from '../terms';
+import { ApiError } from '../api';
+import {
+  type EntryTermsChange,
+  entryTermsKey,
+  entryTermsQuery,
+  entryTermsWrite,
+  entryTermsWriteKey,
+  everyTermQuery,
+  newTermInput,
+  type Taxonomy,
+  type Term,
+  pickerOptions,
+  termKeys,
+} from '../terms';
 import { Avatar } from '../ui/Avatar';
 import { Chip } from '../ui/Badge';
 import { Popover } from '../ui/Overlay';
+import { LoadError } from '../ui/Page';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { fileName, publishDateText } from './view';
 
-// The details under the title: slug, publish date, author, tags and cover. On a
-// phone they fold into one row that opens them.
+// The details under the title: slug, publish date, author, categories, tags and
+// cover. On a phone they fold into one row that opens them.
 export function Details({
   entry,
   slugHelp,
@@ -46,7 +60,7 @@ export function Details({
       <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls="entry-details" onClick={() => setOpen(!open)}>
         <span className="ed-row">
           <SlidersHorizontal size={16} aria-hidden />
-          Details: slug, date, author, tags
+          Details: slug, date, author, terms
         </span>
         <ChevronDown size={16} aria-hidden className="ed-chev" />
       </button>
@@ -99,11 +113,19 @@ export function Details({
         </dd>
 
         <dt>
+          <Folder size={16} aria-hidden />
+          Categories
+        </dt>
+        <dd>
+          <Terms entry={entry} taxonomy="category" canPick={canPickTags} />
+        </dd>
+
+        <dt>
           <Tag size={16} aria-hidden />
           Tags
         </dt>
         <dd>
-          <Tags entry={entry} canPick={canPickTags} />
+          <Terms entry={entry} taxonomy="tag" canPick={canPickTags} />
         </dd>
 
         <dt>
@@ -151,77 +173,153 @@ export function Details({
   );
 }
 
-// Tags save on their own: the entry's terms are a separate resource.
-function Tags({ entry, canPick }: { entry: Entry; canPick: boolean }) {
+const NOUNS: Record<Taxonomy, { one: string; many: string; Many: string }> = {
+  category: { one: 'category', many: 'categories', Many: 'Categories' },
+  tag: { one: 'tag', many: 'tags', Many: 'Tags' },
+};
+
+// The entry's categories or tags. They save on their own: the entry's terms
+// are a separate resource, and every save goes through entryTermsWrite, which
+// runs one write at a time and keeps the other taxonomy's terms. Adding and
+// creating need terms:manage; removing does not.
+function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy; canPick: boolean }) {
   const queryClient = useQueryClient();
+  const noun = NOUNS[taxonomy];
   const terms = useQuery(entryTermsQuery(entry.id));
-  const all = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canPick });
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const save = useMutation({
-    mutationFn: (tagIds: string[]) => setEntryTerms(entry.id, withTags(terms.data ?? [], tagIds)),
-    onSuccess: (saved) => queryClient.setQueryData(entryTermsKey(entry.id), saved),
+  const write = useMutation({
+    ...entryTermsWrite(entry.id),
+    onSuccess: (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next),
+    // A created term may exist even when adding it to the entry failed.
+    onSettled: (_data, _error, change) =>
+      'create' in change ? queryClient.invalidateQueries({ queryKey: termKeys.lists() }) : undefined,
   });
+  // Busy while either picker's write runs, so neither starts from a stale set.
+  const busy = useIsMutating({ mutationKey: entryTermsWriteKey(entry.id) }) > 0;
 
   if (terms.isPending) return <span className="ed-muted">Loading…</span>;
-  if (terms.isError) return <span className="ed-muted">Could not load tags.</span>;
-  const tags = terms.data.filter((t) => t.taxonomy === 'tag');
-  const ids = tags.map((t) => t.id);
-  const needle = q.trim().toLowerCase();
-  const options = (all.data ?? []).filter((t) => !ids.includes(t.id) && t.name.toLowerCase().includes(needle)).slice(0, 8);
+  if (terms.isError) return <span className="ed-muted">Could not load {noun.many}.</span>;
+  const mine = terms.data.filter((t) => t.taxonomy === taxonomy);
+  const ids = mine.map((t) => t.id);
+
+  // Each write clears the last one's error, so an old failure does not stay up.
+  function run(change: EntryTermsChange) {
+    write.reset();
+    write.mutate(change);
+  }
 
   return (
     <>
-      {tags.map((t) => (
-        <Chip key={t.id} {...(!save.isPending && { onRemove: () => save.mutate(ids.filter((id) => id !== t.id)) })}>
+      {mine.map((t) => (
+        <Chip
+          key={t.id}
+          {...(!busy && {
+            onRemove: () => run({ remove: t.id }),
+          })}
+        >
           {t.name}
         </Chip>
       ))}
-      {!canPick && tags.length === 0 && <span className="ed-muted">No tags</span>}
+      {!canPick && mine.length === 0 && <span className="ed-muted">No {noun.many}</span>}
       {canPick && (
-        <Popover
-          label="Add a tag"
-          open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (!next) setQ('');
-          }}
-          trigger={
-            <button type="button" className="ed-add" aria-label="Add a tag" disabled={save.isPending}>
-              <Plus size={14} aria-hidden />
-              {tags.length === 0 && 'Add tag'}
-            </button>
-          }
-        >
-          <div className="ed-tag-pop">
-            <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
-            {all.isPending ? (
-              <p className="ed-muted">Loading…</p>
-            ) : options.length === 0 ? (
-              <p className="ed-muted">{(all.data ?? []).length === 0 ? 'No tags yet. Add them under Categories and tags.' : 'No matches.'}</p>
-            ) : (
-              <ul>
-                {options.map((t) => (
-                  <li key={t.id}>
-                    <button
-                      type="button"
-                      className="ui-mi"
-                      onClick={() => {
-                        save.mutate([...ids, t.id]);
-                        setOpen(false);
-                        setQ('');
-                      }}
-                    >
-                      {t.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </Popover>
+        <TermPicker
+          taxonomy={taxonomy}
+          lang={entry.lang}
+          has={ids}
+          disabled={busy}
+          onPick={(termId) => run({ add: termId })}
+          onCreate={(name) => run({ create: newTermInput(taxonomy, entry.lang, name) })}
+        />
       )}
-      {save.isError && <span className="ed-error">Tags not saved.</span>}
+      {write.error && (
+        <span className="ed-error" role="alert">
+          {noun.Many} not saved
+          {write.error instanceof ApiError && write.error.message ? `: ${write.error.message}` : '.'}
+        </span>
+      )}
     </>
+  );
+}
+
+// The add button and its popover: find a term of the entry's language, or
+// create one from the typed name when no term has it.
+function TermPicker({
+  taxonomy,
+  lang,
+  has,
+  disabled,
+  onPick,
+  onCreate,
+}: {
+  taxonomy: Taxonomy;
+  lang: string;
+  has: readonly string[];
+  disabled: boolean;
+  onPick: (termId: string) => void;
+  onCreate: (name: string) => void;
+}) {
+  const noun = NOUNS[taxonomy];
+  const all = useQuery(everyTermQuery(taxonomy, lang));
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const { options, create } = pickerOptions(all.data, taxonomy, has, q);
+
+  function choose(run: () => void) {
+    setOpen(false);
+    setQ('');
+    run();
+  }
+
+  return (
+    <Popover
+      label={`Add a ${noun.one}`}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <button type="button" className="ed-add" aria-label={`Add a ${noun.one}`} disabled={disabled}>
+          <Plus size={14} aria-hidden />
+          {has.length === 0 && `Add ${noun.one}`}
+        </button>
+      }
+    >
+      <div className="ed-tag-pop">
+        <input
+          className="ui-inp"
+          aria-label={`Find or create a ${noun.one}`}
+          placeholder={`Find or create a ${noun.one}`}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        {all.isPending && <p className="ed-muted">Loading…</p>}
+        {all.isError && <LoadError what={noun.many} onRetry={() => void all.refetch()} />}
+        {all.isSuccess && options.length === 0 && create === undefined && (
+          <p className="ed-muted">{all.data.length === 0 ? `No ${noun.many} yet. Type a name to create one.` : 'No matches.'}</p>
+        )}
+        <ul>
+          {options.map(({ term, depth }) => (
+            <li key={term.id}>
+              <button
+                type="button"
+                className="ui-mi"
+                {...(depth > 0 && { style: { paddingInlineStart: `${8 + depth * 14}px` } })}
+                onClick={() => choose(() => onPick(term.id))}
+              >
+                {term.name}
+              </button>
+            </li>
+          ))}
+          {create !== undefined && (
+            <li>
+              <button type="button" className="ui-mi ed-create" onClick={() => choose(() => onCreate(create))}>
+                <Plus size={14} aria-hidden />
+                Create “{create}”
+              </button>
+            </li>
+          )}
+        </ul>
+      </div>
+    </Popover>
   );
 }
