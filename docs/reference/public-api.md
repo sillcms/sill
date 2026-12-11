@@ -64,7 +64,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Successful GET responses are cached at the front door for 60 seconds and carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds and carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300
@@ -72,7 +72,7 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 
 Cached responses have strong ETags and answer matching `If-None-Match` requests with 304. Publishing content purges this cache through the same publish-tag purge mechanism as pages; a cache hit does not query the database.
 
-CORS allows anonymous cross-origin reads: `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, with no credential support. `OPTIONS` returns 204. Other methods return 405. Visitor `Cookie` and `Authorization` headers are stripped before the request is proxied to the API service.
+CORS allows anonymous cross-origin reads: `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, with no credential support. `OPTIONS` returns 204. Other methods return 405. Visitor `Cookie` and `Authorization` headers are stripped before the request is proxied to the API service. A request that carries a `cms_session` cookie or an `Authorization` header, even an empty one, is never stored in the front-door cache and gets `Cache-Control: private, no-store` with no CDN tag headers; see [Caching and publishing](../guides/caching-and-publishing.md#front-door-and-page-cache).
 
 `PUBLIC_API_RATE` is the per-client-IP token bucket rate in requests per minute (default 120). Exceeded requests return 429 with `Retry-After` and `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers. The immediate peer address is the client key unless it belongs to a CIDR in `TRUSTED_PROXIES`; only then is the rightmost untrusted address in `X-Forwarded-For` used. Because the default trusted proxy list is empty, clients cannot spoof the header to change their bucket. Setting `PUBLIC_API_RATE=0` disables the public API and makes its routes return 404.
 

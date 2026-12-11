@@ -33,7 +33,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `CDN_PURGE_AUTH_HEADER` | `Authorization` | Header that carries `CDN_PURGE_AUTH` |
 | `CDN_PURGE_AUTH` | empty | Secret header value for the purge request, such as `Bearer <token>`; empty sends no auth header |
 | `CDN_PURGE_FIELD` | `tags` | JSON key holding the tag list in the purge request body |
-| `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; `Surrogate-Key` is space-separated, others comma-separated |
+| `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; must be an HTTP header name other than `Cache-Control`. `Surrogate-Key` is space-separated, others comma-separated |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |

@@ -1,0 +1,29 @@
+# Admin app
+
+The admin app in `admin/` is a React app that signs editors in with the `cms_session` cookie and calls `/api/v1/admin`. This page covers what an editor sees when the session runs out, a page fails to load, or the admin is redeployed while a tab is open.
+
+## Return to the page after sign-in
+
+Opening an admin page while signed out sends the browser to `/login?redirect=<path>`, where `<path>` is the page's path, query string and hash. Signed out on `/`, the browser goes to plain `/login`.
+
+Every way of signing in returns to that path: a password, a password and a two-step code, and single sign-on with or without a two-step code. When single sign-on still needs a two-step code, the API's callback sends the browser to `/login?sso=two_factor&redirect=<path>`, so the code step returns there too. Choosing **Back** on the code step, or letting it expire, keeps `redirect` on the sign-in page.
+
+The admin keeps a `redirect` value only when it is a path on the admin's own origin. These values fall back to `/`:
+
+- a value that does not start with `/`, such as an absolute URL
+- a protocol-relative path (`//host`), a backslash host (`/\host`) or a path whose dot segments resolve to one (`/.//host`)
+- the sign-in page itself, in any case, percent-encoded or with a trailing slash (`/LOGIN/`, `/%6cogin`)
+
+A backslash in the query string or hash is sent as `%5C`, because the API's single sign-on start refuses backslashes.
+
+A single sign-on started with a return target on another origin in `OIDC_RETURN_ORIGINS` returns there when no code is needed. When a code is needed, the callback leaves `redirect` out and the code step ends on `/`.
+
+## Page errors
+
+When a route's loader, `beforeLoad` check or component throws, the admin shows a message with a **Retry** button instead of a blank page. An API error shows the `detail` from its problem response. Any other error shows `This page could not be loaded.` and does not show the JavaScript error text. **Retry** reruns the route loaders and renders the page again.
+
+## Reload after a deploy
+
+A deploy removes the old build's JavaScript and CSS chunks. A tab opened before the deploy fails when it asks for one of them, either through Vite's `vite:preloadError` event or a failed dynamic import that reaches the error screen. The admin then reloads the page once, which loads the new build.
+
+The reload time is stored in `sessionStorage` under `cms.chunkReloadAt`, and the admin reloads at most once every 30 seconds, so a chunk that stays missing (the server is down, for example) does not reload the page in a loop. When a second chunk error comes within 30 seconds, or `sessionStorage` is blocked, the admin does not reload. The error screen shows `A new version of the admin is available. Reload to continue.` with a **Reload** button.
