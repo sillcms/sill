@@ -34,10 +34,11 @@ echo "⚠ Autofocus on an element"; exit 0
   chmodSync(join(dir, "bin/bunx"), 0o755);
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir });
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: dir });
   const result = spawnSync("bash", ["scripts/react-doctor.sh"], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, REACT_DOCTOR_BASE: opts.base ?? "HEAD" },
+    env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, ...(opts.base ? { REACT_DOCTOR_BASE: opts.base } : {}) },
   });
   const args = readFileSync(join(dir, "args"), "utf8").trim().split("\n");
   return { status: result.status, output: result.stdout + result.stderr, args };
@@ -59,12 +60,14 @@ test("pins the version, keeps code off the score service and scans changes again
   const r = run("warning");
   expect(r.args[0]).toBe("react-doctor@0.9.21");
   expect(r.args).toContain("--no-score");
-  expect(r.args.join(" ")).toContain("--scope changed --base HEAD");
+  expect(r.args).toContain("--no-supply-chain");
+  expect(r.args.join(" ")).toContain("--scope changed --base origin/main");
 });
 
 test("scans all of admin when the base ref is missing", () => {
   const r = run("error", { base: "origin/nope" });
   expect(r.status).toBe(1);
-  expect(r.args).not.toContain("--scope");
+  expect(r.args.join(" ")).toContain("--scope full");
+  expect(r.args).not.toContain("changed");
   expect(r.output).toContain("origin/nope not found");
 });

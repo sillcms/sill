@@ -12,5 +12,6 @@ if git rev-parse --verify -q "$base^{commit}" >/dev/null; then
   args+=(--scope changed --base "$base")
 else
   echo "react-doctor: $base not found, scanning all of admin/" >&2
+  args+=(--scope full)
 fi
 bunx "react-doctor@$version" "${args[@]}"
