@@ -50,8 +50,9 @@ prefixes. Add a body when the why is not obvious.
 - **Lint:** the `check` job also runs golangci-lint (config in `api/.golangci.yml`) and fails only
   on issues in lines the pull request changes. Run the same check locally from `api/`:
   `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
-- **Review:** a model or person other than the author reviews the change, and the review is posted
-  on the pull request. Fix each finding, or answer it with the reason it is not a bug.
+- **Review:** a reviewer from a model family other than the builder's reviews the change (Fable for
+  process text), and the review is posted on the pull request and names the commit it reviewed. Fix
+  each finding, or answer it with the reason it is not a bug.
 
 ## Merging
 
@@ -61,7 +62,11 @@ deleted.
 | Change | Who merges |
 | --- | --- |
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
-| A database migration, login or tokens, deploy or the front door (Dockerfiles, compose, `sitecache`), or a new dependency | the owner |
+| A database migration, a dependency change, or process docs (skills, other agents, `AGENTS.md`, this file), except those in the next row | the `cto` subagent |
+| Login, sessions, tokens and passwords, capability checks and the route guard tests, route wiring, migrations on credential tables; previews, backups and secrets; the front door (`sitecache`), the public API, what visitors can read, and redirects; deploy (Dockerfiles, compose) | the `cto` subagent, with a review that checked security, and it tells the owner after each merge |
+| Rule sources (workflows and the scripts and configuration they run, everything under `.claude/` but skills, any `CLAUDE.md`, `.mcp.json`, the decision policy, and the parts of `AGENTS.md` and this file that say who decides, reviews or merges); held dependency bumps; `LICENSE` and `SECURITY.md`; any pull request from a fork | the owner |
+
+[docs/decision-policy.md](docs/decision-policy.md) lists the exact paths for each tier.
 
 ## Dependencies
 
