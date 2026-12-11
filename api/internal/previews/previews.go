@@ -109,8 +109,12 @@ func (s *Store) Create(ctx context.Context, entryID, createdBy uuid.UUID, expire
 		return Link{}, "", err
 	}
 	token := TokenPrefix + hex.EncodeToString(random[:])
+	id, err := db.NewID()
+	if err != nil {
+		return Link{}, "", err
+	}
 	link, err := scanLink(s.pool.QueryRow(ctx, `INSERT INTO preview_links (id, entry_id, token_hash, created_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, uuid.New(), entryID, hashToken(token), createdBy, expiry))
+		VALUES ($1, $2, $3, $4, $5) RETURNING `+linkCols, id, entryID, hashToken(token), createdBy, expiry))
 	if db.SQLState(err) == "23503" {
 		return Link{}, "", db.NotFound("entry not found")
 	}

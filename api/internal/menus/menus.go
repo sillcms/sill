@@ -201,9 +201,13 @@ func (s *Store) save(ctx context.Context, location, lang string, in Input, repla
 		if !replace {
 			upsert = ""
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return Menu{}, err
+		}
 		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
 			VALUES ($1, $2, $3, $4, $5) `+upsert+`
-			RETURNING `+menuCols, uuid.New(), location, lang, in.Name, in.Description))
+			RETURNING `+menuCols, id, location, lang, in.Name, in.Description))
 		if err != nil {
 			return m, err
 		}
@@ -254,8 +258,12 @@ func (s *Store) CopyFrom(ctx context.Context, location, lang, sourceLang string)
 		if err != nil {
 			return src, err
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return src, err
+		}
 		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
-			VALUES ($1, $2, $3, $4, $5) RETURNING `+menuCols, uuid.New(), location, lang, src.Name, src.Description))
+			VALUES ($1, $2, $3, $4, $5) RETURNING `+menuCols, id, location, lang, src.Name, src.Description))
 		if err != nil {
 			return m, err
 		}
@@ -439,7 +447,10 @@ func materialize(nodes []*node) []Item {
 func insertItems(ctx context.Context, tx pgx.Tx, menuID uuid.UUID, parentID *uuid.UUID, items []Item) ([]Item, error) {
 	out := make([]Item, 0, len(items))
 	for i, in := range items {
-		id := uuid.New()
+		id, err := db.NewID()
+		if err != nil {
+			return nil, err
+		}
 		kind := itemKind(in)
 		if _, err := tx.Exec(ctx, `INSERT INTO menu_items (id, menu_id, parent_id, position, label, kind, entry_id, url, new_tab)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
