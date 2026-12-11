@@ -5,7 +5,7 @@ Versions: `@tanstack/react-router` 1.171.0, `@tanstack/router-core` 1.172.0, `@t
 ## Setup as it is
 
 - `admin/vite.config.ts` runs `tanstackRouter({ target: 'react', autoCodeSplitting: true })` before `react()`. The plugin must come first, because it generates `src/routeTree.gen.ts` and splits each route's component into its own chunk.
-- `admin/src/main.tsx` creates one `QueryClient`, passes it as router context (`createRouter({ routeTree, context: { queryClient } })`) and registers the router type with `declare module '@tanstack/react-router' { interface Register { router: typeof router } }`. That declaration is what makes every `Link`, `navigate` and `useSearch` in the app type-checked; do not remove it.
+- `admin/src/main.tsx` creates one `QueryClient`, passes it as router context with the error screen (`createRouter({ routeTree, context: { queryClient }, defaultErrorComponent: RouteError })`), calls `installStaleChunkReload()` before rendering and registers the router type with `declare module '@tanstack/react-router' { interface Register { router: typeof router } }`. That declaration is what makes every `Link`, `navigate` and `useSearch` in the app type-checked; do not remove it.
 - `admin/src/routes/__root.tsx` declares the context type with `createRootRouteWithContext<{ queryClient: QueryClient }>()({ ... })`. Note the two calls: the first takes the type, the second the options.
 
 Router types are inferred. Do not annotate or cast values returned by `useSearch`, `useParams` or `useLoaderData`; if a type looks wrong, the route definition is wrong.
@@ -28,97 +28,78 @@ Keep a route file to the route definition and its components. With `autoCodeSpli
 
 ## The session guard
 
-`routes/_app.tsx` checks the session before any child route loads:
+`routes/_app.tsx` checks the session before any child route loads, through `requireSession` in `src/auth.ts`:
 
 ```tsx
+// routes/_app.tsx
 export const Route = createFileRoute('/_app')({
-  beforeLoad: async ({ context }) => {
-    try {
-      await context.queryClient.query({ ...sessionQuery, staleTime: 'static' });
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login' });
-      throw err;
-    }
-  },
+  beforeLoad: ({ context, location }) => requireSession(context.queryClient, location.href),
   component: AppShell,
 });
+
+// src/auth.ts
+export async function requireSession(queryClient: QueryClient, href: string): Promise<void> {
+  try {
+    await queryClient.ensureQueryData(sessionQuery);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
+    throw err;
+  }
+}
 ```
 
-`beforeLoad` runs before the child loaders, in order from the root down, so no protected loader starts a request for a signed-out user. Any error other than 401 is rethrown and reaches the route's error component. The guard is for navigation only; the Go API checks the session and capability on every request.
+`beforeLoad` runs before the child loaders, in order from the root down, so no protected loader starts a request for a signed-out user. Any error other than 401 is rethrown and reaches the error screen. The guard is for navigation only; the Go API checks the session and capability on every request.
 
-### Return to the page after login (pattern)
+### Return to the page after login
 
-The guard passes the current page to `/login` as `?redirect=`, and `/login` sends the editor back there after signing in. The value comes from the URL, so anyone can craft a link with their own `redirect`. A check that only tests for a leading `/` and no leading `//` is not enough: browsers read `\` as `/` and drop tabs and newlines, so `/\evil.example` opens `evil.example`. Resolve the value against a probe origin instead and keep it only if it stays there:
+The guard passes the current page to `/login` as `?redirect=`, and `/login` sends the editor back there after signing in. `/login` also passes it to the single sign-on start, which checks it again on the server. The value comes from the URL, so anyone can craft a link with their own `redirect`. A check that only tests for a leading `/` and no leading `//` is not enough: browsers read `\` as `/` and drop tabs and newlines, so `/\evil.example` opens `evil.example`. `src/return-path.ts` resolves the value against a probe origin instead and keeps it only if it stays there. The `URL` parser treats `\`, tabs and newlines as browsers do, so the origin check catches those too:
 
 ```ts
 // src/return-path.ts
-export const DEFAULT_RETURN_PATH = '/';
-
-// Never resolves to a real host, so any URL that leaves it was an absolute or protocol-relative link.
-const PROBE_ORIGIN = 'https://return-path.invalid';
-
 export function safeReturnPath(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return DEFAULT_RETURN_PATH;
-  // Browsers read "\" as "/" and drop tabs and newlines, so "/\evil.example" opens another host.
-  if (value.includes('\\') || /[\u0000-\u001f\u007f]/.test(value)) return DEFAULT_RETURN_PATH;
+  if (typeof value !== 'string' || !value.startsWith('/')) return DEFAULT_RETURN_PATH;
   let url: URL;
   try {
-    url = new URL(value, PROBE_ORIGIN);
+    url = new URL(value, PROBE_ORIGIN); // https://return-path.invalid
   } catch {
     return DEFAULT_RETURN_PATH;
   }
   if (url.origin !== PROBE_ORIGIN) return DEFAULT_RETURN_PATH;
-  // Dot segments can leave a protocol-relative path: "/.//evil.example" becomes "//evil.example".
-  if (url.pathname.startsWith('//') || url.pathname === '/login') return DEFAULT_RETURN_PATH;
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
-export function loginSearch(href: string): { redirect?: string } {
-  const path = safeReturnPath(href);
-  return path === DEFAULT_RETURN_PATH ? {} : { redirect: path };
+  if (url.pathname.startsWith('//') || isLoginPath(url.pathname)) return DEFAULT_RETURN_PATH;
+  return `${url.pathname}${url.search}${url.hash}`.replaceAll('\\', '%5C');
 }
 ```
 
 | Input | Why it is rejected |
 | --- | --- |
-| `https://evil.example` | Does not start with `/` |
-| `//evil.example` | Protocol-relative: the browser keeps the scheme and changes the host |
+| `entries`, `https://evil.example`, `javascript:alert(1)` | Does not start with `/` |
+| `//evil.example` | Protocol-relative: the origin changes |
 | `/\evil.example` | Backslash: the URL parser reads it as `//evil.example` |
 | `/` + tab + `/evil.example` | Control character: the parser drops the tab and gets `//evil.example` |
 | `/.//evil.example`, `/%2e//evil.example` | Dot segments resolve to the pathname `//evil.example` |
-| `/login?redirect=/entries` | The login page itself: signing in would land on the form again |
+| `/login?redirect=/entries`, `/login/`, `/LOGIN`, `/%6cogin` | The login page itself, compared as the router matches it (percent-decoded, no trailing slash, any case): signing in would land on the form again |
 | `42`, missing | Not a string |
 
-Each rejected input falls back to `/`. `loginSearch` leaves `?redirect` out for `/`, so the plain login URL stays `/login`.
-
-```tsx
-// routes/_app.tsx
-beforeLoad: async ({ context, location }) => {
-  const user = await context.queryClient.query({ ...sessionQuery, staleTime: 'static' });
-  if (!user) throw redirect({ to: '/login', search: loginSearch(location.href) });
-},
-```
-
-This guard assumes the session query returns `null` on 401 instead of throwing; [patterns.md](patterns.md#session-expiry-and-sign-out-pattern) shows that change and the shell that handles a session ending while the editor works.
+Each rejected input falls back to `/`. A backslash can only survive in the query or hash, where it is harmless, but the API's single sign-on start refuses any backslash, so `safeReturnPath` sends it as `%5C`. `loginSearch` leaves `?redirect` out for `/`, so the plain login URL stays `/login`.
 
 ```tsx
 // routes/login.tsx
-const LoginSearch = z.object({
-  redirect: z.string().optional().catch(undefined).transform((r) => (r === undefined ? undefined : safeReturnPath(r))),
-});
+validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined), redirect: returnPathParam }),
 
-export const Route = createFileRoute('/login')({
-  validateSearch: LoginSearch,
-  component: LoginPage,
-});
-
-// in LoginPage
-const { redirect } = Route.useSearch();
-// after a successful login
-void navigate({ href: redirect ?? '/' });
+// src/auth.ts: every sign-in route in LoginPage ends here
+export function finishSignIn(
+  queryClient: QueryClient,
+  navigate: (options: { href: string }) => Promise<void>,
+  returnPath: string | undefined,
+): Promise<void> {
+  queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
+  return navigate({ href: returnPath ?? DEFAULT_RETURN_PATH });
+}
 ```
 
-Use `href`, not `to`: `to` is typed against the route tree, and a return path is any string. Keep `redirect` optional. A required search param would make every existing `redirect({ to: '/login' })` and `navigate({ to: '/login' })` a type error. `safeReturnPath` runs again in `validateSearch` because the login URL can be typed or shared directly, not only built by the guard; a non-string `redirect` (`?redirect=42`) is caught to `undefined` and lands on `/`.
+Single sign-on keeps the return path too. The start route takes `?redirect=` and checks it on the server; when the provider sign-in still needs the two-step code, the callback sends the browser to `/login?redirect=<path>&sso=two_factor`, with no `redirect` when the target is `/` (`OIDCTwoFactorURL` in `api/internal/auth/oidc.go`), and Back or an expired code keeps `redirect` in the URL. A return target on another allowed origin is dropped at that step, because the admin only navigates within itself.
+
+Use `href`, not `to`: `to` is typed against the route tree, and a return path is any string. Keep `redirect` optional. A required search param would make every existing `redirect({ to: '/login' })` and `navigate({ to: '/login' })` a type error. `returnPathParam` runs `safeReturnPath` again because the login URL can be typed or shared directly, not only built by the guard; a non-string `redirect` (`?redirect=42`) is caught to `undefined` and lands on `/`.
 
 ## Search params
 
@@ -205,79 +186,20 @@ With `autoCodeSplitting`, the plugin's default already moves `pendingComponent` 
 
 ## Errors and not found
 
-A loader or `beforeLoad` that throws renders the nearest `errorComponent`; `throw notFound()` renders the nearest `notFoundComponent`. `throw redirect(...)` is not an error: the router follows it. *(pattern)* Give the router one `defaultErrorComponent`, so a failing screen shows a message and a retry instead of a blank page:
+A loader or `beforeLoad` that throws renders the nearest `errorComponent`; `throw notFound()` renders the nearest `notFoundComponent`. `throw redirect(...)` is not an error: the router follows it. The router has one `defaultErrorComponent`, `RouteError` in `src/route-error.tsx`, so a failing screen shows a message and a Retry button instead of a blank page:
 
 ```tsx
-// src/route-error.tsx
-export function RouteError({ error, reset }: ErrorComponentProps) {
-  const router = useRouter();
-  const stale = isStaleChunkError(error);
-
-  useEffect(() => {
-    if (stale) reloadForStaleChunk();
-  }, [stale]);
-
-  function retry() {
-    // A failed import stays failed for the life of the page; only a reload fetches it again.
-    if (stale) return window.location.reload();
-    void router.invalidate().finally(reset);
-  }
-
-  return (
-    <div role="alert" className="route-error">
-      <p>{error instanceof ApiError ? error.message : 'This page could not be loaded.'}</p>
-      <button type="button" onClick={retry}>
-        Try again
-      </button>
-    </div>
-  );
-}
-
 // src/main.tsx
 const router = createRouter({ routeTree, context: { queryClient }, defaultErrorComponent: RouteError });
 ```
 
-`router.invalidate()` reruns the loaders; `reset()` alone rerenders the route without fetching again, so it would show the same error. Reset only after `invalidate()` settles, so the retry renders the new loader result. Show `ApiError.message` (the Problem `detail`, safe by design), and a fixed sentence for anything else, because a JavaScript error message can carry internal detail.
+Retry calls `router.invalidate()` and then `reset()`. `invalidate()` reruns `beforeLoad` and the loaders; `reset()` alone rerenders the route without fetching again, so it would show the same error. Retry does not sign an expired session out: `requireSession` reads the cached session, so a 401 shows again until the page reloads (rule 8). The screen shows `ApiError.message` (the Problem `detail`, safe by design) and a fixed sentence for anything else, because a JavaScript error message can carry internal detail.
 
-### Stale chunks after a deploy (pattern)
+### Stale chunks after a deploy
 
-`autoCodeSplitting` gives every route component a hashed chunk file. A deploy replaces those files, so a tab opened before the deploy fails the next time it loads a route it has not visited. Vite fires `vite:preloadError` on `window` when that happens; reload once onto the new build:
+`autoCodeSplitting` gives every route component a hashed chunk file. A deploy replaces those files, so a tab opened before the deploy fails the next time it loads a route it has not visited. Vite fires `vite:preloadError` on `window` when that happens. `installStaleChunkReload()` in `src/stale-chunk.ts`, called in `main.tsx` before `createRoot`, reloads the page onto the new build and calls `preventDefault()` so Vite does not rethrow the error.
 
-```ts
-// src/stale-chunk.ts
-const KEY = 'cms.chunkReloadAt';
-const COOLDOWN_MS = 30_000;
-
-// Chrome, Firefox and Safari word a failed dynamic import differently.
-const CHUNK_ERROR =
-  /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
-
-export function isStaleChunkError(error: unknown): boolean {
-  return error instanceof Error && CHUNK_ERROR.test(error.message);
-}
-
-// At most one reload per cooldown, so a real outage shows the error instead of reloading forever.
-export function reloadForStaleChunk(): boolean {
-  const now = Date.now();
-  try {
-    const last = Number(sessionStorage.getItem(KEY));
-    if (last && now - last < COOLDOWN_MS) return false;
-    sessionStorage.setItem(KEY, String(now));
-  } catch {
-    // Storage blocked: reload anyway; the cooldown cannot be kept.
-  }
-  window.location.reload();
-  return true;
-}
-
-export function installStaleChunkReload() {
-  window.addEventListener('vite:preloadError', (event) => {
-    if (reloadForStaleChunk()) event.preventDefault();
-  });
-}
-```
-
-Call `installStaleChunkReload()` in `main.tsx` before `createRoot`. The time of the last reload lives in `sessionStorage` because a reload clears every variable; without it, a chunk that is missing for another reason (the server is down) would reload the page in a loop. `preventDefault()` stops Vite from throwing the error after a reload has started. When the cooldown blocks a reload, the error reaches `RouteError`, which says so and offers a manual reload. Unsaved form edits are lost on reload, which is why the unsaved-changes blocker also sets `enableBeforeUnload`.
+`reloadForStaleChunk` reloads at most once per 30 seconds. The time of the last reload lives in `sessionStorage` because a reload clears every variable; without it, a chunk that is missing for another reason (the server is down) would reload the page in a loop. When storage is blocked it does not reload at all, since nothing would stop the next load from reloading again. A failed import that the cooldown holds back reaches `RouteError`, which recognises it with `isStaleChunkError`, says a new version is available and offers Reload, since a failed import stays failed for the life of the page. `RouteError` also tries the same one-time reload itself when it receives a stale-chunk error, so keep that effect even though the listener exists. Unsaved form edits are lost on reload, which is why the unsaved-changes blocker also sets `enableBeforeUnload`.
 
 ## Navigation
 
