@@ -226,6 +226,7 @@ export function RevisionsPanel({
   dirty: boolean;
   onRestored: (entry: Entry) => void;
 }) {
+  const queryClient = useQueryClient();
   const list = useQuery(revisionsQuery(entry.id));
   const [selected, setSelected] = useState<string | null>(null);
   const revision = useQuery({ ...revisionQuery(entry.id, selected ?? ''), enabled: selected !== null });
@@ -233,6 +234,7 @@ export function RevisionsPanel({
     mutationFn: (rev: string) => restoreRevision(entry.id, rev),
     onSuccess: (saved) => {
       setSelected(null);
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       onRestored(saved);
     },
   });
