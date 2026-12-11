@@ -344,13 +344,21 @@
   transition: opacity 0.12s ease, visibility 0.12s;
 }
 
-.ed .body-editor:focus-within .toolbar {
+/* The block type list opens in a portal, outside .body-editor, so an open list keeps the toolbar up too. */
+.ed .body-editor:focus-within .toolbar,
+.ed .toolbar:has([data-popup-open]) {
   opacity: 1;
   visibility: visible;
 }
 
-.ed .toolbar select {
-  height: 30px;
+/* A fixed width, so the toolbar does not shift as the block type changes. */
+.ed .toolbar .ui-selb {
+  width: 9.5rem;
+}
+
+/* The kit field may shrink to nothing in a row; the toolbar scrolls instead. */
+.ed .toolbar > .ui-field {
+  flex: none;
 }
 
 /* Side panel */

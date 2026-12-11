@@ -374,6 +374,9 @@ type Store struct {
 	// StaticBuilds reports that the static publisher is configured. Without it
 	// render_mode static is refused, and a stored static reads as live.
 	StaticBuilds bool
+	// CDNTest sends a harmless purge with the configured CDN credentials; nil
+	// means CDN purging is not configured.
+	CDNTest func(context.Context) error
 }
 
 func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {

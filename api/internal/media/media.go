@@ -153,7 +153,10 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 	if err != nil {
 		return Item{}, err
 	}
-	id := uuid.New()
+	id, err := db.NewID()
+	if err != nil {
+		return Item{}, err
+	}
 	now := time.Now().UTC()
 	key := storageKey(id, now, ext)
 	var width, height *int

@@ -12,6 +12,7 @@ export function Dialog({
   onOpenChange,
   trigger,
   size = 'md',
+  role = 'dialog',
   title,
   description,
   footer,
@@ -21,6 +22,8 @@ export function Dialog({
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
   size?: DialogSize;
+  // alertdialog for a question that needs an answer before the editor goes on.
+  role?: 'dialog' | 'alertdialog';
   title: ReactNode;
   description?: ReactNode;
   footer?: ReactNode;
@@ -34,7 +37,9 @@ export function Dialog({
       {trigger && <BaseDialog.Trigger render={trigger} />}
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="ui-scrim" />
-        <BaseDialog.Popup className={`ui-dlg ui-dlg-${size}`}>
+        {/* The popup leaves the page's DOM but not its React tree, so without the stop a
+            submit in a dialog form would also reach an enclosing form, such as the entry editor's save. */}
+        <BaseDialog.Popup className={`ui-dlg ui-dlg-${size}`} role={role} onSubmit={(e) => e.stopPropagation()}>
           <div className="ui-dlg-h">
             <BaseDialog.Title className="ui-dlg-title">{title}</BaseDialog.Title>
             {description && <BaseDialog.Description className="ui-dlg-desc">{description}</BaseDialog.Description>}

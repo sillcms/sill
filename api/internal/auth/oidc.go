@@ -522,7 +522,9 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 		if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
-		userID = uuid.New()
+		if userID, err = db.NewID(); err != nil {
+			return uuid.Nil, err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, email_managed_by)
 			VALUES ($1, $2, $3, $4, $5)`, userID, email, name, string(policy.DefaultRole), provider); err != nil {
 			return uuid.Nil, mapErr(err)
@@ -530,8 +532,12 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 	default:
 		return uuid.Nil, err
 	}
+	identityID, err := db.NewID()
+	if err != nil {
+		return uuid.Nil, err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, uuid.New(), userID, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuer, subject, email)
 	return userID, mapErr(err)
 }
 

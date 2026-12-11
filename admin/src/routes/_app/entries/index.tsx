@@ -38,6 +38,7 @@ import {
   STAGES,
   untitledSlug,
 } from '../../../entry-list';
+import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
 import { addEntryTerm, type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
@@ -742,7 +743,7 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
     case 'updated':
       return (
         <td className="ui-num el-time">
-          <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString()}>
+          <time dateTime={entry.updated_at} title={formatDateTime(entry.updated_at)}>
             {relativeTime(entry.updated_at, now)}
           </time>
         </td>

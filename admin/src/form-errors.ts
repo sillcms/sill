@@ -1,5 +1,5 @@
 import type { FieldValues, Path, UseFormSetError } from 'react-hook-form';
-import { ApiError } from './api';
+import { ApiError, errorText } from './api';
 
 // Puts every errors[] entry of a Problem response on its form field and
 // focuses the first invalid field in form order. `fields` is the allow-list
@@ -12,7 +12,7 @@ export function applyServerErrors<T extends FieldValues>(
   fields: readonly Path<T>[],
 ): boolean {
   if (!(error instanceof ApiError)) {
-    setError('root.server', { message: 'Could not reach the server.' });
+    setError('root.server', { message: errorText(error) });
     return false;
   }
   const messages = new Map<Path<T>, string>();

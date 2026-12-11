@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   ApiError,
+  errorText,
   login,
   type TwoFactorChallenge,
   type TwoFactorEnrollment,
@@ -41,10 +42,6 @@ const LoginSchema = z.object({
 });
 type LoginForm = z.infer<typeof LoginSchema>;
 
-function errorText(err: unknown) {
-  if (err instanceof ApiError) return err.message;
-  return err ? 'Could not reach the server.' : '';
-}
 
 function LoginPage() {
   const queryClient = useQueryClient();
@@ -103,7 +100,7 @@ function LoginPage() {
 
   // A failed sign-in marks both inputs: saying which one was wrong would
   // tell an attacker which emails have accounts.
-  const serverError = errorText(signIn.error) || (timedOut ? signInTimedOut : '');
+  const serverError = signIn.error ? errorText(signIn.error) : timedOut ? signInTimedOut : '';
   const emailInvalid = Boolean(serverError || errors.email);
   const passwordInvalid = Boolean(serverError || errors.password);
 
@@ -240,7 +237,9 @@ function TwoStep({
       ? recovery
         ? 'That recovery code did not work. Check it and try again.'
         : 'That code did not work. Try the newest code from your app.'
-      : errorText(verify.error);
+      : verify.error
+        ? errorText(verify.error)
+        : '';
   const fieldError = errors.code?.message ?? '';
   const invalid = Boolean(serverError || fieldError);
 

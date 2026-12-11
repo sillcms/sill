@@ -189,7 +189,10 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return Term{}, err
 		}
-		group := uuid.New()
+		group, err := db.NewID()
+		if err != nil {
+			return Term{}, err
+		}
 		if in.TranslationGroup != nil {
 			if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
 				return Term{}, err
@@ -199,10 +202,14 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		if err := validateParentTx(ctx, tx, nil, in); err != nil {
 			return Term{}, err
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return Term{}, err
+		}
 		term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
 			(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
-			uuid.New(), in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
+			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
 		if err != nil {
 			return Term{}, mapErr(err)
 		}
