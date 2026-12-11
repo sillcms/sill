@@ -13,15 +13,14 @@ there. For each HTML request the front door:
    `410` and `451` as those statuses),
 2. looks up the path in the page cache,
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
-4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain`,
-   `application/rss+xml` and `application/xml` (sitemap) responses that opt in with `X-Cache-Tags`,
-   using the comma-separated tag header and stripping that header before answering,
+4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain` responses
+   that opt in with `X-Cache-Tags`, using the comma-separated tag header and stripping that header before answering,
 5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
-   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries,
-   their markdown mirrors and the XML sitemaps, and one day (`86400`) for every other page, so a CDN
+   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
+   and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
    in front keeps serving its copy while Sill is down,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
-7. never caches error responses, and serves the last purged or expired copy when the renderer
+7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in

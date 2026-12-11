@@ -62,12 +62,6 @@ func cacheControlValue(ttl, staleIfError time.Duration) string {
 	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600, stale-if-error=%d", seconds, int64(staleIfError/time.Second))
 }
 
-// isSitemapPath matches the XML sitemaps the renderer serves at the site root:
-// /sitemap-index.xml and one /sitemap-<lang>.xml per language.
-func isSitemapPath(path string) bool {
-	return strings.HasPrefix(path, "/sitemap") && strings.HasSuffix(path, ".xml") && strings.Count(path, "/") == 1
-}
-
 func isEntryTag(tag string) bool { return strings.HasPrefix(tag, "entry:") }
 
 // RedirectLookup is implemented by redirects.Store.
@@ -145,7 +139,7 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
-	entryControl     string // cacheControl for entries and sitemaps
+	entryControl     string // cacheControl for entries and their markdown mirrors
 	cdnTagHeader     string
 	cdnTagSep        string
 	now              func() time.Time
@@ -901,7 +895,7 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	if slices.ContainsFunc(entry.Tags, isEntryTag) || isSitemapPath(c.Path()) {
+	if slices.ContainsFunc(entry.Tags, isEntryTag) {
 		c.Set(fiber.HeaderCacheControl, d.entryControl)
 	} else {
 		c.Set(fiber.HeaderCacheControl, d.cacheControl)
