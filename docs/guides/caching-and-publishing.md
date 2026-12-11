@@ -68,7 +68,7 @@ fresh hit.
 
 A request that carries the `cms_session` cookie or an `Authorization` header (even an empty one), or
 whose path the router sends to the preview handler (`/preview/<token>`, matched without regard to
-case or a trailing slash), always gets `Cache-Control: private, no-store`, on every route and every
+case or a trailing slash), always gets `Cache-Control: private, no-store`, on every front-door route (`SITE_LISTEN_ADDR`; the admin API and `/mcp` listen elsewhere) and every
 status, including errors Fiber sends before routing, whatever the renderer or the cache set. Its
 response has no `Cache-Tag`, `CDN-Cache-Control`, `Surrogate-Key` or `CDN_TAG_HEADER` header, and the
 front door never stores it in the page cache, so only an anonymous request fills the cache. A
