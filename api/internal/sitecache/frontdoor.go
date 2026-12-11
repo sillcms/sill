@@ -47,13 +47,22 @@ const (
 const imageCacheControl = "public, max-age=31536000"
 const imageCacheTTL = 24 * time.Hour
 
-func cacheControlValue(ttl time.Duration) string {
+// stale-if-error lets a CDN in front keep serving its copy while the front
+// door answers with errors or not at all; without it the CDN goes down with Sill.
+const (
+	pageStaleIfError  = 24 * time.Hour
+	entryStaleIfError = 7 * 24 * time.Hour
+)
+
+func cacheControlValue(ttl, staleIfError time.Duration) string {
 	seconds := int64(ttl / time.Second)
 	if seconds < 1 {
 		seconds = 1
 	}
-	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600", seconds)
+	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600, stale-if-error=%d", seconds, int64(staleIfError/time.Second))
 }
+
+func isEntryTag(tag string) bool { return strings.HasPrefix(tag, "entry:") }
 
 // RedirectLookup is implemented by redirects.Store.
 type RedirectLookup interface {
@@ -130,6 +139,7 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
+	entryControl     string // cacheControl for entries and their markdown mirrors
 	cdnTagHeader     string
 	cdnTagSep        string
 	now              func() time.Time
@@ -242,7 +252,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
-		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
+		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
+		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
 		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
@@ -884,7 +895,11 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if slices.ContainsFunc(entry.Tags, isEntryTag) {
+		c.Set(fiber.HeaderCacheControl, d.entryControl)
+	} else {
+		c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	}
 	d.setCDNTags(c, entry.Tags)
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)

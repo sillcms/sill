@@ -15,10 +15,13 @@ there. For each HTML request the front door:
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
 4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain` responses
    that opt in with `X-Cache-Tags`, using the comma-separated tag header and stripping that header before answering,
-5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
-   and `304` for a matching `If-None-Match`,
+5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
+   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
+   and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
+   in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
+   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`,
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
-7. never caches error responses, and serves the last purged or expired copy when the renderer
+7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
@@ -285,7 +288,7 @@ A static export served by another host reports its 404s through a beacon instead
 
 ## Cache lifetime and redirects in memory
 
-`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds, and stale-if-error copies are not limited by it.
+`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds and `stale-if-error` at one day or one week (see above), and the front door's own stale copies are not limited by it.
 
 With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory. It loads the table at startup, reloads it when a purge carrying `site` or `redirects` arrives, and reloads it every minute as a backstop, so a redirect change takes effect after the publish debounce (`DEPLOY_DEBOUNCE`) or within a minute. With `PAGE_CACHE=off` every request checks the database.
 
