@@ -97,7 +97,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://cms.example.com/
 
 The readiness endpoint returns `{"status":"ready"}` when the database is reachable. The second command prints a status. A CMS-generated `404` is expected before any home entry exists and still proves the front door and renderer are connected; a `502` is a deployment problem.
 
-TLS for the public domain ends at Railway's edge, so Railway's TLS stack, not the CMS, decides whether visitor and editor traffic gets a quantum-safe key exchange. If you put your own proxy in front of Railway, use one whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The CMS serves plain HTTP behind the edge, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
+TLS for the public domain ends at Railway's edge, so Railway's TLS stack, not the CMS, decides whether visitor and editor traffic gets a quantum-safe key exchange. If you put your own proxy in front of Railway, use one whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The hop from that proxy to Railway still depends on Railway's edge. The CMS serves plain HTTP behind the edge, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
 
 ## Create the first administrator
 
