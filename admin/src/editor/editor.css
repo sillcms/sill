@@ -349,6 +349,11 @@
   width: 9.5rem;
 }
 
+/* The kit field may shrink to nothing in a row; the toolbar scrolls instead. */
+.ed .toolbar > .ui-field {
+  flex: none;
+}
+
 /* Side panel */
 /* 342 px is the board's panel: its four tabs set that width. */
 .ed-side {
