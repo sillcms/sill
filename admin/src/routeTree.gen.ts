@@ -14,6 +14,7 @@ import { Route as KitRouteImport } from './routes/[_]kit'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppCacheRouteImport } from './routes/_app/cache'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
 import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
@@ -49,6 +50,11 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCacheRoute = AppCacheRouteImport.update({
+  id: '/cache',
+  path: '/cache',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMediaRoute = AppMediaRouteImport.update({
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cache': typeof AppCacheRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
@@ -134,6 +141,7 @@ export interface FileRoutesByTo {
   '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cache': typeof AppCacheRoute
   '/media': typeof AppMediaRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
@@ -154,6 +162,7 @@ export interface FileRoutesById {
   '/_kit': typeof KitRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_app/cache': typeof AppCacheRoute
   '/_app/media': typeof AppMediaRoute
   '/_app/redirects': typeof AppRedirectsRoute
   '/_app/security': typeof AppSecurityRoute
@@ -175,6 +184,7 @@ export interface FileRouteTypes {
     | '/_kit'
     | '/login'
     | '/reset-password'
+    | '/cache'
     | '/media'
     | '/redirects'
     | '/security'
@@ -192,6 +202,7 @@ export interface FileRouteTypes {
     | '/_kit'
     | '/login'
     | '/reset-password'
+    | '/cache'
     | '/media'
     | '/redirects'
     | '/security'
@@ -211,6 +222,7 @@ export interface FileRouteTypes {
     | '/_kit'
     | '/login'
     | '/reset-password'
+    | '/_app/cache'
     | '/_app/media'
     | '/_app/redirects'
     | '/_app/security'
@@ -268,6 +280,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cache': {
+      id: '/_app/cache'
+      path: '/cache'
+      fullPath: '/cache'
+      preLoaderRoute: typeof AppCacheRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/media': {
@@ -358,6 +377,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppCacheRoute: typeof AppCacheRoute
   AppMediaRoute: typeof AppMediaRoute
   AppRedirectsRoute: typeof AppRedirectsRoute
   AppSecurityRoute: typeof AppSecurityRoute
@@ -374,6 +394,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppCacheRoute: AppCacheRoute,
   AppMediaRoute: AppMediaRoute,
   AppRedirectsRoute: AppRedirectsRoute,
   AppSecurityRoute: AppSecurityRoute,
