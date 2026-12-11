@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { ApiError, api, type Fetcher } from './api';
+import { ApiError, api, errorText, type Fetcher } from './api';
 
 export type CacheStatus = components['schemas']['CacheStatus'];
 export type CacheClearActor = components['schemas']['CacheClearActor'];
@@ -26,7 +26,7 @@ export function cacheActorLabel(actor: CacheClearActor | null): string {
 }
 
 export function clearCacheErrorMessage(err: unknown): string {
-  if (!(err instanceof ApiError)) return 'Could not reach the server.';
+  if (!(err instanceof ApiError)) return errorText(err);
   if (err.status === 429) {
     const raw = typeof err.problem.detail === 'string' ? err.problem.detail.trim() : '';
     if (!raw) return 'The cache was cleared recently. Wait a minute and try again.';

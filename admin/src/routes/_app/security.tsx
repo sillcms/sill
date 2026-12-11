@@ -10,7 +10,7 @@ import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery
 import { showToast } from '../../toast';
 import { Button } from '../../ui/Button';
 import { Switch } from '../../ui/Choice';
-import { Field, Textarea } from '../../ui/Field';
+import { Field, FormAlert, Textarea } from '../../ui/Field';
 import { Dialog } from '../../ui/Overlay';
 import { Card, LoadError, Page, PageHeader } from '../../ui/Page';
 import { Select } from '../../ui/Select';
@@ -179,11 +179,7 @@ function SSOCard({ settings }: { settings: OIDCSettings }) {
             </Switch>
           )}
         />
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
       </Card>
       <Dialog
         open={blocker.status === 'blocked'}
