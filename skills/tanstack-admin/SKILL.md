@@ -97,7 +97,7 @@ Each rule ends with the reason. Rules marked *(pattern)* describe screens that a
 
 ## Verify
 
-Run `bun run typecheck` and `bun test` in `admin/`, then `scripts/check.sh` from the repository root. For a screen change, also check it in the browser with [browser-verification](../browser-verification/SKILL.md).
+Run `bun run typecheck` and `bun test` in `admin/`, then `scripts/check.sh` from the repository root. `check.sh` runs `scripts/react-doctor.sh`, which fails on React Doctor errors (a ref written during render, for one) new against `origin/main`; run it alone for a faster loop. For a screen change, also check it in the browser with [browser-verification](../browser-verification/SKILL.md).
 
 ## Screenshots
 

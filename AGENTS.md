@@ -54,6 +54,7 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
 - TypeScript: fix the type instead of suppressing the error. No `@ts-ignore`, and no `!` or `as` cast
   to silence an error; `@ts-expect-error` only in tests that prove a call must not type-check.
   `scripts/ts-suppressions.sh` enforces the `@ts-` directives; review catches `!` and `as`.
+- `scripts/react-doctor.sh` (run by `check.sh`) fails on React Doctor errors new in `admin/` against `origin/main`.
 - Comments state only a non-obvious why (see `skills/writing-comments/`).
 - A bug fix comes with a test that fails without the fix, when the failure is deterministic. Write
   tests that can fail on a real regression: no constants asserted back at themselves, no mocks
