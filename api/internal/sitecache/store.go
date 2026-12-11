@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Entry is one rendered HTML page. Purged and expired entries are retained by
-// stores when possible so the front door can serve them stale-if-error.
+// Entry is one rendered HTML page. Expired entries are retained by stores when
+// possible so the front door can serve them stale-if-error; purged entries are
+// kept too but never served again.
 type Entry struct {
 	// Status is zero for a 200 page; a cached redirect keeps its 301.
 	Status    int
@@ -101,9 +102,9 @@ type memoryLane struct {
 // render that started earlier is treated as purged.
 const maxPurgedTags = 10000
 
-// MemoryStore is a bounded LRU with a tag index. Purging marks entries stale
-// instead of deleting them, so they remain available for stale-if-error until
-// the byte bound evicts them. Keys with a query string (resized images, public
+// MemoryStore is a bounded LRU with a tag index. Purging marks entries purged
+// and drops them from the tag index; the front door never serves a purged
+// entry, even for stale-if-error, and it stays until the byte bound evicts it. Keys with a query string (resized images, public
 // API queries) get a quarter of the budget, so a flood of distinct queries
 // cannot evict pages and the total stays within maxBytes. Site searches take a
 // quarter of that share as their own lane, shared with search page renders:

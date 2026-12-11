@@ -17,8 +17,9 @@ import (
 
 const (
 	redisPrefix = "sill:pagecache:"
-	// redisRetention bounds how long an entry, fresh or purged, stays in Redis
-	// for stale-if-error. Redis's own maxmemory policy bounds the size.
+	// redisRetention is how long an entry, fresh or purged, stays in Redis
+	// for stale-if-error, or until it expires when that is later. Redis's own
+	// maxmemory policy bounds the size.
 	redisRetention = 24 * time.Hour
 	// redisPurgeLimit bounds how many tags keep a purge record. Past it the
 	// oldest records are dropped and the floor rises to cover them.
@@ -237,11 +238,14 @@ func (s *RedisStore) Set(ctx context.Context, key string, entry Entry) error {
 	if entry.Purged {
 		purged = 1
 	}
+	// An entry fresh for longer than the retention, such as a resized image,
+	// stays until it expires.
+	retention := max(redisRetention, time.Until(entry.ExpiresAt))
 	keys := []string{s.prefix + "e:" + key}
 	return s.call(ctx, func(ctx context.Context) error {
 		return redisSet.run(ctx, s.client, keys, data.Bytes(), purged,
 			strconv.FormatUint(entry.Generation, 10), strings.Join(entry.Tags, "\n"),
-			int64(redisRetention/time.Second)).Err()
+			int64(retention/time.Second)).Err()
 	})
 }
 
