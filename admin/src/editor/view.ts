@@ -1,4 +1,7 @@
+import { ApiError } from '../api';
+import { can } from '../capabilities';
 import type { Entry, EntryStatus } from '../entries';
+import { StaleVersionError } from '../entry-save';
 
 // The stage badge for a CMS status. The boards' Idea and Review stages have no
 // status behind them, so their colours stand in for Private and Scheduled, as
@@ -85,6 +88,31 @@ type Who = { id: string; role: string };
 export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean {
   if (user.role === 'editor' || user.role === 'administrator') return true;
   return user.role === 'author' && entry.author_id === user.id;
+}
+
+export const CHANGED_ELSEWHERE = 'Changed elsewhere: reload before you go on.';
+
+// Why an action that saves first did not go on. error is what the save failed
+// with, or undefined when nothing was sent.
+export function notSavedText(error: unknown): string {
+  if (error instanceof StaleVersionError) return CHANGED_ELSEWHERE;
+  if (error instanceof ApiError) return `Your changes were not saved: ${error.message}`;
+  if (error !== undefined) return 'Your changes were not saved: could not reach the server.';
+  return 'Your changes were not saved.';
+}
+
+// The publish date opens the schedule dialog only where scheduling is a status
+// change: POST /status with "scheduled" takes a live entry off the site until
+// that time, so a published entry gets no schedule button.
+export function canSchedule(entry: Pick<Entry, 'status'>): boolean {
+  return entry.status !== 'published';
+}
+
+// The tag picker lists tags through GET /terms, which needs terms:manage. Any
+// editor of the entry may set its terms, so the rest still see and remove the
+// tags it has; only picking a new one needs the list.
+export function canPickTags(role: string): boolean {
+  return can(role, 'terms:manage');
 }
 
 export type PrimaryAction =

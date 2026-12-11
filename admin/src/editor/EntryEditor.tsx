@@ -24,7 +24,7 @@ import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { type PanelTab, SidePanel } from './SidePanel';
-import { canPublish, entryStage, saveStateText } from './view';
+import { CHANGED_ELSEWHERE, canPickTags, canPublish, canSchedule, entryStage, notSavedText, saveStateText } from './view';
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
@@ -163,12 +163,23 @@ export function EntryEditor({
     return () => window.removeEventListener('keydown', onKey);
   }, [conflict]);
 
-  // Publishing and preview act on the stored entry, so edits are saved first.
-  async function flush() {
-    if (conflictRef.current) throw new NotSaved('Changed elsewhere: reload before you go on.');
+  // Publishing and preview act on the stored entry, so edits are saved first,
+  // and a save that did not land stops the action. Resolves with the version
+  // the server now holds, for routes that take it as If-Match.
+  async function flush(): Promise<number | undefined> {
+    if (conflictRef.current) throw new NotSaved(CHANGED_ELSEWHERE);
     if (!(await trigger())) throw new NotSaved('Fix the marked fields first.');
-    if (form.formState.isDirty || saving) await saver.save(true);
-    if (conflictRef.current) throw new NotSaved('Changed elsewhere: reload before you go on.');
+    if (form.formState.isDirty || saving) {
+      const result = await saver.save(true);
+      if (!result.ok) throw new NotSaved(notSavedText(result.error));
+    }
+    if (conflictRef.current) throw new NotSaved(CHANGED_ELSEWHERE);
+    return saver.version;
+  }
+
+  function heldVersion(version: number | undefined): number {
+    if (version === undefined) throw new NotSaved('This server does not track entry versions; reload and try again.');
+    return version;
   }
 
   const unsaved = isDirty || saving;
@@ -204,8 +215,8 @@ export function EntryEditor({
 
   const publish = useMutation({
     mutationFn: async (change: StatusChange | 'draft') => {
-      await flush();
-      if (change === 'draft') return publishDraft(entry.id);
+      const version = await flush();
+      if (change === 'draft') return publishDraft(entry.id, heldVersion(version));
       return setStatus(entry.id, change.status, change.publishAt);
     },
     meta: { errorToast: false },
@@ -218,7 +229,7 @@ export function EntryEditor({
   });
 
   const discard = useMutation({
-    mutationFn: () => discardDraft(entry.id),
+    mutationFn: async () => discardDraft(entry.id, heldVersion(saver.version)),
     meta: { errorToast: false },
     onSuccess: (fresh) => reload(fresh),
     onError: (err) => showToast(`Draft not discarded: ${failText(err)}`),
@@ -399,7 +410,8 @@ export function EntryEditor({
               entry={entry}
               slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
               onSlugEdit={() => setSlugFollows(false)}
-              onSchedule={publisher ? () => setScheduling(true) : undefined}
+              onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
+              canPickTags={session.data ? canPickTags(session.data.role) : false}
             />
             <hr className="ed-hr" />
             <span id="body-label" className="visually-hidden">

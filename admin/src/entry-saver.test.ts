@@ -156,4 +156,40 @@ describe('createEntrySaver', () => {
     expect(saved).toHaveLength(1);
     expect(mustAt(net.requests, 1).ifMatch).toBe('"1"');
   });
+
+  // #278 review: Publish and Preview flush first and must stop when the PUT
+  // failed, so the result has to say so.
+  test('a save the server refuses resolves with ok false and the error', async () => {
+    const net = manualFetch();
+    const { saver } = setup();
+
+    const done = saver.save(true);
+    await tick();
+    mustAt(net.requests, 0).respond(409, { status: 409, detail: 'slug is taken', errors: [{ field: 'slug', message: 'taken' }] });
+    const result = await done;
+    expect(result.ok).toBe(false);
+    expect(result.ok ? undefined : result.error).toBeInstanceOf(Error);
+  });
+
+  test('a save queued behind a stale one resolves with ok false', async () => {
+    const net = manualFetch();
+    const { saver } = setup();
+
+    void saver.save(true);
+    await tick();
+    const queued = saver.save(true);
+    mustAt(net.requests, 0).respond(409, { status: 409, code: 'stale_version', detail: 'stale', current_version: 5 });
+    expect((await queued).ok).toBe(false);
+  });
+
+  test('a save that lands resolves with ok true and the saved entry', async () => {
+    const net = manualFetch();
+    const { saver } = setup();
+
+    const done = saver.save(true);
+    await tick();
+    mustAt(net.requests, 0).respond(200, entry('one', 2));
+    const result = await done;
+    expect(result.ok && result.saved.version).toBe(2);
+  });
 });

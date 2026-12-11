@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { ApiError } from '../api';
+import { StaleVersionError } from '../entry-save';
 import {
+  CHANGED_ELSEWHERE,
+  canPickTags,
   canPublish,
+  canSchedule,
   entryStage,
   fileName,
   hiddenFromSearch,
+  notSavedText,
   primaryAction,
   publishDateText,
   saveStateText,
@@ -99,4 +105,35 @@ test('publishDateText', () => {
 test('fileName takes the last path part', () => {
   expect(fileName('/media/2026/12/braise-pot.webp?v=2')).toBe('braise-pot.webp');
   expect(fileName('https://cdn.example/a%20b.png')).toBe('a b.png');
+});
+
+// #278 review findings 2 to 4.
+describe('notSavedText', () => {
+  test('names a stale version as changed elsewhere', () => {
+    expect(notSavedText(new StaleVersionError(4))).toBe(CHANGED_ELSEWHERE);
+  });
+  test('passes the server detail on', () => {
+    expect(notSavedText(new ApiError(409, 'slug is already used'))).toBe('Your changes were not saved: slug is already used');
+  });
+  test('covers a network failure and a save that sent nothing', () => {
+    expect(notSavedText(new TypeError('fetch failed'))).toContain('could not reach the server');
+    expect(notSavedText(undefined)).toBe('Your changes were not saved.');
+  });
+});
+
+describe('canSchedule', () => {
+  test('a live entry gets no schedule button, since a status schedule takes it off the site', () => {
+    expect(canSchedule({ status: 'published' })).toBe(false);
+    expect(canSchedule({ status: 'draft' })).toBe(true);
+    expect(canSchedule({ status: 'scheduled' })).toBe(true);
+  });
+});
+
+describe('canPickTags', () => {
+  test('only roles that may list terms get the picker', () => {
+    expect(canPickTags('editor')).toBe(true);
+    expect(canPickTags('administrator')).toBe(true);
+    expect(canPickTags('author')).toBe(false);
+    expect(canPickTags('contributor')).toBe(false);
+  });
 });

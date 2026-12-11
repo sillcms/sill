@@ -18,11 +18,13 @@ export function Details({
   slugHelp,
   onSlugEdit,
   onSchedule,
+  canPickTags,
 }: {
   entry: Entry;
   slugHelp: string;
   onSlugEdit: () => void;
   onSchedule: (() => void) | undefined;
+  canPickTags: boolean;
 }) {
   const {
     register,
@@ -101,7 +103,7 @@ export function Details({
           Tags
         </dt>
         <dd>
-          <Tags entry={entry} />
+          <Tags entry={entry} canPick={canPickTags} />
         </dd>
 
         <dt>
@@ -150,10 +152,10 @@ export function Details({
 }
 
 // Tags save on their own: the entry's terms are a separate resource.
-function Tags({ entry }: { entry: Entry }) {
+function Tags({ entry, canPick }: { entry: Entry; canPick: boolean }) {
   const queryClient = useQueryClient();
   const terms = useQuery(entryTermsQuery(entry.id));
-  const all = useQuery(everyTermQuery('tag', entry.lang));
+  const all = useQuery({ ...everyTermQuery('tag', entry.lang), enabled: canPick });
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const save = useMutation({
@@ -175,47 +177,50 @@ function Tags({ entry }: { entry: Entry }) {
           {t.name}
         </Chip>
       ))}
-      <Popover
-        label="Add a tag"
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setQ('');
-        }}
-        trigger={
-          <button type="button" className="ed-add" aria-label="Add a tag" disabled={save.isPending}>
-            <Plus size={14} aria-hidden />
-            {tags.length === 0 && 'Add tag'}
-          </button>
-        }
-      >
-        <div className="ed-tag-pop">
-          <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
-          {all.isPending ? (
-            <p className="ed-muted">Loading…</p>
-          ) : options.length === 0 ? (
-            <p className="ed-muted">{(all.data ?? []).length === 0 ? 'No tags yet. Add them under Categories and tags.' : 'No matches.'}</p>
-          ) : (
-            <ul>
-              {options.map((t) => (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    className="ui-mi"
-                    onClick={() => {
-                      save.mutate([...ids, t.id]);
-                      setOpen(false);
-                      setQ('');
-                    }}
-                  >
-                    {t.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Popover>
+      {!canPick && tags.length === 0 && <span className="ed-muted">No tags</span>}
+      {canPick && (
+        <Popover
+          label="Add a tag"
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setQ('');
+          }}
+          trigger={
+            <button type="button" className="ed-add" aria-label="Add a tag" disabled={save.isPending}>
+              <Plus size={14} aria-hidden />
+              {tags.length === 0 && 'Add tag'}
+            </button>
+          }
+        >
+          <div className="ed-tag-pop">
+            <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
+            {all.isPending ? (
+              <p className="ed-muted">Loading…</p>
+            ) : options.length === 0 ? (
+              <p className="ed-muted">{(all.data ?? []).length === 0 ? 'No tags yet. Add them under Categories and tags.' : 'No matches.'}</p>
+            ) : (
+              <ul>
+                {options.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      className="ui-mi"
+                      onClick={() => {
+                        save.mutate([...ids, t.id]);
+                        setOpen(false);
+                        setQ('');
+                      }}
+                    >
+                      {t.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Popover>
+      )}
       {save.isError && <span className="ed-error">Tags not saved.</span>}
     </>
   );

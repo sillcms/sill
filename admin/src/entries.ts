@@ -139,12 +139,18 @@ export function entryInput(entry: Entry): EntryInput {
   };
 }
 
-// Copies a published entry's working draft into the live entry.
-export function publishDraft(id: string) {
-  return api<{ data: Entry }>(`/entries/${id}/draft/publish`, { method: 'POST' }).then((r) => r.data);
+// Copies a published entry's working draft into the live entry. The API
+// answers 428 without If-Match, and 409 when version is not the stored one.
+export function publishDraft(id: string, version: number) {
+  return api<{ data: Entry }>(`/entries/${id}/draft/publish`, { method: 'POST', headers: { 'If-Match': `"${version}"` } }).then(
+    (r) => r.data,
+  );
 }
 
-// Drops a published entry's working draft; the live entry is unchanged.
-export function discardDraft(id: string) {
-  return api<{ data: Entry }>(`/entries/${id}/draft`, { method: 'DELETE' }).then((r) => r.data);
+// Drops a published entry's working draft; the live entry is unchanged. Like
+// publishDraft, it is made against the version the editor holds.
+export function discardDraft(id: string, version: number) {
+  return api<{ data: Entry }>(`/entries/${id}/draft`, { method: 'DELETE', headers: { 'If-Match': `"${version}"` } }).then(
+    (r) => r.data,
+  );
 }
