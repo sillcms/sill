@@ -1,31 +1,43 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { GitMerge, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { ArrowDown, ArrowUp, GitMerge, Languages, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { applyServerErrors } from '../../../form-errors';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
+import { siteQuery } from '../../../nav';
 import { slugify } from '../../../slug';
 import {
   type AdminTerm,
+  bulkDeleteTerms,
+  bulkTranslateTerms,
   createTerm,
   deleteTerm,
   everyTermQuery,
+  isNoindex,
+  mayRestoreFocus,
   mergeTerm,
+  moveTerms,
+  presentIds,
+  reorderTerms,
+  seoText,
   type Taxonomy,
   TAXONOMIES,
   TERM_PAGE_SIZE,
   termKeys,
   termListQuery,
+  termSeo,
   termTree,
   type TermRedirect,
+  translateTargets,
   updateTerm,
 } from '../../../terms';
 import { showToast } from '../../../toast';
 import { Badge, FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
+import { Checkbox, Switch } from '../../../ui/Choice';
 import { Field, FormAlert, Input, Textarea } from '../../../ui/Field';
 import { Menu as ActionMenu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../../ui/Menu';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
@@ -56,7 +68,15 @@ const LABELS: Record<Taxonomy, { plural: string; one: string }> = {
   tag: { plural: 'Tags', one: 'tag' },
 };
 
-type Open = { kind: 'create' } | { kind: 'edit' | 'merge' | 'delete'; term: AdminTerm } | null;
+type Open =
+  | { kind: 'create' }
+  | { kind: 'edit' | 'merge' | 'delete'; term: AdminTerm }
+  | { kind: 'bulk-delete'; ids: string[] }
+  | null;
+
+function count(n: number, label: { plural: string; one: string }) {
+  return `${n} ${n === 1 ? label.one : label.plural.toLowerCase()}`;
+}
 
 function TermsPage() {
   const search = Route.useSearch();
@@ -66,16 +86,62 @@ function TermsPage() {
     placeholderData: keepPreviousData,
   });
   const known = useQuery(languagesQuery);
+  const site = useQuery(siteQuery);
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState<Open>(null);
+  // Selection belongs to the page on screen; a bulk request takes at most 100 ids.
+  const [picked, setSelected] = useState<string[]>([]);
 
   const rows = data?.data ?? [];
+  const selected = presentIds(picked, rows);
+  const chosen = new Set(selected);
+  // GET /languages is settings:manage only, so the targets come from the site's active languages.
+  const targets = translateTargets(
+    site.data?.languages.map((l) => l.code) ?? [],
+    rows.filter((t) => chosen.has(t.id)).map((t) => t.lang),
+  );
   const languages = languageList(known.data, rows.map((t) => t.lang).concat(search.lang ?? []));
   const label = LABELS[search.taxonomy];
   const tree = search.taxonomy === 'category' ? termTree(rows) : rows.map((term) => ({ term, depth: 0 }));
+  // `move` orders one taxonomy and language, and a search shows only part of it.
+  const moveLang = search.q ? undefined : search.lang;
+  const allOnPage = rows.length > 0 && rows.every((t) => chosen.has(t.id));
+  const someOnPage = rows.some((t) => chosen.has(t.id));
 
   function setFilter(patch: Partial<typeof search>) {
+    setSelected([]);
     void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
   }
+
+  const move = useMutation({
+    mutationFn: async ({ id, direction, lang }: { id: string; direction: 'up' | 'down'; lang: string }) => {
+      const every = await queryClient.fetchQuery({ ...everyTermQuery(search.taxonomy, lang), staleTime: 0 });
+      const order = reorderTerms(every, id, direction);
+      if (order) await moveTerms(order);
+    },
+    meta: { errorMessage: 'Could not change the order. Try again.' },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: termKeys.lists() }),
+  });
+  // The Move buttons are disabled while a move runs, which drops focus to the
+  // page; once the list is back, focus returns to the moved row unless the
+  // editor has moved on.
+  const moved = move.isPending ? undefined : move.variables;
+  useEffect(() => {
+    if (moved) focusMoved(moved.id, moved.direction);
+  }, [moved]);
+
+  const translate = useMutation({
+    mutationFn: ({ ids, lang }: { ids: string[]; lang: string }) => bulkTranslateTerms(ids, lang),
+    onSuccess: (created, { ids, lang }) => {
+      void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
+      const skipped = ids.length - created.length;
+      showToast(
+        `Created ${count(created.length, label)} in ${lang.toUpperCase()}.` +
+          (skipped > 0 ? ` ${count(skipped, label)} already had a ${lang.toUpperCase()} version.` : ''),
+      );
+      setSelected([]);
+    },
+  });
 
   const langOptions = [{ value: '', label: 'All languages' }, ...languages.map((l) => ({ value: l, label: l }))];
   const close = () => setOpen(null);
@@ -90,9 +156,10 @@ function TermsPage() {
       <Tabs
         label="Taxonomy"
         value={search.taxonomy}
-        onValueChange={(t) =>
-          void navigate({ search: (prev) => ({ ...prev, taxonomy: TermSearch.shape.taxonomy.parse(t), page: 1 }) })
-        }
+        onValueChange={(t) => {
+          setSelected([]);
+          void navigate({ search: (prev) => ({ ...prev, taxonomy: TermSearch.shape.taxonomy.parse(t), page: 1 }) });
+        }}
         tabs={TAXONOMIES.map((t) => ({ value: t, label: LABELS[t].plural }))}
       />
       <Toolbar>
@@ -117,6 +184,44 @@ function TermsPage() {
         </ActionMenu>
       </Toolbar>
 
+      {selected.length > 0 && (
+        <div className="tm-selbar" role="toolbar" aria-label="Bulk actions">
+          <span className="ui-num">{selected.length} selected</span>
+          <span className="tm-grow" />
+          {translate.isPending && <span aria-live="polite">Working…</span>}
+          <ActionMenu
+            label="Translate into"
+            trigger={
+              <Button
+                size="sm"
+                disabled={translate.isPending || targets.length === 0}
+                {...(targets.length === 0 && { title: 'No other language to translate into' })}
+              >
+                <Languages size={14} className="ui-icon" aria-hidden />
+                Translate…
+              </Button>
+            }
+          >
+            {targets.map((l) => (
+              <MenuItem key={l} onClick={() => translate.mutate({ ids: selected, lang: l })}>
+                {l.toUpperCase()}
+              </MenuItem>
+            ))}
+          </ActionMenu>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={translate.isPending}
+            onClick={() => setOpen({ kind: 'bulk-delete', ids: selected })}
+          >
+            Delete…
+          </Button>
+          <Button size="sm" variant="ghost" disabled={translate.isPending} onClick={() => setSelected([])}>
+            Clear
+          </Button>
+        </div>
+      )}
+
       {isError && !data ? (
         <div className="ui-tbl-wrap">
           <LoadError what={label.plural.toLowerCase()} onRetry={() => void refetch()} />
@@ -126,6 +231,16 @@ function TermsPage() {
           <Table label={label.plural}>
             <thead>
               <tr>
+                <th scope="col" className="tm-ck">
+                  <Checkbox
+                    checked={allOnPage}
+                    indeterminate={someOnPage && !allOnPage}
+                    disabled={rows.length === 0}
+                    onCheckedChange={(on) => setSelected(on ? rows.map((t) => t.id) : [])}
+                  >
+                    <span className="ui-sr">Select all on this page</span>
+                  </Checkbox>
+                </th>
                 <th scope="col">Name</th>
                 <th scope="col">Slug</th>
                 <th scope="col">Language</th>
@@ -138,10 +253,20 @@ function TermsPage() {
               </tr>
             </thead>
             <tbody aria-disabled={isPlaceholderData}>
-              {isPending && <SkeletonRows cols={5} />}
+              {isPending && <SkeletonRows cols={6} />}
               {tree.map(({ term, depth }) => (
-                <tr key={term.id}>
-                  <td className={`tm-d${Math.min(depth, 3)}`}>
+                <tr key={term.id} aria-selected={chosen.has(term.id)}>
+                  <td className="tm-ck">
+                    <Checkbox
+                      checked={chosen.has(term.id)}
+                      onCheckedChange={(on) =>
+                        setSelected(on ? [...selected, term.id] : selected.filter((id) => id !== term.id))
+                      }
+                    >
+                      <span className="ui-sr">Select {term.name}</span>
+                    </Checkbox>
+                  </td>
+                  <td className={`tm-name tm-d${Math.min(depth, 3)}`}>
                     {depth > 0 && (
                       <span aria-hidden="true" className="pg-mut">
                         —{' '}
@@ -156,7 +281,27 @@ function TermsPage() {
                     <Badge>{term.lang.toUpperCase()}</Badge>
                   </td>
                   <td className="ui-num" data-label="Entries">{term.entry_count}</td>
-                  <td className="pg-act">
+                  <td className="pg-act tm-act">
+                    {moveLang && (
+                      <>
+                        <IconButton
+                          label={`Move ${term.name} up`}
+                          data-move={`${term.id}:up`}
+                          disabled={move.isPending || !reorderTerms(rows, term.id, 'up')}
+                          onClick={() => move.mutate({ id: term.id, direction: 'up', lang: moveLang })}
+                        >
+                          <ArrowUp size={16} aria-hidden />
+                        </IconButton>
+                        <IconButton
+                          label={`Move ${term.name} down`}
+                          data-move={`${term.id}:down`}
+                          disabled={move.isPending || !reorderTerms(rows, term.id, 'down')}
+                          onClick={() => move.mutate({ id: term.id, direction: 'down', lang: moveLang })}
+                        >
+                          <ArrowDown size={16} aria-hidden />
+                        </IconButton>
+                      </>
+                    )}
                     <ActionMenu
                       label={`Actions for ${term.name}`}
                       trigger={
@@ -194,6 +339,9 @@ function TermsPage() {
           {!isPending && tree.length === 0 && <EmptyState title={`No ${label.plural.toLowerCase()} match.`} />}
         </div>
       )}
+      {!moveLang && tree.length > 1 && (
+        <p className="pg-note">To change the order, filter to one language and clear the search.</p>
+      )}
 
       {data ? (
         <Pagination
@@ -202,7 +350,10 @@ function TermsPage() {
           perPage={TERM_PAGE_SIZE}
           total={data.total}
           disabled={isPlaceholderData}
-          onPageChange={(page) => void navigate({ search: (prev) => ({ ...prev, page }) })}
+          onPageChange={(page) => {
+            setSelected([]);
+            void navigate({ search: (prev) => ({ ...prev, page }) });
+          }}
         />
       ) : null}
 
@@ -218,8 +369,34 @@ function TermsPage() {
       )}
       {open?.kind === 'merge' && <MergeForm term={open.term} title={`Merge ${label.one}`} onDone={close} />}
       {open?.kind === 'delete' && <DeleteConfirm term={open.term} title={`Delete ${label.one}`} onDone={close} />}
+      {open?.kind === 'bulk-delete' && (
+        <BulkDeleteConfirm
+          ids={open.ids}
+          label={label}
+          taxonomy={search.taxonomy}
+          onDeleted={() => setSelected([])}
+          onDone={close}
+        />
+      )}
     </Page>
   );
+}
+
+// Focuses the same Move button on the moved row, or its other Move button
+// when the row reached the end.
+function focusMoved(id: string, direction: 'up' | 'down') {
+  const active = document.activeElement;
+  const focus = {
+    onBody: active === null || active === document.body,
+    move: active instanceof HTMLElement ? active.dataset['move'] : undefined,
+    dialogOpen: document.querySelector('[role="dialog"], [role="alertdialog"]') !== null,
+  };
+  if (!mayRestoreFocus(focus, `${id}:${direction}`)) return;
+  const other = direction === 'up' ? 'down' : 'up';
+  for (const d of [direction, other]) {
+    const button = document.querySelector<HTMLButtonElement>(`[data-move="${id}:${d}"]`);
+    if (button && !button.disabled) return button.focus();
+  }
 }
 
 function FormFooter({ form, label, busy }: { form: string; label: string; busy: boolean }) {
@@ -243,6 +420,9 @@ const TermFormSchema = z.object({
   lang: z.string().trim().min(1, 'Choose a language.'),
   parent_id: z.string(),
   description: z.string(),
+  seo_title: z.string(),
+  seo_description: z.string(),
+  noindex: z.boolean(),
 });
 type TermFormValues = z.infer<typeof TermFormSchema>;
 const termFields = ['name', 'slug', 'lang', 'parent_id', 'description'] as const;
@@ -284,6 +464,9 @@ function TermForm({
       lang: term?.lang ?? defaultLang,
       parent_id: term?.parent_id ?? '',
       description: term?.description ?? '',
+      seo_title: seoText(term?.seo.title),
+      seo_description: seoText(term?.seo.description),
+      noindex: term ? isNoindex(term.seo) : false,
     },
   });
   const lang = watch('lang');
@@ -299,7 +482,12 @@ function TermForm({
         name: values.name,
         description: values.description,
         ...(values.parent_id ? { parent_id: values.parent_id } : {}),
-        ...(term ? { seo: term.seo, translation_group: term.translation_group } : {}),
+        seo: termSeo(term?.seo ?? {}, {
+          title: values.seo_title,
+          description: values.seo_description,
+          noindex: values.noindex,
+        }),
+        ...(term ? { translation_group: term.translation_group } : {}),
       };
       return term ? updateTerm(term.id, input) : createTerm(input).then((data) => ({ data, redirect: null }));
     },
@@ -373,6 +561,26 @@ function TermForm({
         <Field label="Description" error={errors.description?.message}>
           <Textarea rows={3} {...register('description')} />
         </Field>
+        <section className="rd-form" aria-labelledby={`${id}-search`}>
+          <h3 id={`${id}-search`} className="tm-h3">
+            Search
+          </h3>
+          <Field label="Search title" description="Leave empty to use the archive title template.">
+            <Input {...register('seo_title')} />
+          </Field>
+          <Field label="Search description" description="Leave empty to use the archive description template.">
+            <Textarea rows={2} {...register('seo_description')} />
+          </Field>
+          <Controller
+            control={control}
+            name="noindex"
+            render={({ field }) => (
+              <Switch checked={field.value} onCheckedChange={field.onChange}>
+                Hide from search engines
+              </Switch>
+            )}
+          />
+        </section>
       </form>
     </Dialog>
   );
@@ -460,6 +668,51 @@ function DeleteConfirm({ term, title, onDone }: { term: AdminTerm; title: string
           </DialogClose>
           <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
             Delete
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+function BulkDeleteConfirm({
+  ids,
+  label,
+  taxonomy,
+  onDeleted,
+  onDone,
+}: {
+  ids: string[];
+  label: { plural: string; one: string };
+  taxonomy: Taxonomy;
+  onDeleted: () => void;
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const what = count(ids.length, label);
+  const remove = useMutation({
+    mutationFn: () => bulkDeleteTerms(ids),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: termKeys.lists() });
+      showToast(`Deleted ${what}.`);
+      onDeleted();
+      onDone();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onDone()}
+      size="sm"
+      title={`Delete ${what}?`}
+      description={`${ids.length === 1 ? 'It is' : 'They are'} removed from every entry that uses ${ids.length === 1 ? 'it' : 'them'}${taxonomy === 'category' ? ', and child categories move to the top level' : ''}. This can't be undone.`}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Delete {what}
           </Button>
         </>
       }
