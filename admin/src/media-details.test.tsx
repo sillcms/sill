@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-import { expect, mock, test } from 'bun:test';
+import { afterAll, expect, mock, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as rhf from 'react-hook-form';
@@ -7,11 +7,12 @@ import { type MediaDetail, type MediaText, mediaKeys } from './media';
 
 // A save that fails with an error no field owns lands on root.server. Static
 // markup cannot submit, so useForm reports that error while serverError is
-// set. Bun's module mocks are process-wide, hence the flag.
-const realUseForm = rhf.useForm;
+// set. Bun's module mocks are process-wide, hence the flag and the restore.
+const realRhf = { ...rhf };
+const realUseForm = realRhf.useForm;
 let serverError: string | undefined;
 mock.module('react-hook-form', () => ({
-  ...rhf,
+  ...realRhf,
   useForm: (...args: Parameters<typeof realUseForm>) => {
     const form = realUseForm(...args);
     if (serverError === undefined) return form;
@@ -22,6 +23,9 @@ mock.module('react-hook-form', () => ({
   },
 }));
 const { MediaDetails } = await import('./media-details');
+afterAll(() => {
+  mock.module('react-hook-form', () => realRhf);
+});
 
 const item: MediaDetail = {
   id: '0f6c1c33-6d8e-4b8e-9a51-6a3c0d2f1b11',
