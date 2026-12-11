@@ -150,15 +150,17 @@ Every merge, whatever the tier, needs:
    - it resolved nothing: `git merge-tree --write-tree <first parent> <second parent>` exits 0 and
      prints the same tree as `git rev-parse <c>^{tree}`.
    Any commit that fails a test, or a chain that doesn't reach the reviewed commit, needs a new
-   review.
+   review; so does a merge made the other way round, with `main` as its first parent. The tier is
+   still taken at the new head.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
 
-A sensitive pull request also needs a security check that names the head commit and is posted on
-the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
-succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
-that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
-check adds to the review in rule 3 and never replaces it, whoever built the code. As with owner decisions, a member's account that an agent uses
-can post or trim a block; the policy doesn't guard against that.
+A sensitive pull request also needs a security check that names the head commit (or an earlier one
+under rule 4's clean-merge exception) and is posted on the pull request by a member of the `sillcms`
+organization (`gh api orgs/sillcms/members/<login>` succeeds): the "Security check:" block from the
+`security-lead` subagent, or a review under rule 3 that says it checked security. Rule 5 covers the
+check's blocking findings. The `security-lead` check adds to the review in rule 3 and never replaces
+it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
+or trim a block; the policy doesn't guard against that.
 
 After three review rounds that still leave blocking findings, the pull request goes to the owner as
 a decision, whatever its tier.
