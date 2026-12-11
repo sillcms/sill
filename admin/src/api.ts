@@ -61,9 +61,11 @@ export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetc
   return res.json() as Promise<T>;
 }
 
+export type Profile = components['schemas']['Profile'];
+
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
-  queryFn: async () => (await api<{ data: User }>('/session')).data,
+  queryFn: async () => (await api<{ data: Profile }>('/session')).data,
   retry: false,
   staleTime: 60_000,
 });

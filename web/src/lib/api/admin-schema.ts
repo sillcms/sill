@@ -783,6 +783,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/password-reset/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a password reset link to the account with this address, if there is one
+         * @description Answers 202 whether or not the email has an account, and does the same work either way, so it cannot be used to find out who has one. A queued job looks the address up and mails a single-use link that expires in an hour. Limited per client IP and per email address.
+         */
+        post: operations["requestPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/password-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a candidate password against the password policy as the user types
+         * @description Reports every rule the password breaks. The breach lookup runs only when the policy enables it and the length is acceptable; when the breach service cannot be reached, breach_checked is false and the check does not fail. Nothing is stored.
+         */
+        post: operations["checkPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change my password; signs out my other sessions
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
+         */
+        put: operations["changePassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/password-reset/requirements": {
         parameters: {
             query?: never;
@@ -2291,7 +2351,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read password policy */
+        /**
+         * Read password policy; users without settings.manage get a summary
+         * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
+         */
         get: operations["getPasswordPolicy"];
         /** Replace password policy */
         put: operations["putPasswordPolicy"];
@@ -3245,6 +3308,10 @@ export interface components {
             avatar_url: string | null;
             /** @description The identity provider that owns the email address, which is then read-only; null when the CMS manages it */
             email_managed_by: string | null;
+            /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
+            password_change_due: boolean;
+            /** @description Whole days since the password was set; null unless password_change_due is true */
+            password_age_days: number | null;
         };
         ProfileInput: {
             name?: string;
@@ -3732,11 +3799,39 @@ export interface components {
             /** @description Maximum length in characters accepted by the server */
             max_length: number;
         };
+        PasswordCheck: {
+            /** @description True when the password breaks no rule that was checked */
+            ok: boolean;
+            failures: {
+                /** @enum {string} */
+                code: "too_short" | "too_long" | "contains_name" | "breached";
+                message: string;
+            }[];
+            /** @description False when the policy does not check breaches, the length failed, or the breach service could not be reached */
+            breach_checked: boolean;
+            /** @description Times the password appears in the Pwned Passwords corpus; present only when breach_checked is true */
+            breach_count?: number;
+        };
+        /** @description What any signed-in user may read about the password policy; lockout and scheduled-change settings are left out */
+        PasswordPolicySummary: {
+            min_length: number;
+            max_length: number;
+            breach_check: boolean;
+            block_site_name: boolean;
+        };
         PasswordPolicy: {
             /** @description Minimum length in characters for a new password */
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days: number;
             /** Format: date-time */
             updated_at: string;
         };
@@ -3745,6 +3840,14 @@ export interface components {
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name?: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts?: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes?: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days?: number;
         };
     };
     responses: {
@@ -5739,6 +5842,113 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestPasswordReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted; an email follows only if the address has an active account */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PasswordCheck"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                    /** @description Must satisfy the active password policy; minLength here is the lowest configurable minimum */
+                    new_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
@@ -9271,7 +9481,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["PasswordPolicy"];
+                        data: components["schemas"]["PasswordPolicy"] | components["schemas"]["PasswordPolicySummary"];
                     };
                 };
             };
