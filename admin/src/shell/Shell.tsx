@@ -77,8 +77,18 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
   ];
 }
 
-const ActionSlot = createContext<HTMLElement | null>(null);
+// Places in the top bar a screen can fill: lead opens the bar (the editor's
+// phone header), crumb follows the breadcrumbs, status sits before the
+// language menu and action after it.
+export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
+type Slots = Partial<Record<SlotName, HTMLElement | null>>;
+const SlotContext = createContext<Slots>({});
 const ContentLanguage = createContext<string | undefined>(undefined);
+
+export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
+  const slot = useContext(SlotContext)[name];
+  return slot ? createPortal(children, slot) : null;
+}
 
 // The language the top bar set for content; undefined until the site's
 // languages have loaded.
@@ -88,8 +98,7 @@ export function useContentLanguage(): string | undefined {
 
 // A screen renders its primary action through this, and the top bar shows it.
 export function PageAction({ children }: { children: ReactNode }) {
-  const slot = useContext(ActionSlot);
-  return slot ? createPortal(children, slot) : null;
+  return <PageSlot name="action">{children}</PageSlot>;
 }
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
@@ -97,6 +106,9 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   const [storedLang, setLang] = useStoredState('sill.lang', '');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+  const [leadSlot, setLeadSlot] = useState<HTMLElement | null>(null);
+  const [crumbSlot, setCrumbSlot] = useState<HTMLElement | null>(null);
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const site = useQuery(siteQuery);
   const requestedLang = contentLanguage(storedLang, site.data);
   const counts = useQuery({ ...countsQuery(requestedLang), enabled: !site.isPending });
@@ -107,6 +119,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   // Disabled: the editor route's loader fetches the entry; this only reads it.
   const entry = useQuery({ ...entryQuery(entryId ?? ''), enabled: false });
   const type = entryId ? entry.data?.type : location.search.type;
+  const slots = { lead: leadSlot, crumb: crumbSlot, status: statusSlot, action: actionSlot };
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -118,7 +131,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
   }
 
   return (
-    <ActionSlot.Provider value={actionSlot}>
+    <SlotContext.Provider value={slots}>
       <ContentLanguage.Provider value={lang}>
         <div className="shell">
           <Sidebar groups={groups} user={user} slim={sidebar === 'slim'} pathname={location.pathname} type={type} />
@@ -142,9 +155,17 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
               <IconButton label="Open menu" className="shell-menu" onClick={toggleSidebar}>
                 <MenuIcon size={20} aria-hidden />
               </IconButton>
-              <Breadcrumbs groups={groups} pathname={location.pathname} type={type} />
+              <div className="shell-lead" ref={setLeadSlot} />
+              <Breadcrumbs
+                groups={groups}
+                pathname={location.pathname}
+                type={type}
+                here={entryId ? entry.data?.title : undefined}
+                slot={setCrumbSlot}
+              />
               <div className="shell-tools">
                 <Notifications />
+                <div className="shell-status" ref={setStatusSlot} />
                 <LanguageMenu value={lang ?? ''} languages={site.data?.languages} onChange={setLang} />
                 <div className="shell-action" ref={setActionSlot} />
               </div>
@@ -154,7 +175,7 @@ export function Shell({ user, children }: { user: User; children: ReactNode }) {
           </div>
         </div>
       </ContentLanguage.Provider>
-    </ActionSlot.Provider>
+    </SlotContext.Provider>
   );
 }
 
@@ -302,9 +323,21 @@ function SiteSwitcher() {
   );
 }
 
-function Breadcrumbs({ groups, pathname, type }: { groups: NavGroup[]; pathname: string; type: unknown }) {
+function Breadcrumbs({
+  groups,
+  pathname,
+  type,
+  here,
+  slot,
+}: {
+  groups: NavGroup[];
+  pathname: string;
+  type: unknown;
+  here: string | undefined;
+  slot: (el: HTMLElement | null) => void;
+}) {
   const router = useRouter();
-  const trail = crumbs(groups, pathname, type);
+  const trail = crumbs(groups, pathname, type, here);
   const last = trail[trail.length - 1];
   return (
     <>
@@ -330,6 +363,7 @@ function Breadcrumbs({ groups, pathname, type }: { groups: NavGroup[]; pathname:
             )}
           </span>
         ))}
+        <span className="shell-crumb-slot" ref={slot} />
       </nav>
       <span className="shell-title">{last?.label}</span>
     </>

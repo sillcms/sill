@@ -86,6 +86,10 @@ describe('crumbs', () => {
 
   test('a detail page links back to its section', () => {
     expect(crumbs(groups, '/menus/abc', undefined)).toEqual([{ label: 'Menus', to: '/menus' }, { label: 'Edit' }]);
+    expect(crumbs(groups, '/entries/abc', 'post', 'Winter menu is here')).toEqual([
+      { label: 'Posts', to: '/entries?type=post' },
+      { label: 'Winter menu is here' },
+    ]);
   });
 
   test('an entry editor links back to the list of its type', () => {

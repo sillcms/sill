@@ -50,7 +50,7 @@ function SideBySidePage() {
           </>
         )}
       </aside>
-      <EntryEditor key={`${id}:${generation}`} entry={entry} onReload={(fresh) => void reload(fresh)} />
+      <EntryEditor key={`${id}:${generation}`} entry={entry} embedded onReload={(fresh) => void reload(fresh)} />
     </div>
   );
 }
