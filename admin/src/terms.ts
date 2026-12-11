@@ -230,3 +230,91 @@ export function selectionLanguage(ids: readonly string[], langOf: Readonly<Recor
   }
   return lang;
 }
+
+export type TermSeo = components['schemas']['TermSeo'];
+
+// Each term's position becomes its index in `termIds`. Terms left out keep
+// their old position and can tie with listed ones, so send the whole list.
+export function moveTerms(termIds: readonly string[], fetcher?: Fetcher) {
+  return api<void>('/terms/move', { method: 'POST', body: JSON.stringify({ term_ids: termIds }) }, fetcher);
+}
+
+export function bulkDeleteTerms(termIds: readonly string[], fetcher?: Fetcher) {
+  return api<void>('/terms/bulk-delete', { method: 'POST', body: JSON.stringify({ term_ids: termIds }) }, fetcher);
+}
+
+// Returns only the translations it created; a term that already has one in
+// `lang` is skipped.
+export function bulkTranslateTerms(termIds: readonly string[], lang: string, fetcher?: Fetcher) {
+  return api<{ data: Term[] }>(
+    '/terms/bulk-translate',
+    { method: 'POST', body: JSON.stringify({ term_ids: termIds, lang }) },
+    fetcher,
+  ).then((r) => r.data);
+}
+
+// The ids of `terms` (one taxonomy and language, in position order) after
+// `id` swaps places with its previous or next sibling, or null when it has
+// none on that side. Siblings share a parent, so a category moves within its
+// branch and the tree keeps its shape.
+export function reorderTerms(
+  terms: readonly Pick<AdminTerm, 'id' | 'parent_id'>[],
+  id: string,
+  direction: 'up' | 'down',
+): string[] | null {
+  const at = terms.findIndex((t) => t.id === id);
+  if (at < 0) return null;
+  const parent = terms[at]?.parent_id ?? '';
+  const step = direction === 'up' ? -1 : 1;
+  for (let i = at + step; i >= 0 && i < terms.length; i += step) {
+    if ((terms[i]?.parent_id ?? '') !== parent) continue;
+    const ids = terms.map((t) => t.id);
+    [ids[at], ids[i]] = [ids[i] ?? id, id];
+    return ids;
+  }
+  return null;
+}
+
+// A term's seo as stored: older terms can hold a non-string value in any field.
+export type StoredSeo = { [K in keyof TermSeo]?: unknown };
+
+// The seo object to save from the edit form. Other robots directives
+// (nofollow, for one) are kept; only the noindex token is added or removed.
+export function termSeo(stored: StoredSeo, values: { title: string; description: string; noindex: boolean }): TermSeo {
+  const robots = seoText(stored.robots)
+    .split(',')
+    .map((d) => d.trim())
+    .filter((d) => d !== '' && d.toLowerCase() !== 'noindex');
+  if (values.noindex) robots.unshift('noindex');
+  return { ...stored, title: values.title.trim(), description: values.description.trim(), robots: robots.join(', ') };
+}
+
+export function isNoindex(seo: StoredSeo): boolean {
+  return seoText(seo.robots).toLowerCase().includes('noindex');
+}
+
+// Older terms can hold a non-string SEO value; the form treats it as empty.
+export function seoText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+// Whether a finished Move may put focus back on the moved row: only when
+// focus fell to the page (the button was disabled) or is still on the button
+// that started the move, and no dialog is open.
+export function mayRestoreFocus(focus: { onBody: boolean; move?: string | undefined; dialogOpen: boolean }, start: string): boolean {
+  return !focus.dialogOpen && (focus.onBody || focus.move === start);
+}
+
+// The languages a selection can be translated into: the site's active
+// languages, less every language a selected term is already in.
+export function translateTargets(siteLangs: readonly string[], selectedLangs: readonly string[]): string[] {
+  const own = new Set(selectedLangs);
+  return siteLangs.filter((l) => !own.has(l));
+}
+
+// The selected ids still on the page, so a row deleted or merged on its own
+// drops out of the selection.
+export function presentIds(selected: readonly string[], rows: readonly Pick<AdminTerm, 'id'>[]): string[] {
+  const ids = new Set(rows.map((t) => t.id));
+  return selected.filter((id) => ids.has(id));
+}
