@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The repo's done check: Go format, vet and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build and tests, TypeScript suppressions.
+# The repo's done check: Go format, vet and tests (one package at a time), web type checks (.ts and .astro) and tests, admin type check, build, tests and React Doctor, TypeScript suppressions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Each checkout gets its own test database, so agents working in parallel worktrees
@@ -31,6 +31,7 @@ fi
   bun run build >/dev/null
   bun test
 )
+scripts/react-doctor.sh
 scripts/ts-suppressions.sh
 bun test ./scripts
 echo "check: ok"
