@@ -21,12 +21,6 @@ export function isPatternSource(source: string): boolean {
   return segments.at(-1) === '*' || segments.some((seg) => seg.startsWith(':'));
 }
 
-// Mirrors the roles that hold redirects:manage on the server; the session
-// carries the role but not its capabilities.
-export function canManageRedirects(role: string): boolean {
-  return role === 'editor' || role === 'administrator';
-}
-
 export type RedirectListFilters = {
   page: number;
   q?: string | undefined;
