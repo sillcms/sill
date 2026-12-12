@@ -1,7 +1,19 @@
 /// <reference types="bun" />
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mustAt } from './test-utils';
-import { canManageUsers, createToken, expiresAt, ROLE_NAMES, roleChangeSummary, setUserRole } from './users';
+import {
+  acceptInvite,
+  canManageUsers,
+  createInvite,
+  createToken,
+  expiresAt,
+  expiresIn,
+  inviteGoneMessage,
+  ROLE_NAMES,
+  roleChangeSummary,
+  setUserRole,
+  suggestMailDomain,
+} from './users';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -54,6 +66,59 @@ describe('requests', () => {
     expect(call.url).toBe('/api/v1/admin/users/u1/role');
     expect(call.method).toBe('PUT');
     expect(call.body).toEqual({ role: 'editor' });
+  });
+});
+
+describe('invite requests', () => {
+  test('createInvite posts the form with send_email', async () => {
+    const calls = fakeFetch({ data: { id: 'i1', link: 'https://admin.example/accept-invite#token=x' } });
+    const input = { email: 'new@example.test', role: 'editor' as const, can_publish: true, note: '', expires_in_days: 7, send_email: false };
+    const invite = await createInvite(input);
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/invites');
+    expect(call.method).toBe('POST');
+    expect(call.body).toEqual(input);
+    expect(invite.link).toBe('https://admin.example/accept-invite#token=x');
+  });
+  test('acceptInvite posts the token in the body', async () => {
+    const calls = fakeFetch({ data: { id: 'u1' } });
+    await acceptInvite({ token: 'abc', name: 'Noa', password: 'long enough secret', language: 'he' });
+    const call = mustAt(calls, 0);
+    expect(call.url).toBe('/api/v1/admin/invite/accept');
+    expect(call.body).toEqual({ token: 'abc', name: 'Noa', password: 'long enough secret', language: 'he' });
+  });
+});
+
+describe('suggestMailDomain', () => {
+  test('suggests the common domain one typo away', () => {
+    expect(suggestMailDomain('someone@gmial.com')).toBe('gmail.com');
+    expect(suggestMailDomain('someone@gmail.co')).toBe('gmail.com');
+    expect(suggestMailDomain('someone@hotmial.com')).toBe('hotmail.com');
+    expect(suggestMailDomain('someone@GMIAL.COM')).toBe('gmail.com');
+  });
+  test('stays quiet for a known, distant or unfinished domain', () => {
+    expect(suggestMailDomain('someone@gmail.com')).toBeNull();
+    expect(suggestMailDomain('someone@example.test')).toBeNull();
+    expect(suggestMailDomain('someone@gm')).toBeNull();
+    expect(suggestMailDomain('someone')).toBeNull();
+  });
+});
+
+describe('expiresIn', () => {
+  test('counts whole days left', () => {
+    expect(expiresIn('2026-12-16T10:00:00Z', now)).toBe('in 7 days');
+    expect(expiresIn('2026-12-10T10:00:00Z', now)).toBe('in 1 day');
+    expect(expiresIn('2026-12-09T12:00:00Z', now)).toBe('today');
+    expect(expiresIn('2026-12-09T09:00:00Z', now)).toBe('expired');
+  });
+});
+
+describe('inviteGoneMessage', () => {
+  test('names the state the server sent', () => {
+    expect(inviteGoneMessage('used')).toBe('This invite was already used');
+    expect(inviteGoneMessage('revoked')).toBe('This invite was revoked');
+    expect(inviteGoneMessage('expired')).toBe('This invite expired');
+    expect(inviteGoneMessage(undefined)).toBe('This invite can no longer be used');
   });
 });
 
