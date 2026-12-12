@@ -102,6 +102,9 @@ type Entry struct {
 	// one of ReviewStates.
 	ReviewState string `json:"review_state,omitempty"`
 	ReviewNote  string `json:"review_note,omitempty"`
+	// TermsVersion counts changes to the entry's terms. It is set only on admin
+	// reads of one entry, for a reviewer to send as expected_terms_version.
+	TermsVersion *int `json:"terms_version,omitempty"`
 	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
 	// WithAudit.
 	Tags         []TermSummary `json:"tags,omitempty"`
@@ -422,11 +425,21 @@ func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.U
 	if editor == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
-		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note); err != nil {
+	if err := recordUpdaterTx(ctx, tx, id, editor, note); err != nil {
 		return err
 	}
 	return recordReviewEditorTx(ctx, tx, id, editor.ID)
+}
+
+// recordUpdaterTx is recordChangeTx without counting the editor out of the
+// review.
+func recordUpdaterTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
+	if editor == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
+		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note)
+	return err
 }
 
 // editorID is u's id, or nil for an internal caller, recorded as nobody.
@@ -797,6 +810,11 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 			return e, err
 		}
 		if republish {
+			// Still a write, so it records who made it, but the republisher
+			// does not join the round's editors.
+			if err := recordUpdaterTx(ctx, tx, id, u, nil); err != nil {
+				return e, err
+			}
 			return e, keepApprovalTx(ctx, tx, id, e.Version-1, e.Version)
 		}
 		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
@@ -805,15 +823,16 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 		if status == "published" {
 			return e, wentLiveTx(ctx, tx, id, userID)
 		}
-		if status == "scheduled" {
-			// The scheduler checks the approval again when it publishes.
-			if err := keepApprovalTx(ctx, tx, id, e.Version-1, e.Version); err != nil {
-				return Entry{}, err
-			}
-		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.
-		return s.foldDraftTx(ctx, tx, e, u)
+		folded, err := s.foldDraftTx(ctx, tx, e, u)
+		if err != nil || status != "scheduled" {
+			return folded, err
+		}
+		// The approval covered the working draft that was just folded in, so
+		// it carries across both version bumps. The scheduler checks it again
+		// when it publishes.
+		return folded, keepApprovalTx(ctx, tx, id, e.Version-1, folded.Version)
 	})
 }
 
@@ -1162,12 +1181,21 @@ func checkCover(ctx context.Context, q rowQuerier, id *uuid.UUID) error {
 	return nil
 }
 
-// WithDetails adds the cover and author an admin read shows.
+// WithDetails adds the cover, author and terms version an admin read of one
+// entry shows.
 func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 	list, err := s.listDetails(ctx, []Entry{e})
 	if err != nil {
 		return Entry{}, err
 	}
+	var termsVersion int
+	if err := s.pool.QueryRow(ctx, `SELECT terms_version FROM entries WHERE id = $1`, e.ID).Scan(&termsVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Entry{}, ErrNotFound
+		}
+		return Entry{}, err
+	}
+	list[0].TermsVersion = &termsVersion
 	return list[0], nil
 }
 

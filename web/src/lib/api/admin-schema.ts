@@ -452,7 +452,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an entry in review
-         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read; both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
          */
         post: operations["approveEntryReview"];
         delete?: never;
@@ -3324,6 +3324,8 @@ export interface components {
             review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
             /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
             review_note?: string;
+            /** @description Admin reads of one entry only (GET /entries/{id} and the entry a create or save returns): counts changes to the entry's terms. A reviewer sends it to approve as expected_terms_version. */
+            terms_version?: number;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
@@ -5686,7 +5688,7 @@ export interface operations {
                     /** @enum {string} */
                     action: "status" | "add_tag" | "set_author";
                     /**
-                     * @description With action status.
+                     * @description With action status. While require_approval is on, publishing or scheduling an entry needs a current approval, with no override; a refused entry's result has ok false and error "approval required".
                      * @enum {string}
                      */
                     status?: "draft" | "scheduled" | "published" | "private" | "trash";

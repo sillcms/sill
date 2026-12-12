@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,6 +50,30 @@ func (f gateFixture) overriddenBy(t *testing.T, id uuid.UUID) *uuid.UUID {
 		t.Fatal(err)
 	}
 	return by
+}
+
+func (f gateFixture) updatedBy(t *testing.T, id uuid.UUID) *uuid.UUID {
+	t.Helper()
+	var by *uuid.UUID
+	if err := f.pool.QueryRow(t.Context(), `SELECT updated_by FROM entries WHERE id = $1`, id).Scan(&by); err != nil {
+		t.Fatal(err)
+	}
+	return by
+}
+
+func (f gateFixture) bulk(t *testing.T, body map[string]any) []content.BulkResult {
+	t.Helper()
+	status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/entries/bulk", f.editor, body)
+	if status != http.StatusOK {
+		t.Fatalf("bulk %v: %d %s", body["action"], status, raw)
+	}
+	var out struct {
+		Results []content.BulkResult `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Results
 }
 
 func (f gateFixture) editorCount(t *testing.T, id uuid.UUID) int {
@@ -506,6 +531,10 @@ func TestRepublishLeavesReviewAlone(t *testing.T) {
 	if got := f.editorCount(t, e.ID); got != editors {
 		t.Fatalf("entry_review_editors rows = %d, want %d kept", got, editors)
 	}
+	// It is still a write, so the last republisher is recorded on the entry.
+	if by := f.updatedBy(t, e.ID); by == nil || *by != f.adminID {
+		t.Fatalf("updated_by after republish = %v, want the administrator", by)
+	}
 	if by := f.overriddenBy(t, e.ID); by != nil {
 		t.Fatalf("overridden_by = %v, want no override recorded", by)
 	}
@@ -596,4 +625,83 @@ func TestTermDeleteOutdatesApproval(t *testing.T) {
 	}
 	status, raw = f.setStatus(t, bulk.ID, f.editor, map[string]any{"status": "published"})
 	wantApprovalRequired(t, "publish after its tag was bulk deleted", status, raw)
+}
+
+// Scheduling a live entry whose working draft was approved folds the draft in
+// and keeps the approval, so the scheduler publishes it.
+func TestApprovalGateScheduleLiveEntryWithApprovedDraft(t *testing.T) {
+	f := newGateFixture(t)
+	e := f.livePost(t)
+	f.requireApproval(t, true)
+	f.saveTitle(t, e, f.author, "Approved draft")
+	f.submitAndApprove(t, e.ID)
+	if status, raw := f.setStatus(t, e.ID, f.editor, map[string]any{"status": "scheduled", "publish_at": time.Now().Add(time.Hour)}); status != http.StatusOK {
+		t.Fatalf("schedule: %d %s", status, raw)
+	}
+	if got := f.entry(t, e.ID).ReviewState; got != content.ReviewApproved {
+		t.Fatalf("review_state after scheduling = %q, want approved", got)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET publish_at = now() - interval '1 minute' WHERE id = $1`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	runScheduler(t, f)
+	got := f.entry(t, e.ID)
+	if got.Status != "published" || got.Title != "Approved draft" {
+		t.Fatalf("after the scheduler: status %q title %q, want published \"Approved draft\"", got.Status, got.Title)
+	}
+}
+
+// The admin entry detail reports terms_version, which a term change raises,
+// so a reviewer can send it to approve.
+func TestEntryDetailReportsTermsVersion(t *testing.T) {
+	f := newGateFixture(t)
+	e := f.draftPost(t, f.author)
+	before := f.entry(t, e.ID).TermsVersion
+	if before == nil {
+		t.Fatal("GET /entries/:id has no terms_version")
+	}
+	f.setTerms(t, e.ID, f.author, f.tag(t).ID)
+	if after := f.entry(t, e.ID).TermsVersion; after == nil || *after != *before+1 {
+		t.Fatalf("terms_version after a term change = %v, want %d", after, *before+1)
+	}
+}
+
+// Bulk status goes through the gate with no override.
+func TestBulkPublishNeedsApproval(t *testing.T) {
+	f := newGateFixture(t)
+	f.requireApproval(t, true)
+	approved, unapproved := f.draftPost(t, f.author), f.draftPost(t, f.author)
+	f.submitAndApprove(t, approved.ID)
+	results := f.bulk(t, map[string]any{"action": "status", "status": "published",
+		"override_approval": true, "ids": []uuid.UUID{approved.ID, unapproved.ID}})
+	if len(results) != 2 || !results[0].OK || results[1].OK || results[1].Error != "approval required" {
+		t.Fatalf("bulk publish results = %+v, want the approved entry ok and the other refused", results)
+	}
+	if got := f.entry(t, unapproved.ID).Status; got != "draft" {
+		t.Fatalf("unapproved entry status = %q, want draft", got)
+	}
+	if got := f.entry(t, approved.ID).Status; got != "published" {
+		t.Fatalf("approved entry status = %q, want published", got)
+	}
+}
+
+// Bulk add_tag changes the entry's term set, so it outdates the approval; an
+// entry that already had the tag keeps it.
+func TestBulkAddTagOutdatesApproval(t *testing.T) {
+	f := newGateFixture(t)
+	f.requireApproval(t, true)
+	tag := f.tag(t)
+	changed, tagged := f.draftPost(t, f.author), f.draftPost(t, f.author)
+	f.setTerms(t, tagged.ID, f.author, tag.ID)
+	f.submitAndApprove(t, changed.ID)
+	f.submitAndApprove(t, tagged.ID)
+	results := f.bulk(t, map[string]any{"action": "add_tag", "term_id": tag.ID, "ids": []uuid.UUID{changed.ID, tagged.ID}})
+	if len(results) != 2 || !results[0].OK || !results[1].OK {
+		t.Fatalf("bulk add_tag results = %+v, want both ok", results)
+	}
+	status, raw := f.setStatus(t, changed.ID, f.editor, map[string]any{"status": "published"})
+	wantApprovalRequired(t, "publish after bulk add_tag", status, raw)
+	if status, raw = f.setStatus(t, tagged.ID, f.editor, map[string]any{"status": "published"}); status != http.StatusOK {
+		t.Fatalf("publish an entry that already had the tag: %d %s", status, raw)
+	}
 }

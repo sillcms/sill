@@ -94,8 +94,8 @@ func (f reviewFixture) person(t *testing.T, role auth.Role) (uuid.UUID, string) 
 }
 
 // review sends a review request as the token's user. An approve goes through
-// the user's browser session, and sends the entry's current terms_version
-// unless body names one.
+// the user's browser session, and sends the terms_version the admin entry
+// detail reports unless body names one.
 func (f reviewFixture) review(t *testing.T, method, path, token string, body any) (int, content.Review, []byte) {
 	t.Helper()
 	var status int
@@ -132,12 +132,13 @@ func (f reviewFixture) approve(t *testing.T, path, token string, body any) (int,
 		out[k] = v
 	}
 	if _, ok := out["expected_terms_version"]; !ok {
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/entries/"), "/review/approve")
-		var tv int
-		if err := f.pool.QueryRow(t.Context(), `SELECT terms_version FROM entries WHERE id = $1`, id).Scan(&tv); err != nil {
-			t.Fatal(err)
+		// The reviewer reads it from the admin entry detail, as the admin does.
+		id := uuid.MustParse(strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/entries/"), "/review/approve"))
+		e := f.entry(t, id)
+		if e.TermsVersion == nil {
+			t.Fatalf("approve: GET /entries/%s has no terms_version", id)
 		}
-		out["expected_terms_version"] = tv
+		out["expected_terms_version"] = *e.TermsVersion
 	}
 	return f.sessionCall(t, http.MethodPost, path, token, out, nil)
 }
