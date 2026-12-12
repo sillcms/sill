@@ -74,15 +74,22 @@ func TestSetupChecklist(t *testing.T) {
 	var keys, links []string
 	for _, it := range fresh.Items {
 		keys = append(keys, it.Key)
-		links = append(links, it.Link)
+		link := "null"
+		if it.Link != nil {
+			link = *it.Link
+		}
+		links = append(links, link)
 	}
 	if want := []string{"site_address", "languages", "two_step", "invite", "analytics", "first_post"}; !slices.Equal(keys, want) {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
-	for _, link := range links {
-		if !strings.HasPrefix(link, "/") || strings.HasPrefix(link, "//") {
-			t.Errorf("link %q is not an admin path", link)
-		}
+	// Only steps with an admin screen today carry a link; the rest stay null
+	// until that screen lands.
+	if want := []string{"null", "null", "null", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
+		t.Fatalf("links = %v, want %v", links, want)
+	}
+	if _, raw := do(http.MethodGet, "/api/v1/admin/setup", adminToken); !strings.Contains(string(raw), `"link":null`) {
+		t.Fatalf("a step without a screen should send link null: %s", raw)
 	}
 	if got := doneKeys(fresh); len(got) != 0 || fresh.Complete || fresh.Dismissed {
 		t.Fatalf("fresh checklist done = %v complete = %v dismissed = %v, want nothing done", got, fresh.Complete, fresh.Dismissed)
@@ -144,5 +151,24 @@ func TestSetupLanguagesDoneOnceDismissed(t *testing.T) {
 	}
 	if got := doneKeys(setupChecklist(t, do, adminToken)); !slices.Equal(got, []string{"languages"}) {
 		t.Fatalf("done = %v, want [languages] on a one-language site after dismiss", got)
+	}
+}
+
+func TestSetupLanguagesNeedsActiveSecondLanguage(t *testing.T) {
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{}) })
+	onlyEnglish(t, pool)
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "de") })
+	do := func(method, path, token string) (int, []byte) { return request(t, app, method, path, token, "") }
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('de', 'de', false)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := doneKeys(setupChecklist(t, do, adminToken)); slices.Contains(got, "languages") {
+		t.Fatalf("done = %v, want no languages while the second language is inactive", got)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = true WHERE code = 'de'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := doneKeys(setupChecklist(t, do, adminToken)); !slices.Contains(got, "languages") {
+		t.Fatalf("done = %v, want languages once the second language is active", got)
 	}
 }

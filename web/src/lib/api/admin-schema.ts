@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * First-run setup checklist
-         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
          */
         get: operations["getSetupChecklist"];
         put?: never;
@@ -2819,8 +2819,8 @@ export interface components {
                 /** @enum {string} */
                 key: "site_address" | "languages" | "two_step" | "invite" | "analytics" | "first_post";
                 done: boolean;
-                /** @description Admin path of the screen that does the step, such as /settings or /security. */
-                link: string;
+                /** @description Admin path of the screen that does the step, such as /entries, or null while no admin screen does it yet. */
+                link: string | null;
             }[];
             complete: boolean;
             dismissed: boolean;

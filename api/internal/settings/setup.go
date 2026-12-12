@@ -14,11 +14,11 @@ type Setup struct {
 }
 
 // SetupItem is one checklist step. Link is the admin path of the screen that
-// does it.
+// does it, or nil while no admin screen does the step yet.
 type SetupItem struct {
-	Key  string `json:"key"`
-	Done bool   `json:"done"`
-	Link string `json:"link"`
+	Key  string  `json:"key"`
+	Done bool    `json:"done"`
+	Link *string `json:"link"`
 }
 
 // Setup reads the checklist for user. Every item is site-wide except
@@ -41,12 +41,12 @@ func (s *Store) Setup(ctx context.Context, user uuid.UUID) (Setup, error) {
 		return Setup{}, err
 	}
 	out := Setup{Dismissed: dismissed, Items: []SetupItem{
-		{Key: "site_address", Done: siteAddress, Link: "/settings"},
-		{Key: "languages", Done: languages || dismissed, Link: "/settings/languages"},
-		{Key: "two_step", Done: twoStep, Link: "/security"},
-		{Key: "invite", Done: invite, Link: "/users"},
-		{Key: "analytics", Done: analytics, Link: "/integrations"},
-		{Key: "first_post", Done: firstPost, Link: "/entries"},
+		{Key: "site_address", Done: siteAddress},
+		{Key: "languages", Done: languages || dismissed},
+		{Key: "two_step", Done: twoStep},
+		{Key: "invite", Done: invite, Link: new("/users?tab=invites")},
+		{Key: "analytics", Done: analytics},
+		{Key: "first_post", Done: firstPost, Link: new("/entries")},
 	}}
 	out.Complete = true
 	for _, it := range out.Items {
