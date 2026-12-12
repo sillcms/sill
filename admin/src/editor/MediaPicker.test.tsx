@@ -35,7 +35,15 @@ test('opening a folder puts focus on its crumb, the one marked as the current lo
 });
 
 test('a folder list still loading says so instead of looking empty', () => {
-  expect(render({ isPending: true, isError: false })).toContain('Loading folders…');
+  expect(render({ isPending: true, isError: false })).toContain(
+    '<p role="status" class="visually-hidden">Loading folders…</p>',
+  );
+});
+
+test('the status region stays in place once folders load, so screen readers announce the next change', () => {
+  expect(render({ isPending: false, isError: false, data: { data: [], total: 0 } })).toContain(
+    '<p role="status" class="visually-hidden"></p>',
+  );
 });
 
 test('a folder list that failed to load is announced as an alert', () => {

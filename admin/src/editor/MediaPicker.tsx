@@ -131,8 +131,13 @@ export function FolderNav({
           ))}
         </ol>
       </nav>
+      <p role="status" className="visually-hidden">
+        {folders.isPending ? 'Loading folders…' : ''}
+      </p>
       {folders.isPending ? (
-        <p className="ed-muted">Loading folders…</p>
+        <p className="ed-muted" aria-hidden="true">
+          Loading folders…
+        </p>
       ) : folders.isError ? (
         <p role="alert" className="ed-muted">
           Could not load folders.
