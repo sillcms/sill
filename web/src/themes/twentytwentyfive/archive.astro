@@ -79,8 +79,8 @@ const items = await Promise.all(posts.map(async (post) => {
   )}
   {(prev || next) && (
     <nav class="tt5-wide tt5-pagination" aria-label="Pagination">
-      {prev ? <a rel="prev" href={prev}><span aria-hidden="true">←</span> Newer posts</a> : <span></span>}
-      {next && <a rel="next" href={next}>Older posts <span aria-hidden="true">→</span></a>}
+      {prev ? <a rel="prev" href={prev}><span aria-hidden="true">←</span> Later</a> : <span></span>}
+      {next && <a rel="next" href={next}>Earlier <span aria-hidden="true">→</span></a>}
     </nav>
   )}
 </section>
