@@ -36,7 +36,7 @@ func TestInstanceStartedAfterPruneTreatsPrunedPurgeAsApplied(t *testing.T) {
 	}
 	record(purged)
 	record("entry:newer-" + suffix)
-	if _, err := deploy.PrunePurgeGenerations(ctx, pool, 1); err != nil {
+	if _, err := deploy.PrunePurgeGenerations(ctx, pool, 1, deploy.PurgeGenerationsBatch); err != nil {
 		t.Fatalf("prune: %v", err)
 	}
 	var exists bool
