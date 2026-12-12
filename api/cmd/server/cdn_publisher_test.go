@@ -8,13 +8,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/media"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
 
@@ -226,5 +232,95 @@ func TestCDNConnectionTestSendsOneUnusedItem(t *testing.T) {
 	}
 	if want := []string{"https://www.example.com/sill-connection-test/"}; !slices.Equal(got["files"], want) {
 		t.Fatalf("test body = %v, want files %v", got, want)
+	}
+}
+
+// deletedMediaTags deletes a stored image through the media store and returns
+// the tags its deletion left for the next publish.
+func deletedMediaTags(t *testing.T, pool *pgxpool.Pool, id uuid.UUID, key string) []string {
+	t.Helper()
+	driver, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Put(t.Context(), key, strings.NewReader("png"), 3, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',3,'','x','live')`, id, key); err != nil {
+		t.Fatal(err)
+	}
+	store := media.NewStore(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
+	if err := store.Delete(t.Context(), id, &auth.User{Role: auth.RoleAdministrator}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	rows, err := pool.Query(t.Context(), `DELETE FROM pending_publish_tags RETURNING tag`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tags
+}
+
+// purgeRecorder returns a CDN endpoint and the items its purges named under field.
+func purgeRecorder(t *testing.T, field string) (*httptest.Server, *[]string) {
+	t.Helper()
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string][]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		got = append(got, body[field]...)
+	}))
+	t.Cleanup(server.Close)
+	return server, &got
+}
+
+func TestCDNPublisherPurgesDeletedImageURLsInURLMode(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	key := "2026/12/" + id.String() + ".png"
+	tags := deletedMediaTags(t, pool, id, key)
+
+	server, got := purgeRecorder(t, "files")
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
+	}, pool, deploy.Settings{}, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	href := "%2Fmedia%2F2026%2F12%2F" + id.String() + ".png"
+	want := []string{"https://www.example.com/media/" + key}
+	for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+		want = append(want, "https://www.example.com/_image/?href="+href+"&w="+w+"&q=85&f=webp")
+	}
+	for _, u := range want {
+		if !slices.Contains(*got, u) {
+			t.Errorf("purge of tags %v is missing %s; purged %v", tags, u, *got)
+		}
+	}
+}
+
+func TestCDNPublisherTagModeIgnoresMediaFileTags(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	tags := deletedMediaTags(t, pool, id, "2026/12/"+id.String()+".png")
+
+	server, got := purgeRecorder(t, "tags")
+	list := newPublishers(config.Config{
+		Publishers:  []string{"cache", "cdn"},
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags",
+	}, pool, deploy.Settings{}, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	slices.Sort(*got)
+	if want := []string{"every-publish", "media:" + id.String(), "public-api"}; !slices.Equal(*got, want) {
+		t.Fatalf("purged tags = %v, want %v", *got, want)
 	}
 }

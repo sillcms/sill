@@ -256,14 +256,18 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
+| `media:<id>`, `media-file:<key>` | the file's `/media/` URL and its `/_image/` copy at each of the eight widths, written as the site links them |
 
-Media, public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+A `media:<id>` tag finds the file only while the media item exists, so deleting one also publishes
+`media-file:<key>` with the file's storage key. No response carries that tag, and a CDN that purges by
+tag is never sent it. A deploy webhook receives it with the other tags. Copies linked under
+`MEDIA_PUBLIC_URL` rather than `/media/` are not purged by URL.
+
+Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
 URLs are worked out after the term is gone; a term's old archive address after a slug change is not
-purged either. Media files and `/_image/` variants carry `max-age=31536000` and no `s-maxage`, so
-they may stay in the CDN for up to a year unless `CDN_PURGE_ALL_URL` is set and a publish sends a
-full purge.
+purged either.
 
 A publish can expand to many URLs: every page shows the language's navigation, so publishing or
 unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands

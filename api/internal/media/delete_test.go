@@ -91,7 +91,7 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 		t.Fatal("the object was not deleted")
 	}
 	calls := notify.Calls()
-	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) {
-		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media purge after", calls, purgesBefore)
+	if len(calls) <= purgesBefore || !slices.Contains(calls[len(calls)-1], "media:"+id.String()) || !slices.Contains(calls[len(calls)-1], FileTagPrefix+"2026/12/a.png") {
+		t.Fatalf("purges = %v, %d of them before the object was deleted; want a media and media-file purge after", calls, purgesBefore)
 	}
 }

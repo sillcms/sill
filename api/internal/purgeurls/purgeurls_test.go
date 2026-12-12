@@ -173,3 +173,25 @@ func TestExpandSkipsTagsWithoutURLs(t *testing.T) {
 		t.Fatalf("Expand = %v, want no URLs", got)
 	}
 }
+
+func TestExpandMediaTagsGiveFileAndResizedImageURLs(t *testing.T) {
+	f := setup(t)
+	live, gone := uuid.New(), uuid.New()
+	liveKey := "2026/12/" + live.String() + ".png"
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',1,'','x','live')`, live, liveKey); err != nil {
+		t.Fatal(err)
+	}
+	goneKey := "2026/11/" + uuid.NewString() + "/" + gone.String() + ".jpg"
+	got := expand(t, f, "media:"+live.String(), "media:"+gone.String(), "media-file:"+goneKey, "entry:"+f.about.String())
+	for _, key := range []string{liveKey, goneKey} {
+		href := strings.ReplaceAll("/media/"+key, "/", "%2F")
+		want := []string{"/media/" + key}
+		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=webp")
+		}
+		checkPaths(t, got, want, nil)
+	}
+	if n := len(got); n != 2*9+2 {
+		t.Fatalf("Expand gave %d URLs, want 2 files with 8 copies each and the entry page with its mirror: %v", n, got)
+	}
+}

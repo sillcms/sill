@@ -12,7 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/sitecache"
 )
 
 // agentIndexes carry list:post and list:page of every language.
@@ -46,22 +48,34 @@ type expansion struct {
 // tags: entry and group tags give the entry pages and their markdown mirrors,
 // term tags the term archive and the pages of its published entries, list tags
 // the blog, feed, sitemaps, term archives and agent indexes, lang tags every
-// page of the language, and site every page of the site. Tags with no URL form
-// (media, public API, redirects) are skipped. The pages of entry and group
-// tags come first, then term archives and the entries of those terms, and the
-// language- and site-wide fill last, so a
+// page of the language, and site every page of the site. Media and media-file
+// tags give the file's /media/ URL and every resized copy the site can link;
+// a media tag finds the file only while its row is live. Tags with no URL form
+// (public API, redirects) are skipped. Media files come first, then the pages
+// of entry and group tags, then term archives and the entries of those terms,
+// and the language- and site-wide fill last, so a
 // caller that caps the list cuts the broad part. Archives list one page past
 // their current count, so a list that just lost an entry also purges the page
 // it no longer fills; purging a missing page is harmless.
 func Expand(ctx context.Context, q redirects.Querier, base string, tags []string) ([]string, error) {
-	var entryIDs, groupIDs, termIDs []uuid.UUID
-	var listLangs, pageListLangs, fullLangs []string
+	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
+	var listLangs, pageListLangs, fullLangs, mediaKeys []string
 	site := false
 	for _, tag := range tags {
+		if key, ok := strings.CutPrefix(tag, media.FileTagPrefix); ok {
+			if key != "" {
+				mediaKeys = append(mediaKeys, key)
+			}
+			continue
+		}
 		kind, value, _ := strings.Cut(tag, ":")
 		switch kind {
 		case "site":
 			site = true
+		case "media":
+			if id, err := uuid.Parse(value); err == nil {
+				mediaIDs = append(mediaIDs, id)
+			}
 		case "entry", "group", "term":
 			id, err := uuid.Parse(value)
 			if err != nil {
@@ -88,6 +102,9 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 	}
 	x := &expansion{q: q, seen: map[string]bool{}}
 	if err := x.load(ctx); err != nil {
+		return nil, err
+	}
+	if err := x.media(ctx, mediaIDs, mediaKeys); err != nil {
 		return nil, err
 	}
 	if err := x.entries(ctx, entryIDs, groupIDs, nil, nil); err != nil {
@@ -309,6 +326,27 @@ func (x *expansion) entries(ctx context.Context, ids, groups, terms []uuid.UUID,
 		return fmt.Errorf("load entry redirects: %w", err)
 	}
 	x.add(sources...)
+	return nil
+}
+
+// media adds the file and resized-image URLs of the given media items and of
+// the given storage keys.
+func (x *expansion) media(ctx context.Context, ids []uuid.UUID, keys []string) error {
+	if len(ids) > 0 {
+		rows, err := x.q.Query(ctx, `SELECT storage_key FROM media WHERE id = ANY($1) AND status = 'live' ORDER BY storage_key`, ids)
+		if err != nil {
+			return fmt.Errorf("load media keys: %w", err)
+		}
+		live, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("load media keys: %w", err)
+		}
+		keys = append(keys, live...)
+	}
+	for _, key := range keys {
+		x.add("/media/" + key)
+		x.add(sitecache.ImagePaths(key)...)
+	}
 	return nil
 }
 
