@@ -409,6 +409,14 @@ func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.U
 	return err
 }
 
+// editorID is u's id, or nil for an internal caller, recorded as nobody.
+func editorID(u *auth.User) *uuid.UUID {
+	if u == nil {
+		return nil
+	}
+	return &u.ID
+}
+
 // recordPublisherTx records u as who made the entry's current content live.
 func recordPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
 	if u == nil {
@@ -609,10 +617,12 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, editor *auth.U
 			translation_status = CASE WHEN $10 = '' THEN translation_status ELSE $10 END,
 			source_changed = CASE WHEN $10 = 'done' THEN false ELSE source_changed END,
 			cover_media_id = $11, excerpt = $12, author_id = coalesce($13, author_id),
+			scheduled_by = CASE WHEN status = 'scheduled' AND $8::timestamptz IS DISTINCT FROM publish_at
+				AND $8::timestamptz IS NOT NULL THEN $14 ELSE scheduled_by END,
 			version = version + 1, updated_at = now()
 			WHERE id = $1 AND ($9 = 0 OR version = $9) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, in.PublishAt, opts.IfVersion, in.TranslationStatus,
-			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID))
+			in.CoverMediaID.ID, *in.Excerpt, in.AuthorID, editorID(editor)))
 		if errors.Is(err, ErrNotFound) {
 			return Entry{}, staleOrMissingTx(ctx, tx, id)
 		}

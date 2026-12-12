@@ -193,3 +193,82 @@ func TestRevisionCarriesNoteAndActorType(t *testing.T) {
 		t.Errorf("GetRevision = note %q, actor %q, name %q", full.Note, full.ActorType, full.AuthorName)
 	}
 }
+
+func TestRescheduleBySaveRecordsTheNewScheduler(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	alice := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	bob := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	in := validInput("audit-reschedule", "en")
+	created, err := store.Create(ctx, in, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetStatusAs(ctx, created.ID, "scheduled", new(time.Now().Add(time.Hour)), alice); err != nil {
+		t.Fatal(err)
+	}
+	scheduledBy := func() uuid.UUID {
+		t.Helper()
+		var id *uuid.UUID
+		if err := pool.QueryRow(ctx, `SELECT scheduled_by FROM entries WHERE id = $1`, created.ID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if id == nil {
+			return uuid.Nil
+		}
+		return *id
+	}
+
+	in.Title = "Edited without moving the schedule"
+	if _, err := store.Update(ctx, created.ID, in, bob); err != nil {
+		t.Fatal(err)
+	}
+	if got := scheduledBy(); got != alice.ID {
+		t.Errorf("scheduled_by after an edit that keeps publish_at = %s, want %s", got, alice.ID)
+	}
+
+	in.PublishAt = new(time.Now().Add(2 * time.Hour))
+	if _, err := store.Update(ctx, created.ID, in, bob); err != nil {
+		t.Fatal(err)
+	}
+	if got := scheduledBy(); got != bob.ID {
+		t.Errorf("scheduled_by after a reschedule by save = %s, want %s", got, bob.ID)
+	}
+}
+
+func TestApplyDueDraftKeepsTheSchedulingAgent(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	ctx := t.Context()
+	dana := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	agent := &auth.User{ID: dana.ID, Role: auth.RoleEditor, Agent: "Claude"}
+	live, in := publishedEntry(t, store, dana, "audit-agent-draft")
+	in.Title = "Agent correction"
+	if _, err := store.Save(ctx, live.ID, in, dana, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ScheduleDraft(ctx, live.ID, time.Now().Add(time.Hour), agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entry_drafts SET publish_at = now() - interval '1 minute' WHERE entry_id = $1`, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyDueDraft(ctx, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	e, err := store.WithAudit(ctx, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.UpdatedBy == nil || e.UpdatedBy.Agent != "Claude" {
+		t.Errorf("updated_by = %+v, want agent Claude", e.UpdatedBy)
+	}
+	list, err := store.ListRevisions(ctx, live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) == 0 || list[0].ActorType != content.ActorAgent {
+		t.Fatalf("latest revision = %+v, want actor_type agent", list)
+	}
+}

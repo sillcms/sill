@@ -30,8 +30,8 @@ func (s *Store) ScheduleDraft(ctx context.Context, id uuid.UUID, publishAt time.
 		userID := u.ID
 		scheduledBy := &userID
 		if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET publish_at = $2, scheduled_version = $3,
-			scheduled_by = $4, needs_review = false, needs_review_reason = NULL
-			WHERE entry_id = $1`, id, publishAt, version, scheduledBy); err != nil {
+			scheduled_by = $4, scheduled_by_agent = $5, needs_review = false, needs_review_reason = NULL
+			WHERE entry_id = $1`, id, publishAt, version, scheduledBy, u.Agent); err != nil {
 			return Entry{}, err
 		}
 		e, err := bumpVersionTx(ctx, tx, id)
@@ -55,7 +55,7 @@ func (s *Store) CancelScheduledDraft(ctx context.Context, id uuid.UUID, u *auth.
 			return Entry{}, ErrNoScheduledChange
 		}
 		if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET publish_at = NULL, scheduled_version = NULL,
-			scheduled_by = NULL, needs_review = false, needs_review_reason = NULL
+			scheduled_by = NULL, scheduled_by_agent = '', needs_review = false, needs_review_reason = NULL
 			WHERE entry_id = $1`, id); err != nil {
 			return Entry{}, err
 		}
@@ -133,7 +133,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 		if d.scheduledVersion == nil || *d.scheduledVersion != before.Version {
 			return markNeedsReview("the entry changed after the change was scheduled")
 		}
-		scheduler, err := scheduledUserTx(ctx, tx, d.scheduledBy)
+		scheduler, err := scheduledUserTx(ctx, tx, id, d.scheduledBy)
 		if err != nil {
 			return err
 		}
@@ -192,14 +192,18 @@ func copyInt(v *int) *int {
 	return &copy
 }
 
-func scheduledUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User, error) {
+// scheduledUserTx loads the user who scheduled entryID's draft, with the agent
+// they scheduled it through, or nil when that user is gone or deactivated.
+func scheduledUserTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, id *uuid.UUID) (*auth.User, error) {
 	if id == nil {
 		return nil, nil
 	}
 	var u auth.User
 	var role string
-	err := tx.QueryRow(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, *id).
-		Scan(&u.ID, &role, &u.PublishingWithdrawn)
+	err := tx.QueryRow(ctx, `SELECT u.id, u.role, NOT u.can_publish, d.scheduled_by_agent
+		FROM users u, entry_drafts d
+		WHERE u.id = $1 AND u.deactivated_at IS NULL AND d.entry_id = $2`, *id, entryID).
+		Scan(&u.ID, &role, &u.PublishingWithdrawn, &u.Agent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
