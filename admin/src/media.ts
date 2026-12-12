@@ -5,6 +5,7 @@ import { api, ApiError, type Fetcher } from './api';
 export type Media = components['schemas']['Media'];
 export type MediaDetail = components['schemas']['MediaDetail'];
 export type MediaUse = components['schemas']['MediaUse'];
+export type MediaFolder = components['schemas']['MediaFolder'];
 export type MediaText = components['schemas']['MediaText'];
 export type MediaUsage = operations['getMediaUsage']['responses'][200]['content']['application/json'];
 type SignedUpload = components['schemas']['SignedUpload'];
@@ -20,6 +21,8 @@ export type MediaFilters = {
   type?: MediaKind | undefined;
   missingAlt?: boolean | undefined;
   lang?: string | undefined;
+  // A folder id lists that folder's files only; absent lists every folder.
+  folderId?: string | undefined;
 };
 
 export const mediaKeys = {
@@ -29,6 +32,7 @@ export const mediaKeys = {
   detail: (id: string) => [...mediaKeys.all, 'detail', id] as const,
   usage: (id: string) => [...mediaKeys.all, 'usage', id] as const,
   text: (id: string, lang: string) => [...mediaKeys.all, 'text', id, lang] as const,
+  folders: (parentId: string | null) => [...mediaKeys.all, 'folders', parentId] as const,
 };
 
 export function mediaListPath(filters: MediaFilters): string {
@@ -37,6 +41,7 @@ export function mediaListPath(filters: MediaFilters): string {
   if (filters.type) q.set('type', filters.type);
   if (filters.missingAlt) q.set('missing_alt', 'true');
   if (filters.lang) q.set('lang', filters.lang);
+  if (filters.folderId) q.set('folder_id', filters.folderId);
   return `/media?${q}`;
 }
 
@@ -44,6 +49,19 @@ export const mediaListQuery = (filters: MediaFilters, fetcher: Fetcher = fetch) 
   queryOptions({
     queryKey: mediaKeys.list(filters),
     queryFn: ({ signal }) => api<MediaPage>(mediaListPath(filters), { signal }, fetcher),
+  });
+
+// mediaFoldersQuery lists the folders directly under parentId, or the top-level
+// folders when parentId is null, up to the API's page cap of 100.
+export const mediaFoldersQuery = (parentId: string | null, fetcher: Fetcher = fetch) =>
+  queryOptions({
+    queryKey: mediaKeys.folders(parentId),
+    queryFn: ({ signal }) =>
+      api<{ data: MediaFolder[]; total: number }>(
+        `/media/folders?${new URLSearchParams({ limit: '100', parent_id: parentId ?? 'root' })}`,
+        { signal },
+        fetcher,
+      ),
   });
 
 export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>

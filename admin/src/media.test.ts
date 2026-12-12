@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
+import { type Media, mediaFoldersQuery, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -129,4 +129,23 @@ test('saveMediaText puts alt text and caption in the content language', async ()
   });
   expect((await saveMediaText('m1', 'fr', { alt: 'Un bateau', caption: '' }, fetcher)).alt).toBe('Un bateau');
   expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'Un bateau', caption: '' });
+});
+
+test('the list sends the open folder with the search', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=0&q=team&folder_id=f1': json(200, { data: [], total: 0, total_bytes: 0 }),
+  });
+  await new QueryClient().fetchQuery(mediaListQuery({ page: 1, q: 'team', folderId: 'f1' }, fetcher));
+  expect(calls).toHaveLength(1);
+});
+
+test('folders list the top level as root and a folder by its id', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root': json(200, { data: [], total: 0 }),
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=f1': json(200, { data: [], total: 0 }),
+  });
+  const client = new QueryClient();
+  await client.fetchQuery(mediaFoldersQuery(null, fetcher));
+  await client.fetchQuery(mediaFoldersQuery('f1', fetcher));
+  expect(calls).toHaveLength(2);
 });

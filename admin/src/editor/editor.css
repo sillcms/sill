@@ -725,6 +725,74 @@
   white-space: nowrap;
 }
 
+.ed-picker-crumbs ol,
+.ed-picker-folders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-picker-crumbs li,
+.ed-picker-folders li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ed-picker-crumbs li + li::before {
+  content: '/' / '';
+  margin-inline-end: 6px;
+  color: var(--mut);
+}
+
+.ed-picker-crumbs button,
+.ed-picker-folders button {
+  height: auto;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--sub);
+  font: inherit;
+  font-size: var(--text-sm);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ed-picker-crumbs button {
+  padding: 2px 4px;
+  text-decoration: underline;
+}
+
+.ed-picker-crumbs button[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ed-picker-folders button {
+  padding: 4px 10px;
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ed-picker-folders button:hover {
+  background: var(--muted);
+}
+
+.ed-picker-crumbs button:focus-visible,
+.ed-picker-folders button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 /* Phone, after Editor-Phone */
 @media (max-width: 767px) {
   .shell:has(.ed) :is(.shell-menu, .shell-title, .shell-bell, .shell-lang, .shell-status) {

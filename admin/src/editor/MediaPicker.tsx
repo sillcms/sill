@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { type Media, mediaListQuery } from '../media';
+import { type Media, type MediaFolder, mediaFoldersQuery, mediaListQuery } from '../media';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Field';
 import { Dialog, DialogClose } from '../ui/Overlay';
+
+type Crumb = Pick<MediaFolder, 'id' | 'name'>;
 
 // Picks one uploaded image. Uploading stays on the Media screen.
 export function MediaPicker({
@@ -18,8 +20,17 @@ export function MediaPicker({
   onPick: (media: Media) => void;
 }) {
   const [q, setQ] = useState('');
-  const list = useQuery({ ...mediaListQuery({ page: 1, q: q.trim() || undefined }), enabled: open });
+  // The open folder is the last crumb; an empty path is "All files", which
+  // lists images from every folder.
+  const [path, setPath] = useState<Crumb[]>([]);
+  const current = path.at(-1);
+  const list = useQuery({
+    ...mediaListQuery({ page: 1, q: q.trim() || undefined, folderId: current?.id }),
+    enabled: open,
+  });
+  const folders = useQuery({ ...mediaFoldersQuery(current?.id ?? null), enabled: open });
   const images = (list.data?.data ?? []).filter((m) => m.mime.startsWith('image/'));
+  const subfolders = folders.data?.data ?? [];
 
   return (
     <Dialog
@@ -34,7 +45,13 @@ export function MediaPicker({
         </DialogClose>
       }
     >
-      <Input aria-label="Search media" placeholder="Search file name" value={q} onChange={(e) => setQ(e.target.value)} />
+      <FolderNav path={path} subfolders={subfolders} onOpen={setPath} />
+      <Input
+        aria-label={current ? `Search ${current.name}` : 'Search media'}
+        placeholder="Search file name"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
       {list.isPending ? (
         <p className="ed-muted">Loading…</p>
       ) : list.isError ? (
@@ -42,7 +59,9 @@ export function MediaPicker({
           Could not load media.
         </p>
       ) : images.length === 0 ? (
-        <p className="ed-muted">{q ? 'No images match.' : 'No images yet. Upload them on the Media screen.'}</p>
+        <p className="ed-muted">
+          {q ? 'No images match.' : current ? 'No images in this folder.' : 'No images yet. Upload them on the Media screen.'}
+        </p>
       ) : (
         <ul className="ed-media-grid">
           {images.map((m) => (
@@ -63,5 +82,53 @@ export function MediaPicker({
         </ul>
       )}
     </Dialog>
+  );
+}
+
+// FolderNav shows the path to the open folder and the folders inside it.
+function FolderNav({
+  path,
+  subfolders,
+  onOpen,
+}: {
+  path: Crumb[];
+  subfolders: MediaFolder[];
+  onOpen: (path: Crumb[]) => void;
+}) {
+  const current = path.at(-1);
+  return (
+    <>
+      <nav aria-label="Folder path" className="ed-picker-crumbs">
+        <ol>
+          <li>
+            <button type="button" aria-current={path.length === 0 ? 'location' : undefined} onClick={() => onOpen([])}>
+              All files
+            </button>
+          </li>
+          {path.map((crumb, i) => (
+            <li key={crumb.id}>
+              <button
+                type="button"
+                aria-current={i === path.length - 1 ? 'location' : undefined}
+                onClick={() => onOpen(path.slice(0, i + 1))}
+              >
+                {crumb.name}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </nav>
+      {subfolders.length > 0 && (
+        <ul className="ed-picker-folders" aria-label={current ? `Folders in ${current.name}` : 'Folders'}>
+          {subfolders.map((f) => (
+            <li key={f.id}>
+              <button type="button" onClick={() => onOpen([...path, { id: f.id, name: f.name }])}>
+                {f.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
