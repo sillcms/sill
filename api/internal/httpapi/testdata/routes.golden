@@ -164,6 +164,9 @@ POST /api/v1/admin/exports 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
 POST /api/v1/admin/entries/:id/status 2
+POST /api/v1/admin/entries/:id/review 2
+POST /api/v1/admin/entries/:id/review/approve 2
+POST /api/v1/admin/entries/:id/review/request-changes 2
 POST /api/v1/admin/deploys 3
 POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2
@@ -222,6 +225,7 @@ DELETE /api/v1/admin/backups/:id 2
 DELETE /api/v1/admin/webhooks/:id 2
 DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
+DELETE /api/v1/admin/entries/:id/review 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
 DELETE /api/v1/admin/invites/:id 2

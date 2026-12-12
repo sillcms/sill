@@ -105,6 +105,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.ImportedHTML = &imported
 		}
+		f.ReviewState = c.Query("review_state")
 		if raw := c.Query("assignee"); raw != "" {
 			assignee, err := uuid.Parse(raw)
 			if err != nil {

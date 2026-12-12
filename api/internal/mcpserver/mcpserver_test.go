@@ -46,7 +46,7 @@ func TestToolsListAnnotations(t *testing.T) {
 		"get_menu": true, "list_redirects": true, "list_media": true, "list_revisions": true,
 		"search_entries": true,
 	}
-	additive := map[string]bool{"create_entry": true, "create_redirect": true}
+	additive := map[string]bool{"create_entry": true, "create_redirect": true, "submit_entry_for_review": true}
 	destructive := map[string]bool{
 		"update_entry": true, "publish_entry": true, "unpublish_entry": true,
 		"set_entry_terms": true, "restore_revision": true, "publish_entry_draft": true,

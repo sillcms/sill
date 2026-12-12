@@ -64,6 +64,23 @@ func lockAssignableEntryTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u 
 	return authorID, status, nil
 }
 
+// checkAssigneeTx returns a ValidationError on field unless userID is an
+// active user who may edit an entry with this author and status.
+func checkAssigneeTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, field, role string, authorID *uuid.UUID, status string) error {
+	u := auth.User{ID: userID}
+	err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, userID).Scan(&u.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ValidationError{Msg: "unknown " + role, Field: field}
+	}
+	if err != nil {
+		return err
+	}
+	if !auth.CanEditEntry(&u, authorID, status) {
+		return ValidationError{Msg: "the " + role + " cannot edit this entry", Field: field}
+	}
+	return nil
+}
+
 // Assign sets the entry's editor, reviewer and due date, replacing any
 // earlier assignment. The caller and each assignee must be users who may edit
 // the entry.
@@ -81,16 +98,8 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 			if who.id == nil {
 				continue
 			}
-			u := auth.User{ID: *who.id}
-			err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, *who.id).Scan(&u.Role)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return Assignment{}, ValidationError{Msg: "unknown " + who.role, Field: who.field}
-			}
-			if err != nil {
+			if err := checkAssigneeTx(ctx, tx, *who.id, who.field, who.role, authorID, status); err != nil {
 				return Assignment{}, err
-			}
-			if !auth.CanEditEntry(&u, authorID, status) {
-				return Assignment{}, ValidationError{Msg: "the " + who.role + " cannot edit this entry", Field: who.field}
 			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO entry_assignments (entry_id, editor_id, reviewer_id, due_at, assigned_by)
@@ -105,10 +114,16 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 }
 
 // Unassign removes userID from the entry's editor and reviewer roles. The
-// caller must be a user who may edit the entry.
+// caller must be a user who may edit the entry. Removing the reviewer of an
+// entry in review returns it to draft, recording by as who ended the round.
 func (s *Store) Unassign(ctx context.Context, entryID, userID uuid.UUID, by *auth.User) (Assignment, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Assignment, error) {
 		if _, _, err := lockAssignableEntryTx(ctx, tx, entryID, by); err != nil {
+			return Assignment{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE entry_reviews r SET state = 'draft', note = '', reset_by = $3, reset_at = now(), updated_at = now()
+			FROM entry_assignments a
+			WHERE r.entry_id = $1 AND a.entry_id = $1 AND a.reviewer_id = $2 AND r.state = 'in_review'`, entryID, userID, by.ID); err != nil {
 			return Assignment{}, err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE entry_assignments

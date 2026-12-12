@@ -4,6 +4,7 @@ DELETE /api/v1/admin/entries/:id/assignees/:userId none=401 administrator=passed
 DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/entries/:id/review none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/invites/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -111,6 +112,9 @@ POST /api/v1/admin/entries none=401 administrator=passed author=passed contribut
 POST /api/v1/admin/entries/:id/draft/publish none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/approve none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/request-changes none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/translation/up-to-date none=401 administrator=passed author=passed contributor=passed editor=passed

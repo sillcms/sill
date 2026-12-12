@@ -73,6 +73,12 @@ type publishDraftInput struct {
 	ExpectedVersion int    `json:"expected_version,omitempty"`
 }
 
+type submitReviewInput struct {
+	ID         string `json:"id"`
+	ReviewerID string `json:"reviewer_id,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
 type setEntryTermsInput struct {
 	ID      string      `json:"id"`
 	TermIDs []uuid.UUID `json:"term_ids"`
@@ -275,6 +281,27 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 				version = current.Version
 			}
 			return d.Store.PublishDraft(ctx, id, version, u)
+		})
+
+	addTool(server, &tools, "submit_entry_for_review", "Send an entry, or a published entry's working draft, for editorial review, optionally naming the reviewer. Does not change the public site.", submitReviewSchema, additive,
+		func(ctx context.Context, req *mcp.CallToolRequest, in submitReviewInput) (content.Review, error) {
+			u, err := requireCapability(req, auth.CapEntriesEditOwn)
+			if err != nil {
+				return content.Review{}, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return content.Review{}, err
+			}
+			review := content.ReviewInput{Note: in.Note}
+			if in.ReviewerID != "" {
+				reviewer, err := parseUUID(in.ReviewerID)
+				if err != nil {
+					return content.Review{}, err
+				}
+				review.ReviewerID = &reviewer
+			}
+			return d.Store.SubmitForReview(ctx, id, review, u)
 		})
 
 	addTool(server, &tools, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, destructive,
@@ -548,6 +575,12 @@ var updateEntrySchema = schema(map[string]any{
 var publishDraftSchema = schema(map[string]any{
 	"id":               idStringSchema("entry id"),
 	"expected_version": map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
+}, "id")
+
+var submitReviewSchema = schema(map[string]any{
+	"id":          idStringSchema("entry id"),
+	"reviewer_id": idStringSchema("optional user id of the reviewer; they must be able to edit the entry"),
+	"note":        stringSchema("optional note for the reviewer"),
 }, "id")
 
 var setEntryTermsSchema = schema(map[string]any{

@@ -327,7 +327,7 @@
         "tags": [
           "entries"
         ],
-        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.",
+        "description": "Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -401,6 +401,12 @@
               "format": "uuid"
             },
             "description": "Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422"
+          },
+          {
+            "name": "review_state",
+            "in": "query",
+            "schema": {"type": "string", "enum": ["draft", "in_review", "changes_requested", "approved", "approval_outdated"]},
+            "description": "Lists only entries in this review state; any other value is a 422"
           },
           {
             "name": "author",
@@ -1173,7 +1179,7 @@
         "operationId": "unassignEntry",
         "summary": "Remove a user from an entry's editor and reviewer roles",
         "tags": ["entries"],
-        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.",
+        "description": "Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry in review returns it to draft and records who did it on the review.",
         "parameters": [
           {"$ref": "#/components/parameters/Id"},
           {"name": "userId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
@@ -1189,6 +1195,118 @@
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review": {
+      "post": {
+        "operationId": "submitEntryForReview",
+        "summary": "Send an entry for review",
+        "tags": ["entries"],
+        "description": "Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReviewInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Review"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "operationId": "withdrawEntryReview",
+        "summary": "Withdraw an entry from review",
+        "tags": ["entries"],
+        "description": "Returns the entry to draft. Only the user who submitted the round or a user with entries:edit_any may (403 otherwise). 409 when no round is open.",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Review"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review/approve": {
+      "post": {
+        "operationId": "approveEntryReview",
+        "summary": "Approve an entry in review",
+        "tags": ["entries"],
+        "description": "Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any; the user who submitted the round never may (403). 409 when no round is open or changes were requested. A later save to the entry reports the approval as approval_outdated until someone approves again. Publishing ignores review state until the Require approval setting (#364).",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["expected_version"], "properties": {"expected_version": {"type": "integer", "minimum": 1}}}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Review"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review/request-changes": {
+      "post": {
+        "operationId": "requestEntryChanges",
+        "summary": "Request changes to an entry in review",
+        "tags": ["entries"],
+        "description": "Sends the entry back to its submitter with a required note (422 without one). Who may is as for approve (403 otherwise); 409 when no round is open or changes were already requested.",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["note"], "properties": {"note": {"type": "string", "maxLength": 2000}}}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["data"], "properties": {"data": {"$ref": "#/components/schemas/Review"}}}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "500": {"$ref": "#/components/responses/InternalError"}
@@ -11733,6 +11851,15 @@
             "format": "date-time",
             "description": "Admin list reads only, present when the entry's assignment has a due date."
           },
+          "review_state": {
+            "type": "string",
+            "enum": ["draft", "in_review", "changes_requested", "approved", "approval_outdated"],
+            "description": "Admin reads only. approval_outdated is an approval of an earlier version of the entry. Public routes never return it."
+          },
+          "review_note": {
+            "type": "string",
+            "description": "Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested."
+          },
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TermSummary"},
@@ -11881,6 +12008,32 @@
           "updated_at": {"type": "string", "format": "date-time"}
         },
         "required": ["entry_id", "editor_id", "editor_name", "reviewer_id", "reviewer_name", "due_at", "assigned_by", "created_at", "updated_at"]
+      },
+      "Review": {
+        "type": "object",
+        "properties": {
+          "entry_id": {"type": "string", "format": "uuid"},
+          "review_state": {"type": "string", "enum": ["draft", "in_review", "changes_requested", "approved", "approval_outdated"]},
+          "review_note": {"type": "string"},
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "reviewer_name": {"type": ["string", "null"]},
+          "submitted_by": {"type": ["string", "null"], "format": "uuid"},
+          "submitted_at": {"type": ["string", "null"], "format": "date-time"},
+          "decided_by": {"type": ["string", "null"], "format": "uuid", "description": "Who last approved or requested changes"},
+          "decided_at": {"type": ["string", "null"], "format": "date-time"},
+          "approved_version": {"type": ["integer", "null"], "description": "The entry version the approval covers"},
+          "reset_by": {"type": ["string", "null"], "format": "uuid", "description": "Who ended the last round: withdrew it, removed the reviewer or published the entry"},
+          "reset_at": {"type": ["string", "null"], "format": "date-time"},
+          "version": {"type": "integer", "description": "The entry's current version"}
+        },
+        "required": ["entry_id", "review_state", "review_note", "reviewer_id", "reviewer_name", "submitted_by", "submitted_at", "decided_by", "decided_at", "approved_version", "reset_by", "reset_at", "version"]
+      },
+      "ReviewInput": {
+        "type": "object",
+        "properties": {
+          "reviewer_id": {"type": ["string", "null"], "format": "uuid"},
+          "note": {"type": "string", "maxLength": 2000}
+        }
       },
       "AssignmentInput": {
         "type": "object",
