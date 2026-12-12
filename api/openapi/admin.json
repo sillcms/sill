@@ -209,6 +209,84 @@
         }
       }
     },
+    "/api/v1/admin/setup": {
+      "get": {
+        "operationId": "getSetupChecklist",
+        "summary": "First-run setup checklist",
+        "description": "Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SetupChecklist"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/setup/dismiss": {
+      "post": {
+        "operationId": "dismissSetupChecklist",
+        "summary": "Hide the setup checklist for the site",
+        "description": "Sets dismissed for every user and returns the checklist. Dismissing again keeps the first time. Requires settings:manage (administrators).",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "Dismissed; the caller's checklist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SetupChecklist"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/.well-known/oauth-protected-resource": {
       "get": {
         "operationId": "getOAuthProtectedResourceMetadata",
@@ -11491,6 +11569,53 @@
       }
     },
     "schemas": {
+      "SetupChecklist": {
+        "type": "object",
+        "required": [
+          "items",
+          "complete",
+          "dismissed"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "done",
+                "link"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "site_address",
+                    "languages",
+                    "two_step",
+                    "invite",
+                    "analytics",
+                    "first_post"
+                  ]
+                },
+                "done": {
+                  "type": "boolean"
+                },
+                "link": {
+                  "type": ["string", "null"],
+                  "description": "Admin path of the screen that does the step, such as /entries, or null while no admin screen does it yet."
+                }
+              }
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "dismissed": {
+            "type": "boolean"
+          }
+        }
+      },
       "HealthCheck": {
         "type": "object",
         "required": [

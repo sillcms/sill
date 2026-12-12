@@ -169,6 +169,7 @@ func New(d Deps) *fiber.App {
 	registerShellRoutes(adm, d)
 	registerSiteRoutes(adm, d)
 	registerHealthRoutes(adm, d)
+	registerSetupRoutes(adm, d)
 
 	return app
 }
