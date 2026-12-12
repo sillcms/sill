@@ -317,6 +317,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run one action on up to 100 entries
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own; add_tag needs edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         */
+        post: operations["bulkEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate an entry as a new draft
+         * @description Needs entries:create and read access to the source. Copies the type, language, title with " (copy)" added, body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
+         */
+        post: operations["duplicateEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/status": {
         parameters: {
             query?: never;
@@ -5277,6 +5317,98 @@ export interface operations {
         responses: {
             /** @description OK */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** @enum {string} */
+                    action: "status" | "add_tag" | "set_author";
+                    /**
+                     * @description With action status.
+                     * @enum {string}
+                     */
+                    status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                    /**
+                     * Format: date-time
+                     * @description With action status scheduled.
+                     */
+                    publish_at?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action add_tag: a tag in each entry's language.
+                     */
+                    term_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action set_author: an active user who may edit entries.
+                     */
+                    author_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description One result per id, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: {
+                            /** Format: uuid */
+                            id: string;
+                            ok: boolean;
+                            /** @description Why this entry was refused, e.g. forbidden or not found. */
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    duplicateEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

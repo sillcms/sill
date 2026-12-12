@@ -1190,6 +1190,186 @@
         "description": "On a published entry the revision goes to the working draft, like PUT. The ETag header carries the new version."
       }
     },
+    "/api/v1/admin/entries/bulk": {
+      "post": {
+        "operationId": "bulkEntries",
+        "summary": "Run one action on up to 100 entries",
+        "tags": [
+          "entries"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids",
+                  "action"
+                ],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "add_tag",
+                      "set_author"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "draft",
+                      "scheduled",
+                      "published",
+                      "private",
+                      "trash"
+                    ],
+                    "description": "With action status."
+                  },
+                  "publish_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "With action status scheduled."
+                  },
+                  "term_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "With action add_tag: a tag in each entry's language."
+                  },
+                  "author_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "With action set_author: an active user who may edit entries."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per id, in request order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "results"
+                  ],
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "ok"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "error": {
+                            "type": "string",
+                            "description": "Why this entry was refused, e.g. forbidden or not found."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "description": "Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own; add_tag needs edit access to each entry; set_author needs entries:edit_any, or the whole request is 403."
+      }
+    },
+    "/api/v1/admin/entries/{id}/duplicate": {
+      "post": {
+        "operationId": "duplicateEntry",
+        "summary": "Duplicate an entry as a new draft",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Entry"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "description": "Needs entries:create and read access to the source. Copies the type, language, title with \" (copy)\" added, body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on."
+      }
+    },
     "/api/v1/admin/entries/{id}/status": {
       "post": {
         "operationId": "setEntryStatus",

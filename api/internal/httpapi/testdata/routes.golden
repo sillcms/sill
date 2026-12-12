@@ -166,6 +166,8 @@ POST /api/v1/admin/backups/:id/restore 2
 POST /api/v1/admin/exports 3
 POST /api/v1/admin/webhooks 3
 POST /api/v1/admin/entries 3
+POST /api/v1/admin/entries/bulk 2
+POST /api/v1/admin/entries/:id/duplicate 2
 POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/deploys 3
 POST /api/v1/admin/users 3
