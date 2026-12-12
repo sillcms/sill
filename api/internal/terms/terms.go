@@ -4,10 +4,14 @@ package terms
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +31,10 @@ var (
 	ErrConflict = db.Conflict("a term with this taxonomy, language and slug already exists")
 
 	errGroupConflict = conflictError("the translation group already has a term in this language")
+
+	// ErrStaleTerms refuses a write to an entry's terms based on a version
+	// that is no longer current.
+	ErrStaleTerms = conflictError("the entry's terms changed since they were read; reload them and try again")
 )
 
 // conflictError is an ErrConflict with its own message for API callers.
@@ -329,10 +337,30 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) 
 	})
 }
 
-// SetEntryTerms replaces an entry's term set. Every term must use the entry's
-// language. Published entries invalidate their own page and only the term
-// archives whose membership changed.
+// TermsVersion names an entry's term set: the same ids give the same version
+// in any order. Two writes based on one version cannot both apply, and a set
+// that changed and changed back is the same set, so replacing it loses nothing.
+func TermsVersion(ids []uuid.UUID) string {
+	sorted := slices.Clone(ids)
+	sortUUIDs(sorted)
+	h := sha256.New()
+	for _, id := range sorted {
+		h.Write(id[:])
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// SetEntryTerms replaces an entry's term set without checking a version.
 func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID) error {
+	return s.SetEntryTermsFrom(ctx, entryID, termIDs, "")
+}
+
+// SetEntryTermsFrom replaces an entry's term set. Every term must use the
+// entry's language. A non-empty base is the TermsVersion the caller read; the
+// write fails with ErrStaleTerms when the terms changed since. Published
+// entries invalidate their own page and only the term archives whose
+// membership changed.
+func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
@@ -378,6 +406,11 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
+		}
+		// The entry row is locked above, so a second write based on the same
+		// read waits here and then sees the first one's terms.
+		if base != "" && base != TermsVersion(slices.Collect(maps.Keys(existing))) {
+			return ErrStaleTerms
 		}
 
 		wantedSet := make(map[uuid.UUID]bool, len(wanted))

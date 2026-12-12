@@ -157,7 +157,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return sendEntryTerms(c, list)
 	})
 	adm.Put("/entries/:id/terms", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -166,6 +166,7 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		}
 		type entryTermsInput struct {
 			TermIDs []uuid.UUID `json:"term_ids"`
+			Version string      `json:"version"`
 		}
 		in, err := bindBody[entryTermsInput](c)
 		if err != nil {
@@ -182,13 +183,23 @@ func registerTermRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		if err := d.Terms.SetEntryTerms(c.Context(), id, in.TermIDs); err != nil {
+		if err := d.Terms.SetEntryTermsFrom(c.Context(), id, in.TermIDs, in.Version); err != nil {
 			return err
 		}
 		list, err := d.Terms.EntryTerms(c.Context(), id)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return sendEntryTerms(c, list)
 	})
+}
+
+// sendEntryTerms answers with an entry's terms and the version a later PUT
+// sends to be refused if they changed meanwhile.
+func sendEntryTerms(c fiber.Ctx, list []terms.Term) error {
+	ids := make([]uuid.UUID, len(list))
+	for i, t := range list {
+		ids[i] = t.ID
+	}
+	return c.JSON(fiber.Map{"data": list, "version": terms.TermsVersion(ids)})
 }

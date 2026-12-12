@@ -5034,6 +5034,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -5057,6 +5059,8 @@ export interface operations {
             content: {
                 "application/json": {
                     term_ids: string[];
+                    /** @description The version from the read this write is based on. When set and the terms changed since, the write is refused with 409 */
+                    version?: string;
                 };
             };
         };
@@ -5069,6 +5073,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -5076,6 +5082,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

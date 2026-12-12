@@ -1,6 +1,6 @@
 import { mutationOptions, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api, type Fetcher } from './api';
+import { ApiError, api, type Fetcher } from './api';
 import { slugify } from './slug';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
@@ -112,15 +112,40 @@ export const entryTermsQuery = (entryId: string) =>
     queryFn: async ({ signal }) => (await api<{ data: Term[] }>(`/entries/${entryId}/terms`, { signal })).data,
   });
 
+// An entry's terms and the version that names them.
+type EntryTerms = { data: Term[]; version: string };
+
 // PUT replaces every term on the entry, categories included, so the caller
-// sends the whole set.
-export function setEntryTerms(entryId: string, termIds: readonly string[], fetcher?: Fetcher) {
-  const init = { method: 'PUT', body: JSON.stringify({ term_ids: termIds }) };
-  return api<{ data: Term[] }>(`/entries/${entryId}/terms`, init, fetcher).then((r) => r.data);
+// sends the whole set. The server refuses it with 409 when the terms are no
+// longer at `version`.
+export function setEntryTerms(entryId: string, termIds: readonly string[], version: string, fetcher?: Fetcher) {
+  const init = { method: 'PUT', body: JSON.stringify({ term_ids: termIds, version }) };
+  return api<EntryTerms>(`/entries/${entryId}/terms`, init, fetcher).then((r) => r.data);
 }
 
 export function fetchEntryTerms(entryId: string, fetcher?: Fetcher) {
-  return api<{ data: Term[] }>(`/entries/${entryId}/terms`, {}, fetcher).then((r) => r.data);
+  return api<EntryTerms>(`/entries/${entryId}/terms`, {}, fetcher);
+}
+
+// Reads the entry's terms and PUTs what `edit` makes of them; undefined
+// writes nothing. Another tab that wrote in between makes the PUT fail with
+// 409, so the terms are read again and the edit retried once. Returns the
+// entry's terms afterwards.
+async function editEntryTerms(
+  entryId: string,
+  edit: (current: readonly Term[]) => string[] | undefined,
+  fetcher?: Fetcher,
+): Promise<Term[]> {
+  for (let attempt = 0; ; attempt++) {
+    const current = await fetchEntryTerms(entryId, fetcher);
+    const next = edit(current.data);
+    if (next === undefined) return current.data;
+    try {
+      return await setEntryTerms(entryId, next, current.version, fetcher);
+    } catch (err) {
+      if (attempt > 0 || !(err instanceof ApiError) || err.status !== 409) throw err;
+    }
+  }
 }
 
 // The term ids to send when the entry's terms of `taxonomy` become `ids`: its
@@ -177,23 +202,22 @@ export async function createEntryTerm(entryId: string, input: TermInput, fetcher
   return addEntryTerm(entryId, created.data.id, fetcher);
 }
 
-// Adds one term to an entry and keeps every other term it has: read the
-// entry's terms, then PUT them with the term added. An entry that already has
-// the term is not written. Returns the entry's terms afterwards.
-export async function addEntryTerm(entryId: string, termId: string, fetcher?: Fetcher): Promise<Term[]> {
-  const current = await fetchEntryTerms(entryId, fetcher);
-  if (current.some((t) => t.id === termId)) return current;
-  return setEntryTerms(entryId, [...current.map((t) => t.id), termId], fetcher);
+// Adds one term to an entry and keeps every other term it has. An entry that
+// already has the term is not written. Returns the entry's terms afterwards.
+export function addEntryTerm(entryId: string, termId: string, fetcher?: Fetcher): Promise<Term[]> {
+  return editEntryTerms(
+    entryId,
+    (current) => (current.some((t) => t.id === termId) ? undefined : [...current.map((t) => t.id), termId]),
+    fetcher,
+  );
 }
 
-// Removes one term from an entry and keeps every other term it has, read just
-// before the PUT. Returns the entry's terms afterwards.
-export async function removeEntryTerm(entryId: string, termId: string, fetcher?: Fetcher): Promise<Term[]> {
-  const current = await fetchEntryTerms(entryId, fetcher);
-  if (!current.some((t) => t.id === termId)) return current;
-  return setEntryTerms(
+// Removes one term from an entry and keeps every other term it has. Returns
+// the entry's terms afterwards.
+export function removeEntryTerm(entryId: string, termId: string, fetcher?: Fetcher): Promise<Term[]> {
+  return editEntryTerms(
     entryId,
-    current.filter((t) => t.id !== termId).map((t) => t.id),
+    (current) => (current.some((t) => t.id === termId) ? current.filter((t) => t.id !== termId).map((t) => t.id) : undefined),
     fetcher,
   );
 }
