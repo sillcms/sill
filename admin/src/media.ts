@@ -137,6 +137,13 @@ export function saveMediaText(id: string, lang: string, text: { alt: string; cap
   ).then((r) => r.data);
 }
 
+// The file keeps its id, folder and text; its url changes.
+export async function replaceMediaFile(id: string, file: File, fetcher: Fetcher = fetch): Promise<Media> {
+  const form = new FormData();
+  form.append('file', file);
+  return (await api<{ data: Media }>(`/media/${id}/file`, { method: 'PUT', body: form }, fetcher)).data;
+}
+
 export function deleteMedia(id: string, fetcher: Fetcher = fetch) {
   return api<void>(`/media/${id}`, { method: 'DELETE' }, fetcher);
 }

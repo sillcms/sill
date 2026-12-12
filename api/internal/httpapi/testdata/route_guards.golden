@@ -181,6 +181,7 @@ PUT /api/v1/admin/entries/:id/assignees none=401 administrator=passed author=pas
 PUT /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
+PUT /api/v1/admin/media/:id/file none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed

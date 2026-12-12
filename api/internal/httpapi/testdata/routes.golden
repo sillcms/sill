@@ -201,6 +201,7 @@ PUT /api/v1/admin/session/avatar 1
 PUT /api/v1/admin/me/preferences 2
 PUT /api/v1/admin/me/notification-preferences 2
 PUT /api/v1/admin/redirects/:id 2
+PUT /api/v1/admin/media/:id/file 2
 PUT /api/v1/admin/media/:id/translations/:lang 2
 PUT /api/v1/admin/menus/:location/:lang 2
 PUT /api/v1/admin/terms/:id 2

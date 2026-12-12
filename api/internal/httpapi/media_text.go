@@ -106,6 +106,10 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 		if !ok {
 			continue
 		}
+		if text.Key != "" && text.Key != key {
+			block["src"] = mediaURLPrefix + text.Key
+			changed = true
+		}
 		alt, _ := block["alt"].(string)
 		if alt == "" && block["decorative"] != true && text.Alt != "" {
 			block["alt"] = text.Alt
