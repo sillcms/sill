@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (q *queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 type mediaQueryCounter struct{ n atomic.Int64 }
 
 // mediaTableRef matches a read of the media tables, not columns such as cover_media_id.
-var mediaTableRef = regexp.MustCompile(`(?i)\b(from|join)\s+media(_translations)?\b`)
+var mediaTableRef = regexp.MustCompile(`(?i)\b(from|join)\s+media(_translations|_past_keys)?\b`)
 
 func (q *mediaQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	if mediaTableRef.MatchString(data.SQL) {
@@ -44,17 +45,26 @@ func (q *mediaQueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, da
 
 func (q *mediaQueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
+// The plain entry list skips media; the lists the site renders from (the
+// static export's resolve_media list and the term archive) resolve it in one
+// query per page, past-key sizes included, so a link to a replaced file comes
+// back at its current key and size.
+func TestPublicEntryListsResolveMediaInOneQuery(t *testing.T) {
 	_, pool := testApp(t)
 	lang := publicAPILanguage(t, pool)
-	key := "2026/12/" + uuid.NewString() + ".png"
-	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status)
-		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live')`, uuid.New(), key); err != nil {
+	id := uuid.New()
+	oldKey, newKey := "2026/12/"+id.String()+".png", "2026/12/"+id.String()+"-2.png"
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,caption,sha256,status,width,height)
+		VALUES ($1,$2,'image.png','image/png',1,'library alt','library caption','sha','live',1200,800)`, id, newKey); err != nil {
 		t.Fatalf("insert media: %v", err)
 	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO media_past_keys (storage_key, media_id, width, height) VALUES ($1,$2,600,400)`, oldKey, id); err != nil {
+		t.Fatalf("insert past key: %v", err)
+	}
 	published := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	body := `[{"_type":"image","src":"/media/` + key + `","width":1200,"height":800}]`
-	entryID, _ := insertPublicAPIEntry(t, pool, lang, "listed-media-entry", "published", &published, nil, body, "")
+	body := `[{"_type":"image","src":"/media/` + oldKey + `","width":600,"height":400}]`
+	seo := `{"og_image":"/media/` + oldKey + `"}`
+	entryID, _ := insertPublicAPIEntry(t, pool, lang, "listed-media-entry", "published", &published, nil, body, seo)
 	termID := uuid.New()
 	if _, err := pool.Exec(context.Background(), `INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group)
 		VALUES ($1, 'tag', $2, 'listed-media', 'Listed media', $3)`, termID, lang, uuid.New()); err != nil {
@@ -87,19 +97,28 @@ func TestPublicEntryListsDoNotResolveMediaText(t *testing.T) {
 		SiteURL:   "https://example.test",
 	})
 
-	paths := []string{
-		"/api/public/v1/entries?lang=" + lang,
-		"/api/public/v1/terms/tag/" + lang + "/listed-media/entries",
-	}
-	for _, path := range paths {
-		token := ""
+	for _, tc := range []struct {
+		path    string
+		queries int64
+	}{
+		{"/api/public/v1/entries?lang=" + lang, 0},
+		{"/api/public/v1/entries?resolve_media=true&lang=" + lang, 1},
+		{"/api/public/v1/terms/tag/" + lang + "/listed-media/entries", 1},
+	} {
 		counter.n.Store(0)
-		status, raw := apiRequest(t, app, http.MethodGet, path, token, nil)
+		status, raw := apiRequest(t, app, http.MethodGet, tc.path, "", nil)
 		if status != http.StatusOK {
-			t.Fatalf("%s status = %d, body %s", path, status, raw)
+			t.Fatalf("%s status = %d, body %s", tc.path, status, raw)
 		}
-		if got := counter.n.Load(); got != 0 {
-			t.Fatalf("%s media text queries = %d, want 0", path, got)
+		if got := counter.n.Load(); got != tc.queries {
+			t.Errorf("%s media queries = %d, want %d", tc.path, got, tc.queries)
+		}
+		if tc.queries == 0 {
+			continue
+		}
+		out := string(raw)
+		if strings.Contains(out, oldKey) || strings.Count(out, newKey) != 2 || !strings.Contains(out, `"width":1200`) {
+			t.Errorf("%s body = %s, want image and og_image on %s at 1200 wide", tc.path, out, newKey)
 		}
 	}
 }

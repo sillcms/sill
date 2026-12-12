@@ -145,8 +145,10 @@ export const entries = async (lang = "", type = "", { resolveMedia = false } = {
 };
 
 // One numbered page of published entries plus the published count per language.
+// Archive cards show each entry's media, so links to a replaced file come back
+// pointing at its current key.
 export const entriesPage = async (lang: string, type: string, limit: number, offset: number) => {
-  const page = await entriesThrough(lang, type, offset + limit);
+  const page = await entriesThrough(lang, type, offset + limit, true);
   return { data: page.data.slice(offset, offset + limit), counts: page.counts };
 };
 

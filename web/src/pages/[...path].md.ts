@@ -9,7 +9,7 @@ import { resolveRequestPath } from "../lib/resolve";
 type Props = { entry: Entry; langs: Language[]; settings: SiteSettings };
 
 export const getStaticPaths = (async () => {
-  const [langs, all, settings] = await Promise.all([languages(), entries(), siteSettings()]);
+  const [langs, all, settings] = await Promise.all([languages(), entries("", "", { resolveMedia: true }), siteSettings()]);
   return staticEntryPaths(all, langs, settings).flatMap(({ entry, path }) => {
     const mirror = markdownMirrorPath(path);
     return mirror ? [{ params: { path: mirror.slice(1, -3) }, props: { entry, langs, settings } }] : [];

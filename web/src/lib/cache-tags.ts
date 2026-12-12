@@ -90,10 +90,11 @@ export function entryCacheTags(
   ];
 }
 
-// List pages show each entry's cover, so a focal point or alt text edit to one
-// of those media items must purge the list.
-export function coverCacheTags(entries: Partial<Pick<Entry, "cover">>[], site?: string | URL): string[] {
-  return [...new Set(entries.map((entry) => (entry.cover ? mediaTag(entry.cover.url, site) : "")).filter(Boolean))];
+// List pages show each entry's cover, or its share image where a theme's cards
+// use it, so editing or replacing one of those media items must purge the list.
+export function coverCacheTags(entries: Partial<Pick<Entry, "cover" | "seo">>[], site?: string | URL): string[] {
+  const tags = entries.flatMap((entry) => [entry.cover ? mediaTag(entry.cover.url, site) : "", entry.seo?.og_image ? mediaTag(entry.seo.og_image, site) : ""]);
+  return [...new Set(tags.filter(Boolean))];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

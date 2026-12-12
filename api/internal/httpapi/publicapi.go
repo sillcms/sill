@@ -288,6 +288,12 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
+		// Only the term archive page reads this list, and its cards show each
+		// entry's media, so links follow a replaced file here: one query for
+		// the page, since a term's entries share its language.
+		if err := resolveEntryMedia(c.Context(), d.Media, entries, term.Lang, langs, d.SiteURL); err != nil {
+			return err
+		}
 		data, err := publicEntries(c.Context(), d, entries, langs, site)
 		if err != nil {
 			return err

@@ -87,6 +87,19 @@ describe("keyset-backed site reads", () => {
     expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
+  test("entriesPage asks for media resolved, so archive cards follow a replaced file", async () => {
+    const calls: string[] = [];
+    const fetcher = (async (input: URL | Request | string) => {
+      calls.push(String(input));
+      return Response.json({ data: [entry(1)], next_cursor: null, counts: { en: 1 } });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      await entriesPage("en", "post", 10, 0);
+    });
+    expect(new URL(mustAt(calls, 0)).searchParams.get("resolve_media")).toBe("true");
+  });
+
   test("entriesPage walks cursors only as far as its offset requires", async () => {
     const rows = Array.from({ length: 105 }, (_, index) => entry(index));
     const calls: string[] = [];

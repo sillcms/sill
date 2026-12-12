@@ -105,8 +105,10 @@ type Querier interface {
 // LoadTexts loads the effective text, current key, dimensions and image
 // placeholder for many storage keys in one query. Each key finds its row by
 // the media id in its name, so a key an entry saved before a replace maps to
-// the file's current key in Text.Key. Default-language text comes from the
-// media row; translations exist only for non-default languages.
+// the file's current key in Text.Key. The same query joins media_past_keys,
+// so such a key also carries the earlier file's size in KeyWidth and
+// KeyHeight. Default-language text comes from the media row; translations
+// exist only for non-default languages.
 func LoadTexts(ctx context.Context, q Querier, keys []string, lang string, defaultLang bool) (map[string]Text, error) {
 	out := make(map[string]Text, len(keys))
 	keysByID := map[uuid.UUID][]string{}
@@ -122,19 +124,34 @@ func LoadTexts(ctx context.Context, q Querier, keys []string, lang string, defau
 	if len(keys) == 0 {
 		return out, nil
 	}
+	// One row per media item, repeated once for each requested earlier key
+	// of it that media_past_keys holds.
 	rows, err := q.Query(ctx, `SELECT m.id,m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
-		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y,m.width,m.height
+		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y,m.width,m.height,
+		pk.storage_key,pk.width,pk.height
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
+		LEFT JOIN media_past_keys pk ON pk.media_id=m.id AND pk.storage_key = ANY($1::text[])
 		WHERE m.status='live' AND (m.storage_key = ANY($1::text[]) OR m.id = ANY($4::uuid[]))`, keys, lang, defaultLang, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	type size struct{ width, height *int }
+	pastSizes := map[string]size{}
 	for rows.Next() {
 		var id uuid.UUID
 		var text Text
-		if err := rows.Scan(&id, &text.Key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY, &text.Width, &text.Height); err != nil {
+		var pastKey *string
+		var past size
+		if err := rows.Scan(&id, &text.Key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY, &text.Width, &text.Height,
+			&pastKey, &past.width, &past.height); err != nil {
 			return nil, err
+		}
+		if pastKey != nil {
+			pastSizes[*pastKey] = past
+		}
+		if _, seen := out[text.Key]; seen {
+			continue
 		}
 		text.Lang = lang
 		text.KeyWidth, text.KeyHeight = text.Width, text.Height
@@ -150,35 +167,11 @@ func LoadTexts(ctx context.Context, q Querier, keys []string, lang string, defau
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, pastKeySizes(ctx, q, out)
-}
-
-// pastKeySizes sets KeyWidth and KeyHeight for each key that names an earlier
-// file of a replaced item, from the size media_past_keys kept for it.
-func pastKeySizes(ctx context.Context, q Querier, out map[string]Text) error {
-	past := []string{}
-	for key, text := range out {
-		if key != text.Key {
-			past = append(past, key)
+	for key, past := range pastSizes {
+		if text, ok := out[key]; ok && key != text.Key {
+			text.KeyWidth, text.KeyHeight = past.width, past.height
+			out[key] = text
 		}
 	}
-	if len(past) == 0 {
-		return nil
-	}
-	rows, err := q.Query(ctx, `SELECT storage_key,width,height FROM media_past_keys WHERE storage_key = ANY($1::text[])`, past)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var width, height *int
-		if err := rows.Scan(&key, &width, &height); err != nil {
-			return err
-		}
-		text := out[key]
-		text.KeyWidth, text.KeyHeight = width, height
-		out[key] = text
-	}
-	return rows.Err()
+	return out, nil
 }

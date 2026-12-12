@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS media_past_keys (
     width       int,
     height      int
 );
+CREATE INDEX IF NOT EXISTS media_past_keys_media_id ON media_past_keys (media_id);
 
 -- Rebuild the index from the entries and drafts already saved.
 SELECT media_references_refresh(id, false, cover_media_id, body, seo) FROM entries;

@@ -76,6 +76,18 @@ test("coverCacheTags tags each listed cover so a focal point edit purges the lis
   expect(coverCacheTags([])).toEqual([]);
 });
 
+test("coverCacheTags tags each listed entry's share image, which archive cards show", () => {
+  const a = "123e4567-e89b-42d3-a456-426614174000";
+  const b = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const listed = [
+    { seo: { og_image: `/media/2026/12/${a}-2.png` } },
+    { seo: { og_image: `https://example.test/media/2026/12/${b}.png` } },
+    { seo: { og_image: `https://elsewhere.test/media/2026/12/${b}-3.png` } },
+    { seo: {} },
+  ];
+  expect(coverCacheTags(listed, "https://example.test")).toEqual([`media:${a}`, `media:${b}`]);
+});
+
 test("a replaced file's <id>-<n> name keeps its media tag", () => {
   const id = "123e4567-e89b-42d3-a456-426614174000";
   const body = [{ _type: "image", src: `/media/2026/12/${id}-2.png` }];
