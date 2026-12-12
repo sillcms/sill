@@ -243,8 +243,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type statusInput struct {
-			Status    string     `json:"status"`
-			PublishAt *time.Time `json:"publish_at"`
+			Status           string     `json:"status"`
+			PublishAt        *time.Time `json:"publish_at"`
+			OverrideApproval bool       `json:"override_approval"`
 		}
 		body, err := bindBody[statusInput](c)
 		if err != nil {
@@ -258,7 +259,16 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
+		var e content.Entry
+		switch {
+		case !body.OverrideApproval:
+			e, err = d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
+		case body.Status != "published":
+			// The scheduler checks the approval again, so a scheduled override would not hold.
+			return content.ValidationError{Msg: "override_approval applies only to status published", Field: "override_approval"}
+		default:
+			e, err = d.Store.PublishOverridingApproval(c.Context(), id, u)
+		}
 		if err != nil {
 			return err
 		}

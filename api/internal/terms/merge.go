@@ -94,6 +94,8 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			), added AS (
 				INSERT INTO entry_terms (entry_id, term_id)
 				SELECT entry_id, $2 FROM moved ON CONFLICT DO NOTHING
+			), bumped AS (
+				UPDATE entries SET terms_version = terms_version + 1 WHERE id IN (SELECT entry_id FROM moved)
 			) SELECT count(*) FROM moved`, id, intoID).Scan(&moved); err != nil {
 			return MergeResult{}, err
 		}

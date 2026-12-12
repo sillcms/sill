@@ -185,10 +185,12 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt,
 				updated_at = now(), updated_by = EXCLUDED.updated_by,
 				needs_review = entry_drafts.publish_at IS NOT NULL,
-				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NOT NULL
-					THEN 'the draft changed after it was scheduled' ELSE NULL END
+				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL
+					WHEN coalesce((SELECT require_approval FROM site_settings), false) THEN $11
+					ELSE 'the draft changed after it was scheduled' END
 			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt).Scan(
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt,
+			ErrApprovalRequired.Error()).Scan(
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
@@ -207,7 +209,8 @@ func bumpVersionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) 
 
 // PublishDraft makes a published entry's working draft live. ifVersion must
 // match the entry's version. A nil user is an internal caller and skips the
-// permission check.
+// permission check. While the site requires approval, a draft without an
+// approval of its current version fails with ErrApprovalRequired.
 func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
 	allowed := func(before Entry) bool {
 		return u == nil || auth.CanPublishEntry(u, before.AuthorID)
@@ -220,6 +223,9 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		}
 		if ifVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}
+		}
+		if err := requireApprovalTx(ctx, tx, id); err != nil {
+			return Entry{}, err
 		}
 		d, ok, err := takeDraftTx(ctx, tx, id)
 		if err != nil {

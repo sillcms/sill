@@ -404,15 +404,17 @@ func (in Input) revisionNote(autosave bool) *string {
 }
 
 // recordChangeTx records who changed the entry, through which agent, and with
-// a non-nil note the note. A nil editor is an internal change and leaves the
-// last person's change shown.
+// a non-nil note the note, and counts the editor out of deciding its review. A
+// nil editor is an internal change and leaves the last person's change shown.
 func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
 	if editor == nil {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
-		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note)
-	return err
+	if _, err := tx.Exec(ctx, `UPDATE entries SET updated_by = $2, updated_by_agent = $3,
+		revision_note = coalesce($4, revision_note) WHERE id = $1`, id, editor.ID, editor.Agent, note); err != nil {
+		return err
+	}
+	return recordReviewEditorTx(ctx, tx, id, editor.ID)
 }
 
 // editorID is u's id, or nil for an internal caller, recorded as nobody.
@@ -426,7 +428,7 @@ func editorID(u *auth.User) *uuid.UUID {
 // recordPublisherTx records u as who made the entry's current content live
 // and ends the entry's review round, so the next change starts from draft.
 func recordPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
-	if err := endReviewTx(ctx, tx, id, editorID(u)); err != nil {
+	if err := wentLiveTx(ctx, tx, id, editorID(u)); err != nil {
 		return err
 	}
 	if u == nil {
@@ -676,8 +678,25 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // SetStatusAs publishes, schedules, unpublishes or trashes an entry. u is
 // recorded as the editor of a working draft that taking the entry off the
 // public site folds into it, and of the source change that flags its
-// translations. It does not check u's permissions.
+// translations. It does not check u's permissions. While the site requires
+// approval, publishing or scheduling an entry without an approval of its
+// current version fails with ErrApprovalRequired.
 func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
+	return s.setStatus(ctx, id, status, publishAt, u, false)
+}
+
+// PublishOverridingApproval publishes the entry as SetStatusAs does, but
+// without a current approval when the site requires one, recording u on the
+// entry's review as who overrode it. Only an administrator may; others get
+// ErrForbidden.
+func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	if u == nil || u.Role != auth.RoleAdministrator {
+		return Entry{}, ErrForbidden
+	}
+	return s.setStatus(ctx, id, "published", nil, u, true)
+}
+
+func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User, override bool) (Entry, error) {
 	if !ValidStatus(status) {
 		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
@@ -692,6 +711,20 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 		userID = &u.ID
 	}
 	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+		if status == "published" || status == "scheduled" {
+			approved, err := approvalCurrentTx(ctx, tx, id)
+			if err != nil {
+				return Entry{}, err
+			}
+			if !approved && !override {
+				return Entry{}, ErrApprovalRequired
+			}
+			if !approved {
+				if err := recordOverrideTx(ctx, tx, id, u); err != nil {
+					return Entry{}, err
+				}
+			}
+		}
 		// A nil u is an internal caller, recorded as nobody rather than as
 		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
@@ -707,7 +740,13 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 			return e, err
 		}
 		if status == "published" {
-			return e, endReviewTx(ctx, tx, id, userID)
+			return e, wentLiveTx(ctx, tx, id, userID)
+		}
+		if status == "scheduled" {
+			// The scheduler checks the approval again when it publishes.
+			if err := keepApprovalTx(ctx, tx, id, e.Version-1, e.Version); err != nil {
+				return Entry{}, err
+			}
 		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.

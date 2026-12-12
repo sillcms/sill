@@ -319,10 +319,10 @@ func TestReviewerWhoCannotEditMayNotDecide(t *testing.T) {
 	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.editor, map[string]any{"reviewer_id": f.contributorID}); status != http.StatusOK {
 		t.Fatalf("submit: %d %s", status, raw)
 	}
-	// While the draft is theirs to edit, the contributor may decide.
+	// The contributor wrote the draft, so they may not approve it.
 	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.contributor,
-		map[string]any{"expected_version": f.entry(t, e.ID).Version}); status != http.StatusOK {
-		t.Fatalf("contributor approves own draft: %d %s", status, raw)
+		map[string]any{"expected_version": f.entry(t, e.ID).Version}); status != http.StatusForbidden {
+		t.Fatalf("contributor approves own draft: %d %s, want 403", status, raw)
 	}
 	status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/entries/"+e.ID.String()+"/status", f.editor, map[string]any{"status": "published"})
 	if status != http.StatusOK {
