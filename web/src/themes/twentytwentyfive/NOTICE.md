@@ -5,7 +5,8 @@
 The design of this theme follows Twenty Twenty-Five 1.3 by the WordPress team
 (https://wordpress.org/themes/twentytwentyfive/), licensed GPL-2.0-or-later. The templates and
 styles here were written fresh in Astro and CSS from its `theme.json` values and its rendered
-pages; no template, pattern or stylesheet code was copied from it.
+pages; no template, pattern or stylesheet code was copied from it, and the page text, labels and
+image descriptions are worded fresh. The image credit below quotes the photo's published title.
 
 ## Fonts
 

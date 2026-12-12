@@ -1,9 +1,10 @@
 # Twenty Twenty-Five demo content
 
-`seed.ts` fills an empty, disposable database with demo content for the `twentytwentyfive` theme:
+`seed.ts` fills a disposable database with demo content for the `twentytwentyfive` theme:
 ten posts and two pages modelled on the WordPress theme unit test (long titles, posts with and
 without a featured image, a post without content, several categories and tags, an empty category
-and tag, and a page), plus the header and footer menus. The text was written for this demo.
+and tag, and a page), plus the header and footer menus. The text was written for this demo. Running it again reuses
+the objects it finds by filename or slug and creates nothing new.
 
 ```sh
 CMS_API_URL=http://127.0.0.1:8795 CMS_ADMIN_TOKEN=<token> bun scripts/tt5-demo/seed.ts

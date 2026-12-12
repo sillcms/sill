@@ -1,7 +1,8 @@
 // Seeds demo content for the twentytwentyfive theme through the admin API: a hand-built subset of
 // the WordPress theme unit test posts and pages, enough to fill every template the theme ports.
 // usage: CMS_API_URL=... CMS_ADMIN_TOKEN=... bun scripts/tt5-demo/seed.ts
-// Run it once against an empty, disposable database.
+// Run it against a disposable database. A second run finds the fixtures by filename or slug and
+// reuses them, so it creates nothing new.
 const api = process.env.CMS_API_URL;
 const token = process.env.CMS_ADMIN_TOKEN;
 if (!api || !token) throw new Error("CMS_API_URL and CMS_ADMIN_TOKEN are required");
@@ -13,6 +14,29 @@ async function send<T>(method: string, path: string, body: BodyInit, headers: Re
 }
 const call = <T>(method: string, path: string, body: unknown) =>
   send<T>(method, path, JSON.stringify(body), { "content-type": "application/json" });
+
+// Reads every page of an admin list.
+async function listAll<T>(path: string): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; ) {
+    const sep = path.includes("?") ? "&" : "?";
+    const res = await fetch(`${api}/api/v1/admin${path}${sep}limit=100&offset=${offset}`, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`GET ${path}: ${res.status} ${await res.text()}`);
+    const page = ((await res.json()) as { data: T[] | null }).data ?? [];
+    all.push(...page);
+    offset += page.length;
+    if (page.length === 0) return all;
+  }
+}
+
+const existingMedia = new Map((await listAll<{ id: string; filename: string }>("/media")).map((m) => [m.filename, m.id]));
+const existingTerms = new Map(
+  (await listAll<Created & { taxonomy: string; slug: string }>("/terms?lang=en")).map((t) => [`${t.taxonomy}/${t.slug}`, t]),
+);
+const existingEntries = new Map(
+  (await listAll<Created & { type: string; slug: string; status: string }>("/entries?lang=en")).map((e) => [`${e.type}/${e.slug}`, e]),
+);
+let created = 0;
 
 type Created = { id: string; translation_group: string };
 type Span = string | { text: string; marks: string[] };
@@ -31,13 +55,22 @@ const p = (...spans: Span[]) => block("normal", ...spans);
 const item = (list: "bullet" | "number", text: string) => ({ ...p(text), listItem: list, level: 1 });
 
 async function upload(file: string, alt: string): Promise<string> {
+  const found = existingMedia.get(file);
+  if (found) return found;
   const form = new FormData();
-  form.append("file", Bun.file(new URL(file, import.meta.url)));
+  form.append("file", Bun.file(new URL(`./${file}`, import.meta.url)), file);
   form.append("alt", alt);
+  created++;
   return (await send<{ id: string }>("POST", "/media", form)).id;
 }
 
 async function publish(input: { type: "post" | "page"; slug: string; title: string; body: unknown[]; excerpt?: string; cover?: string }) {
+  const found = existingEntries.get(`${input.type}/${input.slug}`);
+  if (found) {
+    if (found.status !== "published") await call("POST", `/entries/${found.id}/status`, { status: "published" });
+    return found;
+  }
+  created++;
   const entry = await call<Created>("POST", "/entries", {
     type: input.type,
     lang: "en",
@@ -52,12 +85,16 @@ async function publish(input: { type: "post" | "page"; slug: string; title: stri
   return entry;
 }
 
-const term = (taxonomy: "category" | "tag", slug: string, name: string, description = "") =>
-  call<Created>("POST", "/terms", { taxonomy, lang: "en", slug, name, ...(description ? { description } : {}) });
+async function term(taxonomy: "category" | "tag", slug: string, name: string, description = ""): Promise<Created> {
+  const found = existingTerms.get(`${taxonomy}/${slug}`);
+  if (found) return found;
+  created++;
+  return call<Created>("POST", "/terms", { taxonomy, lang: "en", slug, name, ...(description ? { description } : {}) });
+}
 
-const buttercups = await upload("./northern-buttercups-flowers.webp", "Yellow buttercup flowers in a botanical drawing");
-const delphinium = await upload("./delphinium-flowers.webp", "Blue delphinium flowers on a tall stem");
-const campanula = await upload("./campanula-alliariifolia-flower.webp", "White Cornish bellflowers hanging from a stem");
+const buttercups = await upload("northern-buttercups-flowers.webp", "Yellow buttercup flowers in a botanical drawing");
+const delphinium = await upload("delphinium-flowers.webp", "Blue delphinium flowers on a tall stem");
+const campanula = await upload("campanula-alliariifolia-flower.webp", "White Cornish bellflowers hanging from a stem");
 
 const markup = await term("category", "markup", "Markup", "Posts that show how the theme styles common HTML.");
 const template = await term("category", "template", "Template", "Posts that exercise a particular template feature.");
@@ -213,4 +250,4 @@ await call("PUT", "/menus/footer/en", {
   ],
 });
 
-console.log(`seeded ${posts.length} posts, 2 pages, ${Object.keys(tags).length + 1} tags and 4 categories`);
+console.log(`fixture: ${posts.length} posts, 2 pages, ${Object.keys(tags).length + 1} tags, 4 categories, 3 images; created ${created} objects`);

@@ -26,7 +26,7 @@ const {
   eyebrow,
   title = "Blog",
   description = "",
-  empty = "No posts have been published yet.",
+  empty = "Nothing has been posted here so far.",
   prev,
   next,
 } = Astro.props;
@@ -34,7 +34,7 @@ const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "long" });
 function excerpt(entry: Entry): string {
   if (entry.excerpt?.trim()) return entry.excerpt;
   for (const block of entry.body) {
-    const text = (block.children ?? []).map((span) => span.text).join(" ").replace(/\s+/g, " ").trim();
+    const text = (block.children ?? []).map((span) => span.text).join("").replace(/\s+/g, " ").trim();
     if (text) return text.length > 240 ? `${text.slice(0, 237)}…` : text;
   }
   return "";
@@ -79,8 +79,8 @@ const items = await Promise.all(posts.map(async (post) => {
   )}
   {(prev || next) && (
     <nav class="tt5-wide tt5-pagination" aria-label="Pagination">
-      {prev ? <a rel="prev" href={prev}><span aria-hidden="true">←</span> Previous Page</a> : <span></span>}
-      {next && <a rel="next" href={next}>Next Page <span aria-hidden="true">→</span></a>}
+      {prev ? <a rel="prev" href={prev}><span aria-hidden="true">←</span> Newer posts</a> : <span></span>}
+      {next && <a rel="next" href={next}>Older posts <span aria-hidden="true">→</span></a>}
     </nav>
   )}
 </section>

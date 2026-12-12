@@ -17,11 +17,11 @@ const hits = result?.ok ? result.hits : [];
 ---
 <section class="tt5-list">
   <header class="tt5-content tt5-list-heading">
-    <h1>{query ? `Search results for: “${query}”` : "Search"}</h1>
+    <h1>{query ? `Matches for “${query}”` : "Look something up"}</h1>
     <SearchForm action={searchPath(lang, langs)} query={query} />
   </header>
   {!query ? (
-    <p class="tt5-content tt5-empty">Enter search terms to find published pages and posts.</p>
+    <p class="tt5-content tt5-empty">Type a word or two to look through every published page and post.</p>
   ) : !result ? null : !result.ok ? (
     <p class="tt5-content tt5-empty" role="alert">
       {result.reason === "invalid"
@@ -29,7 +29,7 @@ const hits = result?.ok ? result.hits : [];
         : "Search is busy right now. Wait a moment and try again."}
     </p>
   ) : hits.length === 0 ? (
-    <p class="tt5-content tt5-empty">Sorry, but nothing was found. Please try a search with different keywords.</p>
+    <p class="tt5-content tt5-empty">Nothing on the site matches those words. Other or fewer words may turn something up.</p>
   ) : (
     <ol class="tt5-posts">
       {hits.map((hit) => {

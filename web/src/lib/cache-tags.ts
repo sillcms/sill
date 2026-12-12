@@ -46,6 +46,12 @@ export function entryCacheTags(
   ];
 }
 
+// List pages show each entry's cover, so a focal point or alt text edit to one
+// of those media items must purge the list.
+export function coverCacheTags(entries: Partial<Pick<Entry, "cover">>[]): string[] {
+  return [...new Set(entries.map((entry) => (entry.cover ? mediaTag(entry.cover.url) : "")).filter(Boolean))];
+}
+
 export function listCacheTags(type: string, lang: string): string[] {
   return [`list:${type}:${lang}`, `lang:${lang}`, "site"];
 }
