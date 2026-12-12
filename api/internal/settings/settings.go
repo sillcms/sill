@@ -136,8 +136,12 @@ type LanguageSettings struct {
 // default render mode, and an empty language fallback means FallbackHide. UpdatedAt, when set, is the updated_at the caller
 // read; the save fails with ErrStale if the settings changed since. A nil
 // RequireApproval keeps the stored value, so a client that doesn't know the
-// setting can't turn the approval gate off.
+// setting can't turn the approval gate off. A non-nil RefuseApprovalOff is
+// returned, and nothing is saved, when RequireApproval would turn the stored
+// value from on to off; the caller sets it for a request that isn't allowed to
+// open the gate.
 type Input struct {
+	RefuseApprovalOff      error                       `json:"-"`
 	SEOTemplates           SEOTemplates                `json:"seo_templates"`
 	DefaultShareImageID    *uuid.UUID                  `json:"default_share_image_id"`
 	GoogleSiteVerification string                      `json:"google_site_verification"`
@@ -495,6 +499,9 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err := checkUnchanged(ctx, tx, in.UpdatedAt); err != nil {
 			return Settings{}, err
 		}
+		if err := checkApprovalOff(ctx, tx, in); err != nil {
+			return Settings{}, err
+		}
 		if err := checkShareImage(ctx, tx, in.DefaultShareImageID); err != nil {
 			return Settings{}, err
 		}
@@ -566,6 +573,23 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 
 // lockedRenderMode creates the settings row if it is missing and locks it, so
 // the mode it returns is the one this save replaces even when saves race.
+// checkApprovalOff returns in.RefuseApprovalOff when in turns require_approval
+// from on to off. It reads the row lockedRenderMode locked, so a concurrent
+// save can't turn the setting on between the check and the write.
+func checkApprovalOff(ctx context.Context, tx pgx.Tx, in Input) error {
+	if in.RefuseApprovalOff == nil || in.RequireApproval == nil || *in.RequireApproval {
+		return nil
+	}
+	var on bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(require_approval, false) FROM site_settings`).Scan(&on); err != nil {
+		return err
+	}
+	if on {
+		return in.RefuseApprovalOff
+	}
+	return nil
+}
+
 func (s *Store) lockedRenderMode(ctx context.Context, tx pgx.Tx) (string, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
 		return "", err

@@ -1528,7 +1528,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
         post?: never;
@@ -3382,7 +3382,7 @@ export interface components {
              * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
              */
             review_submitted_by?: string;
-            /** @description Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live; approving also needs expected_version and expected_terms_version to match the entry. */
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry. */
             can_decide_review?: boolean;
             /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
             can_withdraw_review?: boolean;
