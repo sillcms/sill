@@ -24,9 +24,13 @@ const db = () => `cms_dev_${key()}`;
 const dockerLog = () => (existsSync(join(t, "docker.log")) ? readFileSync(join(t, "docker.log"), "utf8") : "");
 
 function runVs(...args: string[]) {
+  return runVsEnv({}, ...args);
+}
+
+function runVsEnv(env: Record<string, string>, ...args: string[]) {
   const out = Bun.spawnSync(["bash", vs, ...args], {
     cwd: repo,
-    env: { ...process.env, PATH: `${join(t, "bin")}:${process.env.PATH}`, TMPDIR: tmp },
+    env: { ...process.env, PATH: `${join(t, "bin")}:${process.env.PATH}`, TMPDIR: tmp, ...env },
   });
   return { code: out.exitCode, out: out.stdout.toString() + out.stderr.toString() };
 }
@@ -40,25 +44,31 @@ function makeRepo(dir: string) {
 }
 
 // Fakes the builds, the web and admin dev servers, Playwright and Chromium. Every fake server listens on
-// the port vs gave it, with the bin folder on its command line so a test can find it. With readyAPI the
-// API and every readiness probe answer, otherwise the API exits at once. With intruder, another process
-// group takes the web server's port, as a program that won the race for it would.
-function fakeStack(readyAPI: boolean, intruder = false) {
+// the port vs gave it, with the bin folder on its command line so a test can find it; the web and admin
+// listeners are children of the dev server process, as Astro's and Vite's are. With ready the API and
+// seeding work, otherwise the API exits at once. curl always succeeds unless realCurl is set. intruder
+// names a server whose port another process group takes, as a program that won the race for it would;
+// that program answers 404. The web server then runs on without listening, as Astro does when it moves
+// ports, and the admin exits, as a strict server does.
+type Fake = { ready?: boolean; intruder?: "web" | "admin"; realCurl?: boolean };
+function fakeStack({ ready = true, intruder, realCurl = false }: Fake = {}) {
   const bin = join(t, "bin");
   const listen = join(bin, "listen");
   script(
     listen,
-    `exec ${JSON.stringify(process.execPath)} -e 'for (const a of process.argv.slice(1)) if (/^[0-9]+$/.test(a)) Bun.serve({ hostname: "127.0.0.1", port: Number(a), fetch: () => new Response("") }); setInterval(() => {}, 1 << 30)' "$@" ${JSON.stringify(bin)}`,
+    `exec ${JSON.stringify(process.execPath)} -e 'const status = process.argv.includes("intruder") ? 404 : 200; for (const a of process.argv.slice(1)) if (/^[0-9]+$/.test(a)) Bun.serve({ hostname: "127.0.0.1", port: Number(a), fetch: () => new Response("", { status }) }); setInterval(() => {}, 1 << 30)' "$@" ${JSON.stringify(bin)}`,
   );
   script(join(bin, "hold"), "while :; do sleep 1; done");
-  script(join(bin, "fake-server"), readyAPI ? `exec ${listen} "\${LISTEN_ADDR##*:}" "\${SITE_LISTEN_ADDR##*:}"` : "exit 1");
+  script(join(bin, "fake-server"), ready ? `exec ${listen} "\${LISTEN_ADDR##*:}" "\${SITE_LISTEN_ADDR##*:}"` : "exit 1");
   script(join(bin, "go"), `while [ "$#" -gt 0 ]; do [ "$1" = -o ] && cp ${join(bin, "fake-server")} "$2"; shift; done`);
   const portArg = `while [ "$#" -gt 0 ]; do [ "$1" = --port ] && port=$2; shift; done`;
-  script(join(bin, "serve-dev"), `${portArg}\nexec ${listen} "$port"`);
-  script(join(bin, "intrude"), `${portArg}\nperl -e 'setpgrp(0, 0); exec @ARGV' ${listen} "$port" intruder &\nexec ${join(bin, "hold")}`);
+  script(join(bin, "serve-dev"), `${portArg}\n${listen} "$port" &\nwait`);
+  const intrude = `${portArg}\nperl -e 'setpgrp(0, 0); exec @ARGV' ${listen} "$port" intruder &`;
+  script(join(bin, "intrude-web"), `${intrude}\nexec ${join(bin, "hold")}`);
+  script(join(bin, "intrude-admin"), `${intrude}\nsleep 2\nexit 1`);
   for (const app of ["web", "admin"]) {
     mkdirSync(join(repo, app));
-    script(join(bin, `dev-${app}`), `exec ${join(bin, intruder && app === "web" ? "intrude" : "serve-dev")} "$@"`);
+    script(join(bin, `dev-${app}`), `exec ${join(bin, intruder === app ? `intrude-${app}` : "serve-dev")} "$@"`);
     writeFileSync(join(repo, app, "package.json"), JSON.stringify({ name: app, private: true, scripts: { dev: join(bin, `dev-${app}`) } }));
   }
   const pw = join(tmp, "sill-verify", "tools", "node_modules", "playwright");
@@ -67,8 +77,8 @@ function fakeStack(readyAPI: boolean, intruder = false) {
   writeFileSync(join(pw, "cli.js"), "");
   writeFileSync(join(pw, "index.js"), `exports.chromium = { executablePath: () => ${JSON.stringify(join(bin, "chrome"))} };`);
   script(join(bin, "chrome"), `for a; do case "$a" in --remote-debugging-port=*) port=\${a#*=} ;; esac; done\nexec ${listen} "$port"`);
-  if (readyAPI) {
-    script(join(bin, "curl"), "exit 0");
+  if (ready) {
+    if (!realCurl) script(join(bin, "curl"), "exit 0");
     // Seeding needs a real API. bun run fails in a folder with a backslash in its path, so the dev
     // servers start directly. Every other bun call goes to the real bun.
     script(
@@ -130,7 +140,7 @@ describe("vs down", () => {
 describe("vs up", () => {
   test("a failed start stops what it started and leaves no stack", () => {
     const bin = join(t, "bin");
-    fakeStack(false);
+    fakeStack({ ready: false });
 
     const r = runVs("up");
     expect(r.code).not.toBe(0);
@@ -144,7 +154,7 @@ describe("vs up", () => {
   }, 60_000);
 
   test("fails when a process it did not start holds a server's port", () => {
-    fakeStack(true, true);
+    fakeStack({ intruder: "web" });
 
     const r = runVs("up");
     expect(r.code, r.out).not.toBe(0);
@@ -153,11 +163,22 @@ describe("vs up", () => {
     // The intruder is not vs's to stop.
     expect(running("intruder")).not.toBe("");
   }, 60_000);
+
+  test("names the holder of a lost port when the server it started fails readiness", () => {
+    // The admin exits and the program on its port answers 404, so the readiness probe fails first.
+    fakeStack({ intruder: "admin", realCurl: true });
+
+    const r = runVs("up");
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toMatch(/admin: port \d+ is held by pid \d+ \(.*intruder.*\), not by the process vs started \(admin not ready/);
+    expect(existsSync(join(base(), "stack"))).toBe(false);
+    expect(running("intruder")).not.toBe("");
+  }, 60_000);
 });
 
 describe("vs down with a running stack", () => {
   test("leaves running a PID whose start time is not the recorded one", () => {
-    fakeStack(true);
+    fakeStack();
     const up = runVs("up");
     expect(up.code, up.out).toBe(0);
     const runPath = join(base(), "stack", "run.json");
@@ -178,6 +199,49 @@ describe("vs down with a running stack", () => {
   }, 60_000);
 });
 
+describe("vs down after up in another time zone", () => {
+  test("stops every server", () => {
+    const bin = join(t, "bin");
+    fakeStack();
+    const up = runVsEnv({ TZ: "UTC" }, "up");
+    expect(up.code, up.out).toBe(0);
+    const run = JSON.parse(readFileSync(join(base(), "stack", "run.json"), "utf8"));
+
+    const down = runVsEnv({ TZ: "Asia/Tokyo" }, "down");
+    expect(down.code, down.out).toBe(0);
+    expect(down.out).not.toContain("left running");
+    for (const name of ["api", "web", "admin", "chrome"]) expect(alive(run.pids[name]), name).toBe(false);
+    const left = running(bin);
+    expect(left, `still running: ${left}\n${down.out}`).toBe("");
+  }, 60_000);
+});
+
+describe("vs down with a run.json from an older vs", () => {
+  test("leaves its live servers, run.json and database alone and says how to clean up", () => {
+    fakeStack();
+    const up = runVs("up");
+    expect(up.code, up.out).toBe(0);
+    const runPath = join(base(), "stack", "run.json");
+    const run = JSON.parse(readFileSync(runPath, "utf8"));
+    delete run.started;
+    writeFileSync(runPath, JSON.stringify(run));
+    writeFileSync(join(t, "FAKE_DB"), "");
+
+    const down = runVs("down");
+    try {
+      expect(down.code, down.out).not.toBe(0);
+      expect(down.out).toContain("records no start time");
+      expect(down.out).toContain(`rm ${runPath}`);
+      expect(down.out).not.toContain("not a process vs started");
+      for (const name of ["api", "web", "admin", "chrome"]) expect(alive(run.pids[name]), name).toBe(true);
+      expect(existsSync(runPath)).toBe(true);
+      expect(dockerLog()).not.toContain("DROP");
+    } finally {
+      for (const name of ["api", "web", "admin", "chrome"]) process.kill(-run.pids[name]);
+    }
+  }, 60_000);
+});
+
 describe("vs up and down with an awkward path", () => {
   test("write a run.json that parses and that down reads", () => {
     const bin = join(t, "bin");
@@ -186,7 +250,7 @@ describe("vs up and down with an awkward path", () => {
     makeRepo(join(t, 'we"ird\\path $x', "repo"));
     tmp = join(t, 'tm"p $x');
     mkdirSync(tmp);
-    fakeStack(true);
+    fakeStack();
 
     const up = runVs("up");
     expect(up.code, up.out).toBe(0);

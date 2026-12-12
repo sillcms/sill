@@ -77,22 +77,28 @@ wait_for() { # url seconds pid
 }
 
 started_at() { # pid
-  LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//' || true
+  # UTC and the C locale, so up and down render the same start time whatever their TZ or locale.
+  TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//' || true
 }
 
 # Prints the start time of a process up just started, or stops up if it is already gone.
 start_time() { # name pid log
   local at
   at=$(started_at "$2")
-  [ -n "$at" ] || die "$1 not ready: it exited at once; log=$failed_logs/$3"
+  [ -n "$at" ] || not_ready "$1 not ready: it exited at once; log=$failed_logs/$3"
   echo "$at"
 }
 
-stopping=""
+stopping="" unverified=""
 stop_group() { # pgid recorded-start-time
   local pgid="$1" now
   case "$pgid" in "" | *[!0-9]*) return 0 ;; esac
   now=$(started_at "$pgid")
+  if [ -n "$now" ] && [ -z "$2" ]; then
+    echo "vs: run.json records no start time for pid $pgid (an older vs wrote it), so vs can't tell whether pid $pgid is still its server; it is left running" >&2
+    unverified="$unverified $pgid"
+    return 0
+  fi
   if [ -n "$now" ] && [ "$now" != "$2" ]; then
     echo "vs: pid $pgid started at $now, not at $2 as recorded; it is not a process vs started, so it is left running" >&2
     return 0
@@ -128,7 +134,7 @@ stop_stack() {
 # the API bind strictly, but Astro moves to the next port when its own is taken and Chromium runs on
 # without its debugging port, so another program could answer in their place.
 check_listener() { # name port pgid log
-  local i=0 pids="" pid
+  local i=0 pids="" holder
   while [ -z "$pids" ] && [ "$i" -lt 20 ]; do
     pids=$(lsof -nP -iTCP:"$2" -sTCP:LISTEN -t 2>/dev/null || true)
     if [ -z "$pids" ]; then
@@ -137,10 +143,38 @@ check_listener() { # name port pgid log
     fi
   done
   [ -n "$pids" ] || die "$1: nothing listens on port $2; log=$failed_logs/$4"
-  for pid in $pids; do
-    [ "$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ')" = "$3" ] ||
-      die "$1: port $2 is held by pid $pid ($(ps -p "$pid" -o command= 2>/dev/null || true)), not by the process vs started; log=$failed_logs/$4"
+  holder=$(foreign_listener "$2" "$3")
+  [ -z "$holder" ] || die "$1: port $2 is held by pid $holder, not by the process vs started; log=$failed_logs/$4"
+}
+
+# Prints "pid (command)" for a process listening on the port outside the process group, if there is one.
+# With no group (vs has not started that server yet), every listener is foreign.
+foreign_listener() { # port pgid
+  local pid pgid
+  for pid in $(lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null || true); do
+    pgid=$(ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ')
+    [ -n "$pgid" ] || continue
+    if [ -z "$2" ] || [ "$pgid" != "$2" ]; then
+      echo "$pid ($(ps -p "$pid" -o command= 2>/dev/null || true))"
+      return 0
+    fi
   done
+}
+
+# Stops up with the message, but first names any other program holding one of the stack's ports: a
+# server that lost its port fails readiness (it exits, moves ports or answers nothing), and the holder
+# is the reason.
+api_port="" site_port="" renderer_port="" admin_port="" cdp_port=""
+not_ready() { # message
+  local entry name port pgid holder
+  for entry in "API:$api_port:$api_pid" "front door:$site_port:$api_pid" "web:$renderer_port:$web_pid" \
+    "admin:$admin_port:$admin_pid" "Chromium:$cdp_port:$chrome_pid"; do
+    IFS=: read -r name port pgid <<<"$entry"
+    [ -n "$port" ] || continue
+    holder=$(foreign_listener "$port" "$pgid")
+    [ -z "$holder" ] || die "$name: port $port is held by pid $holder, not by the process vs started ($1)"
+  done
+  die "$1"
 }
 
 up_done=0
@@ -216,7 +250,8 @@ cmd_up() {
   set -- $(free_ports 5)
   [ "$#" -eq 5 ] || die "could not allocate five local ports"
   local api_url="http://127.0.0.1:$1" site_url="http://127.0.0.1:$2" renderer_url="http://127.0.0.1:$3"
-  local admin_url="http://127.0.0.1:$4" cdp_port="$5"
+  local admin_url="http://127.0.0.1:$4"
+  api_port=$1 site_port=$2 renderer_port=$3 admin_port=$4 cdp_port=$5
 
   # Job control gives each server below its own process group, so down can stop the whole group.
   # Their stdin is /dev/null: a background group that reads the terminal is stopped.
@@ -261,16 +296,16 @@ cmd_up() {
     pid.api "$api_pid" pid.web "$web_pid" pid.admin "$admin_pid" pid.chrome "$chrome_pid" \
     started.api "$api_start" started.web "$web_start" started.admin "$admin_start" started.chrome "$chrome_start"
 
-  wait_for "$api_url/readyz" 90 "$api_pid" || die "API not ready at $api_url/readyz; log=$failed_logs/api.log"
-  wait_for "$admin_url/login" 60 "$admin_pid" || die "admin not ready at $admin_url/login; log=$failed_logs/admin.log"
-  wait_for "http://127.0.0.1:$cdp_port/json/version" 30 "$chrome_pid" || die "Chromium did not start; log=$failed_logs/chrome.log"
+  wait_for "$api_url/readyz" 90 "$api_pid" || not_ready "API not ready at $api_url/readyz; log=$failed_logs/api.log"
+  wait_for "$admin_url/login" 60 "$admin_pid" || not_ready "admin not ready at $admin_url/login; log=$failed_logs/admin.log"
+  wait_for "http://127.0.0.1:$cdp_port/json/version" 30 "$chrome_pid" || not_ready "Chromium did not start; log=$failed_logs/chrome.log"
   check_listener API "${api_url##*:}" "$api_pid" api.log
   check_listener admin "${admin_url##*:}" "$admin_pid" admin.log
   check_listener Chromium "$cdp_port" "$chrome_pid" chrome.log
 
   bun "$script_dir/vs.ts" seed "$run_json" >"$stack/seed.log" 2>&1 || die "seed failed; log=$failed_logs/seed.log"
   # Astro compiles each page on first request; waiting on / through the front door also warms it.
-  wait_for "$site_url/" 90 "$web_pid" || die "front door did not serve / at $site_url; log=$failed_logs/web.log"
+  wait_for "$site_url/" 90 "$web_pid" || not_ready "front door did not serve / at $site_url; log=$failed_logs/web.log"
   check_listener "front door" "${site_url##*:}" "$api_pid" api.log
   check_listener web "${renderer_url##*:}" "$web_pid" web.log
   up_done=1
@@ -337,6 +372,7 @@ cmd_down() {
       printf -v "${name}_start" '%s' "$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).started?.[process.argv[2]] ?? "")' "$run_json" "$name")"
     done
     stop_stack
+    [ -z "$unverified" ] || die "down: left pids$unverified running and kept $run_json and database $db. Check each with 'ps -p <pid>'; stop the ones that are this stack's servers with 'kill -TERM -- -<pid>', then run 'rm $run_json' and 'vs down' again"
   fi
   local dropped=1
   if db_exists; then drop_owned || dropped=0; fi
