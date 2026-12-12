@@ -51,9 +51,12 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 
 	files := map[string]uuid.UUID{}
 	keys := map[string]string{}
-	for _, name := range []string{"cover", "body", "share", "draft", "html", "suffix", "subpath", "nested", "unused"} {
+	for _, name := range []string{"cover", "body", "share", "draft", "html", "suffix", "subpath", "nested", "overlap", "signed", "unused"} {
 		id := uuid.New()
 		files[name], keys[name] = id, "2026/12/"+id.String()+".png"
+		if name == "signed" {
+			keys[name] = "2026/12/" + uuid.NewString() + "/" + id.String() + ".png"
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status)
 			VALUES ($1, $2, $3, 'image/png', 1, '', 'live')`, id, keys[name], name+".png"); err != nil {
 			t.Fatalf("insert media %s: %v", name, err)
@@ -81,6 +84,9 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 	entry("suffix", "published", `[{"_type":"block","children":[{"_type":"span","text":"`+path("suffix")+`x"}]}]`, "{}", nil)
 	entry("subpath", "draft", `[{"_type":"block","children":[{"_type":"span","text":"`+path("subpath")+`/extra"}]}]`, `{"og_image":"`+path("suffix")+`?w=1"}`, nil)
 	entry("nested", "published", `[{"_type":"block","children":[{"_type":"span","text":"/media/x`+path("nested")+`"}]}]`, "{}", nil)
+	// /media/media/<key> holds two overlapping /media/ occurrences.
+	entry("overlap", "published", `[{"_type":"block","children":[{"_type":"span","text":"/media`+path("overlap")+`"}]}]`, "{}", nil)
+	entry("signed", "published", image("signed"), "{}", nil)
 	entry("no-files", "published", `[{"_type":"block","children":[{"_type":"span","text":"/media/ nothing"}]}]`, "{}", nil)
 	live := entry("live-with-draft", "published", image("body"), "{}", nil)
 	if _, err := pool.Exec(ctx, `INSERT INTO entry_drafts (entry_id,type,slug,lang,title,body,seo,cover_media_id)

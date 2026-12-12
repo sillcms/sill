@@ -14,23 +14,22 @@ CREATE TABLE IF NOT EXISTS media_references (
 );
 CREATE INDEX IF NOT EXISTS media_references_entry_id ON media_references (entry_id);
 
--- media_reference_keys returns every storage key that a /media/ path in t
--- could name. A file counts as used when its key follows /media/ anywhere in
--- t, even with more text after it (/media/<key>x, /media/<key>/extra), as the
--- old body scan read it. So the text after each /media/ is cut at the first
--- character a key cannot hold (a quote, space, bracket, query or fragment),
--- capped at 255 characters, and every prefix of it is a candidate. Callers
--- look the candidates up through the unique storage_key index.
+-- media_reference_keys returns the storage keys that follow /media/ in t. A
+-- file counts as used when its key follows /media/ anywhere in t, even with
+-- more text after it (/media/<key>x, /media/<key>/extra), as the old body scan
+-- read it. Uploads write only two key shapes, YYYY/MM/<id>.<ext> and
+-- YYYY/MM/<attempt>/<id>.<ext>, with <ext> from the media package's allowed
+-- types, so one pass of a pattern for those shapes finds every key in linear
+-- time. A key holds no "m", so a match never swallows the start of a later
+-- /media/, and a failed match at /media/media/<key> moves on to the inner one.
+-- Callers look the keys up through the unique storage_key index.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION media_reference_keys(t text) RETURNS text[]
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT COALESCE(array_agg(DISTINCT left(c.tok, n.n)), '{}')
-    FROM (
-        SELECT left(substring(p.part FROM '^[A-Za-z0-9._~/-]+'), 255) AS tok
-        FROM unnest(string_to_array(t, '/media/')) WITH ORDINALITY AS p(part, i)
-        WHERE p.i > 1
-    ) c, generate_series(1, length(c.tok)) AS n(n)
-    WHERE c.tok IS NOT NULL
+    SELECT COALESCE(array_agg(DISTINCT m[1]), '{}')
+    FROM regexp_matches(t,
+        '/media/([0-9]{4}/[0-9]{2}/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|png|gif|webp|avif|pdf))',
+        'g') AS m
 $$;
 -- +goose StatementEnd
 
