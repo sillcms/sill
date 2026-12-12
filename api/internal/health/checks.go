@@ -34,6 +34,8 @@ type Checker struct {
 	// CachePing reaches the shared page cache server; nil when the page cache
 	// lives in memory or is off.
 	CachePing Check
+	// CacheOff is set when PAGE_CACHE=off: there is no page cache to check.
+	CacheOff bool
 	// Static reports whether the site is published as static files.
 	Static func(ctx context.Context) (bool, error)
 }
@@ -63,6 +65,9 @@ func (k Checker) database(ctx context.Context) Result {
 }
 
 func (k Checker) cache(ctx context.Context) Result {
+	if k.CacheOff {
+		return result("cache", StatusOK, "Cache disabled")
+	}
 	if k.CachePing == nil {
 		return result("cache", StatusOK, "In-memory cache")
 	}
@@ -117,17 +122,12 @@ func (k Checker) sitemap(ctx context.Context) Result {
 	return result("sitemap", StatusOK, "Sitemap is up to date")
 }
 
-// UnpublishedSince returns the oldest sign of a change the static site does
-// not have yet, or nil when it is up to date. A failed deploy puts its tags
-// back with a fresh changed_at, so the first failed deploy since the last
-// success also counts: it started soon after the change it failed to publish.
+// UnpublishedSince returns when the oldest change the static site does not
+// have yet was written, or nil when nothing is waiting. pending_since keeps a
+// tag's first unpublished write through later writes and failed deploys. The
+// table holds one row per distinct tag and every deploy drains it.
 func UnpublishedSince(ctx context.Context, pool *pgxpool.Pool) (*time.Time, error) {
 	var since *time.Time
-	err := pool.QueryRow(ctx, `WITH last_ok AS (
-			SELECT coalesce(max(started_at), '-infinity') AS at FROM deploys WHERE status = 'succeeded')
-		SELECT least(
-			(SELECT min(changed_at) FROM pending_publish_tags),
-			(SELECT min(started_at) FROM deploys, last_ok WHERE status = 'failed' AND started_at > last_ok.at))`).
-		Scan(&since)
+	err := pool.QueryRow(ctx, `SELECT min(pending_since) FROM pending_publish_tags`).Scan(&since)
 	return since, err
 }

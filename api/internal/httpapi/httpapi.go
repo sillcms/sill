@@ -70,6 +70,9 @@ type Deps struct {
 	// CachePing reaches the shared page cache server for the admin health
 	// check; nil when the page cache is in memory or off.
 	CachePing health.Check
+	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
+	// cache instead of an in-memory one.
+	CacheOff bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits

@@ -63,13 +63,22 @@ func (s *Store) PublishedPosts(ctx context.Context, days int) (PublishedSummary,
 	return out, nil
 }
 
-// SitemapEntryPages counts the entry pages the sitemaps list: every published
-// entry in a configured language, plus one blog index per language. Entries
-// marked noindex are still counted, which the site's sitemaps leave out.
-func (s *Store) SitemapEntryPages(ctx context.Context) (int64, error) {
+// SitemapEntryPages counts the entry pages the sitemaps list, as
+// web/src/lib/sitemap.ts picks them: one blog index per active language, plus
+// every published entry in an active language that is not noindex. An entry's
+// own robots string decides when it is set; otherwise its type's default
+// (postNoindex or pageNoindex) does. It scans every published entry, so
+// callers cache the result.
+func (s *Store) SitemapEntryPages(ctx context.Context, postNoindex, pageNoindex bool) (int64, error) {
 	var n int64
 	err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM entries e JOIN languages l ON l.code = e.lang WHERE e.status = 'published')
-		+ (SELECT count(*) FROM languages)`).Scan(&n)
+		(SELECT count(*) FROM entries e JOIN languages l ON l.code = e.lang AND l.active
+			WHERE e.status = 'published' AND NOT CASE
+				WHEN jsonb_typeof(e.seo->'robots') = 'string' AND btrim(e.seo->>'robots', E' \t\n\r\f\v') <> ''
+					THEN position('noindex' IN lower(e.seo->>'robots')) > 0
+				WHEN e.type = 'post' THEN $1
+				ELSE $2
+			END)
+		+ (SELECT count(*) FROM languages WHERE active)`, postNoindex, pageNoindex).Scan(&n)
 	return n, err
 }

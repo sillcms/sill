@@ -147,7 +147,8 @@ func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags [
 }
 
 // RecordTagsTx upserts pending publish tags and bumps their durable purge
-// generations. A repeated tag moves forward to the newest write's timestamp.
+// generations. A repeated tag moves changed_at forward to the newest write;
+// pending_since keeps the first write's time until a deploy publishes the tag.
 func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	tags = uniqueTags(tags)
 	if len(tags) == 0 {
@@ -235,7 +236,7 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	drained, changedAt, err := drainPendingTags(ctx, w.pool)
+	drained, changedAt, since, err := drainPendingTags(ctx, w.pool)
 	if err != nil {
 		return err
 	}
@@ -246,9 +247,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
 
 	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status) VALUES ('running') RETURNING id`).Scan(&deployID); err != nil {
+	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
+		w.buildsStatic(ctx)).Scan(&deployID); err != nil {
 		if len(drained) > 0 {
-			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained); rerr != nil {
+			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
 			}
 		}
@@ -261,7 +263,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		// put the drained batch back for the next attempt before recording the
 		// failed run. Tags written by newer publishes already exist and are kept.
 		// The job context may already have ended with a timed-out build.
-		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained); err != nil {
+		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); err != nil {
 			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
 		}
 	}
@@ -291,10 +293,43 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	return nil
 }
 
-func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string) error {
+// restoreTags puts a drained batch back after a failed publish. Each tag keeps
+// the pending_since it was drained with, or an older one written meanwhile,
+// so a failing deploy does not make the oldest unpublished change look new.
+func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string, since map[string]time.Time) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return RecordTagsTx(ctx, tx, tags)
+		if err := RecordTagsTx(ctx, tx, tags); err != nil {
+			return err
+		}
+		names := make([]string, 0, len(since))
+		times := make([]time.Time, 0, len(since))
+		for tag, at := range since {
+			names = append(names, tag)
+			times = append(times, at)
+		}
+		_, err := tx.Exec(ctx, `UPDATE pending_publish_tags p SET pending_since = LEAST(p.pending_since, s.since)
+			FROM unnest($1::text[], $2::timestamptz[]) AS s(tag, since) WHERE p.tag = s.tag`, names, times)
+		return err
 	})
+}
+
+// buildsStatic reports whether this run builds the static site: a static
+// publisher is configured and the site is in static mode. A failed mode read
+// counts as no build; the static publisher then fails the deploy itself.
+func (w *Worker) buildsStatic(ctx context.Context) bool {
+	for _, p := range w.publishers {
+		sp, ok := p.(*StaticPublisher)
+		if !ok {
+			continue
+		}
+		if sp.Active == nil {
+			return true
+		}
+		if active, err := sp.Active(ctx); err == nil && active {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
@@ -308,23 +343,26 @@ func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
 }
 
 // drainPendingTags atomically takes every currently pending tag. Each row can
-// be returned by only one transaction, even if workers race.
-func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, error) {
+// be returned by only one transaction, even if workers race. It returns the
+// tags, the newest change among them and each tag's pending_since.
+func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, map[string]time.Time, error) {
 	tags := []string{}
+	since := map[string]time.Time{}
 	var latest time.Time
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at`)
+		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at, pending_since`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var tag string
-			var changedAt time.Time
-			if err := rows.Scan(&tag, &changedAt); err != nil {
+			var changedAt, pendingSince time.Time
+			if err := rows.Scan(&tag, &changedAt, &pendingSince); err != nil {
 				return err
 			}
 			tags = append(tags, tag)
+			since[tag] = pendingSince
 			if changedAt.After(latest) {
 				latest = changedAt
 			}
@@ -332,10 +370,10 @@ func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.T
 		return rows.Err()
 	})
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, nil, err
 	}
 	sort.Strings(tags)
-	return tags, latest, nil
+	return tags, latest, since, nil
 }
 
 func uniqueTags(tags []string) []string {

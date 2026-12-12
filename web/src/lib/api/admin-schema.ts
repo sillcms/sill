@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Site health checks
-         * @description Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server, or ok for the in-memory cache), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when a content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.
+         * @description Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server; ok for the in-memory cache or with PAGE_CACHE=off), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when the oldest unpublished content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.
          */
         get: operations["getAdminHealth"];
         put?: never;
@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Sitemap status
-         * @description Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (published entries, one blog index per language and the term archives with published entries) and, in static mode, when the last successful deploy finished. Requires entries:read.
+         * @description Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (one blog index per active language, published entries in active languages and the term archives with published entries, less noindex entries and archives by their own robots value or their type's default) and, in static mode, when the last successful static build finished. The count is cached for up to a minute. Requires entries:read.
          */
         get: operations["getSitemapStatus"];
         put?: never;

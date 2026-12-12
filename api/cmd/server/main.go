@@ -344,6 +344,7 @@ func main() {
 		SettingsCache:    settingsCache,
 		Notifications:    notificationStore,
 		CachePing:        cachePing,
+		CacheOff:         cfg.PageCache == "off",
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

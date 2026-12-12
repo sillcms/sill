@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -21,12 +22,51 @@ type sitemapStatus struct {
 	LastBuiltAt *time.Time `json:"last_built_at"`
 }
 
+// sitemapCountTTL is how long the admin sitemap status reuses a page count.
+// Counting scans every published entry and term, so admin requests share one
+// count a minute instead of scanning on each request.
+const sitemapCountTTL = time.Minute
+
+// sitemapCounter caches the sitemap page count. The mutex is held while
+// counting, so concurrent requests wait for one scan instead of each running
+// their own.
+type sitemapCounter struct {
+	mu    sync.Mutex
+	n     int64
+	until time.Time
+	d     Deps
+}
+
+func (c *sitemapCounter) count(ctx context.Context) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.until) {
+		return c.n, nil
+	}
+	s, err := c.d.Settings.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+	t := s.SEOTemplates
+	entries, err := c.d.Store.SitemapEntryPages(ctx, t.Post.Noindex, t.Page.Noindex)
+	if err != nil {
+		return 0, err
+	}
+	archives, err := c.d.Terms.SitemapArchivePages(ctx, t.Category.Noindex, t.Tag.Noindex)
+	if err != nil {
+		return 0, err
+	}
+	c.n, c.until = entries+archives, time.Now().Add(sitemapCountTTL)
+	return c.n, nil
+}
+
 func registerHealthRoutes(adm fiber.Router, d Deps) {
 	isStatic := func(ctx context.Context) (bool, error) {
 		mode, err := d.Settings.RenderMode(ctx)
 		return mode == settings.RenderStatic, err
 	}
-	checker := health.Checker{Pool: d.Pool, CachePing: d.CachePing, Static: isStatic}
+	checker := health.Checker{Pool: d.Pool, CachePing: d.CachePing, CacheOff: d.CacheOff, Static: isStatic}
+	pages := &sitemapCounter{d: d}
 
 	adm.Get("/health", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderCacheControl, "no-store")
@@ -34,15 +74,11 @@ func registerHealthRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Get("/sitemap", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		ctx := c.Context()
-		entries, err := d.Store.SitemapEntryPages(ctx)
+		count, err := pages.count(ctx)
 		if err != nil {
 			return err
 		}
-		archives, err := d.Terms.SitemapArchivePages(ctx)
-		if err != nil {
-			return err
-		}
-		out := sitemapStatus{URL: strings.TrimRight(d.SiteURL, "/") + "/sitemap-index.xml", PageCount: entries + archives}
+		out := sitemapStatus{URL: strings.TrimRight(d.SiteURL, "/") + "/sitemap-index.xml", PageCount: count}
 		static, err := isStatic(ctx)
 		if err != nil {
 			return err
