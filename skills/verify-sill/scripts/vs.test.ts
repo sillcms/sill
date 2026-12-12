@@ -64,6 +64,11 @@ describe("run.json", () => {
     expect(() => buildRun(["pid.api", ""])).toThrow();
     expect(() => buildRun(["root"])).toThrow();
   });
+
+  test("refuses an empty start time", () => {
+    expect(() => buildRun(["started.api", ""])).toThrow();
+    expect(buildRun(["started.api", "Sat Dec 12 09:52:57 2026"]).started).toEqual({ api: "Sat Dec 12 09:52:57 2026" });
+  });
 });
 
 describe("ownsDatabase", () => {

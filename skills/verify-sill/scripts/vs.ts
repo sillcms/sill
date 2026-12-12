@@ -111,19 +111,25 @@ async function seed(runPath: string) {
   console.log("seeded");
 }
 
-// Builds run.json from the shell's name/value pairs; names starting "pid." go under pids as numbers.
+// Builds run.json from the shell's name/value pairs; names starting "pid." go under pids as numbers,
+// and names starting "started." go under started as each process's start time from ps.
 export function buildRun(pairs: string[]): Record<string, unknown> {
   if (pairs.length % 2 !== 0) throw new Error("write-run takes name value pairs");
   const run: Record<string, unknown> = {};
   const pids: Record<string, number> = {};
+  const started: Record<string, string> = {};
   for (let i = 0; i < pairs.length; i += 2) {
     const [name, value] = [pairs[i], pairs[i + 1]];
     if (name.startsWith("pid.")) {
       if (!/^[0-9]+$/.test(value)) throw new Error(`${name} is not a PID: ${value}`);
       pids[name.slice(4)] = Number(value);
+    } else if (name.startsWith("started.")) {
+      if (!value) throw new Error(`${name} is empty`);
+      started[name.slice(8)] = value;
     } else run[name] = value;
   }
   run.pids = pids;
+  run.started = started;
   return run;
 }
 
