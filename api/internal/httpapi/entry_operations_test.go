@@ -169,7 +169,7 @@ func TestDuplicateEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != fiber.StatusOK {
 			t.Fatalf("save draft = %d", resp.StatusCode)
 		}
@@ -483,7 +483,7 @@ func TestBulkSetAuthorRechecksAuthorPerEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
+	defer func() { _ = tx.Rollback(context.Background()) }()
 	if _, err := tx.Exec(t.Context(), `UPDATE users SET deactivated_at = now() WHERE id = $1`, target.id); err != nil {
 		t.Fatal(err)
 	}
