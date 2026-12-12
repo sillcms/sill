@@ -43,9 +43,15 @@ func (p *StaticPublisher) buildTimeout() time.Duration {
 	return p.Timeout
 }
 
-func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
+func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error {
 	if p.Active != nil {
-		active, err := p.Active(ctx)
+		var active bool
+		var err error
+		if event.static != nil {
+			active, err = event.static.active, event.static.err
+		} else {
+			active, err = p.Active(ctx)
+		}
 		if err != nil {
 			return fmt.Errorf("static build: read render mode: %w", err)
 		}

@@ -25,6 +25,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
+	"gocms/api/internal/health"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
 	"gocms/api/internal/integrations"
@@ -233,8 +234,10 @@ func main() {
 	}
 	defer func() { _ = cacheStore.Close() }()
 	var purgeGate *sitecache.PurgeGate
+	var cachePing health.Check
 	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
 		purgeGate = redisStore.PurgeGate()
+		cachePing = redisStore.Ping
 	}
 	listener := &sitecache.NotifyListener{
 		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
@@ -352,6 +355,8 @@ func main() {
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 		Notifications:    notificationStore,
+		CachePing:        cachePing,
+		CacheOff:         cfg.PageCache == "off",
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
