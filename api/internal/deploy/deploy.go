@@ -74,6 +74,15 @@ type PublishEvent struct {
 	Reason    string
 	Tags      []string
 	ChangedAt time.Time
+	// static is the render mode the worker read once for this run, so the
+	// deploy record and the static publisher agree. Nil means the static
+	// publisher reads the mode itself.
+	static *staticMode
+}
+
+type staticMode struct {
+	active bool
+	err    error
 }
 
 // Publisher is implemented by the cache, webhook, static and CDN purge drivers.
@@ -244,11 +253,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
+	mode, buildsStatic := w.readStaticMode(ctx)
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode}
 
 	var deployID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
-		w.buildsStatic(ctx)).Scan(&deployID); err != nil {
+		buildsStatic).Scan(&deployID); err != nil {
 		if len(drained) > 0 {
 			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
@@ -313,23 +323,31 @@ func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string, since m
 	})
 }
 
-// buildsStatic reports whether this run builds the static site: a static
-// publisher is configured and the site is in static mode. A failed mode read
-// counts as no build; the static publisher then fails the deploy itself.
-func (w *Worker) buildsStatic(ctx context.Context) bool {
+// readStaticMode reads the render mode once for a run and reports whether the
+// run builds the static site: a static publisher is configured and the site is
+// in static mode. The mode is nil when no static publisher reads one. A failed
+// read counts as no build; the static publisher then fails the deploy itself.
+func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
+	var mode *staticMode
+	builds := false
 	for _, p := range w.publishers {
 		sp, ok := p.(*StaticPublisher)
 		if !ok {
 			continue
 		}
 		if sp.Active == nil {
-			return true
+			builds = true
+			continue
 		}
-		if active, err := sp.Active(ctx); err == nil && active {
-			return true
+		if mode == nil {
+			active, err := sp.Active(ctx)
+			mode = &staticMode{active: active, err: err}
+		}
+		if mode.err == nil && mode.active {
+			builds = true
 		}
 	}
-	return false
+	return mode, builds
 }
 
 func (w *Worker) publish(ctx context.Context, event PublishEvent) error {

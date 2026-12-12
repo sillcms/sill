@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +303,13 @@ func TestAdminSitemapCountSkipsNoindexAndInactiveLanguages(t *testing.T) {
 	exec(`INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at, seo)
 		VALUES ($1, 'page', 'contact', 'en', $2, 'published', 'Contact', now(), '{"robots": "index"}')`, indexedPage, uuid.New())
 	inactivePost := insertPost(t, pool, "zu", "published", time.Hour)
+	// Robots values JavaScript's trim() empties (vertical tab, no-break space)
+	// are unset, so the noindex page default applies.
+	for i, robots := range []string{`"\u000b"`, `"\u00a0 \ufeff"`} {
+		exec(`INSERT INTO entries (id, type, slug, lang, translation_group, status, title, published_at, seo)
+			VALUES ($1, 'page', $2, 'en', $3, 'published', 'Blank robots', now(), jsonb_build_object('robots', $4::jsonb))`,
+			uuid.New(), "blank-robots-"+strconv.Itoa(i), uuid.New(), robots)
+	}
 	term := func(taxonomy, lang, slug, seo string, entry uuid.UUID) {
 		id := uuid.New()
 		exec(`INSERT INTO terms (id, taxonomy, lang, slug, name, translation_group, seo)
@@ -356,6 +364,12 @@ func TestAdminMetricsSummary(t *testing.T) {
 	insertPost(t, pool, "en", "published", 15*day)
 	insertPost(t, pool, "en", "draft", day)
 	insertPost(t, pool, "en", "published", -day)
+	// An inactive language is not listed, and its posts are not in the total.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, active) VALUES ('zu', 'zu', false)
+		ON CONFLICT (code) DO UPDATE SET active = false`); err != nil {
+		t.Fatal(err)
+	}
+	insertPost(t, pool, "zu", "published", day)
 
 	status, raw := request(t, app, http.MethodGet, "/api/v1/admin/metrics/summary?days=7", adminToken, "")
 	if status != http.StatusOK {
@@ -387,6 +401,9 @@ func TestAdminMetricsSummary(t *testing.T) {
 	}
 	if he, ok := got["he"]; !ok || he != (period{}) {
 		t.Errorf("he = %+v (listed %v), want zeros", he, ok)
+	}
+	if zu, ok := got["zu"]; ok {
+		t.Errorf("inactive zu listed as %+v", zu)
 	}
 
 	for _, q := range []string{"0", "91", "seven"} {

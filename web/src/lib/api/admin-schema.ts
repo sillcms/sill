@@ -53,7 +53,7 @@ export interface paths {
         };
         /**
          * Posts published, this period against the one before
-         * @description Counts posts published in the last `days` days and in the `days` days before them, in total and for every language. Requires entries:read.
+         * @description Counts posts published in the last `days` days and in the `days` days before them, in total and for every active language. Requires entries:read.
          */
         get: operations["getPublishingSummary"];
         put?: never;

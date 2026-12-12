@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,37 +29,93 @@ type sitemapStatus struct {
 // count a minute instead of scanning on each request.
 const sitemapCountTTL = time.Minute
 
-// sitemapCounter caches the sitemap page count. The mutex is held while
-// counting, so concurrent requests wait for one scan instead of each running
-// their own.
+// sitemapCountTimeout bounds one count's database work.
+const sitemapCountTimeout = 10 * time.Second
+
+var errSitemapCountPanicked = errors.New("sitemap count panicked")
+
+// sitemapCounter caches the sitemap page count and runs at most one count at
+// a time. The mutex guards only the cached value and the count in flight; the
+// count itself runs without it, under its own deadline, so a slow scan never
+// blocks a caller past that caller's own context.
 type sitemapCounter struct {
-	mu    sync.Mutex
-	n     int64
-	until time.Time
-	d     Deps
+	mu      sync.Mutex
+	n       int64
+	until   time.Time
+	call    *sitemapCount
+	scan    func(context.Context) (int64, error)
+	timeout time.Duration
 }
 
+type sitemapCount struct {
+	done chan struct{}
+	n    int64
+	err  error
+}
+
+func newSitemapCounter(d Deps) *sitemapCounter {
+	return &sitemapCounter{timeout: sitemapCountTimeout, scan: func(ctx context.Context) (int64, error) {
+		s, err := d.Settings.Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		t := s.SEOTemplates
+		entries, err := d.Store.SitemapEntryPages(ctx, t.Post.Noindex, t.Page.Noindex)
+		if err != nil {
+			return 0, err
+		}
+		archives, err := d.Terms.SitemapArchivePages(ctx, t.Category.Noindex, t.Tag.Noindex)
+		if err != nil {
+			return 0, err
+		}
+		return entries + archives, nil
+	}}
+}
+
+// count returns the cached count, or joins the count in flight, starting one
+// if none is running. It returns ctx's error if ctx ends first; the count
+// keeps running for the callers still waiting and fills the cache.
 func (c *sitemapCounter) count(ctx context.Context) (int64, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if time.Now().Before(c.until) {
-		return c.n, nil
+		n := c.n
+		c.mu.Unlock()
+		return n, nil
 	}
-	s, err := c.d.Settings.Get(ctx)
-	if err != nil {
-		return 0, err
+	call := c.call
+	if call == nil {
+		call = &sitemapCount{done: make(chan struct{})}
+		c.call = call
+		go c.run(context.WithoutCancel(ctx), call)
 	}
-	t := s.SEOTemplates
-	entries, err := c.d.Store.SitemapEntryPages(ctx, t.Post.Noindex, t.Page.Noindex)
-	if err != nil {
-		return 0, err
+	c.mu.Unlock()
+	select {
+	case <-call.done:
+		return call.n, call.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
 	}
-	archives, err := c.d.Terms.SitemapArchivePages(ctx, t.Category.Noindex, t.Tag.Noindex)
-	if err != nil {
-		return 0, err
-	}
-	c.n, c.until = entries+archives, time.Now().Add(sitemapCountTTL)
-	return c.n, nil
+}
+
+func (c *sitemapCounter) run(ctx context.Context, call *sitemapCount) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	// Deferred so a panicking scan still releases its waiters and the next
+	// request can start a new count.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.ErrorContext(ctx, "sitemap count panicked", "panic", r)
+		}
+		c.mu.Lock()
+		c.call = nil
+		if call.err == nil {
+			c.n, c.until = call.n, time.Now().Add(sitemapCountTTL)
+		}
+		c.mu.Unlock()
+		close(call.done)
+	}()
+	call.err = errSitemapCountPanicked
+	call.n, call.err = c.scan(ctx)
 }
 
 func registerHealthRoutes(adm fiber.Router, d Deps) {
@@ -66,7 +124,7 @@ func registerHealthRoutes(adm fiber.Router, d Deps) {
 		return mode == settings.RenderStatic, err
 	}
 	checker := health.Checker{Pool: d.Pool, CachePing: d.CachePing, CacheOff: d.CacheOff, Static: isStatic}
-	pages := &sitemapCounter{d: d}
+	pages := newSitemapCounter(d)
 
 	adm.Get("/health", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		c.Set(fiber.HeaderCacheControl, "no-store")

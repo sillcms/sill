@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -515,11 +516,11 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	mode := func(static bool) *StaticPublisher {
 		return &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
 	}
-	if !NewWorker(pool, Settings{}, mode(true)).buildsStatic(ctx) {
-		t.Fatal("buildsStatic = false for a static publisher in static mode")
+	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx); !builds {
+		t.Fatal("readStaticMode = no build for a static publisher in static mode")
 	}
-	if NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).buildsStatic(ctx) {
-		t.Fatal("buildsStatic = true with no static publisher")
+	if _, builds := NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).readStaticMode(ctx); builds {
+		t.Fatal("readStaticMode = build with no static publisher")
 	}
 	// Server mode: the static publisher builds nothing and the deploy succeeds.
 	var before int64
@@ -535,6 +536,18 @@ func TestWorkerRecordsStaticBuilds(t *testing.T) {
 	}
 	if builds != 0 {
 		t.Fatal("a server-mode deploy was recorded as a static build")
+	}
+
+	// The mode flips to static after the worker read it: the run reads it once,
+	// so it builds nothing and is recorded as no build, instead of building
+	// (here: failing for want of a pool) under a server-mode record.
+	var reads atomic.Int32
+	flips := &StaticPublisher{Active: func(context.Context) (bool, error) { return reads.Add(1) > 1, nil }}
+	if err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("deploy with a mode flip: %v", err)
+	}
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("render mode read %d times in one deploy, want 1", got)
 	}
 }
 
