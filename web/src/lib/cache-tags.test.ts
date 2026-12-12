@@ -74,3 +74,13 @@ test("coverCacheTags tags each listed cover so a focal point edit purges the lis
   ]);
   expect(coverCacheTags([])).toEqual([]);
 });
+
+test("a replaced file's <id>-<n> name keeps its media tag", () => {
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const body = [{ _type: "image", src: `/media/2026/12/${id}-2.png` }];
+  expect(mediaCacheTags(body)).toEqual([`media:${id}`]);
+  const cover = { id: "c", url: `https://example.test/media/2026/12/${id}-12.webp`, mime: "image/webp", alt: "" };
+  expect(coverCacheTags([{ cover }])).toEqual([`media:${id}`]);
+  expect(mediaCacheTags([{ _type: "image", src: `/media/2026/12/${id}-0.png` }])).toEqual([]);
+  expect(mediaCacheTags([{ _type: "image", src: `/media/2026/12/${id}-01.png` }])).toEqual([]);
+});

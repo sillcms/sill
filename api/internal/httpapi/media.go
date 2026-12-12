@@ -249,7 +249,7 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, item)
 	})
-	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+	adm.Put("/media/:id/file", auth.RequireAny(auth.CapMediaUpload, auth.CapMediaManageAny), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
 			return err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"strconv"
 	"strings"
@@ -15,9 +16,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
@@ -60,6 +63,23 @@ func replacementKey(current string, id uuid.UUID, at time.Time, ext string) stri
 		n = fileVersion(v)
 	}
 	return fmt.Sprintf("%04d/%02d/%s-%d%s", at.Year(), at.Month(), id, n+1, ext)
+}
+
+// removeReplaced deletes a replaced file's earlier object, purges its tags
+// again and drops its media_replaced_objects row. As in Delete, the second
+// purge drops a resized copy of the old file a request could cache between
+// the replace's purge and the object's removal.
+func removeReplaced(ctx context.Context, pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier, id uuid.UUID, key string) error {
+	if err := driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("delete replaced media object: %w", err)
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM media_replaced_objects WHERE storage_key=$1`, key)
+		return err
+	})
 }
 
 func isImage(mime string) bool { return strings.HasPrefix(mime, "image/") }
@@ -126,6 +146,11 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, filename string, r io
 			return Item{}, err
 		}
 		item.URL = "/media/" + key
+		// The old object's removal is recorded with the replace, so a failed
+		// delete or a crash after the commit leaves it for the cleanup job.
+		if _, err := tx.Exec(ctx, `INSERT INTO media_replaced_objects (storage_key,media_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, oldKey, id); err != nil {
+			return Item{}, err
+		}
 		return item, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + oldKey})
 	})
 	if err != nil {
@@ -134,16 +159,10 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, filename string, r io
 		}
 		return Item{}, err
 	}
-	if err := s.driver.Delete(ctx, oldKey); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return Item{}, fmt.Errorf("delete replaced media object: %w", err)
-	}
-	// As in Delete: a request between the first purge and the object's removal
-	// can cache a resized copy of the old file, so purge again once it is gone.
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + oldKey})
-	})
-	if err != nil {
-		return Item{}, err
+	// The replace has committed, so a failed removal does not fail it: the
+	// hourly cleanup job retries the row recorded above.
+	if err := removeReplaced(ctx, s.pool, s.driver, s.notify, id, oldKey); err != nil {
+		slog.WarnContext(ctx, "replaced media object left for cleanup", "media_id", id, "storage_key", oldKey, "error", err)
 	}
 	return item, nil
 }

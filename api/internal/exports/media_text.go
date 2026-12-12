@@ -27,28 +27,10 @@ func (w *Worker) entryMediaTexts(ctx context.Context, entries []content.Entry, d
 		for key := range keySet {
 			keys = append(keys, key)
 		}
-		rows, err := w.pool.Query(ctx, `SELECT m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption)
-			FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
-			WHERE m.status='live' AND m.storage_key = ANY($1::text[])`, keys, lang, defaultLangs[lang])
+		texts, err := media.LoadTexts(ctx, w.pool, keys, lang, defaultLangs[lang])
 		if err != nil {
 			return nil, err
 		}
-		texts := make(map[string]media.Text, len(keys))
-		for rows.Next() {
-			var key string
-			var text media.Text
-			if err := rows.Scan(&key, &text.Alt, &text.Caption); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			text.Lang = lang
-			texts[key] = text
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 		textsByLang[lang] = texts
 	}
 	return textsByLang, nil

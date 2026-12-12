@@ -62,31 +62,44 @@ func resolveEntryMedia(ctx context.Context, store *media.Store, entries []conten
 	return nil
 }
 
+// entryMediaKeys returns the storage key of every /media/ link in an entry:
+// images and galleries, mark definitions, buttons and the share image.
 func entryMediaKeys(entry content.Entry) []string {
-	var blocks []map[string]any
-	if err := json.Unmarshal(entry.Body, &blocks); err != nil {
-		return nil
-	}
 	seen := map[string]bool{}
 	keys := []string{}
-	for _, block := range blocks {
-		if block["_type"] != "image" {
-			continue
+	collect := func(s string) (string, bool) {
+		if key, ok := media.RefKey(s); ok && !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
 		}
-		src, _ := block["src"].(string)
-		key, ok := strings.CutPrefix(src, mediaURLPrefix)
-		if !ok || key == "" || seen[key] {
-			continue
+		return s, false
+	}
+	for _, raw := range []json.RawMessage{entry.Body, entry.SEO} {
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			media.EachString(v, collect)
 		}
-		seen[key] = true
-		keys = append(keys, key)
 	}
 	return keys
 }
 
+// applyMediaText fills an entry's images from the library and points every
+// link to a replaced file, in the body and the share image, at its current
+// key.
 func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 	if len(texts) == 0 {
 		return
+	}
+	current := func(key string) (string, bool) {
+		text, ok := texts[key]
+		return text.Key, ok && text.Key != ""
+	}
+	rewrite := func(s string) (string, bool) { return media.CurrentRef(s, media.RefKey, current) }
+	var seo any
+	if json.Unmarshal(entry.SEO, &seo) == nil && media.EachString(seo, rewrite) {
+		if out, err := json.Marshal(seo); err == nil {
+			entry.SEO = out
+		}
 	}
 	var blocks []map[string]any
 	if err := json.Unmarshal(entry.Body, &blocks); err != nil {
@@ -94,45 +107,22 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 	}
 	changed := false
 	for _, block := range blocks {
-		if block["_type"] != "image" {
-			continue
+		switch block["_type"] {
+		case "image":
+			changed = applyImageText(block, texts) || changed
+		case "gallery":
+			images, _ := block["images"].([]any)
+			for _, image := range images {
+				if image, ok := image.(map[string]any); ok {
+					changed = applyImageSize(image, texts) || changed
+				}
+			}
 		}
-		src, _ := block["src"].(string)
-		key, ok := strings.CutPrefix(src, mediaURLPrefix)
-		if !ok {
-			continue
-		}
-		text, ok := texts[key]
-		if !ok {
-			continue
-		}
-		if text.Key != "" && text.Key != key {
-			block["src"] = mediaURLPrefix + text.Key
-			changed = true
-		}
-		alt, _ := block["alt"].(string)
-		if alt == "" && block["decorative"] != true && text.Alt != "" {
-			block["alt"] = text.Alt
-			changed = true
-		}
-		caption, _ := block["caption"].(string)
-		if caption == "" && text.Caption != "" {
-			block["caption"] = text.Caption
-			changed = true
-		}
-		if text.Blurhash != "" {
-			block["blurhash"] = text.Blurhash
-			changed = true
-		}
-		if text.DominantColor != "" {
-			block["dominant_color"] = text.DominantColor
-			changed = true
-		}
-		if text.FocalX != nil && text.FocalY != nil {
-			block["focal_x"] = *text.FocalX
-			block["focal_y"] = *text.FocalY
-			changed = true
-		}
+	}
+	// Images take their size from the library first, keyed by the src the
+	// entry saved, so links are rewritten last.
+	for _, block := range blocks {
+		changed = media.EachString(block, rewrite) || changed
 	}
 	if !changed {
 		return
@@ -141,4 +131,61 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 	if err == nil {
 		entry.Body = out
 	}
+}
+
+// applyImageSize gives an image the current file's width and height, which
+// change when the file is replaced.
+func applyImageSize(image map[string]any, texts map[string]media.Text) bool {
+	src, _ := image["src"].(string)
+	key, ok := media.RefKey(src)
+	if !ok {
+		return false
+	}
+	text, ok := texts[key]
+	if !ok || text.Width == nil || text.Height == nil {
+		return false
+	}
+	w, h := float64(*text.Width), float64(*text.Height)
+	if image["width"] == w && image["height"] == h {
+		return false
+	}
+	image["width"], image["height"] = w, h
+	return true
+}
+
+func applyImageText(block map[string]any, texts map[string]media.Text) bool {
+	src, _ := block["src"].(string)
+	key, ok := strings.CutPrefix(src, mediaURLPrefix)
+	if !ok {
+		return false
+	}
+	text, ok := texts[key]
+	if !ok {
+		return false
+	}
+	changed := applyImageSize(block, texts)
+	alt, _ := block["alt"].(string)
+	if alt == "" && block["decorative"] != true && text.Alt != "" {
+		block["alt"] = text.Alt
+		changed = true
+	}
+	caption, _ := block["caption"].(string)
+	if caption == "" && text.Caption != "" {
+		block["caption"] = text.Caption
+		changed = true
+	}
+	if text.Blurhash != "" {
+		block["blurhash"] = text.Blurhash
+		changed = true
+	}
+	if text.DominantColor != "" {
+		block["dominant_color"] = text.DominantColor
+		changed = true
+	}
+	if text.FocalX != nil && text.FocalY != nil {
+		block["focal_x"] = *text.FocalX
+		block["focal_y"] = *text.FocalY
+		changed = true
+	}
+	return changed
 }

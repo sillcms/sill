@@ -95,7 +95,7 @@ func (w *Worker) write(ctx context.Context, id, format string, f Filters, progre
 		ext, contentType = ".xml", "application/xml"
 		written, err = w.writeWXR(ctx, tmp, f, keep, nil, progress)
 	default:
-		written, err = w.content.ExportJSONL(ctx, "", tmp, keep, progress)
+		written, err = w.writeJSONL(ctx, tmp, keep, progress)
 	}
 	if err != nil {
 		if _, ok := errors.AsType[stageError](err); !ok {

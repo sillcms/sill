@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
@@ -55,7 +56,7 @@ func TestCleanupPendingUploadsRemovesOnlyExpiredPendingRows(t *testing.T) {
 	recent := insert("2026/12/recent.png", "pending", time.Now().UTC().Add(-time.Hour))
 	live := insert("2026/12/live.png", "live", time.Now().UTC().Add(-25*time.Hour))
 
-	worker := NewCleanupWorker(pool, driver)
+	worker := NewCleanupWorker(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx))
 	if err := worker.Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestCleanupPendingUploadsContinuesPastFailedDelete(t *testing.T) {
 	stuck := insert(stuckKey, time.Now().UTC().Add(-50*time.Hour))
 	gone := insert(goneKey, time.Now().UTC().Add(-49*time.Hour))
 
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err == nil {
+	if err := NewCleanupWorker(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx)).Work(t.Context(), nil); err == nil {
 		t.Fatal("cleanup reported success, want the failed delete reported")
 	}
 	count := func(id uuid.UUID) int {
@@ -156,7 +157,7 @@ func TestCleanupSweepsPendingObjectsNotOwnedByAPendingRow(t *testing.T) {
 	insert("2026/12/reput.png", "live")
 	insert("pending/2026/12/waiting.png", "pending")
 
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+	if err := NewCleanupWorker(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx)).Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]bool{
@@ -185,7 +186,7 @@ func TestCleanupSweepsPendingObjectsPastTheFirstPage(t *testing.T) {
 		driver.objects[key] = true
 		driver.modified[key] = old
 	}
-	if err := NewCleanupWorker(pool, driver).Work(t.Context(), nil); err != nil {
+	if err := NewCleanupWorker(pool, driver, deploy.NotifierFunc(deploy.RecordTagsTx)).Work(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	left := 0

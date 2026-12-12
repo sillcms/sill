@@ -15,8 +15,10 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/testdb"
 )
 
 func replaceFile(t *testing.T, app *fiber.App, token, id, filename string, data []byte) (int, []byte) {
@@ -102,5 +104,26 @@ func TestReplaceMediaFile(t *testing.T) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(stored))
 	if err != nil || config.Width != 12 || config.Height != 9 {
 		t.Fatalf("stored new object is %d×%d (%v), want 12×9", config.Width, config.Height, err)
+	}
+}
+
+// A token scoped to media:manage_any alone may replace a file, as it may edit
+// the file's text: the route takes either media capability and the store
+// checks ownership.
+func TestReplaceMediaFileWithManageAnyScope(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	code, raw := upload(t, app, roleToken(t, pool, "author"), "a.png", sizedPNG(t, 8, 6))
+	if code != http.StatusCreated {
+		t.Fatalf("upload = %d %s", code, raw)
+	}
+	var created struct {
+		Data media.Item `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatal(err)
+	}
+	token := scopedToken(t, pool, testdb.User(t, pool, "editor"), auth.CapMediaManageAny)
+	if code, raw := replaceFile(t, app, token, created.Data.ID.String(), "b.png", sizedPNG(t, 12, 9)); code != http.StatusOK {
+		t.Fatalf("replace with a media:manage_any token = %d %s, want 200", code, raw)
 	}
 }

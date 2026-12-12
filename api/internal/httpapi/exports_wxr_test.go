@@ -386,3 +386,60 @@ func TestExportWXRFiltersLanguagesAndPrivate(t *testing.T) {
 		t.Fatalf("export with include_drafts holds %v, want the private entry too", got)
 	}
 }
+
+// putReplacedMedia stores a file that was replaced once: its row and bytes are
+// at <id>-1.png, and the key it had before is returned for entries to link.
+func putReplacedMedia(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, data string) (id uuid.UUID, oldKey, key string) {
+	t.Helper()
+	id = uuid.New()
+	oldKey, key = "2026/11/"+id.String()+".png", "2026/12/"+id.String()+"-1.png"
+	if err := driver.Put(t.Context(), key, strings.NewReader(data), int64(len(data)), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id, storage_key, filename, mime, size, sha256, alt, status)
+		VALUES ($1, $2, 'b.png', 'image/png', $3, '', 'Library alt', 'live')`, id, key, len(data)); err != nil {
+		t.Fatal(err)
+	}
+	return id, oldKey, key
+}
+
+// An entry saved before its image was replaced links the old key. The export
+// must still carry the file, and link it at its current key.
+func TestExportFollowsAReplacedFile(t *testing.T) {
+	app, pool, driver := newExportApp(t)
+	id, oldKey, key := putReplacedMedia(t, pool, driver, "new bytes")
+	createEntryWithStatus(t, app, `{"type":"post","slug":"replaced","lang":"en","title":"Replaced",
+		"body":[{"_type":"image","src":"/media/`+oldKey+`","alt":"","width":2,"height":1}],
+		"seo":{"og_image":"/media/`+oldKey+`"}}`, "published")
+
+	for _, format := range []string{"json", "wxr"} {
+		run := startExport(t, app, `{"format":"`+format+`","include_media":true}`)
+		if err := runExportJob(t, pool, driver, run.ID.String(), 1); err != nil {
+			t.Fatalf("%s: run export job: %v", format, err)
+		}
+		_, file := download(t, app, run.ID.String(), adminToken)
+		files := unzip(t, file)
+		checkManifest(t, files)
+		if string(files["media/"+key]) != "new bytes" {
+			t.Fatalf("%s: zip holds %v, want the replaced file at media/%s", format, slices.Sorted(maps.Keys(files)), key)
+		}
+		entries := files["entries.jsonl"]
+		if format == "wxr" {
+			entries = files["export.xml"]
+			if !bytes.Contains(entries, []byte(`alt="Library alt"`)) {
+				t.Errorf("wxr: export.xml lacks the library alt text:\n%s", entries)
+			}
+		} else {
+			var m struct {
+				ID  uuid.UUID `json:"id"`
+				URL string    `json:"url"`
+			}
+			if err := json.Unmarshal(bytes.TrimSpace(files["media.jsonl"]), &m); err != nil || m.ID != id || m.URL != "/media/"+key {
+				t.Errorf("json: media.jsonl = %s (%v), want the replaced file", files["media.jsonl"], err)
+			}
+		}
+		if bytes.Contains(entries, []byte(oldKey)) || bytes.Count(entries, []byte(key)) < 2 {
+			t.Errorf("%s: entries link the old key or miss the current one (body and share image):\n%s", format, entries)
+		}
+	}
+}

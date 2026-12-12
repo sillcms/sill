@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
@@ -33,10 +34,13 @@ type CleanupWorker struct {
 	river.WorkerDefaults[CleanupPendingArgs]
 	pool   *pgxpool.Pool
 	driver storage.Driver
+	notify deploy.PublicChangeNotifier
 }
 
-func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver) *CleanupWorker {
-	return &CleanupWorker{pool: pool, driver: driver}
+// NewCleanupWorker removes expired pending uploads and the earlier objects of
+// replaced files; notify purges a replaced object's tags once it is gone.
+func NewCleanupWorker(pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier) *CleanupWorker {
+	return &CleanupWorker{pool: pool, driver: driver, notify: deploy.RequireNotifier(notify)}
 }
 
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArgs]) error {
@@ -78,7 +82,32 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupPendingArg
 	if err != nil {
 		return err
 	}
-	return errors.Join(append(deleteErrs, w.sweepPendingObjects(ctx))...)
+	return errors.Join(append(deleteErrs, w.sweepPendingObjects(ctx), w.removeReplacedObjects(ctx))...)
+}
+
+// removeReplacedObjects retries the removals a replace could not finish after
+// its commit.
+func (w *CleanupWorker) removeReplacedObjects(ctx context.Context) error {
+	rows, err := w.pool.Query(ctx, `SELECT media_id, storage_key FROM media_replaced_objects ORDER BY replaced_at LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	type replaced struct {
+		id  uuid.UUID
+		key string
+	}
+	objects, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (replaced, error) {
+		var r replaced
+		return r, row.Scan(&r.id, &r.key)
+	})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range objects {
+		errs = append(errs, removeReplaced(ctx, w.pool, w.driver, w.notify, r.id, r.key))
+	}
+	return errors.Join(errs...)
 }
 
 // sweepPendingObjects removes pending/ objects that no pending row owns. A signed

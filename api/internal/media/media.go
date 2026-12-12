@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -77,9 +76,12 @@ type Text struct {
 	// FocalX and FocalY are set only by TextsForStorageKeys, like Blurhash.
 	FocalX *float64 `json:"-"`
 	FocalY *float64 `json:"-"`
-	// Key is set only by TextsForStorageKeys: the file's current storage key,
-	// which differs from the key asked for once the file was replaced.
-	Key string `json:"-"`
+	// Key, Width and Height are set only by LoadTexts: the file's current
+	// storage key and size, which differ from the ones an entry saved once the
+	// file was replaced.
+	Key    string `json:"-"`
+	Width  *int   `json:"-"`
+	Height *int   `json:"-"`
 }
 
 type Store struct {
@@ -265,47 +267,11 @@ func (s *Store) GetText(ctx context.Context, id uuid.UUID, lang string) (Text, e
 }
 
 // TextsForStorageKeys loads the effective text and image placeholder for many
-// media objects in one query. It is the batch public entry responses use, so a
-// page with many images does not turn into one query per image. Default-language
-// text comes from the media row; translations exist only for non-default
-// languages. A key also finds its file by the id in its name, so an entry that
-// links a replaced file's earlier key gets the current one in Text.Key.
+// media objects in one query (see LoadTexts). It is the batch public entry
+// responses use, so a page with many images does not turn into one query per
+// image.
 func (s *Store) TextsForStorageKeys(ctx context.Context, keys []string, lang string, defaultLang bool) (map[string]Text, error) {
-	out := make(map[string]Text, len(keys))
-	if len(keys) == 0 {
-		return out, nil
-	}
-	keysByID := map[uuid.UUID][]string{}
-	ids := []uuid.UUID{}
-	for _, key := range keys {
-		if id, ok := FileID(path.Base(key)); ok {
-			if keysByID[id] == nil {
-				ids = append(ids, id)
-			}
-			keysByID[id] = append(keysByID[id], key)
-		}
-	}
-	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),
-		COALESCE(m.blurhash,''),COALESCE(m.dominant_color,''),m.focal_x,m.focal_y
-		FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$2 AND NOT $3
-		WHERE m.status='live' AND (m.storage_key = ANY($1::text[]) OR m.id = ANY($4::uuid[]))`, keys, lang, defaultLang, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id uuid.UUID
-		var text Text
-		if err := rows.Scan(&id, &text.Key, &text.Alt, &text.Caption, &text.Blurhash, &text.DominantColor, &text.FocalX, &text.FocalY); err != nil {
-			return nil, err
-		}
-		text.Lang = lang
-		out[text.Key] = text
-		for _, key := range keysByID[id] {
-			out[key] = text
-		}
-	}
-	return out, rows.Err()
+	return LoadTexts(ctx, s.pool, keys, lang, defaultLang)
 }
 
 func (s *Store) language(ctx context.Context, lang string) (string, bool, error) {

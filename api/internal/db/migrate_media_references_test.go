@@ -33,9 +33,14 @@ const mainUsageSQL = `SELECT e.id,
 func TestMigration083MatchesTheBodyScan(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
-	// Restore the schema whatever happens, so later tests see migration 83.
+	// Restore the schema whatever happens, so later tests see migrations 83 and 93.
 	// t.Context is already cancelled when cleanups run.
 	t.Cleanup(func() {
+		// Rerunning 83 puts back its media_references_refresh, so 93 must run
+		// again on top of it.
+		if _, err := pool.Exec(context.Background(), `DELETE FROM goose_db_version WHERE version_id = 93`); err != nil {
+			t.Errorf("rerun migration 93: %v", err)
+		}
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}

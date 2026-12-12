@@ -2,7 +2,14 @@
 // the exact contract is unit-testable with Bun.
 import type { Entry, PTBlock, Term, TermTranslation } from "./cms";
 
-const mediaID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A stored file's name is its media id, then -<n> once the file was replaced
+// n times (no leading zeros), as Go's media.FileID reads it.
+const mediaFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[1-9][0-9]{0,8})?$/i;
+
+// mediaFileID returns the media id a stored file's name (without extension) holds, or "".
+export function mediaFileID(stem: string): string {
+  return mediaFileName.exec(stem)?.[1]?.toLowerCase() ?? "";
+}
 
 function mediaTag(src: string): string {
   try {
@@ -10,8 +17,8 @@ function mediaTag(src: string): string {
     if (!url.pathname.startsWith("/media/")) return "";
     const name = url.pathname.split("/").pop() ?? "";
     const dot = name.lastIndexOf(".");
-    const id = dot >= 0 ? name.slice(0, dot) : name;
-    return mediaID.test(id) ? `media:${id.toLowerCase()}` : "";
+    const id = mediaFileID(dot >= 0 ? name.slice(0, dot) : name);
+    return id ? `media:${id}` : "";
   } catch {
     return "";
   }

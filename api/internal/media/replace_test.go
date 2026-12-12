@@ -215,3 +215,113 @@ func TestReplaceOthersFileNeedsManageAny(t *testing.T) {
 		t.Fatalf("editor replacing another's file: %v", err)
 	}
 }
+
+// failDeleteDriver fails every Delete while fail is set.
+type failDeleteDriver struct {
+	memoryDriver
+	fail bool
+}
+
+func (d *failDeleteDriver) Delete(ctx context.Context, key string) error {
+	if d.fail {
+		return errors.New("storage is down")
+	}
+	return d.memoryDriver.Delete(ctx, key)
+}
+
+// Once the row update commits, the replace has happened: a failed delete of
+// the old object must not report it as failed, and the cleanup job must still
+// remove that object and purge it later.
+func TestReplaceSucceedsWhenTheOldObjectStaysForCleanup(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &failDeleteDriver{memoryDriver: memoryDriver{objects: map[string][]byte{}}}
+	recorder := &tagRecorder{}
+	notify := deploy.NotifierFunc(recorder.notify)
+	store := NewStore(pool, driver, notify)
+	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	item, err := store.Create(t.Context(), "a.png", "", "", nil, bytes.NewReader(pngSized(t, 8, 6)), 1<<20, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder.tags = nil
+	driver.fail = true
+	got, err := store.Replace(t.Context(), item.ID, "b.png", bytes.NewReader(pngSized(t, 12, 9)), 1<<20, user)
+	if err != nil {
+		t.Fatalf("Replace with a failing delete: %v, want success", err)
+	}
+	if got.StorageKey == item.StorageKey {
+		t.Fatal("Replace kept the old key")
+	}
+	if _, ok := driver.objects[item.StorageKey]; !ok {
+		t.Fatal("old object gone although its delete failed")
+	}
+	var left int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media_replaced_objects WHERE storage_key=$1 AND media_id=$2`, item.StorageKey, item.ID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Fatalf("media_replaced_objects rows = %d, want the old key recorded for cleanup", left)
+	}
+
+	driver.fail = false
+	recorder.tags = nil
+	if err := NewCleanupWorker(pool, driver, notify).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := driver.objects[item.StorageKey]; ok {
+		t.Fatal("cleanup left the old object")
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media_replaced_objects`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	wantTags := []string{"media:" + item.ID.String(), FileTagPrefix + item.StorageKey}
+	if left != 0 || len(recorder.tags) != 1 || !slices.Equal(recorder.tags[0], wantTags) {
+		t.Fatalf("after cleanup: %d rows, tags %v; want 0 rows and one purge of %v", left, recorder.tags, wantTags)
+	}
+}
+
+// The usage index matches a file by the media id in a key, so an entry that
+// links the key from before a replace, or the new <id>-<n> key, counts as a
+// use after any later save.
+func TestReferencesFollowAReplacedFile(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := NewStore(pool, &memoryDriver{objects: map[string][]byte{}}, deploy.NotifierFunc(deploy.RecordTagsTx))
+	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	item, err := store.Create(ctx, "a.png", "", "", nil, bytes.NewReader(pngSized(t, 8, 6)), 1<<20, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(slug, key string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO entries (id,type,slug,lang,translation_group,status,title,body,seo)
+			VALUES ($1,'post',$2,(SELECT code FROM languages WHERE is_default),$3,'draft','T',$4::jsonb,$5::jsonb)`,
+			id, slug, uuid.New(), `[{"_type":"image","src":"/media/`+key+`","alt":""}]`, `{"og_image":"/media/`+key+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	uses := func(entry uuid.UUID) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_references WHERE media_id=$1 AND entry_id=$2`, item.ID, entry).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := insert("before", item.StorageKey)
+	replaced, err := store.Replace(ctx, item.ID, "b.png", bytes.NewReader(pngSized(t, 12, 9)), 1<<20, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE entries SET body=body||'[{"_type":"block","children":[]}]'::jsonb WHERE id=$1`, before); err != nil {
+		t.Fatal(err)
+	}
+	if n := uses(before); n != 2 {
+		t.Errorf("entry linking the pre-replace key: %d uses after a save, want body and share image", n)
+	}
+	if n := uses(insert("after", replaced.StorageKey)); n != 2 {
+		t.Errorf("entry linking the <id>-<n> key: %d uses, want body and share image", n)
+	}
+}

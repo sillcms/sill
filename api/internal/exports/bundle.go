@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func (w *Worker) writeBundle(ctx context.Context, out io.Writer, format string, 
 		})
 	} else {
 		err = add("entries.jsonl", zip.Deflate, nil, func(fw io.Writer) (err error) {
-			manifest.Entries, err = w.content.ExportJSONL(ctx, "", fw, keep, progress)
+			manifest.Entries, err = w.writeJSONL(ctx, fw, keep, progress)
 			return err
 		})
 		if err == nil {
@@ -148,8 +149,13 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 			if e.CoverMediaID != nil {
 				ids[*e.CoverMediaID] = true
 			}
+			// An entry saved before a replace links an earlier key of the
+			// same file, so the id in the key is what finds the file.
 			for _, k := range mediaKeys(e, w.siteURL) {
 				keys[k] = true
+				if id, ok := media.KeyID(k); ok {
+					ids[id] = true
+				}
 			}
 		}
 		return nil
@@ -178,6 +184,93 @@ func (w *Worker) usedMedia(ctx context.Context, keep func(content.Entry) bool) (
 		m.URL = "/media/" + m.StorageKey
 		return m, err
 	})
+}
+
+// writeJSONL writes the kept entries as one JSON object per line in id
+// order, the format `sill entries import` reads, with each media link on its
+// file's current key.
+func (w *Worker) writeJSONL(ctx context.Context, out io.Writer, keep func(content.Entry) bool, progress func(int) error) (int, error) {
+	encoder := json.NewEncoder(out)
+	written := 0
+	err := w.eachPage(ctx, func(batch []content.Entry) error {
+		kept := slices.DeleteFunc(batch, func(e content.Entry) bool { return !keep(e) })
+		current, err := w.currentMediaKeys(ctx, kept)
+		if err != nil {
+			return err
+		}
+		for _, e := range kept {
+			withCurrentMedia(&e, w.siteURL, current)
+			if err := encoder.Encode(e); err != nil {
+				return fmt.Errorf("write export: %w", err)
+			}
+			written++
+		}
+		if progress == nil {
+			return nil
+		}
+		return progress(written)
+	})
+	return written, err
+}
+
+// currentMediaKeys finds the current storage key of every file a page of
+// entries links, by the media id in each linked key: after a replace, an
+// entry may still link an earlier key whose object is gone.
+func (w *Worker) currentMediaKeys(ctx context.Context, entries []content.Entry) (func(string) (string, bool), error) {
+	ids := []uuid.UUID{}
+	seen := map[uuid.UUID]bool{}
+	for _, e := range entries {
+		for _, key := range mediaKeys(e, w.siteURL) {
+			if id, ok := media.KeyID(key); ok && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	byID := make(map[uuid.UUID]string, len(ids))
+	if len(ids) > 0 {
+		rows, err := w.pool.Query(ctx, `SELECT id, storage_key FROM media WHERE status = 'live' AND id = ANY($1)`, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			var key string
+			if err := rows.Scan(&id, &key); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			byID[id] = key
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return func(key string) (string, bool) {
+		id, ok := media.KeyID(key)
+		if !ok {
+			return "", false
+		}
+		current, ok := byID[id]
+		return current, ok
+	}, nil
+}
+
+// withCurrentMedia points every media link in an entry's body and SEO fields
+// at the key current returns for it.
+func withCurrentMedia(e *content.Entry, site string, current func(string) (string, bool)) {
+	keyOf := func(s string) (string, bool) { return mediaReferenceKey(s, site) }
+	rewrite := func(s string) (string, bool) { return media.CurrentRef(s, keyOf, current) }
+	for _, raw := range []*json.RawMessage{&e.Body, &e.SEO} {
+		var v any
+		if json.Unmarshal(*raw, &v) != nil || !media.EachString(v, rewrite) {
+			continue
+		}
+		if out, err := json.Marshal(v); err == nil {
+			*raw = out
+		}
+	}
 }
 
 // mediaKeys returns the storage keys of the site media an entry embeds or
@@ -313,6 +406,10 @@ func (w *Worker) writeWXR(ctx context.Context, out io.Writer, f Filters, keep fu
 		if err != nil {
 			return err
 		}
+		current, err := w.currentMediaKeys(ctx, kept)
+		if err != nil {
+			return err
+		}
 		for _, e := range kept {
 			postID++
 			thumbnail := 0
@@ -320,6 +417,7 @@ func (w *Worker) writeWXR(ctx context.Context, out io.Writer, f Filters, keep fu
 				thumbnail = attachmentIDs[*e.CoverMediaID]
 			}
 			e.Body = resolveBodyMediaText(e.Body, mediaTexts[e.Lang], w.siteURL)
+			withCurrentMedia(&e, w.siteURL, current)
 			if _, err := bw.WriteString(wxrEntry(site, e, postID, termsOf[e.ID], thumbnail)); err != nil {
 				return err
 			}
