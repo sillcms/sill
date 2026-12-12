@@ -118,6 +118,7 @@ func main() {
 	})
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
@@ -140,7 +141,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
