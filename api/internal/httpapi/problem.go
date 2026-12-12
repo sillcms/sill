@@ -114,6 +114,8 @@ func mapError(err error) errorMapping {
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
+	case errors.Is(err, content.ErrApprovalRequired):
+		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "approval_required"}
 	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, db.ErrConflict):

@@ -16,7 +16,7 @@ import (
 )
 
 // Review states an admin read reports. ReviewApprovalOutdated is never
-// stored: it is an approval whose entry has been saved since.
+// stored: it is an approval whose entry or terms have been saved since.
 const (
 	ReviewDraft            = "draft"
 	ReviewInReview         = "in_review"
@@ -36,8 +36,15 @@ const MaxReviewNote = 2000
 // and the entry has none.
 var ErrNotInReview = db.Conflict("the entry is not in review")
 
+// ErrApprovalRequired refuses to make an entry's content live while the site
+// requires approval and the entry has no approval of its current version.
+// Its text is also the reason a refused scheduled change records.
+var ErrApprovalRequired = db.Conflict("approval required")
+
 // Review is an entry's editorial review round. Version is the entry's current
-// version; State is approval_outdated when it has passed ApprovedVersion.
+// version; State is approval_outdated when it has passed ApprovedVersion or the
+// entry's terms changed after the approval. OverriddenBy is the administrator
+// who last published the entry without a current approval.
 type Review struct {
 	EntryID         uuid.UUID  `json:"entry_id"`
 	State           string     `json:"review_state"`
@@ -51,6 +58,8 @@ type Review struct {
 	ApprovedVersion *int       `json:"approved_version"`
 	ResetBy         *uuid.UUID `json:"reset_by"`
 	ResetAt         *time.Time `json:"reset_at"`
+	OverriddenBy    *uuid.UUID `json:"overridden_by"`
+	OverriddenAt    *time.Time `json:"overridden_at"`
 	Version         int        `json:"version"`
 }
 
@@ -62,18 +71,20 @@ type ReviewInput struct {
 }
 
 // reviewState is the state an admin read reports for a stored state.
-func reviewState(stored string, approvedVersion *int, version int) string {
+// termsCurrent is whether the approval covered the entry's current terms.
+func reviewState(stored string, approvedVersion *int, version int, termsCurrent bool) string {
 	switch {
 	case stored == "":
 		return ReviewDraft
-	case stored == ReviewApproved && (approvedVersion == nil || *approvedVersion != version):
+	case stored == ReviewApproved && (approvedVersion == nil || *approvedVersion != version || !termsCurrent):
 		return ReviewApprovalOutdated
 	}
 	return stored
 }
 
 // reviewStateSQL is reviewState for the entries row in scope, for list filters.
-const reviewStateSQL = `coalesce((SELECT CASE WHEN r.state = 'approved' AND r.approved_version IS DISTINCT FROM entries.version
+const reviewStateSQL = `coalesce((SELECT CASE WHEN r.state = 'approved' AND (r.approved_version IS DISTINCT FROM entries.version
+			OR r.approved_terms_version IS DISTINCT FROM entries.terms_version)
 		THEN 'approval_outdated' ELSE r.state END FROM entry_reviews r WHERE r.entry_id = entries.id), 'draft')`
 
 func reviewNote(note string) (string, error) {
@@ -127,9 +138,11 @@ func (l reviewLock) open() bool {
 
 // mayDecide reports whether u may approve or request changes: the assigned
 // reviewer, or with none assigned anyone who may edit any entry, but never the
-// user who submitted the round (https://github.com/sillcms/sill/issues/53).
-func (l reviewLock) mayDecide(u *auth.User) bool {
-	if u == nil || (l.submittedBy != nil && *l.submittedBy == u.ID) {
+// user who submitted the round (https://github.com/sillcms/sill/issues/53) nor
+// one who edited the entry since it last went live, which edited says
+// (https://github.com/sillcms/sill/issues/364).
+func (l reviewLock) mayDecide(u *auth.User, edited bool) bool {
+	if u == nil || edited || (l.submittedBy != nil && *l.submittedBy == u.ID) {
 		return false
 	}
 	if l.reviewerID != nil {
@@ -142,21 +155,24 @@ func reviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (Review, error)
 	var r Review
 	var stored *string
 	var note *string
+	var termsCurrent bool
 	err := tx.QueryRow(ctx, `SELECT e.id, e.version, r.state, r.note, a.reviewer_id, rv.name,
-			r.submitted_by, r.submitted_at, r.decided_by, r.decided_at, r.approved_version, r.reset_by, r.reset_at
+			r.submitted_by, r.submitted_at, r.decided_by, r.decided_at, r.approved_version, r.reset_by, r.reset_at,
+			r.overridden_by, r.overridden_at, r.approved_terms_version IS NOT DISTINCT FROM e.terms_version
 		FROM entries e
 		LEFT JOIN entry_reviews r ON r.entry_id = e.id
 		LEFT JOIN entry_assignments a ON a.entry_id = e.id
 		LEFT JOIN users rv ON rv.id = a.reviewer_id
 		WHERE e.id = $1`, entryID).Scan(&r.EntryID, &r.Version, &stored, &note, &r.ReviewerID, &r.ReviewerName,
-		&r.SubmittedBy, &r.SubmittedAt, &r.DecidedBy, &r.DecidedAt, &r.ApprovedVersion, &r.ResetBy, &r.ResetAt)
+		&r.SubmittedBy, &r.SubmittedAt, &r.DecidedBy, &r.DecidedAt, &r.ApprovedVersion, &r.ResetBy, &r.ResetAt,
+		&r.OverriddenBy, &r.OverriddenAt, &termsCurrent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
 	if err != nil {
 		return r, err
 	}
-	r.State = reviewState(deref(stored), r.ApprovedVersion, r.Version)
+	r.State = reviewState(deref(stored), r.ApprovedVersion, r.Version, termsCurrent)
 	r.Note = deref(note)
 	return r, nil
 }
@@ -198,7 +214,8 @@ func (s *Store) SubmitForReview(ctx context.Context, entryID uuid.UUID, in Revie
 			VALUES ($1, 'in_review', $2, now(), $3)
 			ON CONFLICT (entry_id) DO UPDATE SET state = 'in_review', submitted_by = EXCLUDED.submitted_by,
 				submitted_at = EXCLUDED.submitted_at, decided_by = NULL, decided_at = NULL, approved_version = NULL,
-				note = EXCLUDED.note, reset_by = NULL, reset_at = NULL, updated_at = now()`, entryID, u.ID, note); err != nil {
+				approved_terms_version = NULL, note = EXCLUDED.note, reset_by = NULL, reset_at = NULL,
+				overridden_by = NULL, overridden_at = NULL, updated_at = now()`, entryID, u.ID, note); err != nil {
 			return Review{}, err
 		}
 		return reviewTx(ctx, tx, entryID)
@@ -220,7 +237,8 @@ func (s *Store) ApproveReview(ctx context.Context, entryID uuid.UUID, expectedVe
 		if expectedVersion != l.version {
 			return StaleVersionError{Current: l.version}
 		}
-		_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'approved', approved_version = $2, decided_by = $3,
+		_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'approved', approved_version = $2,
+			approved_terms_version = (SELECT terms_version FROM entries WHERE id = $1), decided_by = $3,
 			decided_at = now(), note = '', updated_at = now() WHERE entry_id = $1`, entryID, l.version, u.ID)
 		return err
 	})
@@ -241,7 +259,7 @@ func (s *Store) RequestChanges(ctx context.Context, entryID uuid.UUID, note stri
 			return ErrNotInReview
 		}
 		_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'changes_requested', approved_version = NULL,
-			decided_by = $2, decided_at = now(), note = $3, updated_at = now() WHERE entry_id = $1`, entryID, u.ID, note)
+			approved_terms_version = NULL, decided_by = $2, decided_at = now(), note = $3, updated_at = now() WHERE entry_id = $1`, entryID, u.ID, note)
 		return err
 	})
 }
@@ -252,7 +270,14 @@ func (s *Store) decideReview(ctx context.Context, entryID uuid.UUID, u *auth.Use
 		if err != nil {
 			return Review{}, err
 		}
-		if !auth.CanEditEntry(u, l.authorID, l.status) || !l.mayDecide(u) {
+		var edited bool
+		if u != nil {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_review_editors WHERE entry_id = $1 AND user_id = $2)`,
+				entryID, u.ID).Scan(&edited); err != nil {
+				return Review{}, err
+			}
+		}
+		if !auth.CanEditEntry(u, l.authorID, l.status) || !l.mayDecide(u, edited) {
 			return Review{}, ErrForbidden
 		}
 		if !l.open() {
@@ -297,16 +322,88 @@ func endReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, by *uuid.UUI
 }
 
 // EndReviewsTx ends the open review round of each entry in ids, recording the
-// entry's published_by as who ended it. The scheduler calls it for the entries
-// it publishes.
+// entry's published_by as who ended it, and forgets who edited them. The
+// scheduler calls it for the entries it publishes.
 func EndReviewsTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE entry_reviews r SET state = 'draft', note = '', reset_by = e.published_by,
+	if _, err := tx.Exec(ctx, `UPDATE entry_reviews r SET state = 'draft', note = '', reset_by = e.published_by,
 			reset_at = now(), updated_at = now()
-		FROM entries e WHERE e.id = r.entry_id AND r.entry_id = ANY($1) AND r.state <> 'draft'`, ids)
+		FROM entries e WHERE e.id = r.entry_id AND r.entry_id = ANY($1) AND r.state <> 'draft'`, ids); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM entry_review_editors WHERE entry_id = ANY($1)`, ids)
 	return err
+}
+
+// wentLiveTx ends the entry's review round, recording by as who ended it, and
+// forgets who edited it: the content it approved is now live.
+func wentLiveTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, by *uuid.UUID) error {
+	if err := endReviewTx(ctx, tx, entryID, by); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM entry_review_editors WHERE entry_id = $1`, entryID)
+	return err
+}
+
+// recordReviewEditorTx records userID as having edited the entry since it last
+// went live, so they may not decide its review.
+func recordReviewEditorTx(ctx context.Context, tx pgx.Tx, entryID, userID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `INSERT INTO entry_review_editors (entry_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		entryID, userID)
+	return err
+}
+
+// approvalCurrentTx reports whether the entry's review is approved at its
+// current version and terms, or the site does not require approval. Callers
+// hold the entry row locked.
+func approvalCurrentTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT NOT coalesce((SELECT require_approval FROM site_settings), false)
+		OR EXISTS (SELECT 1 FROM entry_reviews r JOIN entries e ON e.id = r.entry_id
+			WHERE r.entry_id = $1 AND r.state = 'approved' AND r.approved_version = e.version
+				AND r.approved_terms_version IS NOT DISTINCT FROM e.terms_version)`, entryID).Scan(&ok)
+	return ok, err
+}
+
+// requireApprovalTx returns ErrApprovalRequired unless approvalCurrentTx.
+func requireApprovalTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) error {
+	ok, err := approvalCurrentTx(ctx, tx, entryID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrApprovalRequired
+	}
+	return nil
+}
+
+// keepApprovalTx moves a current approval from version from to version to,
+// for a change that bumps the version without touching content, such as
+// scheduling it.
+func keepApprovalTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, from, to int) error {
+	_, err := tx.Exec(ctx, `UPDATE entry_reviews SET approved_version = $3
+		WHERE entry_id = $1 AND state = 'approved' AND approved_version = $2`, entryID, from, to)
+	return err
+}
+
+// recordOverrideTx records u as the administrator who published the entry
+// without a current approval.
+func recordOverrideTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, u *auth.User) error {
+	_, err := tx.Exec(ctx, `INSERT INTO entry_reviews (entry_id, state, overridden_by, overridden_at)
+		VALUES ($1, 'draft', $2, now())
+		ON CONFLICT (entry_id) DO UPDATE SET overridden_by = EXCLUDED.overridden_by,
+			overridden_at = EXCLUDED.overridden_at, updated_at = now()`, entryID, u.ID)
+	return err
+}
+
+// IsReviewInProgress reports whether the entry has a review round in review.
+func (s *Store) IsReviewInProgress(ctx context.Context, entryID uuid.UUID) (bool, error) {
+	var open bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_reviews WHERE entry_id = $1 AND state = 'in_review')`,
+		entryID).Scan(&open)
+	return open, err
 }
 
 // reviewFields copies each entry's review state and note into list. Entries
@@ -322,16 +419,19 @@ func (s *Store) reviewFields(ctx context.Context, list []Entry) error {
 		at[e.ID] = i
 		list[i].ReviewState = ReviewDraft
 	}
-	rows, err := s.pool.Query(ctx, `SELECT entry_id, state, approved_version, note FROM entry_reviews WHERE entry_id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT r.entry_id, r.state, r.approved_version, r.note,
+			r.approved_terms_version IS NOT DISTINCT FROM e.terms_version
+		FROM entry_reviews r JOIN entries e ON e.id = r.entry_id WHERE r.entry_id = ANY($1)`, ids)
 	if err != nil {
 		return err
 	}
 	var entryID uuid.UUID
 	var state, note string
 	var approved *int
-	_, err = pgx.ForEachRow(rows, []any{&entryID, &state, &approved, &note}, func() error {
+	var termsCurrent bool
+	_, err = pgx.ForEachRow(rows, []any{&entryID, &state, &approved, &note, &termsCurrent}, func() error {
 		i := at[entryID]
-		list[i].ReviewState = reviewState(state, approved, list[i].Version)
+		list[i].ReviewState = reviewState(state, approved, list[i].Version, termsCurrent)
 		list[i].ReviewNote = note
 		return nil
 	})
