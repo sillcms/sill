@@ -148,3 +148,52 @@ func TestRestoreScriptMarksTheRestoreAndRestartsTheTrashClock(t *testing.T) {
 		t.Errorf("marker rows after the restore = %d, want 0", markers)
 	}
 }
+
+// A failed pg_restore does not prove the restore rolled back, so the script
+// leaves the marker. The next purge then restarts the trash clock and clears
+// the marker instead of deleting the trash.
+func TestFailedRestoreScriptLeavesTheMarkerForThePurge(t *testing.T) {
+	requireTools(t)
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	trashed := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, status, title)
+		VALUES ($1, 'post', 'failed-restore', 'en', $1, 'trash', 'Restored')`, trashed); err != nil {
+		t.Fatal(err)
+	}
+	testdb.BackdateTrash(t, pool, trashed, 45)
+
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "pg_restore"), []byte("#!/usr/bin/env bash\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dump := filepath.Join(t.TempDir(), "site.dump")
+	if err := os.WriteFile(dump, []byte("not a dump"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "../../../scripts/restore.sh", "--force", dump)
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"),
+		"RESTORE_DATABASE_URL="+pool.Config().ConnString(), "DATABASE_URL=")
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("restore.sh succeeded with a failing pg_restore\n%s", out)
+	}
+	var markers int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM trash_restore_marker`).Scan(&markers); err != nil || markers != 1 {
+		t.Fatalf("marker rows after the failed restore = %d (%v), want 1", markers, err)
+	}
+
+	if err := content.NewStore(pool, &testdb.Notifier{}).PurgeTrash(ctx); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	var trashedAt *time.Time
+	if err := pool.QueryRow(ctx, `SELECT (SELECT trashed_at FROM entries WHERE id = $1),
+		(SELECT count(*) FROM trash_restore_marker)`, trashed).Scan(&trashedAt, &markers); err != nil {
+		t.Fatal(err)
+	}
+	if trashedAt == nil || time.Since(*trashedAt) > time.Minute {
+		t.Errorf("trash trashed_at after the purge = %v, want about now (entry kept, clock reset)", trashedAt)
+	}
+	if markers != 0 {
+		t.Errorf("marker rows after the purge = %d, want 0", markers)
+	}
+}

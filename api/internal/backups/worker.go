@@ -509,9 +509,10 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	if _, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+s.pool.Config().ConnConfig.Database,
 		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
 		"--use-list="+listPath, path); err != nil {
-		// Nothing was restored. A marker left behind only gives the current
-		// trash fresh days at the next purge.
-		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM trash_restore_marker`)
+		// The marker stays: a nonzero exit does not prove the restore rolled
+		// back (the COMMIT acknowledgment can be lost), and the marker may
+		// predate this restore. The next purge resets the clock and clears
+		// it, which at worst gives the current trash fresh days.
 		return stageError{"the restore failed; the site is unchanged", err}
 	}
 	if _, err := content.FinishRestore(ctx, s.pool, true); err != nil {

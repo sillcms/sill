@@ -81,9 +81,11 @@ pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 \
   -c "CREATE TABLE IF NOT EXISTS trash_restore_marker (one boolean PRIMARY KEY DEFAULT true CHECK (one), created_at timestamptz NOT NULL DEFAULT now())" \
   -c "INSERT INTO trash_restore_marker DEFAULT VALUES ON CONFLICT DO NOTHING"
 
+# On failure the marker stays: a nonzero exit does not prove the restore
+# rolled back (the COMMIT acknowledgment can be lost), and the marker may
+# predate this run. The next purge resets the clock and clears it, which at
+# worst gives the current trash fresh days.
 if ! pg_url_exec TARGET pg_restore -w --dbname "$TARGET_DATABASE" --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges "$dump_file"; then
-  # Nothing was restored, so the current trash keeps its clock.
-  pg_url_exec TARGET psql -w --no-psqlrc -q -c "DELETE FROM trash_restore_marker" >/dev/null 2>&1 || true
   exit 1
 fi
 
