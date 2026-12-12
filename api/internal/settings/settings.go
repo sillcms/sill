@@ -571,8 +571,6 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 	return after, nil
 }
 
-// lockedRenderMode creates the settings row if it is missing and locks it, so
-// the mode it returns is the one this save replaces even when saves race.
 // checkApprovalOff returns in.RefuseApprovalOff when in turns require_approval
 // from on to off. It reads the row lockedRenderMode locked, so a concurrent
 // save can't turn the setting on between the check and the write.
@@ -590,6 +588,8 @@ func checkApprovalOff(ctx context.Context, tx pgx.Tx, in Input) error {
 	return nil
 }
 
+// lockedRenderMode creates the settings row if it is missing and locks it, so
+// the mode it returns is the one this save replaces even when saves race.
 func (s *Store) lockedRenderMode(ctx context.Context, tx pgx.Tx) (string, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO site_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
 		return "", err
