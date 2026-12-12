@@ -4,6 +4,7 @@ import { entryListParams } from './entries';
 import {
   clampPage,
   DEFAULT_COLUMNS,
+  entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
@@ -125,5 +126,17 @@ describe('purgeLabel', () => {
     expect(purgeLabel(inDays(29.99), now)).toBe('Deleted in 30 days');
     expect(purgeLabel(inDays(0.5), now)).toBe('Deleted in 1 day');
     expect(purgeLabel(inDays(-0.1), now)).toBe('Deleted today');
+  });
+});
+
+describe('entersTrash', () => {
+  test('is false when every entry is already in the trash', () => {
+    expect(entersTrash(['a', 'b'], { a: 'trash', b: 'trash' })).toBe(false);
+  });
+  test('is true when one entry is not in the trash yet', () => {
+    expect(entersTrash(['a', 'b'], { a: 'trash', b: 'draft' })).toBe(true);
+  });
+  test('is true for an entry whose status is unknown', () => {
+    expect(entersTrash(['a'], {})).toBe(true);
   });
 });

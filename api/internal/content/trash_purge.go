@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,7 +57,8 @@ func (w *TrashPurgeWorker) Work(ctx context.Context, _ *river.Job[TrashPurgeArgs
 // PurgeTrash deletes every entry trashed more than TrashRetention ago, each
 // through the same path as Delete so its revisions, terms and drafts go with
 // it. The age is checked again on the locked row, so an entry restored after
-// the candidates were read is kept.
+// the candidates were read is kept. An entry whose delete fails is logged and
+// skipped, and its error is returned after the rest are purged.
 func (s *Store) PurgeTrash(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `SELECT id FROM entries
 		WHERE trashed_at < now() - make_interval(secs => $1) ORDER BY trashed_at`, TrashRetention.Seconds())
@@ -71,6 +73,8 @@ func (s *Store) PurgeTrash(ctx context.Context) error {
 	expired := func(before Entry) bool {
 		return before.Status == "trash" && before.TrashedAt != nil && before.TrashedAt.Before(cutoff)
 	}
+	var purged []uuid.UUID
+	var failed []error
 	for _, id := range ids {
 		_, err := s.write(ctx, id, nil, true, expired, false, func(tx pgx.Tx) (Entry, error) {
 			return ScanEntry(tx.QueryRow(ctx, `DELETE FROM entries WHERE id = $1 RETURNING `+EntryCols, id))
@@ -78,11 +82,23 @@ func (s *Store) PurgeTrash(ctx context.Context) error {
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("purge entry %s: %w", id, err)
+		if ctx.Err() != nil {
+			failed = append(failed, ctx.Err())
+			break
 		}
+		if err != nil {
+			// One entry that cannot be deleted must not hold back the rest,
+			// which come after it because candidates go oldest first.
+			slog.ErrorContext(ctx, "trashed entry not purged", "event", "content.trash_purge_failed", "entry_id", id, "err", err)
+			failed = append(failed, fmt.Errorf("purge entry %s: %w", id, err))
+			continue
+		}
+		purged = append(purged, id)
 	}
-	return nil
+	if len(purged) > 0 {
+		slog.InfoContext(ctx, "trashed entries purged", "event", "content.trash_purged", "count", len(purged), "entry_ids", purged)
+	}
+	return errors.Join(failed...)
 }
 
 func TrashPurgePeriodicJob() *river.PeriodicJob {

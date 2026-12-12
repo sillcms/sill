@@ -36,6 +36,13 @@ export function relativeTime(iso: string, now: Date): string {
 // What the trash purge does to a trashed entry, said when it is trashed.
 export const TRASH_NOTICE = 'Moved to trash. It will be deleted for good in 30 days.';
 
+// Whether trashing ids moves any entry into the trash. An entry already there
+// keeps its first trashed_at, so trashing it again starts no new 30 days and
+// TRASH_NOTICE would overstate the time it has left.
+export function entersTrash(ids: readonly string[], statusOf: Readonly<Record<string, string>>): boolean {
+  return ids.some((id) => statusOf[id] !== 'trash');
+}
+
 // "Deleted in 12 days" for a trashed entry purged at purgeAt, counting a part
 // day as a whole one, so a just-trashed entry reads 30 days.
 export function purgeLabel(purgeAt: string, now: Date): string {
