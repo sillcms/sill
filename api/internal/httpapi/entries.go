@@ -208,7 +208,8 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, e)
 	})
-	adm.Post("/entries/bulk", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
+		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
 		in, err := bindBody[content.BulkInput](c)
 		if err != nil {
 			return err

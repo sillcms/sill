@@ -328,7 +328,7 @@ export interface paths {
         put?: never;
         /**
          * Run one action on up to 100 entries
-         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own; add_tag needs edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
          */
         post: operations["bulkEntries"];
         delete?: never;
@@ -348,7 +348,7 @@ export interface paths {
         put?: never;
         /**
          * Duplicate an entry as a new draft
-         * @description Needs entries:create and read access to the source. Copies the type, language, title with " (copy)" added, body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
+         * @description Needs entries:create, entries:read and access to the source. Copies the type, language, title with " (copy)" added (the title is shortened to fit the 500-byte limit), body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
          */
         post: operations["duplicateEntry"];
         delete?: never;

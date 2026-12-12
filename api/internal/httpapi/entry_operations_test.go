@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -325,4 +327,208 @@ func containsField(raw []byte, field string) bool {
 		} `json:"errors"`
 	}
 	return json.Unmarshal(raw, &problem) == nil && len(problem.Errors) == 1 && problem.Errors[0].Field == field
+}
+
+// scopedToken issues a read/write token for userID limited to scopes.
+func scopedToken(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, scopes ...auth.Capability) string {
+	t.Helper()
+	names := make([]string, len(scopes))
+	for i, s := range scopes {
+		names[i] = string(s)
+	}
+	return issue(t, auth.NewStore(pool), userID, auth.NewToken{Name: "scoped", Scopes: names})
+}
+
+func TestDuplicateNeedsReadScope(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	writer := opsUser(t, pool, "author")
+	src := opsEntry(t, app, writer, "secret", nil)
+
+	createOnly := scopedToken(t, pool, writer.id, auth.CapEntriesCreate)
+	if status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+src.String()+"/duplicate", createOnly, nil); status != fiber.StatusForbidden {
+		t.Fatalf("duplicate with an entries:create-only token = %d %s, want 403", status, raw)
+	}
+	readCreate := scopedToken(t, pool, writer.id, auth.CapEntriesCreate, auth.CapEntriesRead)
+	if status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+src.String()+"/duplicate", readCreate, nil); status != fiber.StatusCreated {
+		t.Fatalf("duplicate with entries:create and entries:read = %d %s, want 201", status, raw)
+	}
+}
+
+func TestDuplicateLongTitle(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	title := strings.Repeat("é", 249) + "x" // 499 bytes, within the 500-byte limit
+	src := opsEntry(t, app, editor, "long", map[string]any{"title": title})
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+src.String()+"/duplicate", editor.token, nil)
+	if status != fiber.StatusCreated {
+		t.Fatalf("duplicate = %d %s, want 201", status, raw)
+	}
+	var got struct{ Data content.Entry }
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("é", 246) + " (copy)"
+	if got.Data.Title != want {
+		t.Fatalf("copy title = %q (%d bytes), want %q", got.Data.Title, len(got.Data.Title), want)
+	}
+}
+
+func TestDuplicateRetriesTakenSlug(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	src := opsEntry(t, app, editor, "race", nil)
+	// Stand in for a concurrent create that takes the chosen slug between the
+	// pick and the insert: the first insert of race-copy fails as a unique
+	// violation. A sequence counts the attempts because it survives rollback.
+	if _, err := pool.Exec(t.Context(), `
+		CREATE SEQUENCE race_copy_attempts;
+		CREATE FUNCTION race_copy_squatter() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.slug = 'race-copy' AND nextval('race_copy_attempts') = 1 THEN
+				RAISE unique_violation USING MESSAGE = 'slug taken by a concurrent create';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER race_copy_squatter BEFORE INSERT ON entries FOR EACH ROW EXECUTE FUNCTION race_copy_squatter();`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DROP TRIGGER race_copy_squatter ON entries;
+			DROP FUNCTION race_copy_squatter(); DROP SEQUENCE race_copy_attempts`); err != nil {
+			t.Error(err)
+		}
+	})
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+src.String()+"/duplicate", editor.token, nil)
+	if status != fiber.StatusCreated {
+		t.Fatalf("duplicate after a slug conflict = %d %s, want 201", status, raw)
+	}
+}
+
+func TestBulkFollowsTokenScopes(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	writer := opsUser(t, pool, "author")
+	tag := opsTerm(t, pool, "en", "scoped-tag")
+
+	own := opsEntry(t, app, writer, "scoped-own", nil)
+	publishOnly := scopedToken(t, pool, writer.id, auth.CapEntriesPublishOwn)
+	status, out, raw := bulk(t, app, publishOnly, map[string]any{"ids": []uuid.UUID{own}, "action": "status", "status": "published"})
+	if status != fiber.StatusOK || len(out.Results) != 1 || !out.Results[0].OK {
+		t.Fatalf("publish with an entries:publish_own-only token = %d %s, want 200 ok", status, raw)
+	}
+
+	target := opsUser(t, pool, "author")
+	editAny := scopedToken(t, pool, editor.id, auth.CapEntriesEditAny)
+	status, out, raw = bulk(t, app, editAny, map[string]any{"ids": []uuid.UUID{own}, "action": "set_author", "author_id": target.id})
+	if status != fiber.StatusOK || len(out.Results) != 1 || !out.Results[0].OK {
+		t.Fatalf("set_author with an entries:edit_any-only token = %d %s, want 200 ok", status, raw)
+	}
+	status, out, raw = bulk(t, app, editAny, map[string]any{"ids": []uuid.UUID{own}, "action": "add_tag", "term_id": tag})
+	if status != fiber.StatusOK || len(out.Results) != 1 || !out.Results[0].OK {
+		t.Fatalf("add_tag with an entries:edit_any-only token = %d %s, want 200 ok", status, raw)
+	}
+
+	readOnly := scopedToken(t, pool, editor.id, auth.CapEntriesRead)
+	if status, _, raw := bulk(t, app, readOnly, map[string]any{"ids": []uuid.UUID{own}, "action": "status", "status": "draft"}); status != fiber.StatusForbidden {
+		t.Fatalf("bulk with an entries:read-only token = %d %s, want 403", status, raw)
+	}
+}
+
+func TestBulkAddTagKeepsEntryVersion(t *testing.T) {
+	notifier := &testdb.Notifier{}
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.Store = content.NewStore(d.Pool, notifier) })
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	tag := opsTerm(t, pool, "en", "keep-version")
+	id := opsEntry(t, app, editor, "keep-version", nil)
+	if status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+id.String()+"/status", editor.token,
+		map[string]any{"status": "published"}); status != fiber.StatusOK {
+		t.Fatalf("publish = %d %s", status, raw)
+	}
+	version := func() int {
+		var v int
+		if err := pool.QueryRow(t.Context(), `SELECT version FROM entries WHERE id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := version()
+	notifier.Reset()
+	status, out, raw := bulk(t, app, editor.token, map[string]any{"ids": []uuid.UUID{id}, "action": "add_tag", "term_id": tag})
+	if status != fiber.StatusOK || len(out.Results) != 1 || !out.Results[0].OK {
+		t.Fatalf("add_tag = %d %s", status, raw)
+	}
+	if after := version(); after != before {
+		t.Fatalf("entry version after add_tag = %d, want %d unchanged", after, before)
+	}
+	if tags := notifier.Tags(); !slices.Contains(tags, "term:"+tag.String()) || !slices.Contains(tags, "entry:"+id.String()) {
+		t.Fatalf("deploy tags = %v, want the entry and the new tag", tags)
+	}
+}
+
+func TestBulkSetAuthorRechecksAuthorPerEntry(t *testing.T) {
+	app, pool := newApp(t)
+	testdb.Reset(t, pool)
+	editor := opsUser(t, pool, "editor")
+	target := opsUser(t, pool, "author")
+	id := opsEntry(t, app, editor, "recheck", nil)
+
+	// Deactivate the target in a transaction that commits only once the bulk
+	// request is past its up-front check and waiting on the user row.
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(t.Context(), `UPDATE users SET deactivated_at = now() WHERE id = $1`, target.id); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		status int
+		out    bulkResponse
+		raw    []byte
+	}
+	done := make(chan result, 1)
+	go func() {
+		status, out, raw := bulk(t, app, editor.token, map[string]any{"ids": []uuid.UUID{id}, "action": "set_author", "author_id": target.id})
+		done <- result{status, out, raw}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND query LIKE '%FROM users WHERE id = $1 FOR SHARE%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("set_author finished without waiting on the user row: %d %s", r.status, r.raw)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("set_author never waited on the user row")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.status != fiber.StatusOK || len(r.out.Results) != 1 || r.out.Results[0].OK {
+		t.Fatalf("set_author to a user deactivated mid-request = %d %s, want a per-entry refusal", r.status, r.raw)
+	}
+	var author uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT author_id FROM entries WHERE id = $1`, id).Scan(&author); err != nil {
+		t.Fatal(err)
+	}
+	if author != editor.id {
+		t.Fatalf("author = %s, want %s unchanged", author, editor.id)
+	}
 }

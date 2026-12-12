@@ -119,8 +119,6 @@ export function restoreRevision(id: string, rev: string) {
   return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
 }
 
-// A copy is a new draft in the same language with "-copy" on the slug; the
-// server answers 409 if that slug is taken and the editor can rename first.
 // The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live
 // entry's working draft, and makes the caller its author.
 export function duplicateEntry(id: string) {

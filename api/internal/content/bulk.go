@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -53,7 +54,7 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 	var apply func(id uuid.UUID) error
 	switch in.Action {
 	case BulkStatus:
-		if !u.Has(auth.CapEntriesPublishOwn) {
+		if !u.Has(auth.CapEntriesPublishOwn) && !u.Has(auth.CapEntriesPublishAny) {
 			return nil, ErrForbidden
 		}
 		if err := checkStatus(in.Status, in.PublishAt); err != nil {
@@ -65,7 +66,7 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 			return err
 		}
 	case BulkAddTag:
-		if !u.Has(auth.CapEntriesEditOwn) {
+		if !u.Has(auth.CapEntriesEditOwn) && !u.Has(auth.CapEntriesEditAny) {
 			return nil, ErrForbidden
 		}
 		if in.TermID == nil {
@@ -76,7 +77,7 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 		if !u.Has(auth.CapEntriesEditAny) {
 			return nil, ErrForbidden
 		}
-		if err := s.checkAuthor(ctx, in.AuthorID); err != nil {
+		if err := checkAuthor(ctx, s.pool, in.AuthorID, ""); err != nil {
 			return nil, err
 		}
 		apply = func(id uuid.UUID) error { return s.setAuthor(ctx, id, *in.AuthorID, u) }
@@ -116,14 +117,17 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 }
 
 // checkAuthor refuses an author_id that does not name an active user whose
-// role may edit entries.
-func (s *Store) checkAuthor(ctx context.Context, id *uuid.UUID) error {
+// role may edit entries. lock is appended to the query, so a transaction can
+// pass "FOR SHARE" to hold the user row until it commits.
+func checkAuthor(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id *uuid.UUID, lock string) error {
 	if id == nil {
 		return ValidationError{Msg: "author_id is required", Field: "author_id"}
 	}
 	var role string
 	var active bool
-	err := s.pool.QueryRow(ctx, `SELECT role, deactivated_at IS NULL FROM users WHERE id = $1`, *id).Scan(&role, &active)
+	err := q.QueryRow(ctx, `SELECT role, deactivated_at IS NULL FROM users WHERE id = $1 `+lock, *id).Scan(&role, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errUnknownAuthor
 	}
@@ -139,6 +143,11 @@ func (s *Store) checkAuthor(ctx context.Context, id *uuid.UUID) error {
 func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.User) error {
 	allowed := func(before Entry) bool { return auth.CanEditEntry(u, before.AuthorID, before.Status) }
 	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+		// The request checked the author up front; check again under a row
+		// lock, since the user may have been deactivated since.
+		if err := checkAuthor(ctx, tx, &authorID, "FOR SHARE"); err != nil {
+			return Entry{}, err
+		}
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET author_id = $2, version = version + 1, updated_at = now()
 			WHERE id = $1 RETURNING `+EntryCols, id, authorID))
 		if err != nil {
@@ -176,11 +185,10 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 		if tag.RowsAffected() == 0 {
 			return before, nil
 		}
-		e, err := bumpVersionTx(ctx, tx, id)
-		if err != nil {
-			return Entry{}, err
-		}
-		return e, recordChangeTx(ctx, tx, id, u, nil)
+		// Terms carry their own version, as in the terms API, so adding one
+		// leaves the entry's version alone: bumping it would make open editors
+		// stale and a scheduled draft need review.
+		return before, recordChangeTx(ctx, tx, id, u, nil)
 	})
 	return err
 }
@@ -190,6 +198,10 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 // draft. The copy's slug is the first free one of <slug>-copy, <slug>-copy-2,
 // <slug>-copy-3 and so on, in the source's type and language.
 func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	// Copying hands back the source's content, so it needs read access too.
+	if !u.Has(auth.CapEntriesRead) {
+		return Entry{}, ErrForbidden
+	}
 	src, err := s.GetForEdit(ctx, id)
 	if err != nil {
 		return Entry{}, err
@@ -197,19 +209,42 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 	if !auth.CanAccessEntry(u, src.AuthorID) {
 		return Entry{}, ErrForbidden
 	}
-	slug, err := s.copySlug(ctx, src)
-	if err != nil {
-		return Entry{}, err
-	}
 	excerpt := src.Excerpt
-	in := Input{Type: src.Type, Slug: slug, Lang: src.Lang, Title: src.Title + " (copy)", Body: src.Body, SEO: src.SEO,
+	in := Input{Type: src.Type, Lang: src.Lang, Title: copyTitle(src.Title), Body: src.Body, SEO: src.SEO,
 		CoverMediaID: OptionalID{Set: true, ID: src.CoverMediaID}, Excerpt: &excerpt}
-	return s.create(ctx, in, u, func(tx pgx.Tx, e Entry) error {
-		_, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id)
-			SELECT $1, et.term_id FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = $3
-			WHERE et.entry_id = $2`, e.ID, src.ID, e.Lang)
-		return err
-	})
+	// A concurrent create can take the chosen slug before the insert; pick
+	// again a few times before passing the conflict on.
+	for attempt := 1; ; attempt++ {
+		if in.Slug, err = s.copySlug(ctx, src); err != nil {
+			return Entry{}, err
+		}
+		e, err := s.create(ctx, in, u, func(tx pgx.Tx, e Entry) error {
+			_, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id)
+				SELECT $1, et.term_id FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = $3
+				WHERE et.entry_id = $2`, e.ID, src.ID, e.Lang)
+			return err
+		})
+		if errors.Is(err, ErrConflict) && attempt < 5 {
+			continue
+		}
+		return e, err
+	}
+}
+
+// copySuffix is what Duplicate appends to the source's title.
+const copySuffix = " (copy)"
+
+// copyTitle is title with copySuffix, cutting title on a UTF-8 boundary so
+// the result stays within the 500-byte title limit.
+func copyTitle(title string) string {
+	limit := 500 - len(copySuffix)
+	if len(title) > limit {
+		title = title[:limit]
+		for !utf8.ValidString(title) {
+			title = title[:len(title)-1]
+		}
+	}
+	return title + copySuffix
 }
 
 // copySlug picks the first free copy slug for src. A concurrent duplicate can
