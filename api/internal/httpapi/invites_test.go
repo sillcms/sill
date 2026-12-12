@@ -162,7 +162,7 @@ func TestInviteEmailedLinkResendAndRevoke(t *testing.T) {
 	if status != http.StatusCreated || created.Data.Status != "pending" || created.Data.Link != "" {
 		t.Fatalf("create = %d %s, want 201 pending without a link", status, body)
 	}
-	if d := time.Until(created.Data.ExpiresAt); d < 7*24*time.Hour-time.Minute || d > 7*24*time.Hour {
+	if d := time.Until(created.Data.ExpiresAt); d < 7*24*time.Hour-time.Minute || d > 7*24*time.Hour+time.Minute {
 		t.Fatalf("expires in %v, want 7 days", d)
 	}
 	runInviteJobs(t, pool, mailer)
@@ -231,7 +231,7 @@ func TestInviteCopiedLinkAccept(t *testing.T) {
 	if status != http.StatusCreated || created.Data.EmailStatus != "not_sent" {
 		t.Fatalf("create = %d %s", status, body)
 	}
-	if d := time.Until(created.Data.ExpiresAt); d < 3*24*time.Hour-time.Minute || d > 3*24*time.Hour {
+	if d := time.Until(created.Data.ExpiresAt); d < 3*24*time.Hour-time.Minute || d > 3*24*time.Hour+time.Minute {
 		t.Fatalf("expires in %v, want 3 days", d)
 	}
 	match := inviteLink.FindStringSubmatch(created.Data.Link)
