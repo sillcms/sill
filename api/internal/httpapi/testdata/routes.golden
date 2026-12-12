@@ -92,6 +92,7 @@ GET /api/v1/admin/site 2
 GET /api/v1/admin/health 2
 GET /api/v1/admin/sitemap 2
 GET /api/v1/admin/metrics/summary 2
+GET /api/v1/admin/setup 2
 HEAD / 2
 HEAD /mcp 1
 HEAD /api/public/v1 1
@@ -180,6 +181,7 @@ POST /api/v1/admin/invites/:id/resend 2
 POST /api/v1/admin/invites/:id/link 2
 POST /api/v1/admin/tokens 3
 POST /api/v1/admin/tokens/:id/rotate 3
+POST /api/v1/admin/setup/dismiss 2
 PUT / 2
 PUT /mcp 1
 PUT /api/public/v1 1

@@ -85,6 +85,7 @@ GET /api/v1/admin/session/oidc/callback none=passed administrator=passed author=
 GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/setup none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/sitemap none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -156,6 +157,7 @@ POST /api/v1/admin/session/email-change/resend none=401 administrator=403 author
 POST /api/v1/admin/session/passkey/begin none=passed administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/session/passkey/finish none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/session/two-factor none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/setup/dismiss none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/:id/merge none=401 administrator=passed author=403 contributor=403 editor=passed
 POST /api/v1/admin/terms/bulk-delete none=401 administrator=passed author=403 contributor=403 editor=passed
