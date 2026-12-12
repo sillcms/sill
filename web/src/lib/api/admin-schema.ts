@@ -146,11 +146,71 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent publish history */
+        /**
+         * Deploy history, newest first
+         * @description Every publish, republish and cache clear run, with who started it, what it covered, how long it took and, for a failed static build, the page it reached and a short reason.
+         */
         get: operations["listDeploys"];
         put?: never;
         /** Publish the site now */
         post: operations["triggerDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run visitors see, and a newer failed run
+         * @description live is the newest successful run, null before the first. latest_failed is the newest failed run after it, null when none failed since.
+         */
+        get: operations["getLiveDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One deploy run with its failure details */
+        get: operations["getDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a deploy's kind again
+         * @description Starts a new run of the same kind: a publish or republish queues a publish now, a cache clear clears the cache again and keeps its once-a-minute limit. hook and cache_purge runs are a 409.
+         */
+        post: operations["retryDeploy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3790,12 +3850,32 @@ export interface components {
         Deploy: {
             /** Format: int64 */
             id: number;
-            status: string;
+            /** @enum {string} */
+            kind: "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /**
+             * Format: uuid
+             * @description Who started the run; null for the system, such as a scheduled publication.
+             */
+            actor_id: string | null;
+            actor_name: string | null;
+            /** @description What the run covered, such as "Published 'Hello'". */
+            summary: string;
             detail: string;
+            /** @description Pages the static build wrote; null when the run built no static site or failed. */
+            pages_total: number | null;
+            pages_done: number | null;
+            /** @description The page a failed static build reached. */
+            failed_page: string;
+            /** @description One line, without build output, file-system paths or environment values. */
+            failure_reason: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
             finished_at?: string;
+            /** Format: int64 */
+            duration_ms: number | null;
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
@@ -4930,7 +5010,11 @@ export interface operations {
     };
     listDeploys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4976,6 +5060,94 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLiveDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            live: components["schemas"]["Deploy"] | null;
+                            latest_failed: components["schemas"]["Deploy"] | null;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Deploy"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retryDeploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

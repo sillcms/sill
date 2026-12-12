@@ -793,6 +793,9 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
+		if err := deploy.RecordChangeTx(ctx, tx, publishChange(before, e, deleted, editor)); err != nil {
+			return Entry{}, err
+		}
 	}
 	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {
 		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
@@ -800,6 +803,26 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		}
 	}
 	return e, nil
+}
+
+// publishChange names the entry and what happened to it, for the deploy
+// history.
+func publishChange(before, after Entry, deleted bool, editor *auth.User) deploy.Change {
+	c := deploy.Change{Kind: deploy.KindPublish}
+	if editor != nil {
+		c.ActorID = &editor.ID
+	}
+	switch {
+	case deleted:
+		c.Summary = fmt.Sprintf("Deleted '%s'", before.Title)
+	case before.Status != "published":
+		c.Summary = fmt.Sprintf("Published '%s'", after.Title)
+	case after.Status != "published":
+		c.Summary = fmt.Sprintf("Unpublished '%s'", after.Title)
+	default:
+		c.Summary = fmt.Sprintf("Updated '%s'", after.Title)
+	}
+	return c
 }
 
 // staleOrMissingTx explains why a version-checked update matched no row.

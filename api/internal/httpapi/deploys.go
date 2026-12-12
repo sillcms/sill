@@ -2,28 +2,95 @@ package httpapi
 
 import (
 	"errors"
+	"strconv"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/settings"
 )
 
 func registerDeployRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/deploys", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
-		list, err := deploy.Recent(c.Context(), d.Pool)
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		list, err := deploy.List(c.Context(), d.Pool, limit, offset)
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
 	adm.Post("/deploys", auth.Require(auth.CapDeploysManage), idempotentCreate(d), func(c fiber.Ctx) error {
-		if err := d.Deploys.Trigger(c.Context()); err != nil {
-			if errors.Is(err, deploy.ErrHookNotConfigured) {
-				return fiber.NewError(fiber.StatusConflict, err.Error())
-			}
+		u, _ := auth.UserFromContext(c)
+		return startDeploy(c, d, deploy.Change{Kind: deploy.KindRepublish, ActorID: &u.ID, Summary: "Republished the site"})
+	})
+	// Registered before /deploys/:id, which would otherwise match "live".
+	adm.Get("/deploys/live", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+		live, err := deploy.Live(c.Context(), d.Pool)
+		if err != nil {
 			return err
 		}
-		return c.SendStatus(fiber.StatusAccepted)
+		return sendData(c, fiber.StatusOK, live)
 	})
+	adm.Get("/deploys/:id", auth.Require(auth.CapDeploysManage), func(c fiber.Ctx) error {
+		id, err := deployIDParam(c)
+		if err != nil {
+			return err
+		}
+		run, err := deploy.Get(c.Context(), d.Pool, id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, run)
+	})
+	adm.Post("/deploys/:id/retry", auth.Require(auth.CapDeploysManage), idempotentCreate(d), func(c fiber.Ctx) error {
+		id, err := deployIDParam(c)
+		if err != nil {
+			return err
+		}
+		run, err := deploy.Get(c.Context(), d.Pool, id)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if run.Kind == deploy.KindCacheClear {
+			// The clear keeps its once-a-minute limit and its record of who cleared last.
+			_, err := d.Settings.ClearCache(c.Context(), u.ID)
+			if rl, ok := errors.AsType[settings.CacheClearRateLimitError](err); ok {
+				return tooManyRequests(c, rl.RetryAfter, rl.Error())
+			}
+			if err != nil {
+				return err
+			}
+			return c.SendStatus(fiber.StatusAccepted)
+		}
+		change, err := deploy.RetryChange(run, u.ID)
+		if err != nil {
+			return err
+		}
+		return startDeploy(c, d, change)
+	})
+}
+
+func startDeploy(c fiber.Ctx, d Deps, change deploy.Change) error {
+	err := pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
+		return d.Deploys.StartTx(c.Context(), tx, change)
+	})
+	if err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusAccepted)
+}
+
+// deployIDParam reads the :id of a deploy run, a positive integer.
+func deployIDParam(c fiber.Ctx) (int64, error) {
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fiber.NewError(fiber.StatusBadRequest, "invalid id")
+	}
+	return id, nil
 }

@@ -78,6 +78,14 @@ type PublishEvent struct {
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
+	// report, when set, receives the static build's page counts.
+	report *runReport
+}
+
+// runReport is what the static publisher reports back to the deploy record.
+type runReport struct {
+	pagesTotal *int
+	pagesDone  *int
 }
 
 type staticMode struct {
@@ -253,37 +261,54 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	mode, buildsStatic := w.readStaticMode(ctx)
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode}
-
-	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
-		buildsStatic).Scan(&deployID); err != nil {
+	var changes []pendingChange
+	// River retries this job with backoff, but River job args are immutable, so
+	// a failed run puts the drained batch back for the next attempt. Tags
+	// written by newer publishes already exist and are kept. The job context
+	// may already have ended with a timed-out build.
+	restore := func(err error) error {
 		if len(drained) > 0 {
 			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
 			}
 		}
+		if len(changes) > 0 {
+			if rerr := restoreChanges(context.WithoutCancel(ctx), w.pool, changes); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("restore drained changes: %w", rerr))
+			}
+		}
 		return err
+	}
+	if changes, err = drainChanges(ctx, w.pool); err != nil {
+		return restore(err)
+	}
+	run := describeRun(job.Args.Reason, changes, tags)
+	mode, buildsStatic := w.readStaticMode(ctx)
+	report := &runReport{}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode, report: report}
+
+	var deployID int64
+	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, actor_id, summary)
+		VALUES ('running', $1, $2, $3, $4) RETURNING id`,
+		buildsStatic, run.Kind, run.ActorID, run.Summary).Scan(&deployID); err != nil {
+		return restore(err)
 	}
 
 	publishErr := w.publish(ctx, event)
-	if publishErr != nil && len(drained) > 0 {
-		// River retries this job with backoff, but River job args are immutable, so
-		// put the drained batch back for the next attempt before recording the
-		// failed run. Tags written by newer publishes already exist and are kept.
-		// The job context may already have ended with a timed-out build.
-		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); err != nil {
-			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
+	if publishErr != nil {
+		publishErr = restore(publishErr)
+	}
+	status, detail, failedPage, reason := "succeeded", "", "", ""
+	if publishErr != nil {
+		status, detail, reason = "failed", publishErr.Error(), failureReason(publishErr)
+		if be, ok := errors.AsType[*BuildError](publishErr); ok {
+			failedPage = be.Page
 		}
 	}
-	status, detail := "succeeded", ""
-	if publishErr != nil {
-		status, detail = "failed", publishErr.Error()
-	}
 	// The job context may have expired with the build; the outcome is still recorded.
-	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
-		deployID, status, detail); err != nil {
+	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+		pages_total = $4, pages_done = $5, failed_page = $6, failure_reason = $7 WHERE id = $1`,
+		deployID, status, detail, report.pagesTotal, report.pagesDone, failedPage, reason); err != nil {
 		return err
 	}
 	if publishErr != nil {
@@ -293,11 +318,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", deployID)
 
 	// A publish that landed while this job ran was deduplicated into it; run again for it.
-	var pending int
-	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_tags`).Scan(&pending); err != nil {
+	pending, err := pendingWork(ctx, w.pool)
+	if err != nil {
 		return err
 	}
-	if pending > 0 {
+	if pending {
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
@@ -460,29 +485,4 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-type Deploy struct {
-	ID         int64      `json:"id"`
-	Status     string     `json:"status"`
-	Detail     string     `json:"detail"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
-
-func Recent(ctx context.Context, pool *pgxpool.Pool) ([]Deploy, error) {
-	rows, err := pool.Query(ctx, `SELECT id, status, detail, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 20`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Deploy{}
-	for rows.Next() {
-		var d Deploy
-		if err := rows.Scan(&d.ID, &d.Status, &d.Detail, &d.StartedAt, &d.FinishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
 }

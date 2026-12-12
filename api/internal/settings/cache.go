@@ -119,6 +119,9 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return CacheStatus{}, fmt.Errorf("queue cache clear: %w", err)
 		}
+		if err := deploy.RecordChangeTx(ctx, tx, deploy.Change{Kind: deploy.KindCacheClear, ActorID: &actor, Summary: "Cleared the page cache"}); err != nil {
+			return CacheStatus{}, err
+		}
 		return s.readCacheStatus(ctx, tx)
 	})
 	if err != nil {

@@ -166,8 +166,10 @@ When the debounce settles, the worker atomically drains all pending tags and run
   publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
 - `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
 
-Failures retry with backoff, drained tags are restored for the retry, every run is logged in
-`deploys`, and the job runs again when new tags arrive while it is working.
+Failures retry with backoff, drained tags are restored for the retry, and the job runs again when
+new tags arrive while it is working. Every run is logged in `deploys` with its kind, who started it,
+what it covered, its duration and page count, and for a failed static build the page it reached and
+a short reason (`GET /api/v1/admin/deploys`).
 
 ### Manual cache clear
 

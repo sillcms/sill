@@ -98,7 +98,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
 	cmd.Dir = webDir
-	cmd.Env = staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
+	env := staticEnvWith(staticBuildEnviron(os.Environ()), map[string]string{
 		"OUTPUT":        "static",
 		"CMS_API_URL":   apiURL,
 		"ASTRO_OUT_DIR": buildDir,
@@ -106,6 +106,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		// reused by the next instead of encoded again.
 		"ASTRO_CACHE_DIR": imageCache,
 	})
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -131,11 +132,23 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
 		buildOutput := output.String()
+		timedOut := errors.Is(buildCtx.Err(), context.DeadlineExceeded)
 		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
 		if removeErr != nil {
-			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
+			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
-		return base
+		be := newBuildError(base, buildOutput, timedOut, timeout, envSecrets(env))
+		if event.report != nil {
+			event.report.pagesDone = &be.PagesDone
+		}
+		return be
+	}
+	if event.report != nil {
+		// A count that cannot be read leaves the page totals empty; the site
+		// itself built.
+		if pages, err := countPages(buildDir); err == nil {
+			event.report.pagesTotal, event.report.pagesDone = &pages, &pages
+		}
 	}
 
 	current := filepath.Join(outputDir, "current")

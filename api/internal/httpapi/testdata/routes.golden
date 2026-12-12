@@ -79,6 +79,8 @@ GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
 GET /api/v1/admin/deploys 2
+GET /api/v1/admin/deploys/live 2
+GET /api/v1/admin/deploys/:id 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/tokens 2
 GET /api/v1/admin/users/:id/tokens 2
@@ -171,6 +173,7 @@ POST /api/v1/admin/entries/:id/review 2
 POST /api/v1/admin/entries/:id/review/approve 2
 POST /api/v1/admin/entries/:id/review/request-changes 2
 POST /api/v1/admin/deploys 3
+POST /api/v1/admin/deploys/:id/retry 3
 POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 2
