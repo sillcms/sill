@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# usage: vs up|env|doctor|down|drive|affected; one isolated verification stack per checkout.
+# Run it from inside the checkout to verify. See skills/verify-sill/SKILL.md.
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+playwright_version=1.65.0
+pg_container="${VS_PG_CONTAINER:-go-laravel-postgres-1}"
+
+usage() {
+  echo "usage: vs up | env | doctor | down | drive <command> ... | affected <base> [head]" >&2
+  exit 2
+}
+die() {
+  echo "vs: $*" >&2
+  exit 1
+}
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run vs inside a Sill checkout"
+[ -f "$root/api/cmd/server/main.go" ] || die "$root is not a Sill checkout"
+root=$(cd "$root" && pwd -P)
+# 64 bits of the real path's SHA-256, so two checkouts don't share a database name by accident.
+key=$(printf '%s' "$root" | shasum -a 256 | cut -c1-16)
+db="cms_dev_$key"
+base="${TMPDIR:-/tmp}"
+base="${base%/}/sill-verify/$key"
+stack="$base/stack"
+evidence="$base/evidence"
+run_json="$stack/run.json"
+# Written before vs creates the database; vs drops only a database this record names for this checkout.
+owner="$base/owner.json"
+failed_logs="$base/failed-up"
+tools="${TMPDIR:-/tmp}"
+tools="${tools%/}/sill-verify/tools"
+
+psql_admin() {
+  # Connects to the maintenance database, never to cms.
+  docker exec "$pg_container" psql -U cms -d postgres -v ON_ERROR_STOP=1 -qAtc "$1"
+}
+
+free_ports() {
+  bun -e 'const s=[]; for (let i=0;i<'"$1"';i++) s.push(Bun.serve({hostname:"127.0.0.1",port:0,fetch(){return new Response("")}})); console.log(s.map(x=>x.port).join(" ")); for (const x of s) x.stop(true)'
+}
+
+json_field() {
+  bun -e 'const v=(await Bun.file(process.argv[1]).json())[process.argv[2]]; console.log(typeof v==="object"?JSON.stringify(v):v)' "$run_json" "$1"
+}
+
+db_exists() {
+  psql_admin "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1
+}
+
+create_owned() {
+  mkdir -p "$base"
+  bun "$script_dir/vs.ts" owner-write "$owner" "$db" "$root"
+  psql_admin "CREATE DATABASE $db"
+}
+
+drop_owned() {
+  if ! bun "$script_dir/vs.ts" owner-check "$owner" "$db" "$root" 2>/dev/null; then
+    echo "vs: no ownership record for $db from $root in $owner; not dropping it" >&2
+    return 1
+  fi
+  psql_admin "DROP DATABASE IF EXISTS $db WITH (FORCE)"
+  rm -f "$owner"
+}
+
+wait_for() { # url seconds pid
+  local i=0
+  while [ "$i" -lt "$2" ]; do
+    if curl -fsS -o /dev/null "$1" 2>/dev/null; then return 0; fi
+    if ! kill -0 "$3" 2>/dev/null; then return 1; fi
+    i=$((i + 1))
+    sleep 1
+  done
+  return 1
+}
+
+kill_tree() { # pid expected-command-substring
+  local pid="$1" child
+  case "$pid" in "" | *[!0-9]*) return 0 ;; esac
+  case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in
+    *"$2"*) ;;
+    *) return 0 ;;
+  esac
+  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+    kill_tree "$child" ""
+  done
+  kill "$pid" 2>/dev/null || true
+}
+
+# Set by cmd_up as it starts each process, so a failed start can stop them.
+api_pid="" web_pid="" admin_pid="" chrome_pid=""
+
+stop_stack() {
+  kill_tree "$api_pid" "./server"
+  kill_tree "$web_pid" "bun"
+  kill_tree "$admin_pid" "bun"
+  kill_tree "$chrome_pid" "remote-debugging-port"
+  local i=0 pid alive
+  while [ "$i" -lt 20 ]; do
+    alive=0
+    for pid in $api_pid $web_pid $admin_pid $chrome_pid; do kill -0 "$pid" 2>/dev/null && alive=1; done
+    [ "$alive" -eq 0 ] && return 0
+    i=$((i + 1))
+    sleep 0.5
+  done
+  echo "vs: some stack processes are still running: $api_pid $web_pid $admin_pid $chrome_pid" >&2
+}
+
+up_done=0
+abort_up() {
+  [ "$up_done" -eq 1 ] && return
+  echo "vs: up failed; stopping what it started" >&2
+  stop_stack
+  drop_owned || true
+  rm -rf "$failed_logs"
+  mkdir -p "$failed_logs"
+  mv "$stack"/*.log "$failed_logs"/ 2>/dev/null || true
+  rm -rf "$stack"
+  echo "vs: no stack left; logs kept in $failed_logs" >&2
+}
+
+ensure_playwright() {
+  if [ ! -f "$tools/node_modules/playwright/package.json" ]; then
+    mkdir -p "$tools"
+    (cd "$tools" && echo '{"private":true}' >package.json && bun add "playwright@$playwright_version" >/dev/null) ||
+      die "could not install playwright@$playwright_version into $tools"
+  fi
+  bun "$tools/node_modules/playwright/cli.js" install chromium >/dev/null
+}
+
+cmd_env() {
+  db_exists || create_owned
+  local database_url api site renderer media
+  if [ -f "$run_json" ]; then
+    # The stack's own ports: a second server started with them fails to bind instead of
+    # falling back to the default ports.
+    echo "# vs: this checkout's stack is up; these are its database and ports. Run 'vs down' before starting your own server." >&2
+    database_url=$(json_field database_url)
+    api=$(json_field api_url) site=$(json_field site_url) renderer=$(json_field renderer_url)
+    api=${api##*:} site=${site##*:} renderer=${renderer##*:} media="$stack/media"
+  else
+    database_url="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
+    # shellcheck disable=SC2046
+    set -- $(free_ports 3)
+    api=$1 site=$2 renderer=$3 media="$base/dev-media"
+  fi
+  printf 'export DATABASE_URL=%q\n' "$database_url"
+  printf 'export LISTEN_ADDR=127.0.0.1:%s SITE_LISTEN_ADDR=127.0.0.1:%s\n' "$api" "$site"
+  printf 'export CMS_API_URL=http://127.0.0.1:%s SITE_URL=http://127.0.0.1:%s CMS_MEDIA_URL=http://127.0.0.1:%s\n' "$api" "$site" "$site"
+  printf 'export RENDER_ORIGIN_URL=http://127.0.0.1:%s MEDIA_DIR=%q\n' "$renderer" "$media"
+}
+
+cmd_up() {
+  if [ -f "$run_json" ]; then
+    die "a stack is already up for $root; run 'vs doctor' or 'vs down' first"
+  fi
+  for c in docker curl bun node go git; do command -v "$c" >/dev/null || die "missing command: $c"; done
+  local start
+  start=$(date +%s)
+  mkdir -p "$stack" "$evidence"
+  # From here on, any failure stops what up started, drops its database and removes the stack folder.
+  trap abort_up EXIT
+  trap 'exit 1' INT TERM
+  ensure_playwright
+
+  # A fresh database each time gives every run the same baseline.
+  if db_exists; then drop_owned || die "$db exists but this checkout has no ownership record for it"; fi
+  create_owned
+  local database_url="postgres://cms:cms@localhost:5442/$db?sslmode=disable"
+
+  local head
+  head=$(git -C "$root" rev-parse HEAD)
+  (cd "$root/api" && go build -o "$stack/server" ./cmd/server && go build -o "$stack/sill" ./cmd/sill) >"$stack/build.log" 2>&1 ||
+    die "go build failed; log=$failed_logs/build.log"
+  (cd "$root/web" && bun install --frozen-lockfile) >"$stack/web-install.log" 2>&1 || die "web install failed; log=$failed_logs/web-install.log"
+  (cd "$root/admin" && bun install --frozen-lockfile) >"$stack/admin-install.log" 2>&1 || die "admin install failed; log=$failed_logs/admin-install.log"
+
+  # shellcheck disable=SC2046
+  set -- $(free_ports 5)
+  [ "$#" -eq 5 ] || die "could not allocate five local ports"
+  local api_url="http://127.0.0.1:$1" site_url="http://127.0.0.1:$2" renderer_url="http://127.0.0.1:$3"
+  local admin_url="http://127.0.0.1:$4" cdp_port="$5"
+
+  # Runs from the stack folder so no .env from the checkout is loaded.
+  (
+    cd "$stack"
+    export APP_ENV=development DATABASE_URL="$database_url" LISTEN_ADDR="127.0.0.1:${api_url##*:}"
+    export SITE_LISTEN_ADDR="127.0.0.1:${site_url##*:}" RENDER_ORIGIN_URL="$renderer_url" SITE_URL="$site_url"
+    export ADMIN_URL="$admin_url" MEDIA_DRIVER=local MEDIA_DIR="$stack/media" BACKUP_DIR="$stack/backups"
+    export EXPORT_DIR="$stack/exports" PUBLISHERS=cache PAGE_CACHE=memory DEPLOY_DEBOUNCE=1s LOG_FORMAT=text
+    exec ./server
+  ) >"$stack/api.log" 2>&1 &
+  api_pid=$!
+  (
+    cd "$root/web"
+    export CMS_API_URL="$api_url" SITE_URL="$site_url" CMS_MEDIA_URL="$site_url" ASTRO_TELEMETRY_DISABLED=1
+    # --ignore-lock keeps astro in the foreground (it backgrounds itself under coding agents) so its PID is ours to stop.
+    exec bun run dev --ignore-lock --host 127.0.0.1 --port "${renderer_url##*:}"
+  ) >"$stack/web.log" 2>&1 &
+  web_pid=$!
+  (
+    cd "$root/admin"
+    export CMS_API_URL="$api_url" CMS_SITE_URL="$site_url"
+    exec bun run dev --host 127.0.0.1 --port "${admin_url##*:}" --strictPort
+  ) >"$stack/admin.log" 2>&1 &
+  admin_pid=$!
+  local chrome
+  chrome=$(cd "$tools" && bun -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')
+  "$chrome" --headless=new --remote-debugging-port="$cdp_port" --user-data-dir="$stack/chrome" \
+    --window-size=1440,900 --no-first-run --no-default-browser-check about:blank >"$stack/chrome.log" 2>&1 &
+  chrome_pid=$!
+
+  bun "$script_dir/vs.ts" write-run "$run_json" root "$root" head "$head" database "$db" database_url "$database_url" \
+    api_url "$api_url" site_url "$site_url" renderer_url "$renderer_url" admin_url "$admin_url" \
+    cdp_url "http://127.0.0.1:$cdp_port" evidence "$evidence" tools "$tools" \
+    pid.api "$api_pid" pid.web "$web_pid" pid.admin "$admin_pid" pid.chrome "$chrome_pid"
+
+  wait_for "$api_url/readyz" 90 "$api_pid" || die "API not ready at $api_url/readyz; log=$failed_logs/api.log"
+  wait_for "$admin_url/login" 60 "$admin_pid" || die "admin not ready at $admin_url/login; log=$failed_logs/admin.log"
+  wait_for "http://127.0.0.1:$cdp_port/json/version" 30 "$chrome_pid" || die "Chromium did not start; log=$failed_logs/chrome.log"
+
+  bun "$script_dir/vs.ts" seed "$run_json" >"$stack/seed.log" 2>&1 || die "seed failed; log=$failed_logs/seed.log"
+  # Astro compiles each page on first request; waiting on / through the front door also warms it.
+  wait_for "$site_url/" 90 "$web_pid" || die "front door did not serve / at $site_url; log=$failed_logs/web.log"
+  up_done=1
+  trap - EXIT INT TERM
+  rm -rf "$failed_logs"
+
+  echo "vs: ready in $(($(date +%s) - start))s"
+  echo "  admin    $admin_url  (admin|editor|author@verify.test, password: verify-sill-password)"
+  echo "  site     $site_url  (front door)"
+  echo "  api      $api_url"
+  echo "  database $db"
+  echo "  evidence $evidence"
+}
+
+cmd_doctor() {
+  [ -f "$run_json" ] || die "no stack for $root; run 'vs up'"
+  local fail=0 name pid want
+  for name in api web admin chrome; do
+    pid=$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).pids[process.argv[2]])' "$run_json" "$name")
+    case "$name" in api) want="./server" ;; web | admin) want="bun" ;; chrome) want="remote-debugging-port" ;; esac
+    if ps -p "$pid" -o command= 2>/dev/null | grep -q -- "$want"; then
+      echo "ok   $name pid $pid"
+    else
+      echo "FAIL $name pid $pid is not running"
+      fail=1
+    fi
+  done
+  case "$(json_field database)" in
+    cms_dev_*) echo "ok   database $(json_field database)" ;;
+    *) echo "FAIL database is not a cms_dev_ database"; fail=1 ;;
+  esac
+  local head
+  head=$(git -C "$root" rev-parse HEAD)
+  if [ "$head" = "$(json_field head)" ]; then echo "ok   built from HEAD $head"; else
+    echo "FAIL stack was built from $(json_field head) but HEAD is $head; run 'vs down' and 'vs up'"
+    fail=1
+  fi
+  local url
+  for url in "$(json_field api_url)/readyz" "$(json_field admin_url)/login" "$(json_field site_url)/"; do
+    if curl -fsS -o /dev/null "$url"; then echo "ok   $url"; else
+      echo "FAIL $url"
+      fail=1
+    fi
+  done
+  if bun "$script_dir/vs.ts" signin-check "$run_json" >/dev/null; then echo "ok   sign-in as admin@verify.test"; else
+    echo "FAIL sign-in as admin@verify.test"
+    fail=1
+  fi
+  [ "$fail" -eq 0 ] || die "doctor failed; fix or 'vs down' and 'vs up' before driving"
+  echo "vs: doctor ok"
+}
+
+cmd_down() {
+  if [ ! -f "$run_json" ]; then
+    echo "vs: no stack for $root"
+  else
+    local pids
+    pids=$(bun -e 'const p=(await Bun.file(process.argv[1]).json()).pids; console.log(p.api, p.web, p.admin, p.chrome)' "$run_json")
+    # shellcheck disable=SC2086
+    set -- $pids
+    api_pid=${1:-} web_pid=${2:-} admin_pid=${3:-} chrome_pid=${4:-}
+    stop_stack
+  fi
+  local dropped=1
+  if db_exists; then drop_owned || dropped=0; fi
+  rm -rf "$stack"
+  [ "$dropped" -eq 1 ] || die "down: stack stopped, database $db left in place"
+  echo "vs: down; evidence kept in $evidence"
+}
+
+[ "$#" -ge 1 ] || usage
+action="$1"
+shift
+case "$action" in
+  up) cmd_up ;;
+  env) cmd_env ;;
+  doctor) cmd_doctor ;;
+  down) cmd_down ;;
+  drive)
+    [ -f "$run_json" ] || die "no stack for $root; run 'vs up'"
+    exec node --no-warnings "$script_dir/drive.ts" "$run_json" "$@"
+    ;;
+  affected)
+    [ "$#" -ge 1 ] || usage
+    exec bun "$script_dir/vs.ts" affected "$root" "$@"
+    ;;
+  *) usage ;;
+esac
