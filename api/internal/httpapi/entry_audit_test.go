@@ -16,7 +16,8 @@ import (
 
 // auditKeys are the actor fields only the admin may see.
 var auditKeys = []string{"created_by", "updated_by", "published_by", "scheduled_by",
-	"draft_updated_by", "draft_scheduled_by", "revision_count", "revision_note", "author_name", "actor_type"}
+	"draft_updated_by", "draft_scheduled_by", "revision_count", "revision_note", "author_name", "actor_type",
+	"reviewer_id", "reviewer_name", "review_submitted_by", "can_decide_review", "can_withdraw_review"}
 
 func TestEntryAuditOnAdminReadsOnly(t *testing.T) {
 	app, pool := testApp(t)
@@ -46,6 +47,10 @@ func TestEntryAuditOnAdminReadsOnly(t *testing.T) {
 	}
 	in.Title, in.RevisionNote = "Draft", nil
 	if _, err := store.Save(ctx, e.ID, in, &editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// An open review round with a reviewer gives the admin detail every review key.
+	if _, err := store.SubmitForReview(ctx, e.ID, content.ReviewInput{ReviewerID: &editor.ID}, &editor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,6 +87,11 @@ func TestEntryAuditOnAdminReadsOnly(t *testing.T) {
 	}
 	if d.RevisionCount == nil || *d.RevisionCount != 2 {
 		t.Errorf("detail revision_count = %v, want 2", d.RevisionCount)
+	}
+	for _, key := range auditKeys[len(auditKeys)-5:] {
+		if !strings.Contains(string(raw), `"`+key+`"`) {
+			t.Errorf("detail lacks %q: %s", key, raw)
+		}
 	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+e.ID.String()+"/revisions", token, nil)

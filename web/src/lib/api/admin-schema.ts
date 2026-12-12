@@ -3262,10 +3262,10 @@ export interface components {
             editor_name?: string;
             /**
              * Format: uuid
-             * @description Admin list reads only, present when the entry has an assigned reviewer.
+             * @description Admin list reads and the admin entry detail, present when the entry has an assigned reviewer.
              */
             reviewer_id?: string;
-            /** @description Admin list reads only, the assigned reviewer's display name. */
+            /** @description Admin list reads and the admin entry detail, the assigned reviewer's display name. */
             reviewer_name?: string;
             /**
              * Format: date-time
@@ -3279,6 +3279,15 @@ export interface components {
             review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
             /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
             review_note?: string;
+            /**
+             * Format: uuid
+             * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
+             */
+            review_submitted_by?: string;
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs. */
+            can_decide_review?: boolean;
+            /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
+            can_withdraw_review?: boolean;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
