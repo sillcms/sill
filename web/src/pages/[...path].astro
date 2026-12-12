@@ -7,7 +7,7 @@
 import type { GetStaticPaths } from "astro";
 import Seo from "../components/Seo.astro";
 import { entries, entriesPage, languages, publishedEntry, searchEntries, siteSettings, termArchive, terms, type Entry, type EntryTerm, type Language, type SearchResult, type SiteSettings, type TermArchive, type TranslationRef } from "../lib/cms";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
+import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "../lib/cache-tags";
 import { fallbackEntryPaths, fallbackLanguage, findShown, shownIn } from "../lib/fallback";
 import { isStaticOutput } from "../lib/mode";
 import { blogPath, entryPath, homePath, searchPath, staticEntryPaths, termPath, type PathEntry } from "../lib/paths";
@@ -155,12 +155,16 @@ if (resolution.kind === "search") {
   );
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (archive) {
-  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(termCacheTags(archive.term, archive.translations)));
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));
 } else if (resolution.kind === "blog") {
   const borrowedFrom = fallbackLanguage(resolution.lang, "post", langs, settings);
   Astro.response.headers.set(
     "X-Cache-Tags",
-    cacheTagsHeader([...listCacheTags("post", resolution.lang), ...(borrowedFrom ? [`list:post:${borrowedFrom}`] : [])]),
+    cacheTagsHeader([
+      ...listCacheTags("post", resolution.lang),
+      ...(borrowedFrom ? [`list:post:${borrowedFrom}`] : []),
+      ...coverCacheTags(posts),
+    ]),
   );
 } else {
   Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader(siteCacheTags()));

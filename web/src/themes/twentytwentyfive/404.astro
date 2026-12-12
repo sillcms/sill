@@ -1,0 +1,46 @@
+---
+import type { Language, SiteSettings } from "../../lib/cms";
+import NotFoundBeacon from "../../components/NotFoundBeacon.astro";
+import { isStaticOutput } from "../../lib/mode";
+import { homePath, searchPath } from "../../lib/paths";
+import Layout from "./Layout.astro";
+import SearchForm from "./SearchForm.astro";
+import notFoundImage from "./images/404-image.webp";
+import "./not-found.css";
+
+interface Props {
+  langs: Language[];
+  settings: SiteSettings;
+}
+const { langs, settings } = Astro.props;
+const defaultLang = langs.find((lang) => lang.is_default)?.code ?? langs[0]?.code ?? "en";
+const links = langs.map((lang) => ({ lang: lang.code, href: homePath(lang.code, langs), current: lang.code === defaultLang }));
+---
+<Layout lang={defaultLang} langs={langs} settings={settings} languageLinks={links}>
+  <title slot="head">Nothing lives at this address</title>
+  <meta slot="head" name="robots" content="noindex" />
+  <NotFoundBeacon slot="head" />
+  <section class="tt5-wide tt5-not-found">
+    <img
+      class="tt5-not-found-image"
+      src={notFoundImage.src}
+      width={notFoundImage.width}
+      height={notFoundImage.height}
+      alt="A lone young tree on a grassy hilltop, with a harbour in the distance"
+    />
+    <div class="tt5-not-found-text">
+      <h1>Nothing lives at this address</h1>
+      {isStaticOutput ? (
+        <>
+          <p>This link may be mistyped, or what it pointed to was renamed or taken down.</p>
+          <p><a href={homePath(defaultLang, langs)}>Start again from the front page</a></p>
+        </>
+      ) : (
+        <>
+          <p>This link may be mistyped, or what it pointed to was renamed or taken down. A few words in the box below may find it.</p>
+          <SearchForm action={searchPath(defaultLang, langs)} />
+        </>
+      )}
+    </div>
+  </section>
+</Layout>

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { getTheme, getThemeKey, themes } from "./index";
+import * as twentyTwentyFive from "./twentytwentyfive";
 
 test("the registry maps the starter theme contract", () => {
   const starter = themes.starter;
@@ -21,6 +22,21 @@ test("the registry maps the business theme contract", () => {
   expect(business.List).toBeTruthy();
   expect(business.Search).toBeTruthy();
   expect(business.NotFound).toBeTruthy();
+});
+
+test("the registry maps the Twenty Twenty-Five theme contract", () => {
+  const theme = themes.twentytwentyfive;
+  expect(theme.meta).toBe(twentyTwentyFive.meta);
+  expect(theme.tokens).toBe(twentyTwentyFive.tokens);
+  expect(theme.Layout).toBe(twentyTwentyFive.Layout);
+  expect(theme.Entry).toBe(twentyTwentyFive.Entry);
+  expect(theme.List).toBe(twentyTwentyFive.List);
+  expect(theme.Search).toBe(twentyTwentyFive.Search);
+  expect(theme.NotFound).toBe(twentyTwentyFive.NotFound);
+  expect(theme.Layout).not.toBe(themes.starter.Layout);
+  expect(theme.Layout).not.toBe(themes.business.Layout);
+  expect(getThemeKey("twentytwentyfive")).toBe("twentytwentyfive");
+  expect(getTheme("twentytwentyfive")).toBe(theme);
 });
 
 test("getThemeKey accepts a registered key and falls back to starter", () => {
