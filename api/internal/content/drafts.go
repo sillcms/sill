@@ -238,7 +238,7 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
 			return Entry{}, err
 		}
-		return e, nil
+		return e, recordPublisherTx(ctx, tx, id, u)
 	})
 }
 

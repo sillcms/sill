@@ -20,7 +20,7 @@ func registerRevisionRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return c.JSON(fiber.Map{"data": list, "total": len(list)})
 	})
 	adm.Get("/entries/:id/revisions/:rev", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
