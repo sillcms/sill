@@ -68,6 +68,8 @@ function MenusPage() {
               {menus.map((menu) => {
                 const id = menu.id;
                 if (!id) return null;
+                // Each language has its own copy of a menu, so the name alone repeats.
+                const actions = `Actions for ${menu.name} (${menu.lang})`;
                 return (
                   <tr key={id}>
                     <td>
@@ -85,9 +87,9 @@ function MenusPage() {
                     <td className="ui-num pg-mut" data-label="Updated">{menu.updated_at && formatDateTime(menu.updated_at)}</td>
                     <td className="pg-act">
                       <ActionMenu
-                        label={`Actions for ${menu.name}`}
+                        label={actions}
                         trigger={
-                          <IconButton label={`Actions for ${menu.name}`}>
+                          <IconButton label={actions}>
                             <MoreHorizontal size={16} aria-hidden />
                           </IconButton>
                         }
