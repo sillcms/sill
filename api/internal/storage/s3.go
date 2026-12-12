@@ -269,14 +269,22 @@ func (s *S3) BucketExists(ctx context.Context) (bool, error) {
 // PublicURL returns the public object URL for a media key, or empty when the
 // driver has no public URL or the key is invalid.
 func (s *S3) PublicURL(key string) string {
-	if s.publicURL == "" {
+	return PublicObjectURL(s.publicURL, s.prefix, key)
+}
+
+// PublicObjectURL returns the URL at which MEDIA_PUBLIC_URL serves the media
+// key stored under prefix, or empty when publicURL is unset or invalid or the
+// key is invalid.
+func PublicObjectURL(publicURL, prefix, key string) string {
+	publicURL, err := cleanS3PublicURL(publicURL)
+	if err != nil || publicURL == "" || !validS3Key(key) {
 		return ""
 	}
-	object, err := s.ObjectKey(key)
-	if err != nil {
-		return ""
+	object := key
+	if prefix != "" {
+		object = prefix + "/" + key
 	}
-	u, err := url.Parse(s.publicURL)
+	u, err := url.Parse(publicURL)
 	if err != nil {
 		return ""
 	}

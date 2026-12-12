@@ -35,6 +35,8 @@ type entry struct {
 
 type expansion struct {
 	q        redirects.Querier
+	base     string
+	mediaURL func(key string) string
 	langs    []language
 	refs     []redirects.Language
 	homes    map[uuid.UUID]bool
@@ -50,14 +52,18 @@ type expansion struct {
 // the blog, feed, sitemaps, term archives and agent indexes, lang tags every
 // page of the language, and site every page of the site. Media and media-file
 // tags give the file's /media/ URL and every resized copy the site can link;
-// a media tag finds the file only while its row is live. Tags with no URL form
+// a media tag finds the file only while its row is live. With mediaURL, which
+// returns a key's public media object URL or "", they also give the resized
+// copies linked by that URL, and the URL itself when it is under base. Tags
+// with no URL form
 // (public API, redirects) are skipped. Media files come first, then the pages
 // of entry and group tags, then term archives and the entries of those terms,
 // and the language- and site-wide fill last, so a
 // caller that caps the list cuts the broad part. Archives list one page past
 // their current count, so a list that just lost an entry also purges the page
 // it no longer fills; purging a missing page is harmless.
-func Expand(ctx context.Context, q redirects.Querier, base string, tags []string) ([]string, error) {
+func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func(key string) string, tags []string) ([]string, error) {
+	base = strings.TrimSuffix(base, "/")
 	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
 	var listLangs, pageListLangs, fullLangs, mediaKeys []string
 	site := false
@@ -100,7 +106,7 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 			fullLangs = append(fullLangs, value)
 		}
 	}
-	x := &expansion{q: q, seen: map[string]bool{}}
+	x := &expansion{q: q, base: base, mediaURL: mediaURL, seen: map[string]bool{}}
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
@@ -152,7 +158,6 @@ func Expand(ctx context.Context, q redirects.Querier, base string, tags []string
 	if err := x.entries(ctx, nil, nil, nil, fullLangs); err != nil {
 		return nil, err
 	}
-	base = strings.TrimSuffix(base, "/")
 	urls := make([]string, len(x.paths))
 	for i, p := range x.paths {
 		urls[i] = base + p
@@ -345,7 +350,19 @@ func (x *expansion) media(ctx context.Context, ids []uuid.UUID, keys []string) e
 	}
 	for _, key := range keys {
 		x.add("/media/" + key)
-		x.add(sitecache.ImagePaths(key)...)
+		x.add(sitecache.ImagePaths("/media/" + key)...)
+		if x.mediaURL == nil {
+			continue
+		}
+		public := x.mediaURL(key)
+		if public == "" {
+			continue
+		}
+		x.add(sitecache.ImagePaths(public)...)
+		// A media origin on another host is outside the CDN this purge reaches.
+		if path, ok := strings.CutPrefix(public, x.base); ok && strings.HasPrefix(path, "/") {
+			x.add(path)
+		}
 	}
 	return nil
 }

@@ -256,12 +256,12 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 | `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
-| `media:<id>`, `media-file:<key>` | the file's `/media/` URL and its `/_image/` copy at each of the eight widths, written as the site links them |
+| `media:<id>`, `media-file:<key>` | the file's `/media/` URL and its `/_image/` copy at each of the eight widths, written as the site links them; with `MEDIA_PUBLIC_URL`, also the copies linked by the public object URL, and that URL itself when it is on the site's host |
 
 A `media:<id>` tag finds the file only while the media item exists, so deleting one also publishes
 `media-file:<key>` with the file's storage key. No response carries that tag, and a CDN that purges by
-tag is never sent it. A deploy webhook receives it with the other tags. Copies linked under
-`MEDIA_PUBLIC_URL` rather than `/media/` are not purged by URL.
+tag is never sent it. A deploy webhook receives it with the other tags. A `MEDIA_PUBLIC_URL` on
+another host is outside the CDN that purges the site, so its objects are not purged.
 
 Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address

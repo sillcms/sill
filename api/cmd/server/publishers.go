@@ -14,6 +14,7 @@ import (
 	"gocms/api/internal/purgeurls"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 )
 
 func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settings, staticActive func(context.Context) (bool, error)) []deploy.Publisher {
@@ -109,8 +110,12 @@ func cdnPurgeSettings(cfg config.Config, pool *pgxpool.Pool) deploy.CDNPurgeSett
 	}
 	if cfg.CDNPurgeMode == "urls" {
 		settings.MaxURLs, settings.PurgeAllURL, settings.PurgeAllBody = cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllURL, cfg.CDNPurgeAllBody
+		var mediaURL func(string) string
+		if cfg.MediaDriver == "s3" && cfg.MediaPublicURL != "" {
+			mediaURL = func(key string) string { return storage.PublicObjectURL(cfg.MediaPublicURL, cfg.MediaS3Prefix, key) }
+		}
 		settings.URLs = func(ctx context.Context, tags []string) ([]string, error) {
-			return purgeurls.Expand(ctx, pool, cfg.SiteURL, tags)
+			return purgeurls.Expand(ctx, pool, cfg.SiteURL, mediaURL, tags)
 		}
 	}
 	return settings

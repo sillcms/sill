@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -298,6 +299,34 @@ func TestCDNPublisherPurgesDeletedImageURLsInURLMode(t *testing.T) {
 	want := []string{"https://www.example.com/media/" + key}
 	for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
 		want = append(want, "https://www.example.com/_image/?href="+href+"&w="+w+"&q=85&f=webp")
+	}
+	for _, u := range want {
+		if !slices.Contains(*got, u) {
+			t.Errorf("purge of tags %v is missing %s; purged %v", tags, u, *got)
+		}
+	}
+}
+
+func TestCDNPublisherPurgesPublicMediaURLsInURLMode(t *testing.T) {
+	pool := testdb.Open(t)
+	id := uuid.New()
+	key := "2026/12/" + id.String() + ".png"
+	tags := deletedMediaTags(t, pool, id, key)
+
+	server, got := purgeRecorder(t, "files")
+	list := newPublishers(config.Config{
+		Publishers: []string{"cache", "cdn"}, SiteURL: "https://www.example.com",
+		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "files",
+		CDNPurgeMode: "urls", CDNPurgeBatch: 30, CDNPurgeMaxURLs: 100,
+		MediaDriver: "s3", MediaPublicURL: "https://www.example.com/files/", MediaS3Prefix: "site",
+	}, pool, deploy.Settings{}, nil)
+	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	public := "https://www.example.com/files/site/" + key
+	want := []string{public}
+	for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+		want = append(want, "https://www.example.com/_image/?href="+url.QueryEscape(public)+"&w="+w+"&q=85&f=webp")
 	}
 	for _, u := range want {
 		if !slices.Contains(*got, u) {
