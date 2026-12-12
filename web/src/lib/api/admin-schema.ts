@@ -8650,7 +8650,10 @@ export interface operations {
     lookupInvite: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8674,6 +8677,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The invite expired, was used or was revoked; state says which */
             410: {
@@ -8691,7 +8695,10 @@ export interface operations {
     acceptInvite: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8720,6 +8727,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             /** @description The invite expired, was used or was revoked; state says which */

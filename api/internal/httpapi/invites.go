@@ -111,14 +111,17 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 
 // registerInviteAcceptRoutes must run before the authenticated admin group is
 // created, as registerLoginRoutes does. The token travels in the body so it
-// never lands in an access log. No CSRF header is required: without the
-// token a forged request can do nothing, and accepting signs nobody in.
+// never lands in an access log. Both require the CSRF header, as password
+// reset does, so a cross-site form cannot post to them.
 func registerInviteAcceptRoutes(app *fiber.App, d Deps) {
 	perIP := auth.NewRateLimiter(30, 15*time.Minute)
 	type tokenInput struct {
 		Token string `json:"token"`
 	}
 	app.Post("/api/v1/admin/invite/lookup", func(c fiber.Ctx) error {
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
 		in, err := bindBody[tokenInput](c)
 		if err != nil {
 			return err
@@ -133,6 +136,9 @@ func registerInviteAcceptRoutes(app *fiber.App, d Deps) {
 		return sendData(c, fiber.StatusOK, inv)
 	})
 	app.Post("/api/v1/admin/invite/accept", func(c fiber.Ctx) error {
+		if c.Get(auth.CSRFHeader) == "" {
+			return fiber.NewError(fiber.StatusForbidden, "missing "+auth.CSRFHeader+" header")
+		}
 		type acceptInput struct {
 			Token    string `json:"token"`
 			Name     string `json:"name"`

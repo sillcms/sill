@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -70,8 +71,8 @@ func (b breachList) Breaches(_ context.Context, password string) (int, error) {
 	return 0, nil
 }
 
-// runInviteJobs works every queued invite job through mailer and removes it.
-func runInviteJobs(t *testing.T, pool *pgxpool.Pool, mailer auth.Mailer) {
+// takeInviteJobs removes every queued invite job and returns its args.
+func takeInviteJobs(t *testing.T, pool *pgxpool.Pool) []auth.InviteMailArgs {
 	t.Helper()
 	rows, err := pool.Query(t.Context(), `DELETE FROM river_job WHERE kind = $1 RETURNING args`, auth.InviteMailArgs{}.Kind())
 	if err != nil {
@@ -92,8 +93,14 @@ func runInviteJobs(t *testing.T, pool *pgxpool.Pool, mailer auth.Mailer) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
+	return queued
+}
+
+// runInviteJobs works every queued invite job through mailer and removes it.
+func runInviteJobs(t *testing.T, pool *pgxpool.Pool, mailer auth.Mailer) {
+	t.Helper()
 	worker := auth.NewInviteWorker(pool, mailer, "https://admin.example/")
-	for _, args := range queued {
+	for _, args := range takeInviteJobs(t, pool) {
 		job := &river.Job[auth.InviteMailArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: args.InsertOpts().MaxAttempts}, Args: args}
 		if err := worker.Work(t.Context(), job); err != nil {
 			t.Fatalf("work invite job: %v", err)
@@ -113,17 +120,27 @@ func lastToken(t *testing.T, m *recordingMailer) string {
 	return match[1]
 }
 
+// openInviteRequest posts body to an open invite route with the CSRF header
+// the admin app sends.
+func openInviteRequest(t *testing.T, app *fiber.App, path, body string) (int, inviteBody) {
+	t.Helper()
+	resp := cookieRequest(t, app, http.MethodPost, path, "", true, body)
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, decodeInvite(t, out)
+}
+
 func lookup(t *testing.T, app *fiber.App, token string) (int, inviteBody) {
 	t.Helper()
-	status, body := request(t, app, http.MethodPost, "/api/v1/admin/invite/lookup", "", `{"token":"`+token+`"}`)
-	return status, decodeInvite(t, body)
+	return openInviteRequest(t, app, "/api/v1/admin/invite/lookup", `{"token":"`+token+`"}`)
 }
 
 func accept(t *testing.T, app *fiber.App, token, password string) (int, inviteBody) {
 	t.Helper()
-	status, body := request(t, app, http.MethodPost, "/api/v1/admin/invite/accept", "",
+	return openInviteRequest(t, app, "/api/v1/admin/invite/accept",
 		`{"token":"`+token+`","name":"New Person","language":"en","password":"`+password+`"}`)
-	return status, decodeInvite(t, body)
 }
 
 func userCount(t *testing.T, pool *pgxpool.Pool) int {
@@ -351,11 +368,12 @@ func TestInviteMailFailureAndMissingDelivery(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create = %d %s", status, body)
 	}
-	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE kind = 'invite_mail'`); err != nil {
-		t.Fatal(err)
+	queued := takeInviteJobs(t, pool)
+	if len(queued) != 1 || queued[0].InviteID != id {
+		t.Fatalf("queued invite jobs = %+v, want one for %s", queued, id)
 	}
 	worker := auth.NewInviteWorker(pool, refusingMailer{}, "https://admin.example/")
-	job := &river.Job[auth.InviteMailArgs]{JobRow: &rivertype.JobRow{}, Args: auth.InviteMailArgs{InviteID: id}}
+	job := &river.Job[auth.InviteMailArgs]{JobRow: &rivertype.JobRow{}, Args: queued[0]}
 	job.MaxAttempts = job.Args.InsertOpts().MaxAttempts
 	var emailStatus string
 	for _, attempt := range []int{1, job.MaxAttempts} {
@@ -411,5 +429,76 @@ func TestInviteTokensAreNeverStored(t *testing.T) {
 		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM user_invites WHERE token_hash = $1)`, hash[:]).Scan(&found); err != nil || !found {
 			t.Errorf("token %s has no stored hash (%v)", token, err)
 		}
+	}
+}
+
+// resendDuringSend resends the invite while its mail job is still talking to
+// the mail server, and then fails, like an SMTP host that times out.
+type resendDuringSend struct {
+	t   *testing.T
+	app *fiber.App
+	id  uuid.UUID
+}
+
+func (m resendDuringSend) Send(context.Context, auth.Mail) error {
+	if status, body := request(m.t, m.app, http.MethodPost, "/api/v1/admin/invites/"+m.id.String()+"/resend", adminToken, ""); status != http.StatusOK {
+		m.t.Errorf("resend during send = %d %s", status, body)
+	}
+	return errors.New("connection timed out")
+}
+
+func TestInviteResendDuringFailingLastAttemptIsStillSent(t *testing.T) {
+	app, pool := inviteApp(t)
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/invites", adminToken, `{"email":"slow@example.test","role":"author"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create = %d %s", status, body)
+	}
+	id := decodeInvite(t, body).Data.ID
+	queued := takeInviteJobs(t, pool)
+	if len(queued) != 1 {
+		t.Fatalf("queued invite jobs = %d, want 1", len(queued))
+	}
+	old := &river.Job[auth.InviteMailArgs]{JobRow: &rivertype.JobRow{}, Args: queued[0]}
+	old.MaxAttempts = old.Args.InsertOpts().MaxAttempts
+	old.Attempt = old.MaxAttempts
+	worker := auth.NewInviteWorker(pool, resendDuringSend{t: t, app: app, id: id}, "https://admin.example/")
+	if err := worker.Work(t.Context(), old); err == nil {
+		t.Fatal("the old job's last attempt succeeded")
+	}
+	var emailStatus string
+	if err := pool.QueryRow(t.Context(), `SELECT email_status FROM user_invites WHERE id = $1`, id).Scan(&emailStatus); err != nil || emailStatus != "queued" {
+		t.Fatalf("email_status after the old job failed = %q (%v), want queued for the resend", emailStatus, err)
+	}
+
+	mailer := &recordingMailer{}
+	runInviteJobs(t, pool, mailer)
+	if len(mailer.sent) != 1 {
+		t.Fatalf("resend sent %d emails, want 1", len(mailer.sent))
+	}
+	if status, _ := lookup(t, app, lastToken(t, mailer)); status != http.StatusOK {
+		t.Fatalf("lookup of the resent link = %d, want 200", status)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT email_status FROM user_invites WHERE id = $1`, id).Scan(&emailStatus); err != nil || emailStatus != "sent" {
+		t.Fatalf("email_status after the resend = %q (%v), want sent", emailStatus, err)
+	}
+}
+
+func TestInviteOpenRoutesNeedCSRFHeader(t *testing.T) {
+	app, _ := inviteApp(t)
+	status, body := request(t, app, http.MethodPost, "/api/v1/admin/invites", adminToken,
+		`{"email":"csrf@example.test","role":"author","send_email":false}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create = %d %s", status, body)
+	}
+	token := inviteLink.FindStringSubmatch(decodeInvite(t, body).Data.Link)[1]
+	for _, path := range []string{"/api/v1/admin/invite/lookup", "/api/v1/admin/invite/accept"} {
+		r := cookieRequest(t, app, http.MethodPost, path, "", false,
+			`{"token":"`+token+`","name":"Forged","password":"a strong passphrase here"}`)
+		if r.StatusCode != http.StatusForbidden {
+			t.Errorf("%s without the CSRF header = %d, want 403", path, r.StatusCode)
+		}
+	}
+	if status, _ := lookup(t, app, token); status != http.StatusOK {
+		t.Fatalf("lookup with the CSRF header = %d, want 200", status)
 	}
 }

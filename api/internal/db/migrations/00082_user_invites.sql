@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS user_invites (
     token_hash   bytea UNIQUE,
     expires_at   timestamptz NOT NULL,
     email_status text NOT NULL CHECK (email_status IN ('queued', 'sent', 'failed', 'not_sent')),
+    -- Raised by every resend or copied link; a mail job acts only on the
+    -- generation it was queued for.
+    email_generation bigint NOT NULL DEFAULT 1,
     last_sent_at timestamptz,
     used_at      timestamptz,
     used_by      uuid REFERENCES users (id) ON DELETE SET NULL,

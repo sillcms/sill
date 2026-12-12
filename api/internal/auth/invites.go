@@ -210,7 +210,7 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 			return Invite{}, err
 		}
 		if send {
-			if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id}, nil); err != nil {
+			if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id, Generation: 1}, nil); err != nil {
 				return Invite{}, err
 			}
 		}
@@ -261,10 +261,11 @@ func (s *Store) ResendInvite(ctx context.Context, id uuid.UUID, days *int) (Invi
 		return Invite{}, ErrEmailDeliveryUnavailable
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		if err := reopenInvite(ctx, tx, id, nil, n, "queued"); err != nil {
+		gen, err := reopenInvite(ctx, tx, id, nil, n, "queued")
+		if err != nil {
 			return Invite{}, err
 		}
-		if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id}, nil); err != nil {
+		if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id, Generation: gen}, nil); err != nil {
 			return Invite{}, err
 		}
 		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
@@ -285,7 +286,7 @@ func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Inv
 	}
 	hash := HashToken(token)
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
-		if err := reopenInvite(ctx, tx, id, hash[:], n, "not_sent"); err != nil {
+		if _, err := reopenInvite(ctx, tx, id, hash[:], n, "not_sent"); err != nil {
 			return Invite{}, err
 		}
 		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
@@ -297,18 +298,19 @@ func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Inv
 }
 
 // reopenInvite replaces the token hash, expiry and email status of an invite
-// that is neither used nor revoked. A nil hash leaves the invite without a
-// live link until the mail job issues one.
-func reopenInvite(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash []byte, days int, emailStatus string) error {
-	tag, err := tx.Exec(ctx, `UPDATE user_invites SET token_hash = $2, expires_at = now() + make_interval(days => $3),
-		email_status = $4 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, hash, days, emailStatus)
-	if err != nil {
-		return err
+// that is neither used nor revoked, and returns its new email generation. A
+// nil hash leaves the invite without a live link until the mail job issues
+// one. The new generation retires every mail job queued before it, so a slow
+// old job can neither send nor mark the invite failed.
+func reopenInvite(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash []byte, days int, emailStatus string) (int64, error) {
+	var gen int64
+	err := tx.QueryRow(ctx, `UPDATE user_invites SET token_hash = $2, expires_at = now() + make_interval(days => $3),
+		email_status = $4, email_generation = email_generation + 1
+		WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING email_generation`, id, hash, days, emailStatus).Scan(&gen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, closedOrMissing(ctx, tx, id)
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
-	}
-	return closedOrMissing(ctx, tx, id)
+	return gen, err
 }
 
 func closedOrMissing(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
@@ -348,14 +350,20 @@ func (s *Store) LookupInvite(ctx context.Context, token string) (InviteDetails, 
 	hash := HashToken(token)
 	var d InviteDetails
 	var role string
-	err := s.pool.QueryRow(ctx, `SELECT i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
+	var stored []byte
+	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
 		inviteFrom+` WHERE i.token_hash = $1`, hash[:]).
-		Scan(&d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
+		Scan(&stored, &d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InviteDetails{}, ErrNotFound
 	}
 	if err != nil {
 		return InviteDetails{}, err
+	}
+	// The index finds the row; the token is accepted only by a constant-time
+	// comparison, as in ResolveToken.
+	if constantTimeCompare(stored, hash[:]) != 1 {
+		return InviteDetails{}, ErrNotFound
 	}
 	d.Role = Role(role)
 	if d.State != InvitePending {
@@ -394,13 +402,17 @@ func (s *Store) AcceptInvite(ctx context.Context, in AcceptInput) (User, error) 
 		var inviteID uuid.UUID
 		var email, role, state string
 		var canPublish bool
-		err := tx.QueryRow(ctx, `SELECT i.id, i.email, i.role, i.can_publish, `+inviteStatusSQL+`
-			FROM user_invites i WHERE i.token_hash = $1 FOR UPDATE`, hash[:]).Scan(&inviteID, &email, &role, &canPublish, &state)
+		var stored []byte
+		err := tx.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, i.role, i.can_publish, `+inviteStatusSQL+`
+			FROM user_invites i WHERE i.token_hash = $1 FOR UPDATE`, hash[:]).Scan(&stored, &inviteID, &email, &role, &canPublish, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		if err != nil {
 			return User{}, err
+		}
+		if constantTimeCompare(stored, hash[:]) != 1 {
+			return User{}, ErrNotFound
 		}
 		if state != InvitePending {
 			return User{}, InviteGoneError{State: state}
@@ -427,9 +439,12 @@ func (s *Store) AcceptInvite(ctx context.Context, in AcceptInput) (User, error) 
 }
 
 // InviteMailArgs emails a new link for one invite. It holds no token: the
-// worker issues one when it sends.
+// worker issues one when it sends. Generation is the invite's
+// email_generation when the job was queued; once a resend or a copied link
+// moves the invite on, the job does nothing.
 type InviteMailArgs struct {
-	InviteID uuid.UUID `json:"invite_id"`
+	InviteID   uuid.UUID `json:"invite_id"`
+	Generation int64     `json:"generation"`
 }
 
 func (InviteMailArgs) Kind() string { return "invite_mail" }
@@ -454,19 +469,20 @@ func NewInviteWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *Invite
 }
 
 func (w *InviteWorker) Work(ctx context.Context, job *river.Job[InviteMailArgs]) error {
-	err := w.send(ctx, job.Args.InviteID)
+	err := w.send(ctx, job.Args)
 	if err == nil || job.Attempt < job.MaxAttempts {
 		return err
 	}
 	if _, uerr := w.pool.Exec(ctx, `UPDATE user_invites SET email_status = 'failed'
-		WHERE id = $1 AND email_status = 'queued'`, job.Args.InviteID); uerr != nil {
+		WHERE id = $1 AND email_generation = $2 AND email_status = 'queued'`, job.Args.InviteID, job.Args.Generation); uerr != nil {
 		slog.ErrorContext(ctx, "record invite email failure", "event", "auth.invite_mail_status_failed",
 			"invite_id", job.Args.InviteID, "err", uerr)
 	}
 	return err
 }
 
-func (w *InviteWorker) send(ctx context.Context, id uuid.UUID) error {
+func (w *InviteWorker) send(ctx context.Context, args InviteMailArgs) error {
+	id := args.InviteID
 	token, err := randomHex()
 	if err != nil {
 		return err
@@ -476,13 +492,13 @@ func (w *InviteWorker) send(ctx context.Context, id uuid.UUID) error {
 	var expiresAt time.Time
 	// Each attempt issues a fresh token, so the plaintext is never stored and
 	// a retry replaces the link an earlier attempt may have sent. Only a
-	// queued invite is sent: a link issued by hand since then, a revoke or a
-	// use leaves nothing to send.
+	// queued invite of this job's generation is sent: a resend or a link
+	// issued by hand since then, a revoke or a use leaves nothing to send.
 	err = w.pool.QueryRow(ctx, `UPDATE user_invites i SET token_hash = $2
-		WHERE i.id = $1 AND i.email_status = 'queued'
+		WHERE i.id = $1 AND i.email_generation = $3 AND i.email_status = 'queued'
 			AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
 		RETURNING i.email, i.role, i.note,
-			COALESCE((SELECT u.name FROM users u WHERE u.id = i.invited_by), ''), i.expires_at`, id, hash[:]).
+			COALESCE((SELECT u.name FROM users u WHERE u.id = i.invited_by), ''), i.expires_at`, id, hash[:], args.Generation).
 		Scan(&email, &role, &note, &inviter, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

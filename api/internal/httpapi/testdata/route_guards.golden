@@ -115,8 +115,8 @@ POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=pas
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/translation/up-to-date none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
-POST /api/v1/admin/invite/accept none=passed administrator=passed author=passed contributor=passed editor=passed
-POST /api/v1/admin/invite/lookup none=passed administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/invite/accept none=403 administrator=403 author=403 contributor=403 editor=403
+POST /api/v1/admin/invite/lookup none=403 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invites/:id/link none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/invites/:id/resend none=401 administrator=passed author=403 contributor=403 editor=403
