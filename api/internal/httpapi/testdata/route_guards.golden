@@ -37,6 +37,7 @@ GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=4
 GET /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/entries/:id/review/threads none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/revisions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -119,6 +120,10 @@ POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed autho
 POST /api/v1/admin/entries/:id/review none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review/approve none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review/request-changes none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/threads none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/threads/:threadId/comments none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/threads/:threadId/reopen none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/threads/:threadId/resolve none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/translation/up-to-date none=401 administrator=passed author=passed contributor=passed editor=passed

@@ -1627,6 +1627,325 @@
         }
       }
     },
+    "/api/v1/admin/entries/{id}/review/threads": {
+      "get": {
+        "operationId": "listEntryReviewThreads",
+        "summary": "List an entry's review comment threads",
+        "tags": [
+          "entries"
+        ],
+        "description": "Threads oldest first, each with its newest 100 comments at most, oldest first, and comment_count for the whole thread. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReviewThread"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEntryReviewThread",
+        "summary": "Open a review comment thread on an entry",
+        "tags": [
+          "entries"
+        ],
+        "description": "Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor (a missing field, a block_id over 200 characters, or offsets outside 0 <= start <= end <= 2147483647) or a body that is empty or over 5,000 characters is a 422 and stores nothing.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewThreadInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReviewThread"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/comments": {
+      "post": {
+        "operationId": "replyToEntryReviewThread",
+        "summary": "Reply in a review comment thread",
+        "tags": [
+          "entries"
+        ],
+        "description": "Adds a comment and returns the thread. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry; 422 on body as for opening a thread.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "body"
+                ],
+                "properties": {
+                  "body": {
+                    "type": "string",
+                    "maxLength": 5000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReviewThread"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/resolve": {
+      "post": {
+        "operationId": "resolveEntryReviewThread",
+        "summary": "Resolve a review comment thread",
+        "tags": [
+          "entries"
+        ],
+        "description": "Marks the thread resolved and records who resolved it. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReviewThread"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/reopen": {
+      "post": {
+        "operationId": "reopenEntryReviewThread",
+        "summary": "Reopen a resolved review comment thread",
+        "tags": [
+          "entries"
+        ],
+        "description": "Marks the thread open again. Errors are as for resolve.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ReviewThread"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/entries/{id}/terms": {
       "get": {
         "operationId": "getEntryTerms",
@@ -12503,6 +12822,176 @@
           "version": {"type": "integer", "description": "The entry's current version"}
         },
         "required": ["entry_id", "review_state", "review_note", "reviewer_id", "reviewer_name", "submitted_by", "submitted_at", "decided_by", "decided_at", "approved_version", "reset_by", "reset_at", "version"]
+      },
+      "ThreadAnchor": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The _key of a body block"
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Offset of the quote in the block's text, as the editor counts it"
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Not less than start"
+          }
+        },
+        "required": [
+          "block_id",
+          "quote",
+          "start",
+          "end"
+        ]
+      },
+      "ReviewThreadInput": {
+        "type": "object",
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/ThreadAnchor"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "Plain text"
+          }
+        },
+        "required": [
+          "anchor",
+          "body"
+        ]
+      },
+      "ReviewComment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "author_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "author_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "author_id",
+          "author_name",
+          "body",
+          "created_at"
+        ]
+      },
+      "ReviewThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/ThreadAnchor"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved",
+              "text_changed",
+              "outdated"
+            ]
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "comment_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "All the thread's comments, including any that comments leaves out"
+          },
+          "comments": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "The thread's newest 100 comments at most, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ReviewComment"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "entry_id",
+          "anchor",
+          "state",
+          "created_by",
+          "created_by_name",
+          "created_at",
+          "resolved_by",
+          "resolved_at",
+          "comment_count",
+          "comments"
+        ]
       },
       "ReviewInput": {
         "type": "object",

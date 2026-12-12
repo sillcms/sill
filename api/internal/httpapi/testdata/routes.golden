@@ -78,6 +78,7 @@ GET /api/v1/admin/webhooks 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2
+GET /api/v1/admin/entries/:id/review/threads 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/tokens 2
@@ -172,6 +173,10 @@ POST /api/v1/admin/entries/:id/status 2
 POST /api/v1/admin/entries/:id/review 2
 POST /api/v1/admin/entries/:id/review/approve 2
 POST /api/v1/admin/entries/:id/review/request-changes 2
+POST /api/v1/admin/entries/:id/review/threads 2
+POST /api/v1/admin/entries/:id/review/threads/:threadId/comments 2
+POST /api/v1/admin/entries/:id/review/threads/:threadId/resolve 2
+POST /api/v1/admin/entries/:id/review/threads/:threadId/reopen 2
 POST /api/v1/admin/deploys 3
 POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2
