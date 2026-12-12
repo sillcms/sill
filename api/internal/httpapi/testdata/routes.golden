@@ -88,6 +88,9 @@ GET /api/v1/admin/counts 2
 GET /api/v1/admin/search 2
 GET /api/v1/admin/maintenance 2
 GET /api/v1/admin/site 2
+GET /api/v1/admin/health 2
+GET /api/v1/admin/sitemap 2
+GET /api/v1/admin/metrics/summary 2
 HEAD / 2
 HEAD /mcp 1
 HEAD /api/public/v1 1

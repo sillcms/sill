@@ -43,6 +43,7 @@ GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=
 GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/health none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -57,6 +58,7 @@ GET /api/v1/admin/media/folders none=401 administrator=passed author=passed cont
 GET /api/v1/admin/media/folders/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 GET /api/v1/admin/menus none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/metrics/summary none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/not-found none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/not-found/export none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/notifications none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -81,6 +83,7 @@ GET /api/v1/admin/session/oidc/start none=passed administrator=passed author=pas
 GET /api/v1/admin/sessions none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/settings none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/site none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/sitemap none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/terms none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/terms/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 GET /api/v1/admin/tokens none=401 administrator=passed author=passed contributor=passed editor=passed

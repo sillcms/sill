@@ -75,6 +75,140 @@
     }
   ],
   "paths": {
+    "/api/v1/admin/health": {
+      "get": {
+        "operationId": "getAdminHealth",
+        "summary": "Site health checks",
+        "description": "Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server, or ok for the in-memory cache), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when a content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/HealthReport"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sitemap": {
+      "get": {
+        "operationId": "getSitemapStatus",
+        "summary": "Sitemap status",
+        "description": "Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (published entries, one blog index per language and the term archives with published entries) and, in static mode, when the last successful deploy finished. Requires entries:read.",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SitemapStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/metrics/summary": {
+      "get": {
+        "operationId": "getPublishingSummary",
+        "summary": "Posts published, this period against the one before",
+        "description": "Counts posts published in the last `days` days and in the `days` days before them, in total and for every language. Requires entries:read.",
+        "tags": [
+          "meta"
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Length of each period in days, 1 to 90.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/PublishingSummary"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
     "/.well-known/oauth-protected-resource": {
       "get": {
         "operationId": "getOAuthProtectedResourceMetadata",
@@ -10173,6 +10307,133 @@
       }
     },
     "schemas": {
+      "HealthCheck": {
+        "type": "object",
+        "required": [
+          "key",
+          "status",
+          "message",
+          "checked_at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "database",
+              "cache",
+              "jobs",
+              "sitemap"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warning",
+              "problem"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HealthReport": {
+        "type": "object",
+        "required": [
+          "checks"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            }
+          }
+        }
+      },
+      "SitemapStatus": {
+        "type": "object",
+        "required": [
+          "url",
+          "page_count",
+          "last_built_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "page_count": {
+            "type": "integer"
+          },
+          "last_built_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last successful deploy finished; null in server mode or before the first one."
+          }
+        }
+      },
+      "PeriodCount": {
+        "type": "object",
+        "required": [
+          "current",
+          "previous"
+        ],
+        "properties": {
+          "current": {
+            "type": "integer"
+          },
+          "previous": {
+            "type": "integer"
+          }
+        }
+      },
+      "PublishingSummary": {
+        "type": "object",
+        "required": [
+          "days",
+          "total",
+          "languages"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "total": {
+            "$ref": "#/components/schemas/PeriodCount"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "lang",
+                "current",
+                "previous"
+              ],
+              "properties": {
+                "lang": {
+                  "type": "string"
+                },
+                "current": {
+                  "type": "integer"
+                },
+                "previous": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
       "AdminLanguage": {
         "type": "object",
         "required": [

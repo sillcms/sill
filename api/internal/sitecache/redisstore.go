@@ -355,3 +355,15 @@ func (s *RedisStore) Delete(ctx context.Context, key string) error {
 }
 
 func (s *RedisStore) Close() error { return s.client.Close() }
+
+// Ping reports whether the Redis server answers. It skips the failure pause
+// so an admin health check always asks the server itself.
+func (s *RedisStore) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, redisOpTimeout)
+	defer cancel()
+	err := s.client.Get(ctx, s.prefix+"gen").Err()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	return err
+}

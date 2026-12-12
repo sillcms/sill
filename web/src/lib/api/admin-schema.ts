@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/api/v1/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site health checks
+         * @description Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server, or ok for the in-memory cache), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when a content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.
+         */
+        get: operations["getAdminHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sitemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sitemap status
+         * @description Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (published entries, one blog index per language and the term archives with published entries) and, in static mode, when the last successful deploy finished. Requires entries:read.
+         */
+        get: operations["getSitemapStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/metrics/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Posts published, this period against the one before
+         * @description Counts posts published in the last `days` days and in the `days` days before them, in total and for every language. Requires entries:read.
+         */
+        get: operations["getPublishingSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource": {
         parameters: {
             query?: never;
@@ -2544,6 +2604,41 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        HealthCheck: {
+            /** @enum {string} */
+            key: "database" | "cache" | "jobs" | "sitemap";
+            /** @enum {string} */
+            status: "ok" | "warning" | "problem";
+            message: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        HealthReport: {
+            checks: components["schemas"]["HealthCheck"][];
+        };
+        SitemapStatus: {
+            /** Format: uri */
+            url: string;
+            page_count: number;
+            /**
+             * Format: date-time
+             * @description When the last successful deploy finished; null in server mode or before the first one.
+             */
+            last_built_at: string | null;
+        };
+        PeriodCount: {
+            current: number;
+            previous: number;
+        };
+        PublishingSummary: {
+            days: number;
+            total: components["schemas"]["PeriodCount"];
+            languages: {
+                lang: string;
+                current: number;
+                previous: number;
+            }[];
+        };
         AdminLanguage: {
             code: string;
             /** @description Display name */
@@ -4246,6 +4341,85 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAdminHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["HealthReport"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSitemapStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SitemapStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPublishingSummary: {
+        parameters: {
+            query?: {
+                /** @description Length of each period in days, 1 to 90. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingSummary"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOAuthProtectedResourceMetadata: {
         parameters: {
             query?: never;
