@@ -3111,6 +3111,16 @@ export interface components {
             published_at?: string;
             /** Format: date-time */
             publish_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry went into the trash. Absent outside the trash.
+             */
+            trashed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry is deleted for good: trashed_at plus 30 days. Absent outside the trash.
+             */
+            purge_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

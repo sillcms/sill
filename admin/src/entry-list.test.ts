@@ -9,6 +9,7 @@ import {
   joinSort,
   moveColumn,
   parseColumns,
+  purgeLabel,
   relativeTime,
   splitSort,
   untitledSlug,
@@ -113,4 +114,16 @@ test('entryCount', () => {
 test('untitledSlug is a valid slug', () => {
   expect(untitledSlug(() => 0)).toBe('untitled-000000');
   expect(untitledSlug(() => 0.999999)).toMatch(/^untitled-[0-9a-z]{6}$/);
+});
+
+describe('purgeLabel', () => {
+  const now = new Date(2026, 11, 10, 15, 0, 0);
+  const inDays = (d: number) => new Date(now.getTime() + d * 24 * 3600_000).toISOString();
+
+  test('counts whole days left, a part day as one', () => {
+    expect(purgeLabel(inDays(30), now)).toBe('Deleted in 30 days');
+    expect(purgeLabel(inDays(29.99), now)).toBe('Deleted in 30 days');
+    expect(purgeLabel(inDays(0.5), now)).toBe('Deleted in 1 day');
+    expect(purgeLabel(inDays(-0.1), now)).toBe('Deleted today');
+  });
 });

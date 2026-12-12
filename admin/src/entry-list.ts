@@ -33,6 +33,17 @@ export function relativeTime(iso: string, now: Date): string {
   return date();
 }
 
+// What the trash purge does to a trashed entry, said when it is trashed.
+export const TRASH_NOTICE = 'Moved to trash. It will be deleted for good in 30 days.';
+
+// "Deleted in 12 days" for a trashed entry purged at purgeAt, counting a part
+// day as a whole one, so a just-trashed entry reads 30 days.
+export function purgeLabel(purgeAt: string, now: Date): string {
+  const days = Math.ceil((new Date(purgeAt).getTime() - now.getTime()) / (24 * HOUR));
+  if (days <= 0) return 'Deleted today';
+  return days === 1 ? 'Deleted in 1 day' : `Deleted in ${days} days`;
+}
+
 export function entryLanguages(contentLanguage: string | undefined, filter: string | undefined) {
   return { list: filter ?? contentLanguage, create: contentLanguage };
 }

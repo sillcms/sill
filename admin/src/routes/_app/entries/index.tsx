@@ -33,11 +33,13 @@ import {
   joinSort,
   moveColumn,
   parseColumns,
+  purgeLabel,
   relativeTime,
   SORT_FIELDS,
   type SortField,
   splitSort,
   STAGES,
+  TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
 import { formatDateTime } from '../../../format';
@@ -147,6 +149,7 @@ function EntriesPage() {
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
+      if (entry.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
   const duplicate = useMutation({
@@ -185,7 +188,7 @@ function EntriesPage() {
   }
 
   async function bulk(status: EntryStatus, verb: string) {
-    await runBulk({ action: 'status', status }, verb);
+    if ((await runBulk({ action: 'status', status }, verb)) && status === 'trash') showToast(TRASH_NOTICE);
   }
 
   function select(entries: readonly Pick<Entry, 'id' | 'lang'>[], on: boolean) {
@@ -804,6 +807,7 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return (
         <td>
           <StageBadge status={entry.status} />
+          <PurgeNote entry={entry} now={now} className="el-time" />
         </td>
       );
     case 'note':
@@ -842,6 +846,11 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return <td className="ui-num el-time">{at ? relativeTime(at, now) : ''}</td>;
     }
   }
+}
+
+function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; className: string }) {
+  if (!entry.purge_at) return null;
+  return <span className={className}> {purgeLabel(entry.purge_at, now)}</span>;
 }
 
 function StageBadge({ status }: { status: EntryStatus }) {
@@ -945,6 +954,7 @@ function EntryCards({
             </span>
             <span className="el-card-meta">
               <StageBadge status={entry.status} />
+              <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
             </span>
           </Link>

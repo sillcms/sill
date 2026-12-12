@@ -12220,6 +12220,16 @@
             "type": "string",
             "format": "date-time"
           },
+          "trashed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the entry went into the trash. Absent outside the trash."
+          },
+          "purge_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the entry is deleted for good: trashed_at plus 30 days. Absent outside the trash."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
