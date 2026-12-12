@@ -75,6 +75,8 @@ GET /api/v1/admin/exports 2
 GET /api/v1/admin/exports/:id 2
 GET /api/v1/admin/exports/:id/download 2
 GET /api/v1/admin/webhooks 2
+GET /api/v1/admin/entries/counts 2
+GET /api/v1/admin/me/assignments 2
 GET /api/v1/admin/entries 2
 GET /api/v1/admin/entries/:id 2
 GET /api/v1/admin/entries/:id/translations 2

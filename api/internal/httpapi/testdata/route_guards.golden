@@ -43,6 +43,7 @@ GET /api/v1/admin/entries/:id/revisions/:rev none=401 administrator=passed autho
 GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translation/progress none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/entries/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403
@@ -52,6 +53,7 @@ GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=4
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/me/assignments none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/notification-preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed

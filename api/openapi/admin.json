@@ -573,6 +573,18 @@
             "description": "Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM)"
           },
           {
+            "name": "publish_from",
+            "in": "query",
+            "schema": {"type": "string", "format": "date-time"},
+            "description": "With publish_to, lists scheduled entries that publish in the window and live entries whose working draft is scheduled in it; each row carries scheduled_kind. Inclusive RFC 3339 time"
+          },
+          {
+            "name": "publish_to",
+            "in": "query",
+            "schema": {"type": "string", "format": "date-time"},
+            "description": "End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422"
+          },
+          {
             "name": "sort",
             "in": "query",
             "schema": {
@@ -3857,6 +3869,58 @@
           "500": {
             "$ref": "#/components/responses/InternalError"
           }
+        }
+      }
+    },
+    "/api/v1/admin/entries/counts": {
+      "get": {
+        "operationId": "adminPipelineCounts",
+        "summary": "Home pipeline counts: drafts, overdue, scheduled and published this week",
+        "tags": ["entries"],
+        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.",
+        "parameters": [{"$ref": "#/components/parameters/LangQuery"}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/PipelineCounts"}}
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/me/assignments": {
+      "get": {
+        "operationId": "adminMyAssignments",
+        "summary": "Work waiting on the caller: overdue drafts, due this week and missing alt text",
+        "tags": ["entries"],
+        "description": "overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/MyAssignments"}}
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -12587,6 +12651,11 @@
             "type": "integer",
             "description": "Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it."
           },
+          "scheduled_kind": {
+            "type": "string",
+            "enum": ["new", "change"],
+            "description": "Admin lists filtered by publish_from and publish_to only: new for a scheduled entry, change for a live entry whose working draft is scheduled."
+          },
           "draft_needs_review_reason": {
             "type": "string",
             "description": "Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content."
@@ -14872,6 +14941,59 @@
             ]
           }
         ]
+      },
+      "PipelineCounts": {
+        "type": "object",
+        "required": ["lang", "drafts", "overdue", "scheduled", "published_this_week"],
+        "properties": {
+          "lang": {"type": "string"},
+          "drafts": {"type": "integer"},
+          "overdue": {"type": "integer"},
+          "scheduled": {"type": "integer"},
+          "published_this_week": {"type": "integer"}
+        }
+      },
+      "AssignedEntry": {
+        "type": "object",
+        "required": ["id", "type", "lang", "title", "status", "due_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "type": {"type": "string", "enum": ["post", "page"]},
+          "lang": {"type": "string"},
+          "title": {"type": "string"},
+          "status": {"type": "string"},
+          "due_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "MyAssignments": {
+        "type": "object",
+        "required": ["overdue_drafts", "due_this_week", "missing_alt"],
+        "properties": {
+          "overdue_drafts": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
+          "due_this_week": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
+          "missing_alt": {
+            "type": "object",
+            "required": ["count", "items"],
+            "properties": {
+              "count": {"type": "integer"},
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["media_id", "filename", "url", "entry_id", "entry_title", "entry_lang"],
+                  "properties": {
+                    "media_id": {"type": "string", "format": "uuid"},
+                    "filename": {"type": "string"},
+                    "url": {"type": "string"},
+                    "entry_id": {"type": "string", "format": "uuid"},
+                    "entry_title": {"type": "string"},
+                    "entry_lang": {"type": "string"}
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "AdminShellCounts": {
         "type": "object",
