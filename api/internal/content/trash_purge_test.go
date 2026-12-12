@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
@@ -247,5 +248,114 @@ func TestPurgeTrashSkipsAnEntryItCannotDelete(t *testing.T) {
 	}
 	if count(next) != 0 {
 		t.Error("the entry after the failing one was not purged")
+	}
+}
+
+func trashedDaysAgo(t *testing.T, store *content.Store, pool *pgxpool.Pool, slug string, daysAgo int) uuid.UUID {
+	t.Helper()
+	author := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	e, err := store.Create(t.Context(), validInput(slug, "en"), author)
+	if err != nil {
+		t.Fatalf("create %s: %v", slug, err)
+	}
+	if _, err := store.SetStatus(t.Context(), e.ID, "trash"); err != nil {
+		t.Fatalf("trash %s: %v", slug, err)
+	}
+	testdb.BackdateTrash(t, pool, e.ID, daysAgo)
+	return e.ID
+}
+
+func entryTrashedAt(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) *time.Time {
+	t.Helper()
+	var at *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT trashed_at FROM entries WHERE id = $1`, id).Scan(&at); err != nil {
+		t.Fatalf("entry %s: %v", id, err)
+	}
+	return at
+}
+
+// A restore that stopped after pg_restore leaves the marker and the backup's
+// trashed_at. The next purge must give that trash fresh days instead of
+// deleting it, clear the marker, and purge normally from then on.
+func TestPurgeTrashFinishesARestoreLeftUnfinished(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := content.NewStore(pool, &testdb.Notifier{})
+	restored := trashedDaysAgo(t, store, pool, "restore-left", 45)
+	if err := content.MarkRestore(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.PurgeTrash(ctx); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if at := entryTrashedAt(t, pool, restored); at == nil || time.Since(*at) > time.Minute {
+		t.Errorf("restored trash trashed_at = %v, want about now", at)
+	}
+	var markers int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM trash_restore_marker`).Scan(&markers); err != nil || markers != 0 {
+		t.Fatalf("marker rows after the purge = %d (%v), want 0", markers, err)
+	}
+
+	testdb.BackdateTrash(t, pool, restored, 45)
+	if err := store.PurgeTrash(ctx); err != nil {
+		t.Fatalf("second purge: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM entries WHERE id = $1`, restored).Scan(&n); err != nil || n != 0 {
+		t.Errorf("expired trash left after the marker was cleared: %d (%v)", n, err)
+	}
+}
+
+// A restore that starts while a purge runs writes its marker before
+// pg_restore. Every delete the purge has not committed yet waits for the
+// marker and then stops, so none can land on restored rows.
+func TestPurgeTrashStopsWhenARestoreStarts(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	store := content.NewStore(pool, &testdb.Notifier{})
+	expired := trashedDaysAgo(t, store, pool, "restore-race", 45)
+
+	restore, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restore.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := restore.Exec(ctx, `INSERT INTO trash_restore_marker DEFAULT VALUES`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.PurgeTrash(ctx) }()
+
+	// Wait until the purge's delete is blocked on the marker table.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE NOT granted AND relation = to_regclass('trash_restore_marker'))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("purge finished without waiting for the restore: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the purge never waited for the restore marker")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := restore.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; err == nil {
+		t.Error("purge returned nil after a restore started, want an error so it runs again")
+	}
+	if entryTrashedAt(t, pool, expired) == nil {
+		t.Error("the purge deleted an entry after the restore marker was written")
 	}
 }

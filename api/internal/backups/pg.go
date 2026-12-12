@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/content"
 )
 
 // pgEnv passes the connection to pg_dump and pg_restore through libpq's
@@ -80,10 +82,10 @@ func runTool(ctx context.Context, env []string, tool string, args ...string) (st
 var majorVersion = regexp.MustCompile(`\(PostgreSQL\) (\d+)`)
 
 // ToolsProblem says why this server cannot run backups, or returns "" when
-// pg_dump, pg_restore and psql are installed and pg_dump is at least as new as the
+// pg_dump and pg_restore are installed and pg_dump is at least as new as the
 // database server, which pg_dump requires.
 func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
-	for _, tool := range []string{"pg_dump", "pg_restore", "psql"} {
+	for _, tool := range []string{"pg_dump", "pg_restore"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return tool + " is not installed on the API server"
 		}
@@ -109,10 +111,11 @@ func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
 
 // skippedOnRestore names the objects a restore leaves alone: the backup
 // history, the server heartbeats and River's job tables, so the running
-// restore job and its record survive it.
+// restore job and its record survive it, and the trash restore marker, which
+// backups leave out but a hand-made dump may hold.
 func skippedOnRestore(name string) bool {
 	name = strings.TrimSuffix(strings.Trim(name, `"`), "()")
-	for _, table := range []string{"backups", "restore_drills", "server_heartbeats"} {
+	for _, table := range []string{"backups", "restore_drills", "server_heartbeats", content.RestoreMarkerTable} {
 		if name == table || strings.HasPrefix(name, table+"_") {
 			return true
 		}
@@ -148,41 +151,4 @@ func restoreList(toc string) string {
 		}
 	}
 	return b.String()
-}
-
-// restartTrashClockSQL gives every entry in a restored trash a fresh 30 days.
-// pg_restore loads the entries before it creates the trigger that sets
-// trashed_at, so without it a restored entry keeps the backup's clock and the
-// next trash purge deletes an entry restored to recover it. A backup from
-// before trashed_at existed restores unchanged. The dump empties search_path,
-// so it is reset first. scripts/restore.sh runs the same statement.
-const restartTrashClockSQL = `RESET search_path;
-DO $$
-BEGIN
-	IF EXISTS (SELECT 1 FROM pg_attribute
-		WHERE attrelid = to_regclass('entries') AND attname = 'trashed_at' AND NOT attisdropped) THEN
-		UPDATE entries SET trashed_at = now() WHERE status = 'trash';
-	END IF;
-END
-$$`
-
-// restoreDump restores the dump's entries in listPath and restarts the trash
-// clock in one transaction, so a crash, a cancelled job or a running purge
-// cannot see the restored rows with the backup's clock. pg_restore writes
-// the restore as SQL first, so a dump that cannot be read stops before the
-// database is touched; psql then runs it and the reset with a single COMMIT.
-func restoreDump(ctx context.Context, env []string, database, listPath, dumpPath string) error {
-	sqlPath := dumpPath + ".sql"
-	if err := os.WriteFile(sqlPath, nil, 0o600); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(sqlPath) }()
-	if _, err := runTool(ctx, env, "pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-		"--use-list="+listPath, "--file="+sqlPath, dumpPath); err != nil {
-		return err
-	}
-	_, err := runTool(ctx, env, "psql", "--no-password", "--no-psqlrc", "--quiet", "--output=/dev/null",
-		"--set=ON_ERROR_STOP=1", "--single-transaction", "--dbname="+database,
-		"--file="+sqlPath, "--command="+restartTrashClockSQL)
-	return err
 }

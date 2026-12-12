@@ -30,7 +30,18 @@ DROP TRIGGER IF EXISTS entries_trashed_at_sync ON entries;
 CREATE TRIGGER entries_trashed_at_sync BEFORE INSERT OR UPDATE OF status, trashed_at ON entries
     FOR EACH ROW EXECUTE FUNCTION entries_trashed_at_sync();
 
+-- pg_restore loads entries before it creates the trigger, so restored trash
+-- keeps the backup's trashed_at. A restore writes this row before it starts
+-- and deletes it in the transaction that gives the trash a fresh 30 days.
+-- While the row exists the purge does that reset itself before it deletes
+-- anything. Backups leave this table out, so a restore never drops it.
+CREATE TABLE IF NOT EXISTS trash_restore_marker (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS trash_restore_marker;
 DROP TRIGGER IF EXISTS entries_trashed_at_sync ON entries;
 DROP FUNCTION IF EXISTS entries_trashed_at_sync();
 DROP INDEX IF EXISTS entries_trashed_at;
