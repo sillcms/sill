@@ -146,6 +146,18 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.PublishMonth = &month
 		}
+		for _, at := range []struct {
+			name string
+			dst  **time.Time
+		}{{"publish_from", &f.PublishFrom}, {"publish_to", &f.PublishTo}} {
+			if raw := c.Query(at.name); raw != "" {
+				t, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					return content.ValidationError{Msg: at.name + " must be an RFC 3339 time", Field: at.name}
+				}
+				*at.dst = &t
+			}
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}

@@ -121,6 +121,10 @@ type Entry struct {
 	// ImportedHTMLCount is set only on admin reads: how many imported HTML
 	// blocks in the body still wait for an editor to rewrite them.
 	ImportedHTMLCount int `json:"imported_html_count,omitempty"`
+	// ScheduledKind is set only on an admin list filtered by a publish window:
+	// "new" for a scheduled entry, "change" for a live entry whose working
+	// draft is scheduled.
+	ScheduledKind string `json:"scheduled_kind,omitempty"`
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -376,6 +380,11 @@ type ListFilter struct {
 	// PublishMonth is the first instant of a month; it matches entries
 	// published, or scheduled to publish, within that month.
 	PublishMonth *time.Time
+	// PublishFrom and PublishTo, both inclusive and set together, match
+	// scheduled entries that publish in the window and live entries whose
+	// working draft does. Each listed entry's ScheduledKind says which.
+	PublishFrom *time.Time
+	PublishTo   *time.Time
 	// ImportedHTML true lists only entries whose body holds an imported HTML
 	// block; false excludes them.
 	ImportedHTML *bool
@@ -386,6 +395,9 @@ type ListFilter struct {
 	Limit  int
 	Offset int
 }
+
+// MaxPublishWindow is the longest publish window an admin list accepts.
+const MaxPublishWindow = 62 * 24 * time.Hour
 
 // MaxRevisionNote is the longest revision note a save accepts, in characters.
 const MaxRevisionNote = 200
@@ -455,6 +467,12 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: "review_state must be one of " + strings.Join(ReviewStates, ", "), Field: "review_state"}
 	case listOrders[f.Sort] == "":
 		return ValidationError{Msg: "sort must be one of " + strings.Join(ListSorts, ", "), Field: "sort"}
+	case (f.PublishFrom == nil) != (f.PublishTo == nil):
+		return ValidationError{Msg: "publish_from and publish_to go together", Field: "publish_to"}
+	case f.PublishFrom != nil && f.PublishFrom.After(*f.PublishTo):
+		return ValidationError{Msg: "publish_from must not be after publish_to", Field: "publish_from"}
+	case f.PublishFrom != nil && f.PublishTo.Sub(*f.PublishFrom) > MaxPublishWindow:
+		return ValidationError{Msg: "the publish window must be at most 62 days", Field: "publish_to"}
 	}
 	if f.Lang == "" {
 		return nil
@@ -482,7 +500,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $17 OFFSET $18`,
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $19 OFFSET $20`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
@@ -492,6 +510,14 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	}
 	if list, err = s.assignmentFields(ctx, list); err != nil {
 		return nil, err
+	}
+	if f.PublishFrom != nil {
+		for i := range list {
+			list[i].ScheduledKind = "change"
+			if list[i].Status == "scheduled" {
+				list[i].ScheduledKind = "new"
+			}
+		}
 	}
 	return s.listDetails(ctx, list)
 }

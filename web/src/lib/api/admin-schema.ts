@@ -813,6 +813,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home pipeline counts: drafts, overdue, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         */
+        get: operations["adminPipelineCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/me/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work waiting on the caller: overdue drafts, due this week and missing alt text
+         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs.
+         */
+        get: operations["adminMyAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/counts": {
         parameters: {
             query?: never;
@@ -3100,6 +3140,11 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
             imported_html_count?: number;
+            /**
+             * @description Admin lists filtered by publish_from and publish_to only: new for a scheduled entry, change for a live entry whose working draft is scheduled.
+             * @enum {string}
+             */
+            scheduled_kind?: "new" | "change";
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -3922,6 +3967,41 @@ export interface components {
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
             token: string;
+        };
+        PipelineCounts: {
+            lang: string;
+            drafts: number;
+            overdue: number;
+            scheduled: number;
+            published_this_week: number;
+        };
+        AssignedEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            due_at: string;
+        };
+        MyAssignments: {
+            overdue_drafts: components["schemas"]["AssignedEntry"][];
+            due_this_week: components["schemas"]["AssignedEntry"][];
+            missing_alt: {
+                count: number;
+                items: {
+                    /** Format: uuid */
+                    media_id: string;
+                    filename: string;
+                    url: string;
+                    /** Format: uuid */
+                    entry_id: string;
+                    entry_title: string;
+                    entry_lang: string;
+                }[];
+            };
         };
         AdminShellCounts: {
             lang: string;
@@ -5010,6 +5090,10 @@ export interface operations {
                 updated_to?: string;
                 /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
                 publish_month?: string;
+                /** @description With publish_to, lists scheduled entries that publish in the window and live entries whose working draft is scheduled in it; each row carries scheduled_kind. Inclusive RFC 3339 time */
+                publish_from?: string;
+                /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
+                publish_to?: string;
                 /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
                 sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
@@ -6630,6 +6714,59 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminPipelineCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PipelineCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMyAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MyAssignments"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };
