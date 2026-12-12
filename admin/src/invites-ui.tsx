@@ -24,7 +24,9 @@ import {
   INVITE_STATUS,
   inviteKeys,
   newInviteLink,
+  publishingFor,
   resendInvite,
+  resendQueuedMessage,
   revokeInvite,
   ROLE_NAMES,
   ROLES,
@@ -102,7 +104,9 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
     control,
     handleSubmit,
     setError,
+    setFocus,
     setValue,
+    getValues,
     watch,
     formState: { errors },
   } = useForm<InviteValues>({
@@ -111,6 +115,7 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
   });
   const email = watch('email');
   const delivery = watch('delivery');
+  const role = watch('role');
   const suggestion = suggestMailDomain(email);
   const send = useMutation({
     mutationFn: ({ delivery: how, ...values }: InviteValues) => createInvite({ ...values, send_email: how === 'email' }),
@@ -156,7 +161,10 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => setValue('email', `${email.slice(0, email.lastIndexOf('@'))}@${suggestion}`, { shouldDirty: true })}
+                onClick={() => {
+                  setValue('email', `${email.slice(0, email.lastIndexOf('@'))}@${suggestion}`, { shouldDirty: true });
+                  setFocus('email');
+                }}
               >
                 Use {suggestion}
               </Button>
@@ -172,8 +180,10 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
               options={ROLE_OPTIONS}
               value={field.value}
               onValueChange={(v) => {
-                const role = ROLE_NAMES.find((r) => r === v);
-                if (role) field.onChange(role);
+                const next = ROLE_NAMES.find((r) => r === v);
+                if (!next) return;
+                field.onChange(next);
+                setValue('can_publish', publishingFor(next, getValues('can_publish')), { shouldValidate: true });
               }}
               description={errors.role?.message ?? ROLES[field.value].description}
             />
@@ -183,9 +193,16 @@ function InviteForm({ onDone, onManualLink }: { onDone: () => void; onManualLink
           control={control}
           name="can_publish"
           render={({ field }) => (
-            <Switch checked={field.value} onCheckedChange={field.onChange}>
-              Can publish
-            </Switch>
+            <div>
+              <Switch checked={field.value} onCheckedChange={field.onChange} disabled={role === 'contributor' || role === 'administrator'}>
+                Can publish
+              </Switch>
+              {errors.can_publish?.message && (
+                <p className="ui-error" role="alert">
+                  {errors.can_publish.message}
+                </p>
+              )}
+            </div>
           )}
         />
         <Field label="Note" description="Added to the invitation email." error={errors.note?.message}>
@@ -240,7 +257,7 @@ export function InvitesTable({
   const resend = useMutation({
     mutationFn: (invite: Invite) => resendInvite(invite.id),
     onSuccess: (invite) => {
-      showToast(`Invite sent again to ${invite.email}.`);
+      showToast(resendQueuedMessage(invite.email));
       refresh();
     },
   });

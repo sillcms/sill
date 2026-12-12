@@ -1,17 +1,17 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiError, errorText, type PasswordRequirements, passwordRequirementsQuery } from '../api';
+import { errorText, type PasswordRequirements, passwordRequirementsQuery } from '../api';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
 import { applyServerErrors } from '../form-errors';
 import { formatDateTime } from '../format';
 import { showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
-import { acceptInvite, type InviteDetails, inviteGoneMessage, inviteLookupQuery, ROLES } from '../users';
+import { acceptInvite, clearInviteToken, type InviteDetails, inviteDeadEnd, inviteLookupQuery, ROLES } from '../users';
 import '../screens.css';
 
 export const Route = createFileRoute('/accept-invite')({
@@ -19,7 +19,7 @@ export const Route = createFileRoute('/accept-invite')({
 });
 
 // The token arrives in the URL fragment (#token=...), which browsers never
-// send to a server.
+// send to a server. The page clears it from the address bar once read.
 function tokenFromHash() {
   return new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '';
 }
@@ -67,8 +67,17 @@ function Message({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
+function DeadEnd({ title, body }: { title: string; body: string }) {
+  return (
+    <Message title={title}>
+      <p className="auth-sub">{body}</p>
+    </Message>
+  );
+}
+
 function AcceptInvitePage() {
   const [token] = useState(tokenFromHash);
+  useEffect(() => clearInviteToken(window), []);
   const invite = useQuery({ ...inviteLookupQuery(token), enabled: token !== '' });
   const requirements = useQuery(passwordRequirementsQuery);
 
@@ -80,24 +89,11 @@ function AcceptInvitePage() {
     );
   }
   if (invite.isError) {
-    const err = invite.error;
-    if (err instanceof ApiError && err.status === 410) {
-      return (
-        <Message title={inviteGoneMessage(err.problem.state)}>
-          <p className="auth-sub">Ask the administrator who invited you to send a new invite.</p>
-        </Message>
-      );
-    }
-    if (err instanceof ApiError && err.status === 404) {
-      return (
-        <Message title="This invite link is not valid">
-          <p className="auth-sub">It may have been replaced by a newer link. Use the latest invite you received.</p>
-        </Message>
-      );
-    }
+    const deadEnd = inviteDeadEnd(invite.error);
+    if (deadEnd) return <DeadEnd {...deadEnd} />;
     return (
       <Message title="Could not open this invite">
-        <AuthError>{errorText(err)}</AuthError>
+        <AuthError>{errorText(invite.error)}</AuthError>
       </Message>
     );
   }
@@ -142,7 +138,7 @@ function AcceptInviteForm({
     resolver: zodResolver(schema),
     defaultValues: { name: '', password: '', language: browserLanguage() },
   });
-  const [gone, setGone] = useState<unknown>(null);
+  const [deadEnd, setDeadEnd] = useState<{ title: string; body: string } | null>(null);
   const accept = useMutation({
     mutationFn: (values: AcceptForm) => acceptInvite({ token, ...values }),
     meta: { errorToast: false },
@@ -151,18 +147,13 @@ function AcceptInviteForm({
       void navigate({ to: '/login' });
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.status === 410) setGone(err.problem.state);
+      const end = inviteDeadEnd(err);
+      if (end) setDeadEnd(end);
       else applyServerErrors(err, setError, acceptFields);
     },
   });
 
-  if (gone !== null) {
-    return (
-      <Message title={inviteGoneMessage(gone)}>
-        <p className="auth-sub">Ask the administrator who invited you to send a new invite.</p>
-      </Message>
-    );
-  }
+  if (deadEnd) return <DeadEnd {...deadEnd} />;
 
   const serverError = errors.root?.server?.message ?? '';
   const inviter = invite.invited_by_name || 'An administrator';

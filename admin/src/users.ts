@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import type { components, operations } from '../../web/src/lib/api/admin-schema';
+import { ApiError, api } from './api';
 
 export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
@@ -96,6 +96,7 @@ export const inviteKeys = {
   all: ['invites'] as const,
   lists: () => [...inviteKeys.all, 'list'] as const,
   list: (page: number) => [...inviteKeys.lists(), { page }] as const,
+  pending: () => [...inviteKeys.lists(), 'pending'] as const,
   lookup: (token: string) => [...inviteKeys.all, 'lookup', token] as const,
 };
 
@@ -107,6 +108,42 @@ export const invitesQuery = (page: number) =>
       return api<{ data: Invite[]; total: number; counts: InviteCounts }>(`/invites?${q}`, { signal });
     },
   });
+
+type InvitesPage = { data: Invite[]; total: number; counts: InviteCounts };
+
+// Every pending invite, for the People tab. The list endpoint has no status
+// filter and lists newest first across all states, so a pending invite can
+// sit behind any number of closed ones: page through until counts.invites
+// pending rows are in hand or the list ends.
+export async function fetchPendingInvites(signal?: AbortSignal): Promise<Invite[]> {
+  const limit = 100;
+  const pending: Invite[] = [];
+  for (let offset = 0; ; offset += limit) {
+    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const page = await api<InvitesPage>(`/invites?${q}`, signal ? { signal } : {});
+    pending.push(...page.data.filter((i) => i.status === 'pending'));
+    if (pending.length >= page.counts.invites || page.data.length === 0 || offset + page.data.length >= page.total) return pending;
+  }
+}
+
+export const pendingInvitesQuery = queryOptions({
+  queryKey: inviteKeys.pending(),
+  queryFn: ({ signal }) => fetchPendingInvites(signal),
+});
+
+// Contributors cannot publish and administrators always can; the server
+// rejects any other pairing, so the form follows the role.
+export function publishingFor(role: Role, canPublish: boolean): boolean {
+  if (role === 'contributor') return false;
+  if (role === 'administrator') return true;
+  return canPublish;
+}
+
+// The resend endpoint only queues the mail job; delivery can still fail and
+// shows later as the row's email status.
+export function resendQueuedMessage(email: string): string {
+  return `A new invite email to ${email} is queued. Check this tab if it fails to send.`;
+}
 
 export function createInvite(input: InviteInput) {
   return api<{ data: IssuedInvite }>('/invites', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
@@ -130,10 +167,40 @@ export const inviteLookupQuery = (token: string) =>
     queryFn: async ({ signal }) =>
       (await api<{ data: InviteDetails }>('/invite/lookup', { method: 'POST', body: JSON.stringify({ token }), signal })).data,
     retry: false,
-    staleTime: Infinity,
+    // An invite is used or revoked elsewhere, so a lookup is never reused
+    // once the page unmounts.
+    gcTime: 0,
   });
 
-export function acceptInvite(input: { token: string; name: string; password: string; language: string }) {
+// The token arrives in the URL fragment (#token=...). Once read, it comes out
+// of the address bar so the live token stays out of history and history sync.
+export function clearInviteToken(win: {
+  location: { pathname: string; search: string; hash: string };
+  history: { state: unknown; replaceState: (state: unknown, unused: string, url?: string | URL | null) => void };
+}) {
+  if (!win.location.hash) return;
+  win.history.replaceState(win.history.state, '', win.location.pathname + win.location.search);
+}
+
+// The page an invitee sees instead of the form when the server says the link
+// is replaced (404) or closed (410); null for errors the form shows itself.
+export function inviteDeadEnd(err: unknown): { title: string; body: string } | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 410) {
+    return { title: inviteGoneMessage(err.problem.state), body: 'Ask the administrator who invited you to send a new invite.' };
+  }
+  if (err.status === 404) {
+    return {
+      title: 'This invite link is not valid',
+      body: 'It may have been replaced by a newer link. Use the latest invite you received.',
+    };
+  }
+  return null;
+}
+
+export type AcceptInviteInput = operations['acceptInvite']['requestBody']['content']['application/json'];
+
+export function acceptInvite(input: AcceptInviteInput) {
   return api<{ data: UserRow }>('/invite/accept', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.data);
 }
 

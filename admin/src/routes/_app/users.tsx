@@ -19,6 +19,7 @@ import {
   expiresIn,
   INVITES_PAGE_SIZE,
   invitesQuery,
+  pendingInvitesQuery,
   ROLE_NAMES,
   ROLES,
   type Role,
@@ -41,6 +42,7 @@ export const Route = createFileRoute('/_app/users')({
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !canManageUsers(me.role)) return;
     if (deps.tab === 'people') void context.queryClient.query(usersQuery(deps.page)).catch(noop);
+    if (deps.tab === 'people' && deps.page === 1) void context.queryClient.query(pendingInvitesQuery).catch(noop);
     void context.queryClient.query(invitesQuery(deps.tab === 'invites' ? deps.page : 1)).catch(noop);
   },
   component: UsersPage,
@@ -59,7 +61,8 @@ function UsersPage() {
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'people',
   });
-  // The People tab reads page 1 for its pending rows and the tab counts.
+  // Page 1 carries the tab counts; the People tab lists every pending invite.
+  const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' && page === 1 });
   const invites = useQuery({
     ...invitesQuery(tab === 'invites' ? page : 1),
     placeholderData: keepPreviousData,
@@ -88,7 +91,7 @@ function UsersPage() {
 
   const rows = data ?? [];
   const counts = invites.data?.counts;
-  const pendingInvites = page === 1 ? (invites.data?.data ?? []).filter((i) => i.status === 'pending') : [];
+  const pendingInvites = page === 1 ? (pendingQuery.data ?? []) : [];
   const now = new Date();
   return (
     <Page>
