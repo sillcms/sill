@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -151,5 +153,84 @@ func TestReviewThreads(t *testing.T) {
 		if strings.Contains(r.Path, "threads") && !strings.HasPrefix(r.Path, "/api/v1/admin/") {
 			t.Errorf("public route %s %s serves review threads", r.Method, r.Path)
 		}
+	}
+}
+
+func TestReviewThreadLimits(t *testing.T) {
+	f := newReviewFixture(t)
+	e := f.draftPost(t, f.author)
+	f.setBody(t, e, textBlock("b1", "Some text."))
+	// Other tests count every thread row, so leave none behind.
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(context.Background(), `DELETE FROM entries WHERE id = $1`, e.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	path := reviewPath(e.ID, "/threads")
+	anchor := func(change map[string]any) map[string]any {
+		a := map[string]any{"block_id": "b1", "quote": "Some", "start": 0, "end": 4}
+		for k, v := range change {
+			if v == nil {
+				delete(a, k)
+			} else {
+				a[k] = v
+			}
+		}
+		return map[string]any{"anchor": a, "body": "Note"}
+	}
+
+	// Missing offsets, offsets past the integer column and an overlong block
+	// key are refused on their field, and nothing is stored.
+	for _, tc := range []struct {
+		name  string
+		req   map[string]any
+		field string
+	}{
+		{"no start", anchor(map[string]any{"start": nil}), "anchor.start"},
+		{"no end", anchor(map[string]any{"end": nil}), "anchor.end"},
+		{"end past int4", anchor(map[string]any{"end": int64(1) << 31}), "anchor.start"},
+		{"start and end past int4", anchor(map[string]any{"start": int64(1) << 31, "end": int64(1) << 32}), "anchor.start"},
+		{"long block_id", anchor(map[string]any{"block_id": strings.Repeat("k", content.MaxAnchorBlockID+1)}), "anchor.block_id"},
+	} {
+		status, raw := apiRequest(t, f.app, http.MethodPost, path, f.author, tc.req)
+		if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"`+tc.field+`"`) {
+			t.Errorf("%s: %d %s, want 422 on %s", tc.name, status, raw, tc.field)
+		}
+	}
+	var stored int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM review_threads WHERE entry_id = $1`, e.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 0 {
+		t.Fatalf("%d threads stored after refused anchors, want none", stored)
+	}
+
+	// The largest accepted values still store.
+	status, raw := apiRequest(t, f.app, http.MethodPost, path, f.author,
+		anchor(map[string]any{"block_id": strings.Repeat("k", content.MaxAnchorBlockID), "end": int64(1)<<31 - 1}))
+	if status != http.StatusCreated {
+		t.Fatalf("anchor at the limits: %d %s, want 201", status, raw)
+	}
+
+	// A thread lists only its newest MaxThreadComments comments, oldest first,
+	// and counts them all.
+	created := decodeData[content.ReviewThread](t, raw)
+	total := content.MaxThreadComments + 5
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO review_comments (thread_id, author_id, body, created_at)
+		SELECT $1, $2, 'reply ' || n, now() + n * interval '1 second' FROM generate_series(1, $3::int - 1) n`,
+		created.ID, f.authorID, total); err != nil {
+		t.Fatal(err)
+	}
+	var got content.ReviewThread
+	for _, th := range f.threads(t, e.ID, f.author) {
+		if th.ID == created.ID {
+			got = th
+		}
+	}
+	if got.CommentCount != total || len(got.Comments) != content.MaxThreadComments {
+		t.Fatalf("listed %d of %d comments, want %d of %d", len(got.Comments), got.CommentCount, content.MaxThreadComments, total)
+	}
+	if first, last := got.Comments[0].Body, got.Comments[len(got.Comments)-1].Body; first != "reply 5" || last != fmt.Sprintf("reply %d", total-1) {
+		t.Fatalf("comments run %q to %q, want reply 5 to reply %d", first, last, total-1)
 	}
 }

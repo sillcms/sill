@@ -450,13 +450,13 @@ export interface paths {
         };
         /**
          * List an entry's review comment threads
-         * @description Threads oldest first, each with its comments oldest first. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.
+         * @description Threads oldest first, each with its newest 100 comments at most, oldest first, and comment_count for the whole thread. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.
          */
         get: operations["listEntryReviewThreads"];
         put?: never;
         /**
          * Open a review comment thread on an entry
-         * @description Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor or a body that is empty or over 5,000 characters is a 422 and stores nothing.
+         * @description Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor (a missing field, a block_id over 200 characters, or offsets outside 0 <= start <= end <= 2147483647) or a body that is empty or over 5,000 characters is a 422 and stores nothing.
          */
         post: operations["createEntryReviewThread"];
         delete?: never;
@@ -3361,6 +3361,7 @@ export interface components {
             quote: string;
             /** @description Offset of the quote in the block's text, as the editor counts it */
             start: number;
+            /** @description Not less than start */
             end: number;
         };
         ReviewThreadInput: {
@@ -3395,6 +3396,9 @@ export interface components {
             resolved_by: string | null;
             /** Format: date-time */
             resolved_at: string | null;
+            /** @description All the thread's comments, including any that comments leaves out */
+            comment_count: number;
+            /** @description The thread's newest 100 comments at most, oldest first */
             comments: components["schemas"]["ReviewComment"][];
         };
         ReviewInput: {

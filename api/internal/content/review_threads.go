@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +30,12 @@ const (
 // MaxReviewComment is the longest review comment or anchor quote accepted, in
 // characters.
 const MaxReviewComment = 5000
+
+// MaxAnchorBlockID is the longest anchor block key accepted, in characters.
+const MaxAnchorBlockID = 200
+
+// MaxThreadComments is how many of a thread's newest comments a read returns.
+const MaxThreadComments = 100
 
 // ErrThreadNotFound is returned when a review thread does not exist on the
 // entry named in the request.
@@ -56,22 +63,34 @@ type ReviewComment struct {
 // ReviewThread is a comment thread anchored to text in an entry, with its
 // comments oldest first.
 type ReviewThread struct {
-	ID            uuid.UUID       `json:"id"`
-	EntryID       uuid.UUID       `json:"entry_id"`
-	Anchor        ThreadAnchor    `json:"anchor"`
-	State         string          `json:"state"`
-	CreatedBy     *uuid.UUID      `json:"created_by"`
-	CreatedByName *string         `json:"created_by_name"`
-	CreatedAt     time.Time       `json:"created_at"`
-	ResolvedBy    *uuid.UUID      `json:"resolved_by"`
-	ResolvedAt    *time.Time      `json:"resolved_at"`
-	Comments      []ReviewComment `json:"comments"`
+	ID            uuid.UUID    `json:"id"`
+	EntryID       uuid.UUID    `json:"entry_id"`
+	Anchor        ThreadAnchor `json:"anchor"`
+	State         string       `json:"state"`
+	CreatedBy     *uuid.UUID   `json:"created_by"`
+	CreatedByName *string      `json:"created_by_name"`
+	CreatedAt     time.Time    `json:"created_at"`
+	ResolvedBy    *uuid.UUID   `json:"resolved_by"`
+	ResolvedAt    *time.Time   `json:"resolved_at"`
+	// CommentCount counts all the thread's comments; Comments holds at most
+	// the newest MaxThreadComments of them.
+	CommentCount int             `json:"comment_count"`
+	Comments     []ReviewComment `json:"comments"`
+}
+
+// ThreadAnchorInput is ThreadAnchor as a request sends it. The offsets are
+// pointers so that a missing one is refused rather than read as zero.
+type ThreadAnchorInput struct {
+	BlockID string `json:"block_id"`
+	Quote   string `json:"quote"`
+	Start   *int64 `json:"start"`
+	End     *int64 `json:"end"`
 }
 
 // ReviewThreadInput opens a thread: its anchor and first comment.
 type ReviewThreadInput struct {
-	Anchor ThreadAnchor `json:"anchor"`
-	Body   string       `json:"body"`
+	Anchor ThreadAnchorInput `json:"anchor"`
+	Body   string            `json:"body"`
 }
 
 func commentBody(body string) (string, error) {
@@ -87,18 +106,26 @@ func commentBody(body string) (string, error) {
 	return body, nil
 }
 
-func (a ThreadAnchor) validate() error {
+// anchor checks the input and returns the anchor to store. The offsets must
+// fit the integer columns they are stored in.
+func (a ThreadAnchorInput) anchor() (ThreadAnchor, error) {
 	switch {
 	case strings.TrimSpace(a.BlockID) == "" || !validText(a.BlockID):
-		return ValidationError{Msg: "anchor.block_id is required", Field: "anchor.block_id"}
+		return ThreadAnchor{}, ValidationError{Msg: "anchor.block_id is required", Field: "anchor.block_id"}
+	case utf8.RuneCountInString(a.BlockID) > MaxAnchorBlockID:
+		return ThreadAnchor{}, ValidationError{Msg: fmt.Sprintf("anchor.block_id must be at most %d characters", MaxAnchorBlockID), Field: "anchor.block_id"}
 	case a.Quote == "":
-		return ValidationError{Msg: "anchor.quote is required", Field: "anchor.quote"}
+		return ThreadAnchor{}, ValidationError{Msg: "anchor.quote is required", Field: "anchor.quote"}
 	case utf8.RuneCountInString(a.Quote) > MaxReviewComment || !validText(a.Quote):
-		return ValidationError{Msg: fmt.Sprintf("anchor.quote must be valid text of at most %d characters", MaxReviewComment), Field: "anchor.quote"}
-	case a.Start < 0 || a.End < a.Start:
-		return ValidationError{Msg: "anchor offsets need 0 <= start <= end", Field: "anchor.start"}
+		return ThreadAnchor{}, ValidationError{Msg: fmt.Sprintf("anchor.quote must be valid text of at most %d characters", MaxReviewComment), Field: "anchor.quote"}
+	case a.Start == nil:
+		return ThreadAnchor{}, ValidationError{Msg: "anchor.start is required", Field: "anchor.start"}
+	case a.End == nil:
+		return ThreadAnchor{}, ValidationError{Msg: "anchor.end is required", Field: "anchor.end"}
+	case *a.Start < 0 || *a.End < *a.Start || *a.End > math.MaxInt32:
+		return ThreadAnchor{}, ValidationError{Msg: fmt.Sprintf("anchor offsets need 0 <= start <= end <= %d", math.MaxInt32), Field: "anchor.start"}
 	}
-	return nil
+	return ThreadAnchor{BlockID: a.BlockID, Quote: a.Quote, Start: int(*a.Start), End: int(*a.End)}, nil
 }
 
 // threadEntry is the entry a thread operation acts on, with the body of its
@@ -193,19 +220,24 @@ func threadsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, body []byte, t
 		at[threads[i].ID] = i
 		threads[i].State = threadState(threads[i].State, threads[i].Anchor, texts)
 	}
-	rows, err = tx.Query(ctx, `SELECT c.thread_id, c.id, c.author_id, u.name, c.body, c.created_at
-		FROM review_comments c LEFT JOIN users u ON u.id = c.author_id
-		WHERE c.thread_id = ANY($1) ORDER BY c.created_at, c.id`, ids)
+	// Each thread keeps only its newest MaxThreadComments comments, so one
+	// long thread cannot make the response unbounded.
+	rows, err = tx.Query(ctx, `SELECT c.thread_id, c.total, c.id, c.author_id, u.name, c.body, c.created_at
+		FROM (SELECT *, count(*) OVER w AS total, row_number() OVER (w ORDER BY created_at DESC, id DESC) AS n
+			FROM review_comments WHERE thread_id = ANY($1) WINDOW w AS (PARTITION BY thread_id)) c
+		LEFT JOIN users u ON u.id = c.author_id
+		WHERE c.n <= $2 ORDER BY c.created_at, c.id`, ids, MaxThreadComments)
 	if err != nil {
 		return nil, err
 	}
 	type threadComment struct {
 		threadID uuid.UUID
+		total    int
 		ReviewComment
 	}
 	comments, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (threadComment, error) {
 		var c threadComment
-		err := r.Scan(&c.threadID, &c.ID, &c.AuthorID, &c.AuthorName, &c.Body, &c.CreatedAt)
+		err := r.Scan(&c.threadID, &c.total, &c.ID, &c.AuthorID, &c.AuthorName, &c.Body, &c.CreatedAt)
 		return c, err
 	})
 	if err != nil {
@@ -213,6 +245,7 @@ func threadsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, body []byte, t
 	}
 	for _, c := range comments {
 		i := at[c.threadID]
+		threads[i].CommentCount = c.total
 		threads[i].Comments = append(threads[i].Comments, c.ReviewComment)
 	}
 	return threads, nil
@@ -267,7 +300,8 @@ func (s *Store) editThreadTx(ctx context.Context, entryID uuid.UUID, u *auth.Use
 // must be able to edit the entry. A bad anchor or body is a ValidationError
 // and stores nothing.
 func (s *Store) CreateReviewThread(ctx context.Context, entryID uuid.UUID, in ReviewThreadInput, u *auth.User) (ReviewThread, error) {
-	if err := in.Anchor.validate(); err != nil {
+	a, err := in.Anchor.anchor()
+	if err != nil {
 		return ReviewThread{}, err
 	}
 	body, err := commentBody(in.Body)
@@ -276,7 +310,6 @@ func (s *Store) CreateReviewThread(ctx context.Context, entryID uuid.UUID, in Re
 	}
 	return s.editThreadTx(ctx, entryID, u, func(tx pgx.Tx) (uuid.UUID, error) {
 		var id uuid.UUID
-		a := in.Anchor
 		if err := tx.QueryRow(ctx, `INSERT INTO review_threads (entry_id, anchor_block, anchor_quote, anchor_start, anchor_end, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, entryID, a.BlockID, a.Quote, a.Start, a.End, u.ID).Scan(&id); err != nil {
 			return id, err
