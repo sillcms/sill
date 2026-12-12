@@ -180,7 +180,7 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 		if err != nil {
 			return mapFolderErr(err)
 		}
-		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Uploaded '"+filename+"'"), tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Uploaded '"+item.Filename+"'"), tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		_ = s.driver.Delete(ctx, key)

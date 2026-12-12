@@ -57,6 +57,11 @@ func TestNewBuildError(t *testing.T) {
 			wantReason: "auth failed with [redacted]",
 		},
 		{
+			name:       "host of a URL value",
+			output:     "[ERROR] connect ECONNREFUSED cms-api.internal:8795; getaddrinfo ENOTFOUND cms-api.internal\n",
+			wantReason: "connect ECONNREFUSED [redacted]; getaddrinfo ENOTFOUND [redacted]",
+		},
+		{
 			name:       "no error line",
 			output:     "installing...\n",
 			wantReason: "The build command failed.",

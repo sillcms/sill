@@ -545,3 +545,24 @@ func FuzzSanitizeUpload(f *testing.F) {
 		}
 	})
 }
+
+// The deploy summary names the cleaned file name, never the client's path.
+func TestCreateSummaryUsesTheCleanedFilename(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &memoryDriver{objects: map[string][]byte{}}
+	store := NewStore(pool, driver, &testdb.Notifier{})
+	userID := testdb.User(t, pool, "author")
+
+	ctx := deploy.WithActor(t.Context(), userID)
+	item, err := store.Create(ctx, `C:\Users\alice\Secret Plan.png`, "", "", nil, bytes.NewReader(pngWithText(t)), 1<<20, &auth.User{ID: userID, Role: auth.RoleAuthor})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	var summary string
+	if err := pool.QueryRow(t.Context(), `SELECT summary FROM pending_publish_changes WHERE actor_id = $1`, userID).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Uploaded '" + item.Filename + "'"; summary != want || item.Filename != "secret-plan.png" {
+		t.Fatalf("summary = %q (filename %q), want %q naming secret-plan.png", summary, item.Filename, want)
+	}
+}

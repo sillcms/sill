@@ -100,12 +100,17 @@ func countSummary(n int) string {
 // RecordChangeTx records c for the next deploy run inside the writing
 // transaction. It first key-share locks the purge_generation_state row, the
 // first lock in the order lockPendingTx documents; the lock does not block
-// other writes, only a worker draining or restoring pending work.
+// other writes, only a worker draining or restoring pending work. A change
+// identical to one already pending (same kind, actor and summary) is not
+// recorded again, so a write that purges twice, such as a media deletion,
+// counts once in the run's summary.
 func RecordChangeTx(ctx context.Context, tx pgx.Tx, c Change) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM purge_generation_state WHERE id = true FOR KEY SHARE`); err != nil {
 		return fmt.Errorf("record publish change: %w", err)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary) VALUES ($1, $2, $3)`,
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary)
+		SELECT $1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM pending_publish_changes
+			WHERE kind = $1 AND actor_id IS NOT DISTINCT FROM $2 AND summary = $3)`,
 		c.Kind, c.ActorID, c.Summary)
 	if err != nil {
 		return fmt.Errorf("record publish change: %w", err)

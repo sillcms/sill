@@ -83,8 +83,16 @@ func TestDeletePurgesAfterTheObjectIsGone(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,status) VALUES ($1,'2026/12/a.png','a.png','image/png',1,'','x',$2,'live')`, id, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(t.Context(), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
+	if err := store.Delete(deploy.WithActor(t.Context(), userID), id, &auth.User{ID: userID, Role: auth.RoleAuthor}); err != nil {
 		t.Fatal(err)
+	}
+	// Both purges record the same deletion; the deploy history counts it once.
+	var recorded int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pending_publish_changes WHERE actor_id = $1`, userID).Scan(&recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 1 {
+		t.Fatalf("%d pending changes for one deletion, want 1", recorded)
 	}
 	purgesBefore, ok := driver.deletedAt["2026/12/a.png"]
 	if !ok {

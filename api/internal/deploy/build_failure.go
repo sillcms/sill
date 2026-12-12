@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -188,15 +189,20 @@ func wordByteAt(s string, i int) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
-// envSecrets returns every value in env, and each entry of a list such as
-// PATH, for scrubReason to hide.
+// envSecrets returns every value in env, each entry of a list such as PATH,
+// and the host and host:port of each URL value, for scrubReason to hide. A
+// failed fetch names the host without the URL around it.
 func envSecrets(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		_, v, _ := strings.Cut(kv, "=")
 		for _, s := range append([]string{v}, strings.Split(v, string(filepath.ListSeparator))...) {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
+			if s = strings.TrimSpace(s); s == "" {
+				continue
+			}
+			out = append(out, s)
+			if u, err := url.Parse(s); err == nil && u.Host != "" {
+				out = append(out, u.Host, u.Hostname())
 			}
 		}
 	}
