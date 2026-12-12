@@ -92,7 +92,8 @@ type Entry struct {
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
 	DraftNeedsReviewReason string     `json:"draft_needs_review_reason,omitempty"`
 	// EditorID, ReviewerID, their names and DueAt are set only on admin list
-	// reads, from the entry's assignment.
+	// reads, from the entry's assignment. The admin detail sets ReviewerID and
+	// ReviewerName through WithReview.
 	EditorID     *uuid.UUID `json:"editor_id,omitempty"`
 	EditorName   *string    `json:"editor_name,omitempty"`
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
@@ -102,6 +103,12 @@ type Entry struct {
 	// one of ReviewStates.
 	ReviewState string `json:"review_state,omitempty"`
 	ReviewNote  string `json:"review_note,omitempty"`
+	// ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set only by
+	// WithReview, for the admin entry detail. ReviewSubmittedBy is set while a
+	// review round is open.
+	ReviewSubmittedBy *uuid.UUID `json:"review_submitted_by,omitempty"`
+	CanDecideReview   *bool      `json:"can_decide_review,omitempty"`
+	CanWithdrawReview *bool      `json:"can_withdraw_review,omitempty"`
 	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
 	// WithAudit.
 	Tags         []TermSummary `json:"tags,omitempty"`
