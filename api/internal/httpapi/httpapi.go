@@ -161,6 +161,7 @@ func New(d Deps) *fiber.App {
 	registerWebhookRoutes(adm, d)
 	registerEntryRoutes(adm, d)
 	registerReviewRoutes(adm, d)
+	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
 	registerUserRoutes(adm, d)
 	registerInviteRoutes(adm, d)
