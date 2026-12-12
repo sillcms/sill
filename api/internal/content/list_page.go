@@ -23,7 +23,8 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 	AND ($12::timestamptz IS NULL OR updated_at < $12)
 	AND ($13::timestamptz IS NULL OR (coalesce(published_at, publish_at) >= $13
 		AND coalesce(published_at, publish_at) < $14))
-	AND ($15::boolean IS NULL OR (body @> '[{"_type":"importedHtml"}]') = $15)`
+	AND ($15::boolean IS NULL OR (body @> '[{"_type":"importedHtml"}]') = $15)
+	AND ($16 = '' OR ` + reviewStateSQL + ` = $16)`
 
 // listTagged is the tag filter ($10).
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
@@ -62,7 +63,7 @@ func (f ListFilter) args() []any {
 		monthEnd = &end
 	}
 	return []any{f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Assignee,
-		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML}
+		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML, f.ReviewState}
 }
 
 // AuthorCount is how many listed entries one author has. ID is nil for

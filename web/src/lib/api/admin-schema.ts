@@ -166,7 +166,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -347,7 +347,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Changing or clearing the reviewer of an entry in review returns it to draft and records who did it on the review.
          */
         put: operations["assignEntry"];
         post?: never;
@@ -369,9 +369,73 @@ export interface paths {
         post?: never;
         /**
          * Remove a user from an entry's editor and reviewer roles
-         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry in review returns it to draft and records who did it on the review.
          */
         delete: operations["unassignEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an entry for review
+         * @description Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).
+         */
+        post: operations["submitEntryForReview"];
+        /**
+         * Withdraw an entry from review
+         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
+         */
+        delete: operations["withdrawEntryReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an entry in review
+         * @description Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may (403). 409 when no round is open or changes were requested. A later save to the entry reports the approval as approval_outdated until someone approves again. Publishing ignores review state until the Require approval setting (#364).
+         */
+        post: operations["approveEntryReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/request-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request changes to an entry in review
+         * @description Sends the entry back to its submitter with a required note (422 without one). Who may is as for approve (403 otherwise); 409 when no round is open or changes were already requested.
+         */
+        post: operations["requestEntryChanges"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3084,6 +3148,13 @@ export interface components {
              * @description Admin list reads only, present when the entry's assignment has a due date.
              */
             due_at?: string;
+            /**
+             * @description Admin reads only. approval_outdated is an approval of an earlier version of the entry. Public routes never return it.
+             * @enum {string}
+             */
+            review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
+            review_note?: string;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
             /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
@@ -3167,6 +3238,43 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        Review: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @enum {string} */
+            review_state: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            review_note: string;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: uuid */
+            submitted_by: string | null;
+            /** Format: date-time */
+            submitted_at: string | null;
+            /**
+             * Format: uuid
+             * @description Who last approved or requested changes
+             */
+            decided_by: string | null;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** @description The entry version the approval covers */
+            approved_version: number | null;
+            /**
+             * Format: uuid
+             * @description Who ended the last round: withdrew it, removed the reviewer or published the entry
+             */
+            reset_by: string | null;
+            /** Format: date-time */
+            reset_at: string | null;
+            /** @description The entry's current version */
+            version: number;
+        };
+        ReviewInput: {
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            note?: string;
         };
         AssignmentInput: {
             /** Format: uuid */
@@ -4890,6 +4998,8 @@ export interface operations {
                 imported_html?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
+                /** @description Lists only entries in this review state; any other value is a 422 */
+                review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
                 /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
                 author?: string;
                 /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
@@ -5395,6 +5505,144 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    submitEntryForReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    withdrawEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    approveEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expected_version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestEntryChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

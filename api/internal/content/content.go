@@ -98,6 +98,10 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
+	// ReviewState and ReviewNote are set only on admin reads; ReviewState is
+	// one of ReviewStates.
+	ReviewState string `json:"review_state,omitempty"`
+	ReviewNote  string `json:"review_note,omitempty"`
 	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
 	// WithAudit.
 	Tags         []TermSummary `json:"tags,omitempty"`
@@ -375,6 +379,8 @@ type ListFilter struct {
 	// ImportedHTML true lists only entries whose body holds an imported HTML
 	// block; false excludes them.
 	ImportedHTML *bool
+	// ReviewState is one of ReviewStates.
+	ReviewState string
 	// Sort is one of ListSorts; empty means newest edit first.
 	Sort   string
 	Limit  int
@@ -417,8 +423,12 @@ func editorID(u *auth.User) *uuid.UUID {
 	return &u.ID
 }
 
-// recordPublisherTx records u as who made the entry's current content live.
+// recordPublisherTx records u as who made the entry's current content live
+// and ends the entry's review round, so the next change starts from draft.
 func recordPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
+	if err := endReviewTx(ctx, tx, id, editorID(u)); err != nil {
+		return err
+	}
 	if u == nil {
 		return nil
 	}
@@ -441,6 +451,8 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: fmt.Sprintf("q must be at most %d characters", MaxListQuery), Field: "q"}
 	case !validText(f.Q):
 		return ValidationError{Msg: "q must be valid text", Field: "q"}
+	case f.ReviewState != "" && !slices.Contains(ReviewStates, f.ReviewState):
+		return ValidationError{Msg: "review_state must be one of " + strings.Join(ReviewStates, ", "), Field: "review_state"}
 	case listOrders[f.Sort] == "":
 		return ValidationError{Msg: "sort must be one of " + strings.Join(ListSorts, ", "), Field: "sort"}
 	}
@@ -470,7 +482,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $16 OFFSET $17`,
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $17 OFFSET $18`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
@@ -691,8 +703,11 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 		if err != nil {
 			return e, err
 		}
-		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil || status == "published" {
+		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
 			return e, err
+		}
+		if status == "published" {
+			return e, endReviewTx(ctx, tx, id, userID)
 		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.
@@ -1043,6 +1058,9 @@ func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 }
 
 func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) {
+	if err := s.reviewFields(ctx, list); err != nil {
+		return nil, err
+	}
 	var covers, authors []uuid.UUID
 	for i, e := range list {
 		list[i].ImportedHTMLCount = ImportedHTMLCount(e.Body)
