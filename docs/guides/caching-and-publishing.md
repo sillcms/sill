@@ -167,9 +167,13 @@ When the debounce settles, the worker atomically drains all pending tags and run
 - `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
 
 Failures retry with backoff, drained tags are restored for the retry, and the job runs again when
-new tags arrive while it is working. Every run is logged in `deploys` with its kind, who started it,
+new tags arrive while it is working. Each write also records who made it (the signed-in user of the
+admin request) and a summary such as "Saved a menu" in `pending_publish_changes`. The worker drains
+tags and changes and creates the run's `deploys` row in one transaction, and the row keeps what it
+drained until the run ends, so a worker that dies mid-run loses nothing: the job's next attempt puts
+that work back and marks the abandoned run failed. Every run is logged with its kind, who started it,
 what it covered, its duration and page count, and for a failed static build the page it reached and
-a short reason (`GET /api/v1/admin/deploys`).
+a short reason (`GET /api/v1/admin/deploys`); runs from before this history are kind `unknown`.
 
 ### Manual cache clear
 

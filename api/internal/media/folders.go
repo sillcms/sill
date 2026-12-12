@@ -14,6 +14,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 var (
@@ -436,7 +437,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, p Patch, user *auth.Us
 		if !changeText && !p.Focal.Set {
 			return nil
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Updated a media item"), tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		return Item{}, err

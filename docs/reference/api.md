@@ -143,10 +143,10 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
-| `GET/POST /api/v1/admin/deploys` | administrator | Deploy history, newest first and paged (`limit`, `offset`); republish now. Each run has its `kind` (`publish`, `republish`, `cache_clear`), who started it (`actor_id`, `actor_name`; null for the system), a `summary`, `duration_ms`, `pages_total` and `pages_done` from a static build, and for a failed build `failed_page` and a one-line `failure_reason` with no build output, paths or environment values |
+| `GET/POST /api/v1/admin/deploys` | administrator | Deploy history, newest first and paged (`limit`, `offset`); republish now. Each run has its `kind` (`publish`, `republish`, `cache_clear`; `unknown` for runs from before this history), who started it (`actor_id`, `actor_name`; null for the system), a `summary`, `duration_ms`, `pages_total` and `pages_done` from a static build, and for a failed build `failed_page` and a one-line `failure_reason` with no paths, file names or environment values (a fixed sentence for anything but a failed build; the raw error is only in the server log) |
 | `GET /api/v1/admin/deploys/live` | administrator | `live`: the newest successful run, which visitors see; `latest_failed`: the newest failed run after it, or null |
 | `GET /api/v1/admin/deploys/:id` | administrator | One run with its failure details; `404` for an unknown id |
-| `POST /api/v1/admin/deploys/:id/retry` | administrator | Start a new run of the same kind; a cache clear keeps its once-a-minute limit (`429`) |
+| `POST /api/v1/admin/deploys/:id/retry` | administrator | Start a new run of the same kind, credited to the caller as a retry; a cache clear also needs `settings:manage` and keeps its once-a-minute limit (`429`); a run still running is a `409` |
 | `GET/POST /api/v1/admin/webhooks` | administrator | List outgoing webhook endpoints with their last delivery status, register one with `{"url","events","secret"}` ([webhooks guide](../guides/webhooks.md)) |
 | `DELETE /api/v1/admin/webhooks/:id` | administrator | Remove an endpoint; its queued deliveries are dropped |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |

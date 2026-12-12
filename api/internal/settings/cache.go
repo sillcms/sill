@@ -97,7 +97,14 @@ func (s *Store) CacheStatus(ctx context.Context) (CacheStatus, error) {
 // ClearCache records the clear with actor and publishes the "site" tag inside
 // the same transaction so the deploy pipeline purges every cached page. It
 // returns CacheClearRateLimitError when called again before the cooldown elapses.
+// The deploy run is a cache_clear credited to actor, with the summary from a
+// change already on ctx, such as a retry's, or "Cleared the page cache".
 func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, error) {
+	summary := "Cleared the page cache"
+	if deploy.HasChange(ctx) {
+		summary = deploy.ChangeFor(ctx, nil).Summary
+	}
+	change := deploy.WithChange(ctx, deploy.Change{Kind: deploy.KindCacheClear, ActorID: &actor, Summary: summary})
 	status, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (CacheStatus, error) {
 		if _, err := tx.Exec(ctx, `INSERT INTO cache_clear_state (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
 			return CacheStatus{}, fmt.Errorf("ensure cache clear state: %w", err)
@@ -116,11 +123,8 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actor); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear: %w", err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(change, tx, []string{"site"}); err != nil {
 			return CacheStatus{}, fmt.Errorf("queue cache clear: %w", err)
-		}
-		if err := deploy.RecordChangeTx(ctx, tx, deploy.Change{Kind: deploy.KindCacheClear, ActorID: &actor, Summary: "Cleared the page cache"}); err != nil {
-			return CacheStatus{}, err
 		}
 		return s.readCacheStatus(ctx, tx)
 	})

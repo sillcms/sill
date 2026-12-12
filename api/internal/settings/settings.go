@@ -542,7 +542,7 @@ func (s *Store) Put(ctx context.Context, actor uuid.UUID, in Input) (Settings, e
 		if err != nil {
 			return Settings{}, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Updated the site settings"), tx, []string{"site"}); err != nil {
 			return Settings{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return after, nil
@@ -586,7 +586,7 @@ func (s *Store) SetMaintenance(ctx context.Context, on bool) (bool, error) {
 		if _, err := tx.Exec(ctx, `UPDATE site_settings SET maintenance_mode = $1, updated_at = now()`, on); err != nil {
 			return false, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, maintenanceSummary(on)), tx, []string{"site"}); err != nil {
 			return false, fmt.Errorf("queue publish: %w", err)
 		}
 		return before, nil
@@ -763,4 +763,12 @@ func (c *Cache) Public(context.Context) (Public, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.snap, nil
+}
+
+// maintenanceSummary names a maintenance switch in the deploy history.
+func maintenanceSummary(on bool) string {
+	if on {
+		return "Turned maintenance mode on"
+	}
+	return "Turned maintenance mode off"
 }

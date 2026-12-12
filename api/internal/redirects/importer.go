@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 )
 
 // MaxImportRows caps one import or bulk create.
@@ -91,7 +92,7 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 			results[i] = res
 		}
 		if created {
-			if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+			if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Imported redirects"), tx, []string{"redirects"}); err != nil {
 				return nil, fmt.Errorf("queue publish: %w", err)
 			}
 		}

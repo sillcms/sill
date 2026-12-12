@@ -298,7 +298,7 @@ func (s *Store) save(ctx context.Context, id uuid.UUID, in Input, write func(pgx
 		if err != nil {
 			return Saved{}, mapErr(err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Saved a redirect"), tx, []string{"redirects"}); err != nil {
 			return Saved{}, fmt.Errorf("queue publish: %w", err)
 		}
 		r, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, savedID))
@@ -319,7 +319,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 		if tag.RowsAffected() == 0 {
 			return struct{}{}, ErrNotFound
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Deleted a redirect"), tx, []string{"redirects"}); err != nil {
 			return struct{}{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return struct{}{}, nil

@@ -17,6 +17,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/storage"
 )
 
@@ -180,7 +181,7 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		if result.RowsAffected() != 1 {
 			return Item{}, ErrNotFound
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Uploaded a media item"), tx, []string{"media:" + id.String()}); err != nil {
 			return Item{}, err
 		}
 		return item, nil

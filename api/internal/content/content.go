@@ -790,11 +790,8 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 	}
 	if before.Status == "published" || e.Status == "published" {
 		tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.WithChange(ctx, publishChange(before, e, deleted, editor)), tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
-		}
-		if err := deploy.RecordChangeTx(ctx, tx, publishChange(before, e, deleted, editor)); err != nil {
-			return Entry{}, err
 		}
 	}
 	if event := EntryEventFor(before, e, deleted); s.events != nil && event != "" {

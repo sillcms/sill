@@ -374,7 +374,7 @@ func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Menu, error)) (Menu,
 		if err != nil {
 			return Menu{}, mapErr(err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Saved a menu"), tx, []string{"site"}); err != nil {
 			return Menu{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return m, nil

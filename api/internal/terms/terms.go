@@ -229,7 +229,7 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 			return Term{}, err
 		}
 		tags = append(tags, "list:post:"+term.Lang)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Added the term '"+in.Name+"'"), tx, tags); err != nil {
 			return Term{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return term, nil
@@ -309,7 +309,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 			tags = append(tags, siblings...)
 		}
 		if len(tags) > 0 {
-			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Updated a term"), tx, tags); err != nil {
 				return Term{}, fmt.Errorf("queue publish: %w", err)
 			}
 		}
@@ -449,7 +449,7 @@ func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termID
 			for _, id := range removed {
 				tags = append(tags, "term:"+id.String())
 			}
-			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Changed an entry's terms"), tx, tags); err != nil {
 				return fmt.Errorf("queue publish: %w", err)
 			}
 		}

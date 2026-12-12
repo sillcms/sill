@@ -502,7 +502,7 @@
       "post": {
         "operationId": "retryDeploy",
         "summary": "Run a deploy's kind again",
-        "description": "Starts a new run of the same kind: a publish or republish queues a publish now, a cache clear clears the cache again and keeps its once-a-minute limit. hook and cache_purge runs are a 409.",
+        "description": "Starts a new run of the same kind, credited to the caller as a retry of this run: a publish or republish queues a publish now, a cache clear clears the cache again, keeps its once-a-minute limit and also needs settings:manage. A run still running, and unknown, hook and cache_purge runs, are a 409.",
         "tags": ["deploys"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64", "minimum": 1}}, {"$ref": "#/components/parameters/IdempotencyKey"}],
         "responses": {
@@ -13825,21 +13825,20 @@
         "type": "object",
         "properties": {
           "id": {"type": "integer", "format": "int64"},
-          "kind": {"type": "string", "enum": ["publish", "republish", "hook", "cache_clear", "cache_purge"]},
+          "kind": {"type": "string", "enum": ["unknown", "publish", "republish", "hook", "cache_clear", "cache_purge"], "description": "unknown for runs recorded before kinds were."},
           "status": {"type": "string", "enum": ["running", "succeeded", "failed"]},
           "actor_id": {"type": ["string", "null"], "format": "uuid", "description": "Who started the run; null for the system, such as a scheduled publication."},
           "actor_name": {"type": ["string", "null"]},
           "summary": {"type": "string", "description": "What the run covered, such as \"Published 'Hello'\"."},
-          "detail": {"type": "string"},
           "pages_total": {"type": ["integer", "null"], "description": "Pages the static build wrote; null when the run built no static site or failed."},
           "pages_done": {"type": ["integer", "null"]},
           "failed_page": {"type": "string", "description": "The page a failed static build reached."},
-          "failure_reason": {"type": "string", "description": "One line, without build output, file-system paths or environment values."},
+          "failure_reason": {"type": "string", "description": "One line, without file-system paths, file names or environment values. A failed static build gives its scrubbed error line; any other failure a fixed sentence. The raw error is only in the server log."},
           "started_at": {"type": "string", "format": "date-time"},
           "finished_at": {"type": "string", "format": "date-time"},
           "duration_ms": {"type": ["integer", "null"], "format": "int64"}
         },
-        "required": ["id", "kind", "status", "actor_id", "actor_name", "summary", "detail", "pages_total", "pages_done",
+        "required": ["id", "kind", "status", "actor_id", "actor_name", "summary", "pages_total", "pages_done",
           "failed_page", "failure_reason", "started_at", "duration_ms"]
       },
       "Role": {

@@ -17,8 +17,10 @@ import (
 
 // Kinds of deploy run. A run's kind comes from the changes it publishes: the
 // newest change that is not a plain publish wins, so a republish or cache
-// clear folded into a run with content edits still shows as such.
+// clear folded into a run with content edits still shows as such. KindUnknown
+// marks runs recorded before kinds were.
 const (
+	KindUnknown    = "unknown"
 	KindPublish    = "publish"
 	KindRepublish  = "republish"
 	KindHook       = "hook"
@@ -32,6 +34,9 @@ var ErrNotFound = db.NotFound("deploy not found")
 // ErrCannotRetry refuses to run again a kind nothing in the API starts.
 var ErrCannotRetry = db.Conflict("this run cannot be started again")
 
+// ErrStillRunning refuses to retry a run that has not finished.
+var ErrStillRunning = db.Conflict("this run has not finished yet")
+
 // Change is one write waiting for the next deploy run. A nil ActorID is the
 // system, such as a scheduled publication.
 type Change struct {
@@ -40,8 +45,61 @@ type Change struct {
 	Summary string
 }
 
+type actorKey struct{}
+
+type changeKey struct{}
+
+// WithActor returns ctx carrying the user whose request is writing. The admin
+// API sets it for every signed-in request, so a write's deploy change names
+// its actor without each store passing one.
+func WithActor(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, actorKey{}, id)
+}
+
+// Describe returns ctx carrying the summary of the write about to notify, such
+// as "Saved the menu 'Main'".
+func Describe(ctx context.Context, summary string) context.Context {
+	return WithChange(ctx, Change{Kind: KindPublish, Summary: summary})
+}
+
+// WithChange returns ctx carrying the change the next notify records. A nil
+// ActorID falls back to the actor from WithActor.
+func WithChange(ctx context.Context, c Change) context.Context {
+	return context.WithValue(ctx, changeKey{}, c)
+}
+
+// HasChange reports whether ctx carries a change from WithChange or Describe.
+func HasChange(ctx context.Context) bool {
+	_, ok := ctx.Value(changeKey{}).(Change)
+	return ok
+}
+
+// ChangeFor is the change a write notifying tags records: the change from
+// WithChange or Describe, else a count of the tags, with the actor from
+// WithActor when the change names none.
+func ChangeFor(ctx context.Context, tags []string) Change {
+	c, ok := ctx.Value(changeKey{}).(Change)
+	if !ok {
+		c = Change{Kind: KindPublish, Summary: countSummary(len(uniqueTags(tags)))}
+	}
+	if c.ActorID == nil {
+		if id, ok := ctx.Value(actorKey{}).(uuid.UUID); ok {
+			c.ActorID = &id
+		}
+	}
+	return c
+}
+
+func countSummary(n int) string {
+	if n == 1 {
+		return "1 item changed"
+	}
+	return fmt.Sprintf("%d items changed", n)
+}
+
 // RecordChangeTx records c for the next deploy run inside the writing
-// transaction, next to the tags the write records.
+// transaction. A write records its tags first and its change second, the order
+// the worker locks the two tables in, so the two cannot deadlock.
 func RecordChangeTx(ctx context.Context, tx pgx.Tx, c Change) error {
 	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary) VALUES ($1, $2, $3)`,
 		c.Kind, c.ActorID, c.Summary)
@@ -76,9 +134,9 @@ type pendingChange struct {
 	at time.Time
 }
 
-// drainChanges takes every pending change, oldest first.
-func drainChanges(ctx context.Context, pool *pgxpool.Pool) ([]pendingChange, error) {
-	rows, err := pool.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at`)
+// drainChangesTx takes every pending change, oldest first.
+func drainChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at`)
 	if err != nil {
 		return nil, fmt.Errorf("drain publish changes: %w", err)
 	}
@@ -100,18 +158,16 @@ func drainChanges(ctx context.Context, pool *pgxpool.Pool) ([]pendingChange, err
 	return changes, nil
 }
 
-// restoreChanges puts drained changes back after a failed run, keeping their
-// times, so the retry is recorded with the same kind, actor and summary.
-func restoreChanges(ctx context.Context, pool *pgxpool.Pool, changes []pendingChange) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		for _, c := range changes {
-			if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, created_at) VALUES ($1, $2, $3, $4)`,
-				c.Kind, c.ActorID, c.Summary, c.at); err != nil {
-				return err
-			}
+// restoreChangesTx puts drained changes back after a failed run, keeping
+// their times, so the retry is recorded with the same kind, actor and summary.
+func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) error {
+	for _, c := range changes {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, created_at) VALUES ($1, $2, $3, $4)`,
+			c.Kind, c.ActorID, c.Summary, c.at); err != nil {
+			return fmt.Errorf("restore publish changes: %w", err)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // describeRun picks a run's kind, actor and summary from its drained changes.
@@ -122,10 +178,7 @@ func describeRun(reason string, changes []pendingChange, tags []string) Change {
 		if reason == "manual" {
 			return Change{Kind: KindRepublish, Summary: "Republished the site"}
 		}
-		if len(tags) == 1 {
-			return Change{Kind: KindPublish, Summary: "1 item changed"}
-		}
-		return Change{Kind: KindPublish, Summary: fmt.Sprintf("%d items changed", len(tags))}
+		return Change{Kind: KindPublish, Summary: countSummary(len(tags))}
 	}
 	newest := changes[len(changes)-1]
 	run := Change{Kind: KindPublish, ActorID: newest.ActorID, Summary: newest.Summary}
@@ -146,7 +199,9 @@ func describeRun(reason string, changes []pendingChange, tags []string) Change {
 
 // Deploy is one deploy run. DurationMS is set once the run finished.
 // FailedPage and FailureReason are set when the static build failed; the
-// reason holds no build output, file-system path or environment value.
+// reason holds no build output, file-system path or environment value. The
+// raw error stays in the server log and the deploys.detail column, never in
+// the API.
 type Deploy struct {
 	ID            int64      `json:"id"`
 	Kind          string     `json:"kind"`
@@ -154,7 +209,6 @@ type Deploy struct {
 	ActorID       *uuid.UUID `json:"actor_id"`
 	ActorName     *string    `json:"actor_name"`
 	Summary       string     `json:"summary"`
-	Detail        string     `json:"detail"`
 	PagesTotal    *int       `json:"pages_total"`
 	PagesDone     *int       `json:"pages_done"`
 	FailedPage    string     `json:"failed_page"`
@@ -171,14 +225,14 @@ type LiveSite struct {
 	LatestFailed *Deploy `json:"latest_failed"`
 }
 
-const deployCols = `d.id, d.kind, d.status, d.actor_id, u.name, d.summary, d.detail, d.pages_total, d.pages_done,
+const deployCols = `d.id, d.kind, d.status, d.actor_id, u.name, d.summary, d.pages_total, d.pages_done,
 	d.failed_page, d.failure_reason, d.started_at, d.finished_at`
 
 const deployFrom = ` FROM deploys d LEFT JOIN users u ON u.id = d.actor_id `
 
 func scanDeploy(row pgx.Row) (Deploy, error) {
 	var d Deploy
-	if err := row.Scan(&d.ID, &d.Kind, &d.Status, &d.ActorID, &d.ActorName, &d.Summary, &d.Detail, &d.PagesTotal,
+	if err := row.Scan(&d.ID, &d.Kind, &d.Status, &d.ActorID, &d.ActorName, &d.Summary, &d.PagesTotal,
 		&d.PagesDone, &d.FailedPage, &d.FailureReason, &d.StartedAt, &d.FinishedAt); err != nil {
 		return Deploy{}, err
 	}
@@ -236,15 +290,21 @@ func Live(ctx context.Context, pool *pgxpool.Pool) (LiveSite, error) {
 	return out, nil
 }
 
-// RetryChange is the change that runs d's kind again for actor. Only a
-// publish or a republish is started here; the caller runs a cache clear
-// through its own store. Other kinds return ErrCannotRetry.
+// RetryChange is the change that runs d's kind again for actor, credited to
+// actor as a retry of d. Only a publish or a republish is started here; the
+// caller runs a cache clear through its own store. Other kinds return
+// ErrCannotRetry.
 func RetryChange(d Deploy, actor uuid.UUID) (Change, error) {
 	switch d.Kind {
 	case KindPublish, KindRepublish:
-		return Change{Kind: d.Kind, ActorID: &actor, Summary: d.Summary}, nil
+		return Change{Kind: d.Kind, ActorID: &actor, Summary: RetrySummary(d)}, nil
 	}
 	return Change{}, ErrCannotRetry
+}
+
+// RetrySummary names the run a retry repeats.
+func RetrySummary(d Deploy) string {
+	return fmt.Sprintf("Retried run %d (%s)", d.ID, d.Summary)
 }
 
 // pendingWork reports whether a write landed while a run was in flight.

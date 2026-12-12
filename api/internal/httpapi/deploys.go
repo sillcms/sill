@@ -56,10 +56,18 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if run.Status == "running" {
+			return deploy.ErrStillRunning
+		}
 		u, _ := auth.UserFromContext(c)
 		if run.Kind == deploy.KindCacheClear {
+			// Clearing the cache needs settings:manage, as POST /cache/clear does.
+			if !u.Has(auth.CapSettingsManage) {
+				return auth.MissingCapabilityError{Capability: auth.CapSettingsManage}
+			}
 			// The clear keeps its once-a-minute limit and its record of who cleared last.
-			_, err := d.Settings.ClearCache(c.Context(), u.ID)
+			ctx := deploy.WithChange(c.Context(), deploy.Change{Kind: deploy.KindCacheClear, Summary: deploy.RetrySummary(run)})
+			_, err := d.Settings.ClearCache(ctx, u.ID)
 			if rl, ok := errors.AsType[settings.CacheClearRateLimitError](err); ok {
 				return tooManyRequests(c, rl.RetryAfter, rl.Error())
 			}
@@ -74,6 +82,15 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return startDeploy(c, d, change)
 	})
+}
+
+// deployActor puts the signed-in user on the request context, so every write
+// the request makes names them in the deploy history.
+func deployActor(c fiber.Ctx) error {
+	if u, ok := auth.UserFromContext(c); ok {
+		c.SetContext(deploy.WithActor(c.Context(), u.ID))
+	}
+	return c.Next()
 }
 
 func startDeploy(c fiber.Ctx, d Deps, change deploy.Change) error {

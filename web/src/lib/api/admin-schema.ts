@@ -208,7 +208,7 @@ export interface paths {
         put?: never;
         /**
          * Run a deploy's kind again
-         * @description Starts a new run of the same kind: a publish or republish queues a publish now, a cache clear clears the cache again and keeps its once-a-minute limit. hook and cache_purge runs are a 409.
+         * @description Starts a new run of the same kind, credited to the caller as a retry of this run: a publish or republish queues a publish now, a cache clear clears the cache again, keeps its once-a-minute limit and also needs settings:manage. A run still running, and unknown, hook and cache_purge runs, are a 409.
          */
         post: operations["retryDeploy"];
         delete?: never;
@@ -3850,8 +3850,11 @@ export interface components {
         Deploy: {
             /** Format: int64 */
             id: number;
-            /** @enum {string} */
-            kind: "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /**
+             * @description unknown for runs recorded before kinds were.
+             * @enum {string}
+             */
+            kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
             /** @enum {string} */
             status: "running" | "succeeded" | "failed";
             /**
@@ -3862,13 +3865,12 @@ export interface components {
             actor_name: string | null;
             /** @description What the run covered, such as "Published 'Hello'". */
             summary: string;
-            detail: string;
             /** @description Pages the static build wrote; null when the run built no static site or failed. */
             pages_total: number | null;
             pages_done: number | null;
             /** @description The page a failed static build reached. */
             failed_page: string;
-            /** @description One line, without build output, file-system paths or environment values. */
+            /** @description One line, without file-system paths, file names or environment values. A failed static build gives its scrubbed error line; any other failure a fixed sentence. The raw error is only in the server log. */
             failure_reason: string;
             /** Format: date-time */
             started_at: string;

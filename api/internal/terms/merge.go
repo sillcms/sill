@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -113,7 +114,7 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			return MergeResult{}, err
 		}
 		tags = append(tags, "list:post:"+kept.Lang, "redirects")
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Merged two terms"), tx, tags); err != nil {
 			return MergeResult{}, fmt.Errorf("queue publish: %w", err)
 		}
 		after, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1`, intoID))

@@ -180,7 +180,7 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 		if err != nil {
 			return mapFolderErr(err)
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Uploaded '"+filename+"'"), tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		_ = s.driver.Delete(ctx, key)
@@ -350,7 +350,7 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 				return err
 			}
 		}
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Updated a media item's text"), tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
 		return Item{}, err
@@ -376,7 +376,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return "", ErrForbidden
 		}
-		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
+		return key, s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Deleted a media item"), tx, []string{"media:" + id.String(), FileTagPrefix + key})
 	})
 	if err != nil {
 		return err
@@ -388,7 +388,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	// between can cache a resized copy for a year. Purging again once the object
 	// is gone drops that copy.
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
+		return s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Deleted a media item"), tx, []string{"media:" + id.String(), FileTagPrefix + key})
 	})
 }
 

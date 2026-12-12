@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -66,7 +67,7 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 		if len(tags) == 0 {
 			return nil
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Imported entries"), tx, tags); err != nil {
 			return fmt.Errorf("queue publish: %w", err)
 		}
 		if s.events == nil {

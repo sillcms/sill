@@ -10,15 +10,15 @@ import (
 )
 
 // Notifier is the public change notifier for tests. Like the real one it
-// records the tags as pending in the caller's transaction; it also keeps each
-// call's tags for the test to inspect.
+// records the tags and the change as pending in the caller's transaction; it
+// also keeps each call's tags for the test to inspect.
 type Notifier struct {
 	mu    sync.Mutex
 	calls [][]string
 }
 
 func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	if err := deploy.RecordTagsTx(ctx, tx, tags); err != nil {
+	if err := deploy.RecordPublicChangeTx(ctx, tx, tags); err != nil {
 		return err
 	}
 	n.mu.Lock()

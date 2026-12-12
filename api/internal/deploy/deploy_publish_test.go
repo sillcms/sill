@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -425,7 +426,12 @@ func TestDrainPendingTagsConcurrentlyReturnsEachTagOnce(t *testing.T) {
 	results := make(chan result, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			tags, _, _, err := drainPendingTags(ctx, pool)
+			var tags []string
+			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				var err error
+				tags, _, _, err = drainPendingTagsTx(ctx, tx)
+				return err
+			})
 			results <- result{tags: tags, err: err}
 		}()
 	}

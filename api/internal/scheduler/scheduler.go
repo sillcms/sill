@@ -117,7 +117,7 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			return err
 		}
 		if len(tags) > 0 {
-			if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			if err := w.notify.PublicContentChangedTx(deploy.Describe(ctx, "Published scheduled entries"), tx, tags); err != nil {
 				return fmt.Errorf("queue publish: %w", err)
 			}
 		}

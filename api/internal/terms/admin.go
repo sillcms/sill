@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -187,7 +188,7 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 		tags = append(tags, "list:post:"+lang)
 	}
 	tags = append(tags, "redirects")
-	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+	if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Deleted terms"), tx, tags); err != nil {
 		return fmt.Errorf("queue publish: %w", err)
 	}
 	return nil
@@ -330,7 +331,7 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		if len(created) > 0 {
 			tags = append(tags, "list:post:"+lang)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Translated terms"), tx, tags); err != nil {
 			return nil, fmt.Errorf("queue publish: %w", err)
 		}
 		return created, nil

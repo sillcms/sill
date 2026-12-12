@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/menus"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/testdb"
 )
@@ -33,7 +34,8 @@ func TestDeployHistoryAPI(t *testing.T) {
 	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: time.Second})
 	authStore := auth.NewStore(pool)
 	entries := content.NewStore(pool, notifier)
-	app := New(Deps{Pool: pool, Auth: authStore, Settings: settings.NewStore(pool, notifier), Deploys: notifier})
+	app := New(Deps{Pool: pool, Auth: authStore, Settings: settings.NewStore(pool, notifier), Deploys: notifier,
+		Menus: menus.NewStore(pool, notifier)})
 
 	user := func(name string, role auth.Role) (auth.User, string) {
 		t.Helper()
@@ -158,6 +160,10 @@ echo ok > "$ASTRO_OUT_DIR/hello/index.html"
 			t.Fatalf("failure_reason %q contains %q", reason, leak)
 		}
 	}
+	// The raw build output stays in the server log, never in the API.
+	if strings.Contains(string(raw), `"detail"`) {
+		t.Fatalf("GET /deploys/:id returned detail: %s", raw)
+	}
 	if failed.PagesDone == nil || *failed.PagesDone != 1 {
 		t.Fatalf("failed pages_done = %v, want 1", failed.PagesDone)
 	}
@@ -190,6 +196,10 @@ echo ok > "$ASTRO_OUT_DIR/hello/index.html"
 		retried.ActorID == nil || *retried.ActorID != admin.ID {
 		t.Fatalf("retry row = %+v, want a new succeeded publish by the administrator", retried)
 	}
+	// The failed run's own change was put back, so the retry folds it in.
+	if want := fmt.Sprintf("Retried run %d (%s) and 1 more change", failedID, failed.Summary); retried.Summary != want {
+		t.Fatalf("retry summary = %q, want %q", retried.Summary, want)
+	}
 
 	// Check 6: paging clamps limit to 100.
 	if _, err := pool.Exec(ctx, `INSERT INTO deploys (status, finished_at) SELECT 'succeeded', now() FROM generate_series(1, 105)`); err != nil {
@@ -216,5 +226,59 @@ echo ok > "$ASTRO_OUT_DIR/hello/index.html"
 	}
 	if status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys/999999999", adminTok, nil); status != http.StatusNotFound {
 		t.Fatalf("unknown deploy = %d %s, want 404", status, raw)
+	}
+
+	// A write outside the entries, here a menu, names its editor and what changed.
+	location := "deploys" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	if status, raw := apiRequest(t, app, http.MethodPut, "/api/v1/admin/menus/"+location+"/en", editorTok,
+		map[string]any{"name": "Header", "items": []any{}}); status != http.StatusOK {
+		t.Fatalf("PUT menu = %d %s", status, raw)
+	}
+	if err := work("content_changed"); err != nil {
+		t.Fatalf("menu run: %v", err)
+	}
+	if menuRun := list(t, adminTok, "")[0]; menuRun.Kind != deploy.KindPublish || name(menuRun) != "Ed Editor" || menuRun.Summary != "Saved a menu" {
+		t.Fatalf("menu row = %+v, want a publish by Ed Editor saying \"Saved a menu\"", menuRun)
+	}
+
+	// A run still running cannot be retried.
+	var runningID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO deploys (status, kind) VALUES ('running', 'publish') RETURNING id`).Scan(&runningID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", runningID), adminTok, nil); status != http.StatusConflict {
+		t.Fatalf("retry running = %d %s, want 409", status, raw)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET status = 'failed', finished_at = now() WHERE id = $1`, runningID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retrying a cache clear clears the cache, so it needs settings:manage too.
+	var clearID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO deploys (status, kind, summary, finished_at)
+		VALUES ('failed', 'cache_clear', 'Cleared the page cache', now()) RETURNING id`).Scan(&clearID); err != nil {
+		t.Fatal(err)
+	}
+	deploysOnlyTok, _, err := authStore.IssueToken(ctx, admin.ID, auth.Credential{}, auth.NewToken{
+		Name:   "deploys-only",
+		Scopes: []string{string(auth.CapDeploysManage)},
+	})
+	if err != nil {
+		t.Fatalf("issue scoped token: %v", err)
+	}
+	retryClear := fmt.Sprintf("/api/v1/admin/deploys/%d/retry", clearID)
+	if status, raw := apiRequest(t, app, http.MethodPost, retryClear, deploysOnlyTok, nil); status != http.StatusForbidden {
+		t.Fatalf("deploys-only token retrying a cache clear = %d %s, want 403", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, retryClear, adminTok, nil); status != http.StatusAccepted {
+		t.Fatalf("administrator retrying a cache clear = %d %s, want 202", status, raw)
+	}
+	if err := work("content_changed"); err != nil {
+		t.Fatalf("cache clear run: %v", err)
+	}
+	clearRun := list(t, adminTok, "")[0]
+	if want := fmt.Sprintf("Retried run %d (Cleared the page cache)", clearID); clearRun.Kind != deploy.KindCacheClear ||
+		clearRun.Summary != want || clearRun.ActorID == nil || *clearRun.ActorID != admin.ID {
+		t.Fatalf("cache clear retry row = %+v, want a cache_clear by the administrator saying %q", clearRun, want)
 	}
 }

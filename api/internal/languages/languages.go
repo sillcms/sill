@@ -167,7 +167,7 @@ func (s *Store) Create(ctx context.Context, in Input) (Language, error) {
 			if err := recordMove(ctx, tx, before); err != nil {
 				return Language{}, err
 			}
-			if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+			if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Added a language"), tx, []string{"site"}); err != nil {
 				return Language{}, fmt.Errorf("queue publish: %w", err)
 			}
 		}
@@ -253,7 +253,7 @@ func (s *Store) Update(ctx context.Context, code string, in Update) (Language, e
 		if err := recordMove(ctx, tx, before); err != nil {
 			return Language{}, err
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(deploy.Describe(ctx, "Updated the language '"+code+"'"), tx, []string{"site"}); err != nil {
 			return Language{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return updated, nil
