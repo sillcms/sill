@@ -70,7 +70,7 @@ func TestReviewDecisionWaitsForConcurrentChange(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				_, err := store.ApproveReview(ctx, id, version, reviewer)
+				_, err := store.ApproveReview(ctx, id, version, new(int), reviewer)
 				done <- err
 			}()
 			select {

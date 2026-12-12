@@ -54,9 +54,9 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `list_revisions` | `entries:read` | Lists revision metadata for one entry |
 | `create_entry` | `entries:create` | Creates a draft; the public site changes after the entry is published |
 | `update_entry` | `entries:edit_own` | Replaces entry fields; on a published entry the change goes to its working draft and the public site is unchanged. Optional `expected_version` (from `get_entry`) refuses the save if the entry changed since |
-| `publish_entry_draft` | `entries:publish_own` | Makes a published entry's working draft live and purges its pages. Optional `expected_version` |
+| `publish_entry_draft` | `entries:publish_own` | Makes a published entry's working draft live and purges its pages. Optional `expected_version`. While the site's `require_approval` setting is on and the entry has no approval of its current version, it is sent for review instead and the result's `status` is `pending_review` |
 | `submit_entry_for_review` | `entries:edit_own` | Sends an entry, or a published entry's working draft, for editorial review. Optional `reviewer_id` (a user who may edit the entry) and `note`. Approving stays in the admin |
-| `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages |
+| `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages. While the site's `require_approval` setting is on and the entry has no approval of its current version, it is sent for review instead and the result's `status` is `pending_review` |
 | `unpublish_entry` | `entries:publish_own` | Returns an entry to draft and removes it from public pages |
 | `set_entry_terms` | `entries:edit_own` | Replaces an entry's categories and tags; published term archives refresh |
 | `create_redirect` | `redirects:manage` | Creates a redirect used by the public front door |

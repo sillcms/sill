@@ -368,7 +368,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match.
+         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -387,7 +387,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Changing or clearing the reviewer of an entry in review returns it to draft and records who did it on the review.
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.
          */
         put: operations["assignEntry"];
         post?: never;
@@ -409,7 +409,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a user from an entry's editor and reviewer roles
-         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry in review returns it to draft and records who did it on the review.
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.
          */
         delete: operations["unassignEntry"];
         options?: never;
@@ -452,7 +452,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an entry in review
-         * @description Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may (403). 409 when no round is open or changes were requested. A later save to the entry reports the approval as approval_outdated until someone approves again. Publishing ignores review state until the Require approval setting (#364).
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
          */
         post: operations["approveEntryReview"];
         delete?: never;
@@ -2388,7 +2388,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an entry's working draft
-         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms.
          */
         post: operations["publishEntryDraft"];
         delete?: never;
@@ -2408,7 +2408,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule or reschedule an entry draft change
-         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
          */
         post: operations["scheduleEntryDraft"];
         /**
@@ -3324,12 +3324,14 @@ export interface components {
             review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
             /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
             review_note?: string;
+            /** @description Admin reads of one entry only (GET /entries/{id} and the entry a create or save returns): counts changes to the entry's terms. A reviewer sends it to approve as expected_terms_version. */
+            terms_version?: number;
             /**
              * Format: uuid
              * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
              */
             review_submitted_by?: string;
-            /** @description Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs. */
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live; approving also needs expected_version and expected_terms_version to match the entry. */
             can_decide_review?: boolean;
             /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
             can_withdraw_review?: boolean;
@@ -3446,8 +3448,17 @@ export interface components {
             reset_by: string | null;
             /** Format: date-time */
             reset_at: string | null;
+            /**
+             * Format: uuid
+             * @description The administrator who last published the entry without a current approval; cleared when the entry is sent for review
+             */
+            overridden_by: string | null;
+            /** Format: date-time */
+            overridden_at: string | null;
             /** @description The entry's current version */
             version: number;
+            /** @description Counts changes to the entry's terms; approve expects it as expected_terms_version */
+            terms_version: number;
         };
         ThreadAnchor: {
             /** @description The _key of a body block */
@@ -4309,7 +4320,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -4393,6 +4404,8 @@ export interface components {
             robots_txt: string;
             /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
             scheduled_publishing: boolean;
+            /** @description When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it */
+            require_approval: boolean;
             /**
              * @description Saved rendering mode override; null follows the server environment
              * @enum {string|null}
@@ -4440,6 +4453,8 @@ export interface components {
             robots_txt?: string;
             /** @description Missing means true */
             scheduled_publishing?: boolean;
+            /** @description Missing keeps the current value */
+            require_approval?: boolean;
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -5682,7 +5697,7 @@ export interface operations {
                     /** @enum {string} */
                     action: "status" | "add_tag" | "set_author";
                     /**
-                     * @description With action status.
+                     * @description With action status. While require_approval is on, publishing or scheduling an entry needs a current approval, with no override; a refused entry's result has ok false and error "approval required".
                      * @enum {string}
                      */
                     status?: "draft" | "scheduled" | "published" | "private" | "trash";
@@ -5776,6 +5791,8 @@ export interface operations {
                     status: "draft" | "scheduled" | "published" | "private" | "trash";
                     /** Format: date-time */
                     publish_at?: string;
+                    /** @description With status published, publish without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by. Administrators signed in with a browser session cookie only: a personal API token or an OAuth token gets 403 whatever its role. 422 with any other status. On an entry that is already published nothing goes live, so no override is recorded and the review round is left as it is. */
+                    override_approval?: boolean;
                 };
             };
         };
@@ -5795,6 +5812,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -5940,6 +5958,7 @@ export interface operations {
             content: {
                 "application/json": {
                     expected_version: number;
+                    expected_terms_version: number;
                 };
             };
         };
@@ -10249,7 +10268,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Publish the draft without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by before the draft is applied. Administrators signed in with a browser session cookie only: others, and any personal API token or OAuth token, get 403. */
+                    override_approval?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -10325,6 +10351,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

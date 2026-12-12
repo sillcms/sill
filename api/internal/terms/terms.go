@@ -355,12 +355,23 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 	return s.SetEntryTermsFrom(ctx, entryID, termIDs, "")
 }
 
+// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editorID,
+// who is then counted out of deciding the entry's review.
+func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID uuid.UUID) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, &editorID)
+}
+
 // SetEntryTermsFrom replaces an entry's term set. Every term must use the
 // entry's language. A non-empty base is the TermsVersion the caller read; the
 // write fails with ErrStaleTerms when the terms changed since. Published
 // entries invalidate their own page and only the term archives whose
-// membership changed.
+// membership changed. A change to the set raises entries.terms_version, which
+// puts an earlier approval of the entry out of date.
 func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, nil)
+}
+
+func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
@@ -439,6 +450,17 @@ func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termID
 			}
 		}
 
+		if len(added)+len(removed) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, entryID); err != nil {
+				return err
+			}
+			if editorID != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO entry_review_editors (entry_id, user_id) VALUES ($1, $2)
+					ON CONFLICT DO NOTHING`, entryID, *editorID); err != nil {
+					return err
+				}
+			}
+		}
 		if entryStatus == "published" && len(added)+len(removed) > 0 {
 			sortUUIDs(added)
 			sortUUIDs(removed)

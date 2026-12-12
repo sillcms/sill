@@ -78,8 +78,14 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
+		// While the site requires approval, a due entry without an approval
+		// of its current version and terms stays scheduled until it has one.
 		rows, err := tx.Query(ctx, `WITH due AS (
 			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
+				AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
+					OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
+						AND r.approved_version = entries.version
+						AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))
 			ORDER BY publish_at FOR UPDATE SKIP LOCKED
 		)
 		UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()

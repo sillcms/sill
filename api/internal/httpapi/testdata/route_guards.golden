@@ -120,7 +120,7 @@ POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed auth
 POST /api/v1/admin/entries/:id/duplicate none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review none=401 administrator=passed author=passed contributor=passed editor=passed
-POST /api/v1/admin/entries/:id/review/approve none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/approve none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/entries/:id/review/request-changes none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review/threads none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review/threads/:threadId/comments none=401 administrator=passed author=passed contributor=passed editor=passed
