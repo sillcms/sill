@@ -109,7 +109,7 @@ PATCH /api/v1/admin/session none=401 administrator=passed author=passed contribu
 PATCH /api/v1/admin/tokens/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/users/:id none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/backups none=401 administrator=passed author=403 contributor=403 editor=403
-POST /api/v1/admin/backups/:id/restore none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/backups/:id/restore none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/backups/drills none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/cdn/test none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/cache/clear none=401 administrator=passed author=403 contributor=403 editor=403
