@@ -146,6 +146,18 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.PublishMonth = &month
 		}
+		for _, at := range []struct {
+			name string
+			dst  **time.Time
+		}{{"publish_from", &f.PublishFrom}, {"publish_to", &f.PublishTo}} {
+			if raw := c.Query(at.name); raw != "" {
+				t, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					return content.ValidationError{Msg: at.name + " must be an RFC 3339 time", Field: at.name}
+				}
+				*at.dst = &t
+			}
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}
@@ -204,6 +216,31 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		e, err := d.Store.Create(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, e)
+	})
+	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
+		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
+		in, err := bindBody[content.BulkInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		results, err := d.Store.Bulk(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"results": results})
+	})
+	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.Duplicate(c.Context(), id, u)
 		if err != nil {
 			return err
 		}

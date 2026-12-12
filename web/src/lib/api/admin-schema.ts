@@ -317,6 +317,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run one action on up to 100 entries
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         */
+        post: operations["bulkEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate an entry as a new draft
+         * @description Needs entries:create, entries:read and access to the source. Copies the type, language, title with " (copy)" added (the title is shortened to fit the 500-byte limit), body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
+         */
+        post: operations["duplicateEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/status": {
         parameters: {
             query?: never;
@@ -435,6 +475,90 @@ export interface paths {
          * @description Sends the entry back to its submitter with a required note (422 without one). Who may is as for approve (403 otherwise); 409 when no round is open or changes were already requested.
          */
         post: operations["requestEntryChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an entry's review comment threads
+         * @description Threads oldest first, each with its newest 100 comments at most, oldest first, and comment_count for the whole thread. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.
+         */
+        get: operations["listEntryReviewThreads"];
+        put?: never;
+        /**
+         * Open a review comment thread on an entry
+         * @description Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor (a missing field, a block_id over 200 characters, or offsets outside 0 <= start <= end <= 2147483647) or a body that is empty or over 5,000 characters is a 422 and stores nothing.
+         */
+        post: operations["createEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply in a review comment thread
+         * @description Adds a comment and returns the thread. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry; 422 on body as for opening a thread.
+         */
+        post: operations["replyToEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a review comment thread
+         * @description Marks the thread resolved and records who resolved it. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry.
+         */
+        post: operations["resolveEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a resolved review comment thread
+         * @description Marks the thread open again. Errors are as for resolve.
+         */
+        post: operations["reopenEntryReviewThread"];
         delete?: never;
         options?: never;
         head?: never;
@@ -807,6 +931,46 @@ export interface paths {
         put?: never;
         /** Ignore one not-found path */
         post: operations["ignoreNotFound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home pipeline counts: drafts, overdue, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         */
+        get: operations["adminPipelineCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/me/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work waiting on the caller: overdue drafts, due this week and missing alt text
+         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
+         */
+        get: operations["adminMyAssignments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3100,6 +3264,11 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
             imported_html_count?: number;
+            /**
+             * @description Admin lists filtered by publish_from and publish_to only: new for a scheduled entry, change for a live entry whose working draft is scheduled.
+             * @enum {string}
+             */
+            scheduled_kind?: "new" | "change";
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -3279,6 +3448,52 @@ export interface components {
             version: number;
             /** @description Counts changes to the entry's terms; approve expects it as expected_terms_version */
             terms_version: number;
+        };
+        ThreadAnchor: {
+            /** @description The _key of a body block */
+            block_id: string;
+            quote: string;
+            /** @description Offset of the quote in the block's text, as the editor counts it */
+            start: number;
+            /** @description Not less than start */
+            end: number;
+        };
+        ReviewThreadInput: {
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @description Plain text */
+            body: string;
+        };
+        ReviewComment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            author_id: string | null;
+            author_name: string | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ReviewThread: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @enum {string} */
+            state: "open" | "resolved" | "text_changed" | "outdated";
+            /** Format: uuid */
+            created_by: string | null;
+            created_by_name: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            resolved_by: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** @description All the thread's comments, including any that comments leaves out */
+            comment_count: number;
+            /** @description The thread's newest 100 comments at most, oldest first */
+            comments: components["schemas"]["ReviewComment"][];
         };
         ReviewInput: {
             /** Format: uuid */
@@ -3931,6 +4146,41 @@ export interface components {
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
             token: string;
+        };
+        PipelineCounts: {
+            lang: string;
+            drafts: number;
+            overdue: number;
+            scheduled: number;
+            published_this_week: number;
+        };
+        AssignedEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            due_at: string;
+        };
+        MyAssignments: {
+            overdue_drafts: components["schemas"]["AssignedEntry"][];
+            due_this_week: components["schemas"]["AssignedEntry"][];
+            missing_alt: {
+                count: number;
+                items: {
+                    /** Format: uuid */
+                    media_id: string;
+                    filename: string;
+                    url: string;
+                    /** Format: uuid */
+                    entry_id: string;
+                    entry_title: string;
+                    entry_lang: string;
+                }[];
+            };
         };
         AdminShellCounts: {
             lang: string;
@@ -5023,6 +5273,10 @@ export interface operations {
                 updated_to?: string;
                 /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
                 publish_month?: string;
+                /** @description With publish_to, lists scheduled entries that publish in the window and live entries whose working draft is scheduled in it; each row carries scheduled_kind. Inclusive RFC 3339 time */
+                publish_from?: string;
+                /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
+                publish_to?: string;
                 /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
                 sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
@@ -5418,6 +5672,98 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    bulkEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** @enum {string} */
+                    action: "status" | "add_tag" | "set_author";
+                    /**
+                     * @description With action status.
+                     * @enum {string}
+                     */
+                    status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                    /**
+                     * Format: date-time
+                     * @description With action status scheduled.
+                     */
+                    publish_at?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action add_tag: a tag in each entry's language.
+                     */
+                    term_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action set_author: an active user who may edit entries.
+                     */
+                    author_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description One result per id, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: {
+                            /** Format: uuid */
+                            id: string;
+                            ok: boolean;
+                            /** @description Why this entry was refused, e.g. forbidden or not found. */
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    duplicateEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setEntryStatus: {
         parameters: {
             query?: never;
@@ -5660,6 +6006,170 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReviewThreads: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewThreadInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    replyToEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resolveEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reopenEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -6647,6 +7157,59 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminPipelineCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PipelineCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMyAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MyAssignments"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

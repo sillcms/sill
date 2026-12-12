@@ -72,7 +72,7 @@ describe('columns', () => {
   test('keeps a stored order and visibility', () => {
     const stored = moveColumn(DEFAULT_COLUMNS, 'tags', -1).map((c) => (c.id === 'note' ? { ...c, shown: false } : c));
     const parsed = parseColumns(JSON.stringify(stored));
-    expect(parsed.map((c) => c.id)).toEqual(['stage', 'note', 'by', 'tags', 'updated', 'lang', 'published']);
+    expect(parsed.map((c) => c.id)).toEqual(['stage', 'author', 'note', 'by', 'tags', 'updated', 'lang', 'published']);
     expect(parsed.find((c) => c.id === 'note')?.shown).toBe(false);
   });
 

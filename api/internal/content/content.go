@@ -121,6 +121,10 @@ type Entry struct {
 	// ImportedHTMLCount is set only on admin reads: how many imported HTML
 	// blocks in the body still wait for an editor to rewrite them.
 	ImportedHTMLCount int `json:"imported_html_count,omitempty"`
+	// ScheduledKind is set only on an admin list filtered by a publish window:
+	// "new" for a scheduled entry, "change" for a live entry whose working
+	// draft is scheduled.
+	ScheduledKind string `json:"scheduled_kind,omitempty"`
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -376,6 +380,11 @@ type ListFilter struct {
 	// PublishMonth is the first instant of a month; it matches entries
 	// published, or scheduled to publish, within that month.
 	PublishMonth *time.Time
+	// PublishFrom and PublishTo, both inclusive and set together, match
+	// scheduled entries that publish in the window and live entries whose
+	// working draft does. Each listed entry's ScheduledKind says which.
+	PublishFrom *time.Time
+	PublishTo   *time.Time
 	// ImportedHTML true lists only entries whose body holds an imported HTML
 	// block; false excludes them.
 	ImportedHTML *bool
@@ -386,6 +395,9 @@ type ListFilter struct {
 	Limit  int
 	Offset int
 }
+
+// MaxPublishWindow is the longest publish window an admin list accepts.
+const MaxPublishWindow = 62 * 24 * time.Hour
 
 // MaxRevisionNote is the longest revision note a save accepts, in characters.
 const MaxRevisionNote = 200
@@ -457,6 +469,12 @@ func (s *Store) checkListFilter(ctx context.Context, f ListFilter) error {
 		return ValidationError{Msg: "review_state must be one of " + strings.Join(ReviewStates, ", "), Field: "review_state"}
 	case listOrders[f.Sort] == "":
 		return ValidationError{Msg: "sort must be one of " + strings.Join(ListSorts, ", "), Field: "sort"}
+	case (f.PublishFrom == nil) != (f.PublishTo == nil):
+		return ValidationError{Msg: "publish_from and publish_to go together", Field: "publish_to"}
+	case f.PublishFrom != nil && f.PublishFrom.After(*f.PublishTo):
+		return ValidationError{Msg: "publish_from must not be after publish_to", Field: "publish_from"}
+	case f.PublishFrom != nil && f.PublishTo.Sub(*f.PublishFrom) > MaxPublishWindow:
+		return ValidationError{Msg: "the publish window must be at most 62 days", Field: "publish_to"}
 	}
 	if f.Lang == "" {
 		return nil
@@ -484,7 +502,7 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	f.Offset = max(f.Offset, 0)
 	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
 		WHERE `+listWhere+` AND ($4 = '' OR status = $4) AND ($9::uuid IS NULL OR author_id = $9) AND `+listTagged+`
-		ORDER BY `+listOrders[f.Sort]+` LIMIT $17 OFFSET $18`,
+		ORDER BY `+listOrders[f.Sort]+` LIMIT $19 OFFSET $20`,
 		append(f.args(), f.Limit, f.Offset)...))
 	if err != nil {
 		return nil, err
@@ -495,6 +513,14 @@ func (s *Store) ListAll(ctx context.Context, f ListFilter) ([]Entry, error) {
 	if list, err = s.assignmentFields(ctx, list); err != nil {
 		return nil, err
 	}
+	if f.PublishFrom != nil {
+		for i := range list {
+			list[i].ScheduledKind = "change"
+			if list[i].Status == "scheduled" {
+				list[i].ScheduledKind = "new"
+			}
+		}
+	}
 	return s.listDetails(ctx, list)
 }
 
@@ -503,6 +529,11 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
 }
 
 func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry, error) {
+	return s.create(ctx, in, author, nil)
+}
+
+// create is Create with after, when set, run in the insert's transaction.
+func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -555,6 +586,11 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 			in.CoverMediaID.ID, *in.Excerpt, author.ID))
 		if err != nil {
 			return e, mapErr(err)
+		}
+		if after != nil {
+			if err := after(tx, e); err != nil {
+				return Entry{}, err
+			}
 		}
 		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
 			return e, err
@@ -684,7 +720,10 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // already published puts nothing new live, so it needs no approval and leaves
 // the review alone.
 func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
-	return s.setStatus(ctx, id, status, publishAt, u, false)
+	if err := checkStatus(status, publishAt); err != nil {
+		return Entry{}, err
+	}
+	return s.setStatus(ctx, id, status, publishAt, u, nil, false)
 }
 
 // PublishOverridingApproval publishes the entry as SetStatusAs does, but
@@ -697,24 +736,32 @@ func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *
 	if u == nil || u.Role != auth.RoleAdministrator {
 		return Entry{}, ErrForbidden
 	}
-	return s.setStatus(ctx, id, "published", nil, u, true)
+	return s.setStatus(ctx, id, "published", nil, u, nil, true)
 }
 
-func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User, override bool) (Entry, error) {
+func checkStatus(status string, publishAt *time.Time) error {
 	if !ValidStatus(status) {
-		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
 	if status == "scheduled" && publishAt == nil {
-		return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
+		return ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
 	}
 	if status == "scheduled" && !publishAt.After(time.Now()) {
-		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
+		return ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
+	return nil
+}
+
+// setStatus is SetStatusAs after checkStatus, with allowed checked as write
+// checks it. override publishes without a current approval, as
+// PublishOverridingApproval describes.
+func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User,
+	allowed func(before Entry) bool, override bool) (Entry, error) {
 	var userID *uuid.UUID
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		// write holds the row locked, so this is the status the change starts from.
 		var was string
 		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
@@ -844,6 +891,18 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
+		if !deleted {
+			// fn may have tagged the entry, which puts it on another archive.
+			added, err := entryTermTagsTx(ctx, tx, id)
+			if err != nil {
+				return Entry{}, err
+			}
+			for _, tag := range added {
+				if !slices.Contains(termTags, tag) {
+					termTags = append(termTags, tag)
+				}
+			}
+		}
 		tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)

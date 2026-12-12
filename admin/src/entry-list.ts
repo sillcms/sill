@@ -70,11 +70,12 @@ export function joinSort(field: SortField, descending: boolean): EntrySort {
   }
 }
 
-export const COLUMN_IDS = ['stage', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
+export const COLUMN_IDS = ['stage', 'author', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
 export type ColumnId = (typeof COLUMN_IDS)[number];
 
 export const COLUMN_LABELS: Record<ColumnId, string> = {
   stage: 'Stage',
+  author: 'Author',
   note: 'Revision note',
   by: 'Updated by',
   updated: 'Updated',
@@ -89,7 +90,7 @@ export type Column = z.infer<typeof ColumnSchema>;
 
 export const DEFAULT_COLUMNS: Column[] = COLUMN_IDS.map((id) => ({
   id,
-  shown: id === 'stage' || id === 'note' || id === 'by' || id === 'updated',
+  shown: id === 'stage' || id === 'author' || id === 'note' || id === 'by' || id === 'updated',
 }));
 
 // Stored column choices, kept only when they still name every column once;
