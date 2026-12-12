@@ -5311,6 +5311,10 @@ export interface operations {
                 type?: "image" | "document";
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;
+                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */
+                unused?: boolean;
+                /** @description newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422. */
+                sort?: "newest" | "oldest" | "name" | "size";
             };
             header?: never;
             path?: never;
@@ -5325,7 +5329,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Media"][];
+                        data: (components["schemas"]["Media"] & {
+                            /** @description Entries whose live row or saved draft uses the file, each counted once. */
+                            use_count: number;
+                        })[];
                         /** Format: int64 */
                         total: number;
                         /** Format: int64 */

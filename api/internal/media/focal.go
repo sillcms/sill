@@ -3,12 +3,10 @@ package media
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 )
@@ -93,21 +91,19 @@ type Usage struct {
 
 // Usage lists the entries that show the file as their cover, in their body or
 // as their share image, most recently changed first. Slot is "cover", "body"
-// or "share image", the first that applies. It reads each entry's saved
-// draft as well as its live row, so an edit saved but not yet published
-// counts. Entries the user may not open in the admin (auth.CanAccessEntry),
+// or "share image", the first that applies. It reads media_references, which
+// holds each entry's saved draft as well as its live row, so an edit saved
+// but not yet published counts. Entries the user may not open in the admin (auth.CanAccessEntry),
 // and every entry when the user lacks entries:read, are left out of Uses and
 // counted in Hidden.
 func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage, error) {
-	var key string
-	err := s.pool.QueryRow(ctx, `SELECT storage_key FROM media WHERE id=$1 AND status='live'`, id).Scan(&key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Usage{}, ErrNotFound
-	}
-	if err != nil {
+	var live bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id=$1 AND status='live')`, id).Scan(&live); err != nil {
 		return Usage{}, err
 	}
-	path := "/media/" + key
+	if !live {
+		return Usage{}, ErrNotFound
+	}
 	// A caller without entries:read, such as a token scoped to media only,
 	// sees every use as hidden: the entry API would not show it these entries.
 	canRead := user != nil && user.Has(auth.CapEntriesRead)
@@ -118,19 +114,18 @@ func (s *Store) Usage(ctx context.Context, id uuid.UUID, user *auth.User) (Usage
 	}
 	// Visible rows sort first, and the window count runs before LIMIT, so the
 	// first row carries the hidden count even when no row is visible.
-	rows, err := s.pool.Query(ctx, `WITH m AS (
+	rows, err := s.pool.Query(ctx, `WITH r AS (
+			SELECT entry_id,min(CASE slot WHEN 'cover' THEN 1 WHEN 'body' THEN 2 ELSE 3 END) AS rank
+			FROM media_references WHERE media_id=$1 GROUP BY entry_id
+		), m AS (
 			SELECT e.id,COALESCE(d.title,e.title) AS title,e.type,e.lang,e.status,
 				GREATEST(e.updated_at,COALESCE(d.updated_at,e.updated_at)) AS updated_at,
-				CASE WHEN e.cover_media_id=$1 OR d.cover_media_id=$1 THEN 'cover'
-					WHEN strpos(e.body::text,$2)>0 OR strpos(COALESCE(d.body::text,''),$2)>0 THEN 'body'
-					ELSE 'share image' END AS slot,
-				COALESCE($4::boolean OR e.author_id=$5,false) AS visible
-			FROM entries e LEFT JOIN entry_drafts d ON d.entry_id=e.id
-			WHERE e.cover_media_id=$1 OR strpos(e.body::text,$2)>0 OR strpos(COALESCE(e.seo->>'og_image',''),$2)>0
-				OR d.cover_media_id=$1 OR strpos(COALESCE(d.body::text,''),$2)>0 OR strpos(COALESCE(d.seo->>'og_image',''),$2)>0
+				CASE r.rank WHEN 1 THEN 'cover' WHEN 2 THEN 'body' ELSE 'share image' END AS slot,
+				COALESCE($3::boolean OR e.author_id=$4,false) AS visible
+			FROM r JOIN entries e ON e.id=r.entry_id LEFT JOIN entry_drafts d ON d.entry_id=e.id
 		)
 		SELECT id,title,type,lang,status,updated_at,slot,visible,count(*) FILTER (WHERE NOT visible) OVER ()
-		FROM m ORDER BY visible DESC,updated_at DESC,id LIMIT $3`, id, path, maxUses+1, editAny, userID)
+		FROM m ORDER BY visible DESC,updated_at DESC,id LIMIT $2`, id, maxUses+1, editAny, userID)
 	if err != nil {
 		return Usage{}, err
 	}

@@ -8,17 +8,22 @@ export type MediaUse = components['schemas']['MediaUse'];
 export type MediaText = components['schemas']['MediaText'];
 export type MediaUsage = operations['getMediaUsage']['responses'][200]['content']['application/json'];
 type SignedUpload = components['schemas']['SignedUpload'];
-export type MediaPage = { data: Media[]; total: number; total_bytes: number };
+export type MediaPage = operations['listMedia']['responses'][200]['content']['application/json'];
+export type MediaListItem = MediaPage['data'][number];
 
 export const MEDIA_PAGE_SIZE = 50;
 export const MEDIA_ACCEPT = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf';
 
 export type MediaKind = 'image' | 'document';
+// The library's orders besides the default, newest first.
+export type MediaSort = 'oldest' | 'name' | 'size';
 export type MediaFilters = {
   page: number;
   q?: string | undefined;
   type?: MediaKind | undefined;
   missingAlt?: boolean | undefined;
+  unused?: boolean | undefined;
+  sort?: MediaSort | undefined;
   lang?: string | undefined;
 };
 
@@ -36,6 +41,8 @@ export function mediaListPath(filters: MediaFilters): string {
   if (filters.q) q.set('q', filters.q);
   if (filters.type) q.set('type', filters.type);
   if (filters.missingAlt) q.set('missing_alt', 'true');
+  if (filters.unused) q.set('unused', 'true');
+  if (filters.sort) q.set('sort', filters.sort);
   if (filters.lang) q.set('lang', filters.lang);
   return `/media?${q}`;
 }

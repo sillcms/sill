@@ -1395,6 +1395,25 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "unused",
+            "in": "query",
+            "required": false,
+            "description": "true lists only files that no entry or saved draft uses as its cover, in its body or as its share image.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422.",
+            "schema": {
+              "type": "string",
+              "enum": ["newest", "oldest", "name", "size"]
+            }
           }
         ],
         "responses": {
@@ -1413,7 +1432,23 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Media"
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Media"
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "use_count"
+                            ],
+                            "properties": {
+                              "use_count": {
+                                "type": "integer",
+                                "description": "Entries whose live row or saved draft uses the file, each counted once."
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "total": {
