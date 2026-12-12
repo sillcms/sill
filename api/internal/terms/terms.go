@@ -369,7 +369,7 @@ func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs 
 }
 
 // SetEntryTermsFrom replaces an entry's term set. Every term must use the
-// entry's language. A non-empty base is the TermsVersion the caller read; the
+// entry's language, or its working draft's when the change goes to the draft. A non-empty base is the TermsVersion the caller read; the
 // write fails with ErrStaleTerms when the terms changed since. Published
 // entries invalidate their own page and only the term archives whose
 // membership changed, unless content.TermsInDraftTx sends the change to the
@@ -394,6 +394,16 @@ func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 			return err
 		}
 
+		inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)
+		if err != nil {
+			return err
+		}
+		if inDraft {
+			if entryLang, err = content.EditedLangTx(ctx, tx, entryID, entryLang); err != nil {
+				return err
+			}
+		}
+
 		wanted := uniqueUUIDs(termIDs)
 		if len(wanted) > maxEntryTerms {
 			return ValidationError{Msg: fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms), Field: "term_ids"}
@@ -410,10 +420,6 @@ func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 			return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
 		}
 
-		inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)
-		if err != nil {
-			return err
-		}
 		current, err := content.EditedTermIDsTx(ctx, tx, entryID, inDraft)
 		if err != nil {
 			return err

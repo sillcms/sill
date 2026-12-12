@@ -241,3 +241,104 @@ func TestMergeMovesDraftTerms(t *testing.T) {
 		t.Fatalf("terms_version after merge = %d, want %d", after, before+1)
 	}
 }
+
+// A copy of a live entry takes its working draft's terms along with the
+// draft's content.
+func TestDuplicateCopiesDraftTerms(t *testing.T) {
+	f := newGateFixture(t)
+	c := f.draftTermsCase(t)
+	f.requireApproval(t, true)
+	f.setTerms(t, c.entry.ID, f.author, c.t1.ID, c.t2.ID)
+	status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/entries/"+c.entry.ID.String()+"/duplicate", f.editor, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("duplicate: %d %s", status, raw)
+	}
+	copied := decodeData[content.Entry](t, raw)
+	if got := f.adminTermIDs(t, copied.ID); !sameIDs(got, c.t1.ID, c.t2.ID) {
+		t.Fatalf("copy's terms = %v, want the draft's t1 and t2", got)
+	}
+}
+
+// While a working draft changes the entry's language, its terms use the new
+// language and survive the publish.
+func TestDraftLanguageChangeKeepsDraftTerms(t *testing.T) {
+	f := newGateFixture(t)
+	c := f.draftTermsCase(t)
+	f.requireApproval(t, true)
+	f.setTerms(t, c.entry.ID, f.author, c.t1.ID, c.t2.ID)
+	if status, raw := putEntry(t, f.app, f.pool, c.entry.ID, f.author,
+		map[string]any{"type": "post", "slug": c.entry.Slug, "lang": "de", "title": "Auf Deutsch"}); status != http.StatusOK {
+		t.Fatalf("save draft in German: %d %s", status, raw)
+	}
+	if got := f.adminTermIDs(t, c.entry.ID); len(got) != 0 {
+		t.Fatalf("draft terms after the language change = %v, want none", got)
+	}
+	german := func() terms.Term {
+		status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/terms", f.editor,
+			map[string]any{"taxonomy": "tag", "lang": "de", "slug": "de-" + uuid.NewString()[:8], "name": "Deutsch"})
+		if status != http.StatusCreated {
+			t.Fatalf("create German tag: %d %s", status, raw)
+		}
+		return decodeData[terms.Term](t, raw)
+	}
+	de1, de2 := german(), german()
+	f.setTerms(t, c.entry.ID, f.author, de1.ID)
+	if results := f.bulk(t, map[string]any{"action": "add_tag", "term_id": de2.ID, "ids": []uuid.UUID{c.entry.ID}}); len(results) != 1 || !results[0].OK {
+		t.Fatalf("bulk add_tag of a German tag = %+v, want ok", results)
+	}
+	// The editor tagged the draft in bulk, so the administrator reviews it.
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(c.entry.ID, ""), f.author, map[string]any{"reviewer_id": f.adminID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	read := f.entry(t, c.entry.ID)
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(c.entry.ID, "/approve"), f.admin,
+		map[string]any{"expected_version": read.Version, "expected_terms_version": *read.TermsVersion}); status != http.StatusOK {
+		t.Fatalf("approve: %d %s", status, raw)
+	}
+	if resp := draftRequest(t, f.app, http.MethodPost, c.entry.ID, "/draft/publish", f.admin, f.version(t, c.entry.ID)); resp.status != http.StatusOK {
+		t.Fatalf("publish draft: %d %s", resp.status, resp.body)
+	}
+	var live []uuid.UUID
+	if err := f.pool.QueryRow(t.Context(), `SELECT array_agg(term_id) FROM entry_terms WHERE entry_id = $1`, c.entry.ID).Scan(&live); err != nil {
+		t.Fatal(err)
+	}
+	if !sameIDs(live, de1.ID, de2.ID) {
+		t.Fatalf("live terms after publishing = %v, want the two German tags", live)
+	}
+}
+
+// A term change holds a scheduled draft for review, as a content change does,
+// so the scheduler never publishes terms its scheduler did not see.
+func TestScheduledDraftTermChangeNeedsReview(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		t.Run("require_approval="+strconv.FormatBool(gate), func(t *testing.T) {
+			f := newGateFixture(t)
+			c := f.draftTermsCase(t)
+			f.requireApproval(t, gate)
+			f.saveTitle(t, c.entry, f.author, "Scheduled change")
+			if gate {
+				f.submitAndApprove(t, c.entry.ID)
+			}
+			f.scheduleDraftDue(t, c.entry.ID)
+			if !gate {
+				// With the gate off, a term change goes to the draft only
+				// once the draft holds a term set.
+				if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET has_terms = true WHERE entry_id = $1`, c.entry.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.pool.Exec(t.Context(), `INSERT INTO entry_draft_terms (entry_id, term_id) VALUES ($1, $2)`, c.entry.ID, c.t1.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.setTerms(t, c.entry.ID, f.author, c.t1.ID, c.t2.ID)
+			if held, reason := f.draftNeedsReview(t, c.entry.ID); !held || reason == nil {
+				t.Fatalf("needs_review %v reason %v after the term change, want held", held, reason)
+			}
+			runScheduler(t, f)
+			f.wantPublicTags(t, "after the scheduler", c, false)
+			if held, _ := f.draftNeedsReview(t, c.entry.ID); !held {
+				t.Fatal("the scheduler published a draft whose terms changed after scheduling")
+			}
+		})
+	}
+}

@@ -903,7 +903,10 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		}
 	}
 	if before.Lang != e.Lang {
-		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1`, id); err != nil {
+		// Terms are per language. A published draft's term set may already
+		// hold terms in the new language; every other term goes.
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms et USING terms t
+			WHERE et.entry_id = $1 AND t.id = et.term_id AND t.lang <> $2`, id, e.Lang); err != nil {
 			return Entry{}, err
 		}
 	}

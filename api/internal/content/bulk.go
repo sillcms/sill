@@ -196,7 +196,11 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 		if !allowed(before) {
 			return ErrForbidden
 		}
-		if err := checkTagTx(ctx, tx, termID, before.Lang); err != nil {
+		lang, err := EditedLangTx(ctx, tx, id, before.Lang)
+		if err != nil {
+			return err
+		}
+		if err := checkTagTx(ctx, tx, termID, lang); err != nil {
 			return err
 		}
 		ids, err := EditedTermIDsTx(ctx, tx, id, true)
@@ -263,9 +267,16 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 			return Entry{}, err
 		}
 		e, err := s.create(ctx, in, u, func(tx pgx.Tx, e Entry) error {
+			// The terms the admin shows for the source: its working draft's
+			// term set when the draft holds one, as with its content.
 			_, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id)
-				SELECT $1, et.term_id FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = $3
-				WHERE et.entry_id = $2`, e.ID, src.ID, e.Lang)
+				SELECT $1, et.term_id FROM (
+					SELECT term_id FROM entry_draft_terms
+					WHERE entry_id = $2 AND EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $2 AND has_terms)
+					UNION ALL
+					SELECT term_id FROM entry_terms
+					WHERE entry_id = $2 AND NOT EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $2 AND has_terms)
+				) et JOIN terms t ON t.id = et.term_id AND t.lang = $3`, e.ID, src.ID, e.Lang)
 			return err
 		})
 		if errors.Is(err, ErrConflict) && attempt < 5 {

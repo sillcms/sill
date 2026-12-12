@@ -194,6 +194,12 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
+		// Terms are per language: a draft that changes language drops the
+		// terms of its term set in the old one, as the entry would.
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_draft_terms dt USING terms t
+			WHERE dt.entry_id = $1 AND t.id = dt.term_id AND t.lang <> $2`, id, in.Lang); err != nil {
+			return Entry{}, err
+		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
