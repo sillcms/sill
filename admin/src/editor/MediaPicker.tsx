@@ -100,10 +100,14 @@ export function FolderNav({
   const current = path.at(-1);
   const nav = useRef<HTMLElement>(null);
   const navigated = useRef(false);
-  // The status region must be in the page, empty, before its text changes, or
-  // screen readers skip the announcement on the picker's first open.
+  // The status region must be painted empty before its text arrives, or screen
+  // readers skip the announcement on the picker's first open. An effect alone
+  // runs before the first paint after a click, so the text waits a moment.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    const t = setTimeout(() => setMounted(true), 100);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => {
     if (navigated.current) focusCurrentCrumb(nav.current);
     navigated.current = false;
