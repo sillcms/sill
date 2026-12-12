@@ -59,6 +59,10 @@ func NewCDNPurgePublisher(s CDNPurgeSettings) *CDNPurgePublisher {
 }
 
 func (p *CDNPurgePublisher) Publish(ctx context.Context, event PublishEvent) error {
+	return withReason(ReasonCDNFailed, p.publish(ctx, event))
+}
+
+func (p *CDNPurgePublisher) publish(ctx context.Context, event PublishEvent) error {
 	items := uniqueTags(event.Tags)
 	if p.settings.URLs != nil && len(items) > 0 {
 		if p.settings.PurgeAllURL != "" && slices.Contains(items, "site") {

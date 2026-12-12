@@ -78,6 +78,21 @@ type PublishEvent struct {
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
+	// report collects the page counts the static publisher saw; nil outside
+	// the worker.
+	report *runReport
+}
+
+// runReport is what a run's publishers report back for its deploys row.
+type runReport struct {
+	pagesTotal *int
+	pagesDone  *int
+}
+
+func (r *runReport) setPages(total, done *int) {
+	if r != nil {
+		r.pagesTotal, r.pagesDone = total, done
+	}
 }
 
 type staticMode struct {
@@ -254,11 +269,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		changedAt = time.Now()
 	}
 	mode, buildsStatic := w.readStaticMode(ctx)
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode}
+	report := &runReport{}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode, report: report}
 
+	// A republish that a queued publish absorbed runs with that job's reason,
+	// so it records as a publish.
+	kind := KindPublish
+	if job.Args.Reason == "manual" {
+		kind = KindRepublish
+	}
 	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
-		buildsStatic).Scan(&deployID); err != nil {
+	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind) VALUES ('running', $1, $2) RETURNING id`,
+		buildsStatic, kind).Scan(&deployID); err != nil {
 		if len(drained) > 0 {
 			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
@@ -277,13 +299,15 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
 		}
 	}
-	status, detail := "succeeded", ""
+	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
 		status, detail = "failed", publishErr.Error()
+		reason, page = failureOf(publishErr)
 	}
 	// The job context may have expired with the build; the outcome is still recorded.
-	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
-		deployID, status, detail); err != nil {
+	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+		pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7 WHERE id = $1`,
+		deployID, status, detail, report.pagesTotal, report.pagesDone, reason, page); err != nil {
 		return err
 	}
 	if publishErr != nil {
@@ -420,6 +444,10 @@ func NewWebhookPublisher(s Settings) *WebhookPublisher {
 }
 
 func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	return withReason(ReasonHookFailed, p.publish(ctx, event))
+}
+
+func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) error {
 	if p.settings.HookURL == "" {
 		return ErrHookNotConfigured
 	}
@@ -460,29 +488,4 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-type Deploy struct {
-	ID         int64      `json:"id"`
-	Status     string     `json:"status"`
-	Detail     string     `json:"detail"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
-
-func Recent(ctx context.Context, pool *pgxpool.Pool) ([]Deploy, error) {
-	rows, err := pool.Query(ctx, `SELECT id, status, detail, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 20`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Deploy{}
-	for rows.Next() {
-		var d Deploy
-		if err := rows.Scan(&d.ID, &d.Status, &d.Detail, &d.StartedAt, &d.FinishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
 }

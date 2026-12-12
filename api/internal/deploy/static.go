@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -121,10 +122,14 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	cmd.WaitDelay = 2 * time.Second
 	output := &staticTailBuffer{limit: 64 << 10}
-	cmd.Stdout = output
-	cmd.Stderr = output
+	progress := &buildProgress{}
+	// One writer for both streams, so exec writes from one goroutine.
+	stream := io.MultiWriter(output, progress)
+	cmd.Stdout = stream
+	cmd.Stderr = stream
 
 	runErr := cmd.Run()
+	progress.finish()
 	if runErr == nil {
 		runErr = checkStaticBuildOutput(buildDir)
 	}
@@ -133,10 +138,16 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		buildOutput := output.String()
 		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
 		if removeErr != nil {
-			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
+			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
-		return base
+		event.report.setPages(nil, &progress.done)
+		return &BuildError{
+			TimedOut: errors.Is(buildCtx.Err(), context.DeadlineExceeded),
+			Page:     progress.failedPage(),
+			err:      base,
+		}
 	}
+	event.report.setPages(&progress.done, &progress.done)
 
 	current := filepath.Join(outputDir, "current")
 	tmpLink := filepath.Join(outputDir, ".current-"+id)
