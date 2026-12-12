@@ -91,27 +91,32 @@ const (
 
 // missingAltPairs is each image without default-language alt text paired with
 // an entry of $1's that uses it, live or in its working draft. An entry of
-// the user's is one they wrote or are the editor of.
+// the user's is one they wrote or are the editor of; a non-null $2 also
+// limits it to entries $2 wrote.
 const missingAltPairs = `SELECT DISTINCT m.id, m.filename, m.storage_key, e.id AS entry_id, e.title, e.lang, m.created_at
 	FROM media_references r
 	JOIN media m ON m.id = r.media_id
 	JOIN entries e ON e.id = r.entry_id
 	WHERE m.status = 'live' AND m.mime LIKE 'image/%' AND m.alt = '' AND e.status <> 'trash'
-		AND (e.author_id = $1 OR EXISTS (SELECT 1 FROM entry_assignments a WHERE a.entry_id = e.id AND a.editor_id = $1))`
+		AND (e.author_id = $1 OR EXISTS (SELECT 1 FROM entry_assignments a WHERE a.entry_id = e.id AND a.editor_id = $1))
+		AND ($2::uuid IS NULL OR e.author_id = $2)`
 
 // Assignments returns userID's overdue drafts, the entries due by the end of
 // this week (Sunday in the site's time zone) and the images missing alt text
 // in their entries. Due lists hold unpublished entries userID is the editor of,
 // in every language: the list is one person's work, not one language's.
-func (s *Store) Assignments(ctx context.Context, userID uuid.UUID) (MyAssignments, error) {
+// A non-nil authorID keeps only entries that author wrote, the rule the entry
+// list applies to callers who may not edit other people's entries. Missing
+// alt text is left empty unless withMedia, since it names media files.
+func (s *Store) Assignments(ctx context.Context, userID uuid.UUID, authorID *uuid.UUID, withMedia bool) (MyAssignments, error) {
 	out := MyAssignments{OverdueDrafts: []AssignedEntry{}, DueThisWeek: []AssignedEntry{}, MissingAlt: MissingAlt{Items: []MissingAltItem{}}}
 	rows, err := s.pool.Query(ctx, `SELECT id, type, lang, title, status, due_at, overdue FROM (
 			SELECT e.id, e.type, e.lang, e.title, e.status, a.due_at, a.due_at < now() AS overdue,
 				row_number() OVER (PARTITION BY a.due_at < now() ORDER BY a.due_at, e.id) AS n
 			FROM entry_assignments a JOIN entries e ON e.id = a.entry_id, `+siteZone+`
-			WHERE a.editor_id = $1 AND e.status IN ('draft', 'scheduled')
+			WHERE a.editor_id = $1 AND e.status IN ('draft', 'scheduled') AND ($3::uuid IS NULL OR e.author_id = $3)
 				AND a.due_at < `+siteWeekStart+` + interval '7 days') due
-		WHERE n <= $2 ORDER BY due_at, id`, userID, maxAssignedEntries)
+		WHERE n <= $2 ORDER BY due_at, id`, userID, maxAssignedEntries, authorID)
 	if err != nil {
 		return MyAssignments{}, err
 	}
@@ -128,14 +133,17 @@ func (s *Store) Assignments(ctx context.Context, userID uuid.UUID) (MyAssignment
 	if err != nil {
 		return MyAssignments{}, err
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+missingAltPairs+`) p`, userID).Scan(&out.MissingAlt.Count); err != nil {
+	if !withMedia {
+		return out, nil
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+missingAltPairs+`) p`, userID, authorID).Scan(&out.MissingAlt.Count); err != nil {
 		return MyAssignments{}, err
 	}
 	if out.MissingAlt.Count == 0 {
 		return out, nil
 	}
 	rows, err = s.pool.Query(ctx, `SELECT id, filename, storage_key, entry_id, title, lang FROM (`+missingAltPairs+`) p
-		ORDER BY created_at DESC, id, entry_id LIMIT $2`, userID, maxMissingAltItems)
+		ORDER BY created_at DESC, id, entry_id LIMIT $3`, userID, authorID, maxMissingAltItems)
 	if err != nil {
 		return MyAssignments{}, err
 	}

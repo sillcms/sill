@@ -19,7 +19,7 @@ func registerHomeRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Get("/me/assignments", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)
-		list, err := d.Store.Assignments(c.Context(), u.ID)
+		list, err := d.Store.Assignments(c.Context(), u.ID, ownEntriesOnly(u), u.Has(auth.CapMediaUpload))
 		if err != nil {
 			return err
 		}

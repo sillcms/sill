@@ -114,6 +114,29 @@ func TestHomeCountsAssignmentsAndPublishWindow(t *testing.T) {
 	if other := assignments(otherToken); len(other.OverdueDrafts) != 0 || other.MissingAlt.Count != 0 {
 		t.Errorf("other user's assignments = %+v, want none", other)
 	}
+	// Without entries:edit_any the editor gets the entry list's rule: only
+	// entries they wrote, so the writer's overdue draft drops out. Without
+	// media:upload, missing alt text names no files.
+	scoped := func(caps ...auth.Capability) string {
+		t.Helper()
+		scopes := make([]string, len(caps))
+		for i, c := range caps {
+			scopes[i] = string(c)
+		}
+		token, _, err := authStore.IssueToken(ctx, editor.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	if got := assignments(scoped(auth.CapEntriesRead, auth.CapMediaUpload)); len(got.OverdueDrafts) != 0 ||
+		got.MissingAlt.Count != 1 || len(got.MissingAlt.Items) != 1 || got.MissingAlt.Items[0] != wantAlt {
+		t.Errorf("entries:read+media:upload assignments = %+v, want no overdue draft and their own missing alt", got)
+	}
+	if got := assignments(scoped(auth.CapEntriesRead)); len(got.OverdueDrafts) != 0 || got.MissingAlt.Count != 0 ||
+		len(got.MissingAlt.Items) != 0 {
+		t.Errorf("entries:read assignments = %+v, want none", got)
+	}
 
 	// Outside the window, so neither list shows it.
 	later := create(editor, "later", "")
