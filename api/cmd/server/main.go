@@ -133,6 +133,7 @@ func main() {
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{mailer}, cfg.AdminURL))
 		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
@@ -286,6 +287,7 @@ func main() {
 	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
+	authStore.AdminURL = cfg.AdminURL
 	if mailer != nil {
 		authStore.SetEmailJobs(jobs)
 	}

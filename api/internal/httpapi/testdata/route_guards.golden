@@ -4,6 +4,7 @@ DELETE /api/v1/admin/entries/:id/assignees/:userId none=401 administrator=passed
 DELETE /api/v1/admin/entries/:id/draft none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/entries/:id/preview-links/:linkId none=401 administrator=passed author=passed contributor=passed editor=passed
+DELETE /api/v1/admin/invites/:id none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
@@ -44,6 +45,7 @@ GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=4
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/integrations none=401 administrator=passed author=403 contributor=403 editor=passed
+GET /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/login-history none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/maintenance none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -113,6 +115,11 @@ POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=pas
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/translation/up-to-date none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/invite/accept none=passed administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/invite/lookup none=passed administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/invites none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/invites/:id/link none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/invites/:id/resend none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/languages none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/media none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/media/folders none=401 administrator=passed author=passed contributor=403 editor=passed
