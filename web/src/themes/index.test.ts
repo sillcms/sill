@@ -23,6 +23,17 @@ test("the registry maps the business theme contract", () => {
   expect(business.NotFound).toBeTruthy();
 });
 
+test("the registry maps the Twenty Twenty-Five theme contract", () => {
+  const theme = themes.twentytwentyfive;
+  expect(theme.meta.key).toBe("twentytwentyfive");
+  expect(theme.Layout).toBeTruthy();
+  expect(theme.Entry).toBeTruthy();
+  expect(theme.List).toBeTruthy();
+  expect(theme.Search).toBeTruthy();
+  expect(theme.NotFound).toBeTruthy();
+  expect(getThemeKey("twentytwentyfive")).toBe("twentytwentyfive");
+});
+
 test("getThemeKey accepts a registered key and falls back to starter", () => {
   expect(getThemeKey("starter")).toBe("starter");
   expect(getThemeKey("business")).toBe("business");

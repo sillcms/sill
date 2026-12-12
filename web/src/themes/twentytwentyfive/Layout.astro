@@ -1,0 +1,95 @@
+---
+import type { Language, SiteSettings } from "../../lib/cms";
+import LanguageSwitcher from "../../components/LanguageSwitcher.astro";
+import { feedPath } from "../../lib/feed";
+import MenuList from "../../components/MenuList.astro";
+import type { LanguageLink } from "../../lib/language-links";
+import { FOOTER_MENU, HEADER_MENU, loadMenu, navLinks, type NavLink } from "../../lib/menus";
+import { isStaticOutput } from "../../lib/mode";
+import { blogPath, homePath, searchPath } from "../../lib/paths";
+import { siteNameFor, verificationMeta } from "../../lib/site";
+import "./layout.css";
+
+interface Props {
+  lang: string;
+  langs: Language[];
+  settings: SiteSettings;
+  languageLinks?: LanguageLink[];
+}
+const { lang, langs, settings, languageLinks } = Astro.props;
+const dir = langs.find((item) => item.code === lang)?.direction ?? "ltr";
+const siteName = siteNameFor(settings, lang);
+const tagline = settings.languages[lang]?.tagline ?? "";
+const links = languageLinks ?? langs.map((item) => ({
+  lang: item.code,
+  href: homePath(item.code, langs),
+  current: item.code === lang,
+}));
+const [headerMenu, footerMenu] = await Promise.all([loadMenu(HEADER_MENU, lang), loadMenu(FOOTER_MENU, lang)]);
+const headerLinks = navLinks(headerMenu, [
+  { label: "Home", href: homePath(lang, langs), newTab: false, children: [] },
+  { label: "Blog", href: blogPath(lang, langs), newTab: false, children: [] },
+]);
+const searchNavLink = { label: "Search", href: searchPath(lang, langs), newTab: false, children: [] };
+const hasNavHref = (links: NavLink[], href: string): boolean =>
+  links.some((link) => link.href === href || hasNavHref(link.children, href));
+if (!isStaticOutput && !hasNavHref(headerLinks, searchNavLink.href)) headerLinks.push(searchNavLink);
+const footerLinks = navLinks(footerMenu, []);
+---
+<!doctype html>
+<html lang={lang} dir={dir} data-theme="twentytwentyfive">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <link rel="stylesheet" href="/theme/twentytwentyfive.css" />
+    <link rel="alternate" type="application/rss+xml" title={`${siteName} (${lang})`} href={feedPath(lang)} />
+    {verificationMeta(settings).map((meta) => <meta name={meta.name} content={meta.content} />)}
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="tt5-header">
+      <div class="tt5-wide tt5-header-inner">
+        <a class="tt5-site-title" href={homePath(lang, langs)}>{siteName}</a>
+        <nav class="tt5-nav" aria-label="Primary navigation">
+          <MenuList links={headerLinks} />
+        </nav>
+        <details class="tt5-nav-overlay">
+          <summary>
+            <span class="visually-hidden">Menu</span>
+            <svg class="tt5-icon-open" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
+              <path d="M5 9h14M5 15h14" fill="none" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <svg class="tt5-icon-close" aria-hidden="true" viewBox="0 0 24 24" width="24" height="24">
+              <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+          </summary>
+          <nav class="tt5-nav-panel" aria-label="Primary navigation">
+            <MenuList links={headerLinks} />
+          </nav>
+        </details>
+      </div>
+    </header>
+    <main id="content" tabindex="-1"><slot /></main>
+    <footer class="tt5-footer">
+      <div class="tt5-wide">
+        <div class="tt5-footer-top">
+          <div class="tt5-footer-brand">
+            <a class="tt5-footer-title" href={homePath(lang, langs)}>{siteName}</a>
+            {tagline && <p>{tagline}</p>}
+          </div>
+          {footerLinks.length > 0 && (
+            <nav class="tt5-footer-nav" aria-label="Footer navigation">
+              <MenuList links={footerLinks} />
+            </nav>
+          )}
+        </div>
+        <div class="tt5-footer-bottom">
+          <p>{siteName}</p>
+          <LanguageSwitcher links={links} langs={langs} id="footer-language-menu" />
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
