@@ -87,8 +87,9 @@ func reviewNote(note string) (string, error) {
 	return note, nil
 }
 
-// reviewLock is an entry and its review round, read with the entry row share
-// locked and the review row, when there is one, locked for update.
+// reviewLock is an entry and its review round. lockReviewTx reads it with the
+// entry row share locked and the review row, when there is one, locked for
+// update; WithReview reads it unlocked.
 type reviewLock struct {
 	authorID    *uuid.UUID
 	status      string
@@ -99,18 +100,8 @@ type reviewLock struct {
 }
 
 func lockReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (reviewLock, error) {
-	return readReviewTx(ctx, tx, entryID, true)
-}
-
-// readReviewTx reads the entry and its review round, taking lockReviewTx's
-// row locks when lock is set.
-func readReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, lock bool) (reviewLock, error) {
-	entryLock, roundLock := "", ""
-	if lock {
-		entryLock, roundLock = " FOR SHARE", " FOR UPDATE"
-	}
 	var l reviewLock
-	err := tx.QueryRow(ctx, `SELECT author_id, status, version FROM entries WHERE id = $1`+entryLock, entryID).
+	err := tx.QueryRow(ctx, `SELECT author_id, status, version FROM entries WHERE id = $1 FOR SHARE`, entryID).
 		Scan(&l.authorID, &l.status, &l.version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, ErrNotFound
@@ -118,7 +109,7 @@ func readReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, lock bool) 
 	if err != nil {
 		return l, err
 	}
-	err = tx.QueryRow(ctx, `SELECT state, submitted_by FROM entry_reviews WHERE entry_id = $1`+roundLock, entryID).
+	err = tx.QueryRow(ctx, `SELECT state, submitted_by FROM entry_reviews WHERE entry_id = $1 FOR UPDATE`, entryID).
 		Scan(&l.state, &l.submittedBy)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return l, err
@@ -311,29 +302,53 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 	})
 }
 
-// WithReview adds the entry's reviewer, who submitted its open review round,
-// and whether u may decide or withdraw that round now, for the admin entry
-// detail. Each flag is the check the matching review route runs.
+// WithReview adds the entry's review state, reviewer, who submitted its open
+// review round, and whether u may decide or withdraw that round now, for the
+// admin entry detail. One statement reads them all, so they agree with each
+// other. A flag is true only when the matching review route would accept u's
+// credential and its store check would pass.
 func (s *Store) WithReview(ctx context.Context, e Entry, u *auth.User) (Entry, error) {
-	l, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (reviewLock, error) {
-		return readReviewTx(ctx, tx, e.ID, false)
-	})
+	var l reviewLock
+	var state, note *string
+	var approved *int
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, e.status, e.version, r.state, r.approved_version, r.note, r.submitted_by,
+			a.reviewer_id, rv.name
+		FROM entries e
+		LEFT JOIN entry_reviews r ON r.entry_id = e.id
+		LEFT JOIN entry_assignments a ON a.entry_id = e.id
+		LEFT JOIN users rv ON rv.id = a.reviewer_id
+		WHERE e.id = $1`, e.ID).
+		Scan(&l.authorID, &l.status, &l.version, &state, &approved, &note, &l.submittedBy, &l.reviewerID, &e.ReviewerName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Entry{}, ErrNotFound
+	}
 	if err != nil {
 		return Entry{}, err
 	}
-	list, err := s.assignmentFields(ctx, []Entry{{ID: e.ID}})
-	if err != nil {
-		return Entry{}, err
+	if state != nil {
+		l.state = *state
 	}
-	e.ReviewerID, e.ReviewerName = list[0].ReviewerID, list[0].ReviewerName
+	e.ReviewState, e.ReviewNote = reviewState(l.state, approved, e.Version), ""
+	if note != nil {
+		e.ReviewNote = *note
+	}
+	e.ReviewerID = l.reviewerID
 	e.ReviewSubmittedBy = nil
 	if l.open() {
 		e.ReviewSubmittedBy = l.submittedBy
 	}
-	decide := l.canDecide(u) && l.awaitingDecision()
-	withdraw := l.canWithdraw(u) && l.open()
+	routes := reviewRoutesAllow(u)
+	decide := routes && l.canDecide(u) && l.awaitingDecision()
+	withdraw := routes && l.canWithdraw(u) && l.open()
 	e.CanDecideReview, e.CanWithdrawReview = &decide, &withdraw
 	return e, nil
+}
+
+// reviewRoutesAllow reports whether u's credential passes the guards in front
+// of the decide and withdraw routes: a token with write access and
+// entries:edit_own within its scopes.
+func reviewRoutesAllow(u *auth.User) bool {
+	return u != nil && !u.ReadOnly && u.Has(auth.CapEntriesEditOwn)
 }
 
 // endReviewTx returns an open review round to draft, recording by as who

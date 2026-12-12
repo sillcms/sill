@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 )
 
@@ -118,6 +119,58 @@ func TestCanDecideReviewMatchesApprove(t *testing.T) {
 			approved := status == http.StatusOK
 			if *got.CanDecideReview != tc.want || approved != tc.want {
 				t.Errorf("can_decide_review %v, approve %d %s; want both %v", *got.CanDecideReview, status, raw, tc.want)
+			}
+		})
+	}
+}
+
+// TestReviewFlagsFollowTheCredential checks that each detail flag is true only
+// when the review route would accept the same token: a read-only token, or one
+// scoped without entries:edit_own, gets false and a 403 from the route.
+func TestReviewFlagsFollowTheCredential(t *testing.T) {
+	f := newReviewFixture(t)
+	store := auth.NewStore(f.pool)
+	read, editAny := string(auth.CapEntriesRead), string(auth.CapEntriesEditAny)
+	for _, tc := range []struct {
+		name   string
+		user   uuid.UUID
+		spec   auth.NewToken
+		action string
+		want   bool
+	}{
+		{"submitter scoped to entries:read", f.authorID,
+			auth.NewToken{Name: "r", Access: auth.AccessReadWrite, Scopes: []string{read}}, "withdraw", false},
+		{"submitter with a read-only token", f.authorID,
+			auth.NewToken{Name: "r", Access: auth.AccessRead}, "withdraw", false},
+		{"submitter with a full token", f.authorID,
+			auth.NewToken{Name: "r", Access: auth.AccessReadWrite}, "withdraw", true},
+		{"reviewer with a read-only token", f.editorID,
+			auth.NewToken{Name: "r", Access: auth.AccessRead}, "decide", false},
+		{"reviewer scoped to entries:edit_any", f.editorID,
+			auth.NewToken{Name: "r", Access: auth.AccessReadWrite, Scopes: []string{read, editAny}}, "decide", false},
+		{"reviewer with a full token", f.editorID,
+			auth.NewToken{Name: "r", Access: auth.AccessReadWrite}, "decide", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := f.draftPost(t, f.author)
+			if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+				t.Fatalf("submit: %d %s", status, raw)
+			}
+			token, _, err := store.IssueToken(t.Context(), tc.user, auth.Credential{}, tc.spec)
+			if err != nil {
+				t.Fatalf("issue token: %v", err)
+			}
+			got := f.entryAs(t, e.ID, token)
+			flag, method, path, body := got.CanWithdrawReview, http.MethodDelete, reviewPath(e.ID, ""), any(nil)
+			if tc.action == "decide" {
+				flag, method, path, body = got.CanDecideReview, http.MethodPost, reviewPath(e.ID, "/approve"), map[string]any{"expected_version": got.Version}
+			}
+			if flag == nil {
+				t.Fatalf("%s flag absent", tc.action)
+			}
+			status, _, raw := f.review(t, method, path, token, body)
+			if *flag != tc.want || (status == http.StatusOK) != tc.want {
+				t.Errorf("%s flag %v, route %d %s; want both %v", tc.action, *flag, status, raw, tc.want)
 			}
 		})
 	}
