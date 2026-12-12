@@ -130,7 +130,7 @@ func registerRendererPreviewRoute(api fiber.Router, d Deps) {
 			return err
 		}
 		localized := []content.Entry{entry}
-		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs, d.SiteURL); err != nil {
 			return err
 		}
 		data, err := publicEntries(c.Context(), d, localized, langs, publicAPISiteURL(d.SiteURL))

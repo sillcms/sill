@@ -49,7 +49,7 @@ export const GET: APIRoute = async ({ props, request, site }) => {
   return new Response(entryMarkdown(entry, canonical), {
     headers: {
       "content-type": "text/markdown; charset=utf-8",
-      "X-Cache-Tags": cacheTagsHeader(entryCacheTags(entry)),
+      "X-Cache-Tags": cacheTagsHeader(entryCacheTags(entry, [], site)),
     },
   });
 };

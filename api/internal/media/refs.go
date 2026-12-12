@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"net/url"
 	"path"
 	"strings"
 
@@ -19,17 +20,34 @@ func KeyID(key string) (uuid.UUID, bool) {
 	return FileID(path.Base(key))
 }
 
-// RefKey returns the storage key a site-relative /media/ link points at,
-// without its query or fragment.
-func RefKey(ref string) (string, bool) {
+// RefKey returns the storage key a link to a stored file names, without its
+// query or fragment: a site-relative /media/ path, or an http(s) URL on the
+// host of site, the configured SITE_URL. A link to any other host is not a
+// stored file of this site, so it is never matched or rewritten.
+func RefKey(ref, site string) (string, bool) {
 	key, ok := strings.CutPrefix(ref, URLPrefix)
 	if !ok {
-		return "", false
+		u, err := url.Parse(ref)
+		if err != nil || u.Host == "" || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
+			return "", false
+		}
+		base, err := url.Parse(site)
+		if err != nil || base.Host == "" || !strings.EqualFold(u.Host, base.Host) {
+			return "", false
+		}
+		if key, ok = strings.CutPrefix(u.Path, URLPrefix); !ok {
+			return "", false
+		}
 	}
 	if i := strings.IndexAny(key, "?#"); i >= 0 {
 		key = key[:i]
 	}
 	return key, key != ""
+}
+
+// SiteRefKey returns RefKey for one site, in the shape CurrentRef takes.
+func SiteRefKey(site string) func(string) (string, bool) {
+	return func(ref string) (string, bool) { return RefKey(ref, site) }
 }
 
 // EachString calls fn with every string in a decoded JSON value: block
@@ -119,10 +137,48 @@ func LoadTexts(ctx context.Context, q Querier, keys []string, lang string, defau
 			return nil, err
 		}
 		text.Lang = lang
+		text.KeyWidth, text.KeyHeight = text.Width, text.Height
 		out[text.Key] = text
 		for _, key := range keysByID[id] {
-			out[key] = text
+			keyText := text
+			if key != text.Key {
+				keyText.KeyWidth, keyText.KeyHeight = nil, nil
+			}
+			out[key] = keyText
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, pastKeySizes(ctx, q, out)
+}
+
+// pastKeySizes sets KeyWidth and KeyHeight for each key that names an earlier
+// file of a replaced item, from the size media_past_keys kept for it.
+func pastKeySizes(ctx context.Context, q Querier, out map[string]Text) error {
+	past := []string{}
+	for key, text := range out {
+		if key != text.Key {
+			past = append(past, key)
+		}
+	}
+	if len(past) == 0 {
+		return nil
+	}
+	rows, err := q.Query(ctx, `SELECT storage_key,width,height FROM media_past_keys WHERE storage_key = ANY($1::text[])`, past)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var width, height *int
+		if err := rows.Scan(&key, &width, &height); err != nil {
+			return err
+		}
+		text := out[key]
+		text.KeyWidth, text.KeyHeight = width, height
+		out[key] = text
+	}
+	return rows.Err()
 }

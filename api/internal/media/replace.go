@@ -69,9 +69,17 @@ func replacementKey(current string, id uuid.UUID, at time.Time, ext string) stri
 // again and drops its media_replaced_objects row. As in Delete, the second
 // purge drops a resized copy of the old file a request could cache between
 // the replace's purge and the object's removal.
+// A key some media row still stores is never deleted, so a stray row cannot
+// remove a current file.
 func removeReplaced(ctx context.Context, pool *pgxpool.Pool, driver storage.Driver, notify deploy.PublicChangeNotifier, id uuid.UUID, key string) error {
-	if err := driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("delete replaced media object: %w", err)
+	var unused bool
+	if err := pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM media WHERE storage_key=$1)`, key).Scan(&unused); err != nil {
+		return err
+	}
+	if unused {
+		if err := driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return fmt.Errorf("delete replaced media object: %w", err)
+		}
 	}
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key}); err != nil {
@@ -134,6 +142,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, filename string, r io
 			return Item{}, err
 		}
 		oldKey, newKey = item.StorageKey, key
+		if _, err := tx.Exec(ctx, `INSERT INTO media_past_keys (storage_key,media_id,width,height) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, oldKey, id, item.Width, item.Height); err != nil {
+			return Item{}, err
+		}
 		item.StorageKey, item.Filename, item.MIME, item.Size = key, cleanFilename(filename, ext), mime, int64(len(data))
 		item.Width, item.Height, item.SHA256 = width, height, hex.EncodeToString(sum[:])
 		err = tx.QueryRow(ctx, `UPDATE media SET storage_key=$2,filename=$3,mime=$4,size=$5,width=$6,height=$7,sha256=$8,

@@ -50,11 +50,23 @@ CREATE TABLE IF NOT EXISTS media_replaced_objects (
     replaced_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- media_past_keys keeps each earlier key of a replaced file with that file's
+-- natural size. An image an entry saved at exactly that size, the size the
+-- picker inserted, takes the new file's size when its link is moved to the
+-- current key; any other saved size is the editor's and stays.
+CREATE TABLE IF NOT EXISTS media_past_keys (
+    storage_key text PRIMARY KEY,
+    media_id    uuid NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    width       int,
+    height      int
+);
+
 -- Rebuild the index from the entries and drafts already saved.
 SELECT media_references_refresh(id, false, cover_media_id, body, seo) FROM entries;
 SELECT media_references_refresh(entry_id, true, cover_media_id, body, seo) FROM entry_drafts;
 
 -- +goose Down
+DROP TABLE IF EXISTS media_past_keys;
 DROP TABLE IF EXISTS media_replaced_objects;
 
 -- +goose StatementBegin

@@ -3,19 +3,18 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/media"
 )
 
-const mediaURLPrefix = "/media/"
-
 // resolveEntryMedia fills empty embedded image text from the media library
 // for each entry's language, and adds each image's blurhash, dominant colour
 // and focal point. All images in one language are loaded in a single ANY
-// query, so the cost does not grow with the number of images.
-func resolveEntryMedia(ctx context.Context, store *media.Store, entries []content.Entry, lang string, langs []content.Language) error {
+// query, so the cost does not grow with the number of images. site is the
+// configured SITE_URL: links to stored files on that host count as well as
+// site-relative ones.
+func resolveEntryMedia(ctx context.Context, store *media.Store, entries []content.Entry, lang string, langs []content.Language, site string) error {
 	if store == nil {
 		return nil
 	}
@@ -29,7 +28,7 @@ func resolveEntryMedia(ctx context.Context, store *media.Store, entries []conten
 		if entryLang == "" {
 			entryLang = entry.Lang
 		}
-		keys := entryMediaKeys(entry)
+		keys := entryMediaKeys(entry, site)
 		if len(keys) == 0 {
 			continue
 		}
@@ -57,18 +56,18 @@ func resolveEntryMedia(ctx context.Context, store *media.Store, entries []conten
 		if entryLang == "" {
 			entryLang = entries[i].Lang
 		}
-		applyMediaText(&entries[i], textsByLang[entryLang])
+		applyMediaText(&entries[i], textsByLang[entryLang], site)
 	}
 	return nil
 }
 
-// entryMediaKeys returns the storage key of every /media/ link in an entry:
-// images and galleries, mark definitions, buttons and the share image.
-func entryMediaKeys(entry content.Entry) []string {
+// entryMediaKeys returns the storage key of every link to a stored file in an
+// entry: images and galleries, mark definitions, buttons and the share image.
+func entryMediaKeys(entry content.Entry, site string) []string {
 	seen := map[string]bool{}
 	keys := []string{}
 	collect := func(s string) (string, bool) {
-		if key, ok := media.RefKey(s); ok && !seen[key] {
+		if key, ok := media.RefKey(s, site); ok && !seen[key] {
 			seen[key] = true
 			keys = append(keys, key)
 		}
@@ -86,7 +85,7 @@ func entryMediaKeys(entry content.Entry) []string {
 // applyMediaText fills an entry's images from the library and points every
 // link to a replaced file, in the body and the share image, at its current
 // key.
-func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
+func applyMediaText(entry *content.Entry, texts map[string]media.Text, site string) {
 	if len(texts) == 0 {
 		return
 	}
@@ -94,7 +93,8 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 		text, ok := texts[key]
 		return text.Key, ok && text.Key != ""
 	}
-	rewrite := func(s string) (string, bool) { return media.CurrentRef(s, media.RefKey, current) }
+	keyOf := media.SiteRefKey(site)
+	rewrite := func(s string) (string, bool) { return media.CurrentRef(s, keyOf, current) }
 	var seo any
 	if json.Unmarshal(entry.SEO, &seo) == nil && media.EachString(seo, rewrite) {
 		if out, err := json.Marshal(seo); err == nil {
@@ -109,12 +109,12 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 	for _, block := range blocks {
 		switch block["_type"] {
 		case "image":
-			changed = applyImageText(block, texts) || changed
+			changed = applyImageText(block, texts, keyOf) || changed
 		case "gallery":
 			images, _ := block["images"].([]any)
 			for _, image := range images {
 				if image, ok := image.(map[string]any); ok {
-					changed = applyImageSize(image, texts) || changed
+					changed = applyImageSize(image, texts, keyOf) || changed
 				}
 			}
 		}
@@ -133,29 +133,30 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 	}
 }
 
-// applyImageSize gives an image the current file's width and height, which
-// change when the file is replaced.
-func applyImageSize(image map[string]any, texts map[string]media.Text) bool {
+// applyImageSize gives an image that links an earlier file of a replaced item
+// the current file's width and height, but only when its saved size is the
+// earlier file's natural size, the size the picker inserted. Any other saved
+// size is the editor's crop or scale and stays.
+func applyImageSize(image map[string]any, texts map[string]media.Text, keyOf func(string) (string, bool)) bool {
 	src, _ := image["src"].(string)
-	key, ok := media.RefKey(src)
+	key, ok := keyOf(src)
 	if !ok {
 		return false
 	}
 	text, ok := texts[key]
-	if !ok || text.Width == nil || text.Height == nil {
+	if !ok || key == text.Key || text.Width == nil || text.Height == nil || text.KeyWidth == nil || text.KeyHeight == nil {
 		return false
 	}
-	w, h := float64(*text.Width), float64(*text.Height)
-	if image["width"] == w && image["height"] == h {
+	if image["width"] != float64(*text.KeyWidth) || image["height"] != float64(*text.KeyHeight) {
 		return false
 	}
-	image["width"], image["height"] = w, h
+	image["width"], image["height"] = float64(*text.Width), float64(*text.Height)
 	return true
 }
 
-func applyImageText(block map[string]any, texts map[string]media.Text) bool {
+func applyImageText(block map[string]any, texts map[string]media.Text, keyOf func(string) (string, bool)) bool {
 	src, _ := block["src"].(string)
-	key, ok := strings.CutPrefix(src, mediaURLPrefix)
+	key, ok := keyOf(src)
 	if !ok {
 		return false
 	}
@@ -163,7 +164,7 @@ func applyImageText(block map[string]any, texts map[string]media.Text) bool {
 	if !ok {
 		return false
 	}
-	changed := applyImageSize(block, texts)
+	changed := applyImageSize(block, texts, keyOf)
 	alt, _ := block["alt"].(string)
 	if alt == "" && block["decorative"] != true && text.Alt != "" {
 		block["alt"] = text.Alt

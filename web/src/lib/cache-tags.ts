@@ -11,9 +11,19 @@ export function mediaFileID(stem: string): string {
   return mediaFileName.exec(stem)?.[1]?.toLowerCase() ?? "";
 }
 
-function mediaTag(src: string): string {
+// mediaTag returns the media tag for a link to a stored file: a site-relative
+// /media/ path, or an http(s) URL on the site's own host (site is the
+// configured SITE_URL), as Go's media.RefKey reads it. A link to another host
+// is not one of this site's files.
+function mediaTag(src: string, site?: string | URL): string {
   try {
-    const url = new URL(src, "https://cms.invalid");
+    let url: URL;
+    if (src.startsWith("/media/")) {
+      url = new URL(src, "https://cms.invalid");
+    } else {
+      url = new URL(src);
+      if ((url.protocol !== "http:" && url.protocol !== "https:") || !site || url.host !== new URL(site).host) return "";
+    }
     if (!url.pathname.startsWith("/media/")) return "";
     const name = url.pathname.split("/").pop() ?? "";
     const dot = name.lastIndexOf(".");
@@ -24,39 +34,66 @@ function mediaTag(src: string): string {
   }
 }
 
-// Media tags let translated alt text and captions purge the pages showing the image.
-export function mediaCacheTags(blocks: PTBlock[] = []): string[] {
-  return [...new Set(blocks.filter((block) => block._type === "image" && block.src).map((block) => mediaTag(block.src!)).filter(Boolean))];
+// eachString calls fn with every string in a decoded JSON value: block
+// fields, mark definitions, buttons and gallery images alike.
+function eachString(value: unknown, fn: (s: string) => void): void {
+  if (typeof value === "string") fn(value);
+  else if (Array.isArray(value)) for (const child of value) eachString(child, fn);
+  else if (value && typeof value === "object") for (const child of Object.values(value)) eachString(child, fn);
+}
+
+// mediaRefTags returns the media tag of every link to a stored file in a
+// value, so replacing or editing any file a page links purges that page.
+function mediaRefTags(value: unknown, site?: string | URL): string[] {
+  const tags = new Set<string>();
+  eachString(value, (s) => {
+    const tag = mediaTag(s, site);
+    if (tag) tags.add(tag);
+  });
+  return [...tags];
+}
+
+// Media tags let translated alt text, captions and a replaced file purge the
+// pages that show or link it: images, galleries, mark and button links.
+export function mediaCacheTags(blocks: PTBlock[] = [], site?: string | URL): string[] {
+  return mediaRefTags(blocks, site);
 }
 
 // A page without its own og_image or a cover shows the default share image, so
 // deleting that media item must purge the page.
-export function shareImageCacheTags(entry: Pick<Entry, "seo"> & Partial<Pick<Entry, "cover">>, defaultShareImage: string | undefined): string[] {
-  const tag = entry.seo.og_image || entry.cover ? "" : mediaTag(defaultShareImage ?? "");
+export function shareImageCacheTags(
+  entry: Pick<Entry, "seo"> & Partial<Pick<Entry, "cover">>,
+  defaultShareImage: string | undefined,
+  site?: string | URL,
+): string[] {
+  const tag = entry.seo.og_image || entry.cover ? "" : mediaTag(defaultShareImage ?? "", site);
   return tag ? [tag] : [];
 }
 
 // Term tags let renaming or deleting a term purge the entry pages showing it.
 export function entryCacheTags(
-  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body" | "cover">>,
+  entry: Pick<Entry, "id" | "translation_group" | "lang"> & Partial<Pick<Entry, "body" | "cover" | "seo">>,
   terms: Pick<Term, "id">[] = [],
+  site?: string | URL,
 ): string[] {
-  const coverTag = entry.cover ? mediaTag(entry.cover.url) : "";
+  const coverTag = entry.cover ? mediaTag(entry.cover.url, site) : "";
+  const shareTag = entry.seo?.og_image ? mediaTag(entry.seo.og_image, site) : "";
   return [
     `entry:${entry.id}`,
     `group:${entry.translation_group}`,
     `lang:${entry.lang}`,
     "site",
     ...terms.map((t) => `term:${t.id}`),
-    ...mediaCacheTags(entry.body),
+    ...mediaCacheTags(entry.body, site),
     ...(coverTag ? [coverTag] : []),
+    ...(shareTag ? [shareTag] : []),
   ];
 }
 
 // List pages show each entry's cover, so a focal point or alt text edit to one
 // of those media items must purge the list.
-export function coverCacheTags(entries: Partial<Pick<Entry, "cover">>[]): string[] {
-  return [...new Set(entries.map((entry) => (entry.cover ? mediaTag(entry.cover.url) : "")).filter(Boolean))];
+export function coverCacheTags(entries: Partial<Pick<Entry, "cover">>[], site?: string | URL): string[] {
+  return [...new Set(entries.map((entry) => (entry.cover ? mediaTag(entry.cover.url, site) : "")).filter(Boolean))];
 }
 
 export function listCacheTags(type: string, lang: string): string[] {

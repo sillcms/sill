@@ -147,15 +147,15 @@ if (resolution.kind === "search") {
   Astro.response.headers.set(
     "X-Cache-Tags",
     cacheTagsHeader([
-      ...entryCacheTags(entry, entryTerms),
-      ...shareImageCacheTags(entry, settings.default_share_image),
+      ...entryCacheTags(entry, entryTerms, Astro.site),
+      ...shareImageCacheTags(entry, settings.default_share_image, Astro.site),
       // A borrowed entry gives way when the page's own language publishes an entry at this address.
       ...(resolution.kind === "entry" && entry.lang !== resolution.lang ? listCacheTags(entry.type, resolution.lang) : []),
     ]),
   );
   Astro.response.headers.set("Last-Modified", new Date(entry.updated_at).toUTCString());
 } else if (archive) {
-  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries)]));
+  Astro.response.headers.set("X-Cache-Tags", cacheTagsHeader([...termCacheTags(archive.term, archive.translations), ...coverCacheTags(archive.entries, Astro.site)]));
 } else if (resolution.kind === "blog") {
   const borrowedFrom = fallbackLanguage(resolution.lang, "post", langs, settings);
   Astro.response.headers.set(
@@ -163,7 +163,7 @@ if (resolution.kind === "search") {
     cacheTagsHeader([
       ...listCacheTags("post", resolution.lang),
       ...(borrowedFrom ? [`list:post:${borrowedFrom}`] : []),
-      ...coverCacheTags(posts),
+      ...coverCacheTags(posts, Astro.site),
     ]),
   );
 } else {

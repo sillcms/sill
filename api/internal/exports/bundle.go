@@ -11,9 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -260,7 +258,7 @@ func (w *Worker) currentMediaKeys(ctx context.Context, entries []content.Entry) 
 // withCurrentMedia points every media link in an entry's body and SEO fields
 // at the key current returns for it.
 func withCurrentMedia(e *content.Entry, site string, current func(string) (string, bool)) {
-	keyOf := func(s string) (string, bool) { return mediaReferenceKey(s, site) }
+	keyOf := media.SiteRefKey(site)
 	rewrite := func(s string) (string, bool) { return media.CurrentRef(s, keyOf, current) }
 	for _, raw := range []*json.RawMessage{&e.Body, &e.SEO} {
 		var v any
@@ -279,7 +277,7 @@ func withCurrentMedia(e *content.Entry, site string, current func(string) (strin
 func mediaKeys(e content.Entry, site string) []string {
 	var keys []string
 	add := func(raw string) {
-		if key, ok := mediaReferenceKey(raw, site); ok {
+		if key, ok := media.RefKey(raw, site); ok {
 			keys = append(keys, key)
 		}
 	}
@@ -310,32 +308,6 @@ func mediaKeys(e content.Entry, site string) []string {
 		add(seo.OGImage)
 	}
 	return keys
-}
-
-func mediaReferenceKey(raw, site string) (string, bool) {
-	if key, ok := strings.CutPrefix(raw, "/media/"); ok {
-		return cleanMediaKey(key)
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) {
-		return "", false
-	}
-	base, err := url.Parse(site)
-	if err != nil || !strings.EqualFold(u.Host, base.Host) {
-		return "", false
-	}
-	key, ok := strings.CutPrefix(u.Path, "/media/")
-	if !ok {
-		return "", false
-	}
-	return cleanMediaKey(key)
-}
-
-func cleanMediaKey(key string) (string, bool) {
-	if i := strings.IndexAny(key, "?#"); i >= 0 {
-		key = key[:i]
-	}
-	return key, key != ""
 }
 
 // eachPage calls fn with every entry, a page at a time in id order.

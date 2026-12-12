@@ -62,7 +62,7 @@ func bodyImageKeys(raw json.RawMessage, site string) []string {
 	var keys []string
 	add := func(images []ptImage) {
 		for _, img := range images {
-			if key, ok := mediaReferenceKey(img.Src, site); ok {
+			if key, ok := media.RefKey(img.Src, site); ok {
 				keys = append(keys, key)
 			}
 		}
@@ -118,7 +118,7 @@ func resolveBodyMediaText(raw json.RawMessage, texts map[string]media.Text, site
 
 func applyImageMediaText(image map[string]any, texts map[string]media.Text, site string) bool {
 	src, _ := image["src"].(string)
-	key, ok := mediaReferenceKey(src, site)
+	key, ok := media.RefKey(src, site)
 	if !ok {
 		return false
 	}

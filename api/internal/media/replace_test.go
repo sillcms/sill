@@ -141,6 +141,11 @@ func TestReplaceKeepsIDTextAndFolder(t *testing.T) {
 	if text := texts[first.StorageKey]; text.Key != got.StorageKey || text.Alt != "a cat" {
 		t.Fatalf("text for old key = %+v, want key %s", text, got.StorageKey)
 	}
+	// The old key keeps its file's natural size, so an image saved at that
+	// size can be told from one the editor sized.
+	if text := texts[first.StorageKey]; text.KeyWidth == nil || *text.KeyWidth != 8 || *text.KeyHeight != 6 || *text.Width != 12 {
+		t.Fatalf("text for old key = %+v, want key size 8×6 and current size 12×9", text)
+	}
 
 	again, err := store.Replace(t.Context(), first.ID, "c.png", bytes.NewReader(pngSized(t, 12, 9)), 1<<20, user)
 	if err != nil {
@@ -277,6 +282,36 @@ func TestReplaceSucceedsWhenTheOldObjectStaysForCleanup(t *testing.T) {
 	wantTags := []string{"media:" + item.ID.String(), FileTagPrefix + item.StorageKey}
 	if left != 0 || len(recorder.tags) != 1 || !slices.Equal(recorder.tags[0], wantTags) {
 		t.Fatalf("after cleanup: %d rows, tags %v; want 0 rows and one purge of %v", left, recorder.tags, wantTags)
+	}
+}
+
+// A replaced-object row whose key a media row still stores, here because a
+// row was written by hand, must never delete that current file.
+func TestCleanupNeverDeletesACurrentFile(t *testing.T) {
+	pool := testdb.Open(t)
+	driver := &memoryDriver{objects: map[string][]byte{}}
+	notify := deploy.NotifierFunc(deploy.RecordTagsTx)
+	store := NewStore(pool, driver, notify)
+	user := &auth.User{ID: testdb.User(t, pool, "author"), Role: auth.RoleAuthor}
+	item, err := store.Create(t.Context(), "a.png", "", "", nil, bytes.NewReader(pngSized(t, 8, 6)), 1<<20, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_replaced_objects (storage_key,media_id) VALUES ($1,$2)`, item.StorageKey, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewCleanupWorker(pool, driver, notify).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := driver.objects[item.StorageKey]; !ok {
+		t.Fatal("cleanup deleted the file a media row still stores")
+	}
+	var left int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media_replaced_objects`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("media_replaced_objects rows = %d, want the stray row dropped", left)
 	}
 }
 

@@ -82,6 +82,11 @@ type Text struct {
 	Key    string `json:"-"`
 	Width  *int   `json:"-"`
 	Height *int   `json:"-"`
+	// KeyWidth and KeyHeight are the natural size of the file the requested
+	// key named: the current size for the current key, the size kept in
+	// media_past_keys for a key from before a replace, or nil when unknown.
+	KeyWidth  *int `json:"-"`
+	KeyHeight *int `json:"-"`
 }
 
 type Store struct {

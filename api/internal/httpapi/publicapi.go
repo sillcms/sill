@@ -151,7 +151,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		// the detail route's library text and placeholders on body images.
 		// Other list readers skip the media query.
 		if resolve {
-			if err := resolveEntryMedia(c.Context(), d.Media, entries, "", langs); err != nil {
+			if err := resolveEntryMedia(c.Context(), d.Media, entries, "", langs, d.SiteURL); err != nil {
 				return err
 			}
 		}
@@ -229,7 +229,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return err
 		}
 		localized := []content.Entry{entry}
-		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs, d.SiteURL); err != nil {
 			return err
 		}
 		data := makePublicEntry(localized[0], translations, termList, langs, site)
