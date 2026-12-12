@@ -135,8 +135,11 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
-		buildOutput := output.String()
-		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
+		base := staticBuildFailure(runErr, buildCtx.Err(), timeout)
+		// Build output can hold paths, hosts, invalid UTF-8 and NUL bytes, so
+		// it goes to the server log only, never into the error that
+		// deploys.detail stores.
+		slog.ErrorContext(ctx, "static build output", "event", "deploy.build_output", "err", base, "output", output.String())
 		if removeErr != nil {
 			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
@@ -236,18 +239,11 @@ func checkStaticBuildOutput(dir string) error {
 	return nil
 }
 
-func staticBuildFailure(runErr, ctxErr error, timeout time.Duration, output string) error {
-	output = strings.TrimSpace(output)
-	var prefix string
+func staticBuildFailure(runErr, ctxErr error, timeout time.Duration) error {
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		prefix = fmt.Sprintf("static build timed out after %s: %v", timeout, runErr)
-	} else {
-		prefix = fmt.Sprintf("static build failed: %v", runErr)
+		return fmt.Errorf("static build timed out after %s: %w", timeout, runErr)
 	}
-	if output == "" {
-		return errors.New(prefix)
-	}
-	return fmt.Errorf("%s\n%s", prefix, output)
+	return fmt.Errorf("static build failed: %w", runErr)
 }
 
 func pruneStaticBuilds(buildsDir string, keep int) error {

@@ -2,7 +2,8 @@
 -- kind says what started a run. Rows from before this migration keep the
 -- 'unknown' default: nothing recorded whether they were publishes or
 -- republishes. failure_reason is one of the fixed sentences in
--- deploy/failure.go; the raw error stays in detail, which no route returns.
+-- deploy/failure.go; the error text stays in detail, which no route returns,
+-- and build output goes only to the server log.
 ALTER TABLE deploys ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'unknown';
 ALTER TABLE deploys ADD COLUMN IF NOT EXISTS pages_total integer;
 ALTER TABLE deploys ADD COLUMN IF NOT EXISTS pages_done integer;

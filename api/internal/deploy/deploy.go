@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -301,7 +302,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
-		status, detail = "failed", publishErr.Error()
+		status, detail = "failed", dbText(publishErr.Error())
 		reason, page = failureOf(publishErr)
 	}
 	// The job context may have expired with the build; the outcome is still recorded.
@@ -488,4 +489,10 @@ func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// dbText makes s storable in a PostgreSQL text column, which refuses NUL
+// bytes and invalid UTF-8.
+func dbText(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }

@@ -8,7 +8,7 @@ import (
 // The failure reasons an API response may show. Each is a fixed sentence
 // chosen by failure class; no text from build output or an error message goes
 // into one, because scrubbing free text of paths, hosts and environment values
-// never proved complete. The raw error stays in deploys.detail and the log.
+// never proved complete. Build output goes only to the server log.
 const (
 	ReasonBuildFailed   = "The site build failed."
 	ReasonBuildTimedOut = "The site build took longer than the build timeout."
@@ -68,14 +68,16 @@ func failureOf(err error) (reason, page string) {
 const maxPagePath = 2048
 
 // safePagePath returns path when it is a site-relative page path safe to show,
-// and "" otherwise. An ANSI colour code or other control character makes it
-// empty rather than being stripped, so nothing beyond a plain path survives.
+// and "" otherwise. An ANSI colour code, another control character or a format
+// character such as a bidi override makes it empty rather than being
+// stripped, so nothing beyond a plain path survives. A backslash is refused
+// too: browsers read "/\" in a link as "//", another host.
 func safePagePath(path string) string {
 	if len(path) == 0 || len(path) > maxPagePath || path[0] != '/' || (len(path) > 1 && path[1] == '/') {
 		return ""
 	}
 	for _, r := range path {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || r == unicode.ReplacementChar {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\\' || r == unicode.ReplacementChar {
 			return ""
 		}
 	}
