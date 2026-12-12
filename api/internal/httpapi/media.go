@@ -249,6 +249,35 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, item)
 	})
+	adm.Put("/media/:id/file", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		file, err := c.FormFile("file")
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "file is required")
+		}
+		if file.Size > d.MediaMaxBytes {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "file is too large")
+		}
+		in, err := file.Open()
+		if err != nil {
+			return err
+		}
+		// A read-only upload part; closing it has nothing to report.
+		defer func() { _ = in.Close() }()
+		u, _ := auth.UserFromContext(c)
+		item, err := d.Media.Replace(c.Context(), id, file.Filename, in, d.MediaMaxBytes, u)
+		var validation media.ValidationError
+		if errors.As(err, &validation) && validation.Msg == "file is too large" {
+			return fiber.NewError(fiber.StatusRequestEntityTooLarge, validation.Msg)
+		}
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, item)
+	})
 	adm.Get("/media/:id/usage", auth.Require(auth.CapMediaUpload), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

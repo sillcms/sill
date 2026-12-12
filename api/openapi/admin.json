@@ -2564,6 +2564,81 @@
         }
       }
     },
+    "/api/v1/admin/media/{id}/file": {
+      "put": {
+        "operationId": "replaceMediaFile",
+        "summary": "Replace a file keeping its id",
+        "tags": [
+          "media"
+        ],
+        "description": "Stores the upload as the file's new bytes, with the same types, limits and cleaning as an upload. An image replaces only an image and a document only a document. The id, folder, alt text and captions stay; the url changes, the old url stops working, and entries that use the file show the new one after the next publish. The focal point is kept only when the dimensions stay the same. Authors may replace only files they uploaded.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "contentMediaType": "application/octet-stream"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Media"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/media/{id}/translations/{lang}": {
       "get": {
         "operationId": "getMediaTranslation",

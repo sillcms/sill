@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Copy, Crosshair, Download, FileText, Trash2, X } from 'lucide-react';
+import { Copy, Crosshair, Download, FileText, RefreshCw, Trash2, X } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -18,6 +18,8 @@ import {
   mediaKeys,
   mediaTextQuery,
   mediaUsageQuery,
+  MEDIA_ACCEPT,
+  replaceMediaFile,
   saveMediaText,
   setFocalPoint,
 } from './media';
@@ -99,7 +101,7 @@ export function MediaDetails({ id, lang, onClose }: { id: string; lang: string; 
           </Button>
         </div>
       ) : (
-        <DetailsBody key={`${item.id}-${lang}`} item={item} text={text.data} lang={lang} usage={knownUsage(usage)} usageFailed={usage.isError && !usage.isFetching} onDeleted={onClose} />
+        <DetailsBody key={`${item.id}-${lang}-${item.url}`} item={item} text={text.data} lang={lang} usage={knownUsage(usage)} usageFailed={usage.isError && !usage.isFetching} onDeleted={onClose} />
       )}
     </aside>
   );
@@ -231,6 +233,7 @@ function DetailsBody({
           <Download size={14} className="ui-icon" aria-hidden />
           Download
         </a>
+        <ReplaceFile item={item} />
         <DeleteFile item={item} usage={usage} onDeleted={onDeleted} />
       </div>
     </form>
@@ -336,6 +339,41 @@ function Usage({ usage, failed }: { usage: MediaUsage | undefined; failed: boole
       )}
       {usage.hidden > 0 && <p className="ml-use-slot">{usage.hidden === 1 ? '1 entry' : `${usage.hidden} entries`} you can't open also use it.</p>}
     </section>
+  );
+}
+
+// The new file must be the same kind, so the picker offers only that kind.
+function ReplaceFile({ item }: { item: MediaDetail }) {
+  const queryClient = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+  const replace = useMutation({
+    mutationFn: (file: File) => replaceMediaFile(item.id, file),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(mediaKeys.detail(item.id), { ...item, ...saved });
+      void queryClient.invalidateQueries({ queryKey: mediaKeys.lists() });
+      showToast('File replaced. Pages show it after the next publish.');
+    },
+  });
+  return (
+    <>
+      <Button size="sm" disabled={replace.isPending} onClick={() => input.current?.click()}>
+        <RefreshCw size={14} className="ui-icon" aria-hidden />
+        {replace.isPending ? 'Replacing…' : 'Replace file'}
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        accept={isImage(item) ? MEDIA_ACCEPT.split(',').filter((t) => t.startsWith('image/')).join(',') : 'application/pdf'}
+        className="ui-sr"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = '';
+          if (file) replace.mutate(file);
+        }}
+      />
+    </>
   );
 }
 

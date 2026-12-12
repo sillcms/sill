@@ -1065,6 +1065,10 @@ func TestImageHrefOnPublicMediaOrigin(t *testing.T) {
 		"/media/Pending" + name:           false,
 		"/media/PENDING" + name:           false,
 		"/media/2026/pEnDiNg/12/x" + name: false,
+		// A replaced file's key ends in -<n>, written one way only.
+		"/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10-2.png":  true,
+		"/media/2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10-02.png": false,
+		"/media/2026/12/0B6F8A4E-6D1C-4C8E-9A51-3F2A1D7C9E10-2.png":  false,
 	} {
 		if got := imageHref(href, base); got != want {
 			t.Errorf("imageHref(%q) = %v, want %v", href, got, want)

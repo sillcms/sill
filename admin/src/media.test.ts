@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaFoldersQuery, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
+import { type Media, mediaFoldersQuery, mediaListQuery, replaceMediaFile, saveMediaText, setFocalPoint, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -129,6 +129,17 @@ test('setFocalPoint sends the point, and null to go back to the centre', async (
   await setFocalPoint('m1', null, fetcher);
   expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ focal_point: { x: 0.25, y: 0.75 } });
   expect(JSON.parse(String(mustAt(calls, 1).body))).toEqual({ focal_point: null });
+});
+
+test('replaceMediaFile puts the file as multipart and returns the new url', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'PUT /api/v1/admin/media/m1/file': json(200, { data: { ...item, width: 1200, url: '/media/a-1.png' } }),
+  });
+  const saved = await replaceMediaFile('m1', file, fetcher);
+  expect(saved.url).toBe('/media/a-1.png');
+  expect(saved.width).toBe(1200);
+  const body = mustAt(calls, 0).body;
+  expect(body instanceof FormData && body.get('file') instanceof File).toBe(true);
 });
 
 test('saveMediaText puts alt text and caption in the content language', async () => {

@@ -30,6 +30,7 @@ import (
 	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -832,11 +833,15 @@ func imageHref(href, publicBase string) bool {
 		u.RawPath != "" || u.String() != href || strings.ContainsAny(href, "\\\x00") {
 		return false
 	}
-	// The file name must be the id exactly as storage writes it: uuid.Parse
-	// also takes upper case and other uuid forms.
+	// The file name must be the id exactly as storage writes it, with or
+	// without a replace's -<n>: uuid.Parse also takes upper case and other
+	// uuid forms.
 	name := pathpkg.Base(u.Path)
 	ext := pathpkg.Ext(name)
-	if pathpkg.Clean(u.Path) != u.Path || ext != strings.ToLower(ext) || mediaTag(href) != "media:"+strings.TrimSuffix(name, ext) {
+	stem := strings.TrimSuffix(name, ext)
+	id, ok := media.FileID(name)
+	if !ok || pathpkg.Clean(u.Path) != u.Path || ext != strings.ToLower(ext) ||
+		stem != id.String() && !strings.HasPrefix(stem, id.String()+"-") {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
@@ -862,16 +867,15 @@ func hasPendingSegment(path string) bool {
 	return false
 }
 
-// mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
-// media storage keys are.
+// mediaTag returns media:<id> for an href whose file name is a media storage
+// key's: <id>.<ext>, or <id>-<n>.<ext> after a replace.
 func mediaTag(href string) string {
 	u, err := url.Parse(href)
 	if err != nil {
 		return ""
 	}
-	name := pathpkg.Base(u.Path)
-	id, err := uuid.Parse(strings.TrimSuffix(name, pathpkg.Ext(name)))
-	if err != nil {
+	id, ok := media.FileID(pathpkg.Base(u.Path))
+	if !ok {
 		return ""
 	}
 	return "media:" + id.String()
