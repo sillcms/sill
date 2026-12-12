@@ -1,0 +1,240 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useRef } from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { errorText } from '../api';
+import { entryKeys } from '../entries';
+import { applyServerErrors } from '../form-errors';
+import { formatDateTime } from '../format';
+import { COMMENT_MAX, type ReviewThread, replyToThread, setThreadResolved, threadsQuery } from '../review';
+import { Button } from '../ui/Button';
+import { Field, FormAlert, Textarea } from '../ui/Field';
+import { Dialog } from '../ui/Overlay';
+
+const CommentSchema = z.object({
+  body: z
+    .string()
+    .refine((s) => s.trim() !== '', 'Write a comment first.')
+    .refine((s) => s.length <= COMMENT_MAX, `A comment is at most ${COMMENT_MAX.toLocaleString('en')} characters.`),
+});
+type CommentValues = z.infer<typeof CommentSchema>;
+
+const STATE_TEXT: Record<ReviewThread['state'], string> = {
+  open: 'Open',
+  resolved: 'Resolved',
+  text_changed: 'Text changed',
+  outdated: 'Text removed',
+};
+
+// The Comments tab: review threads oldest first, each anchored to quoted body
+// text. Open threads are marked in the body; selecting a thread's quote moves
+// the body's selection to that text.
+export function CommentsPanel({
+  entryId,
+  active,
+  onSelect,
+  onAnnounce,
+}: {
+  entryId: string;
+  active: string | null;
+  onSelect: (thread: ReviewThread) => void;
+  onAnnounce: (text: string) => void;
+}) {
+  const list = useQuery(threadsQuery(entryId));
+  return (
+    <section className="panel" aria-labelledby="comments-title">
+      <h2 id="comments-title">Comments</h2>
+      {list.isPending ? (
+        <p>Loading…</p>
+      ) : list.isError ? (
+        <p role="alert">Could not load comments.</p>
+      ) : list.data.length === 0 ? (
+        <p className="ed-muted">No comments yet. Select text in the body and press Comment.</p>
+      ) : (
+        <ol className="ed-threads">
+          {list.data.map((t) => (
+            <li key={t.id}>
+              <Thread entryId={entryId} thread={t} active={t.id === active} onSelect={onSelect} onAnnounce={onAnnounce} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export function Thread({
+  entryId,
+  thread: t,
+  active,
+  onSelect,
+  onAnnounce,
+}: {
+  entryId: string;
+  thread: ReviewThread;
+  active: boolean;
+  onSelect: (thread: ReviewThread) => void;
+  onAnnounce: (text: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const id = useId();
+  const ref = useRef<HTMLElement>(null);
+  const state = STATE_TEXT[t.state];
+  const resolved = t.state === 'resolved';
+
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  const toggle = useMutation({
+    mutationFn: () => setThreadResolved(entryId, t.id, !resolved),
+    meta: { errorMessage: (err) => `Not changed: ${errorText(err)}` },
+    onSuccess: () => {
+      onAnnounce(resolved ? 'Thread reopened.' : 'Thread resolved.');
+      void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entryId) });
+    },
+  });
+
+  return (
+    <article ref={ref} className="ed-thread" data-state={t.state} data-active={active || undefined} aria-labelledby={`${id}-h`}>
+      <h3 id={`${id}-h`} className="ed-thread-h">
+        <span className="ed-thread-state">{state}</span>
+        <span className="visually-hidden">: </span>
+        <button type="button" className="ed-thread-quote" onClick={() => onSelect(t)} title="Show this text in the body">
+          “{t.anchor.quote}”
+        </button>
+      </h3>
+      <ol className="ed-comments">
+        {t.comments.map((c) => (
+          <li key={c.id} className="ed-comment">
+            <p className="ed-comment-meta">
+              <strong>{c.author_name ?? 'Former user'}</strong>{' '}
+              <time dateTime={c.created_at}>{formatDateTime(c.created_at)}</time>
+            </p>
+            <p className="ed-comment-body">{c.body}</p>
+          </li>
+        ))}
+      </ol>
+      {t.comment_count > t.comments.length && (
+        <p className="ed-muted">
+          Showing the newest {t.comments.length} of {t.comment_count}
+        </p>
+      )}
+      <ReplyForm entryId={entryId} threadId={t.id} label={`Reply to the comments on “${t.anchor.quote}”`} onAnnounce={onAnnounce} />
+      <div className="ed-thread-actions">
+        <Button size="sm" onClick={() => toggle.mutate()} disabled={toggle.isPending}>
+          {resolved ? 'Reopen' : 'Resolve'}
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+function ReplyForm({
+  entryId,
+  threadId,
+  label,
+  onAnnounce,
+}: {
+  entryId: string;
+  threadId: string;
+  label: string;
+  onAnnounce: (text: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const formId = useId();
+  const {
+    register,
+    handleSubmit,
+    setError,
+    reset,
+    watch,
+    formState: { errors },
+  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: '' } });
+  const reply = useMutation({
+    mutationFn: (body: string) => replyToThread(entryId, threadId, body),
+    meta: { errorToast: false },
+    onSuccess: () => {
+      reset();
+      onAnnounce('Reply posted.');
+      void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entryId) });
+    },
+    onError: (err) => applyServerErrors(err, setError, ['body']),
+  });
+  const body = watch('body');
+  return (
+    <form id={formId} className="ed-reply" noValidate onSubmit={handleSubmit((v) => reply.mutate(v.body))}>
+      <FormAlert errors={errors} />
+      <Field label="Reply" error={errors.body?.message} {...(body.length > 0 && { count: { length: body.length, max: COMMENT_MAX } })}>
+        <Textarea rows={2} aria-label={label} {...register('body')} />
+      </Field>
+      {body.trim() !== '' && (
+        <Button type="submit" size="sm" variant="primary" disabled={reply.isPending}>
+          Post reply
+        </Button>
+      )}
+    </form>
+  );
+}
+
+// The first comment of a new thread, on the text selected in the body.
+export function NewCommentDialog({
+  quote,
+  onOpenChange,
+  onPost,
+}: {
+  quote: string | null;
+  onOpenChange: (open: boolean) => void;
+  onPost: (body: string) => Promise<unknown>;
+}) {
+  return (
+    <Dialog
+      open={quote !== null}
+      onOpenChange={onOpenChange}
+      title="Comment"
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="submit" form="new-comment-form" variant="primary">
+            Post comment
+          </Button>
+        </>
+      }
+    >
+      {quote !== null && <NewCommentForm quote={quote} onPost={onPost} />}
+    </Dialog>
+  );
+}
+
+function NewCommentForm({ quote, onPost }: { quote: string; onPost: (body: string) => Promise<unknown> }) {
+  const {
+    register,
+    handleSubmit,
+    setError,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: '' } });
+  const body = watch('body');
+  return (
+    <form
+      id="new-comment-form"
+      className="rd-form"
+      noValidate
+      aria-busy={isSubmitting}
+      onSubmit={handleSubmit(async (v) => {
+        try {
+          await onPost(v.body);
+        } catch (err) {
+          applyServerErrors(err, setError, ['body']);
+        }
+      })}
+    >
+      <FormAlert errors={errors} />
+      <blockquote className="ed-quote">{quote}</blockquote>
+      <Field label="Comment" error={errors.body?.message} count={{ length: body.length, max: COMMENT_MAX }}>
+        <Textarea rows={4} autoFocus {...register('body')} />
+      </Field>
+    </form>
+  );
+}

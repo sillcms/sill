@@ -1,6 +1,7 @@
-import type { Editor } from '@tiptap/core';
+import { type Editor, Extension } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useId, useImperativeHandle, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import {
   activeBlockType,
   applyTextType,
@@ -13,15 +14,30 @@ import {
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { countUnsafeLinks, safeHref } from '../pt/href';
+import type { ReviewThread, ThreadAnchor } from '../review';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Choice';
-import { Dialog } from '../ui/Overlay';
+import { Dialog, Tooltip } from '../ui/Overlay';
 import { Select } from '../ui/Select';
+import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
+  commentAnchor: () => AnchorResult | null;
+  // Gives a block added in the editor the _key its last save stored, so later
+  // saves keep it and a thread anchored to it stays attached.
+  pinKey: (index: number, key: string) => void;
+  // Selects an anchor's text in the body; false when it is no longer there.
+  selectAnchor: (anchor: ThreadAnchor) => boolean;
 };
+
+const CommentMarks = Extension.create({
+  name: 'commentMarks',
+  addProseMirrorPlugins: () => [commentMarksPlugin()],
+});
+
+const isCommentKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyM';
 
 type Slash = { query: string; from: number; to: number; index: number; top: number; left: number };
 
@@ -37,12 +53,21 @@ export function BodyEditor({
   onChange,
   onOutlineChange,
   labelledBy,
+  marks,
+  activeMark,
+  onComment,
+  onMarkSelect,
   ref,
 }: {
   initial: readonly PTObject[];
   onChange: (body: PTObject[]) => void;
   onOutlineChange?: (headings: OutlineHeading[]) => void;
   labelledBy: string;
+  // Open review threads, whose quotes are marked in the body.
+  marks: readonly Pick<ReviewThread, 'id' | 'anchor'>[];
+  activeMark: string | null;
+  onComment: () => void;
+  onMarkSelect: (threadId: string) => void;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -56,11 +81,24 @@ export function BodyEditor({
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
   const editor = useEditor({
-    extensions: ptExtensions(),
+    extensions: [...ptExtensions(), CommentMarks],
     content: toEditor(initial),
     editorProps: {
       attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor' },
-      handleKeyDown: (_view, event) => handleSlashKey(event),
+      handleKeyDown: (view, event) => {
+        if (isCommentKey(event)) {
+          event.preventDefault();
+          const { from, to } = view.state.selection;
+          if (selectionAnchor(view.state.doc, from, to).ok) onComment();
+          return true;
+        }
+        return handleSlashKey(event);
+      },
+      handleClick: (view, pos) => {
+        const id = threadAt(view.state, pos);
+        if (id) onMarkSelect(id);
+        return false;
+      },
     },
     onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
     onUpdate: ({ editor }) => {
@@ -81,6 +119,7 @@ export function BodyEditor({
             link: editor.isActive(MARK.link),
             image: editor.isActive(NODE.image),
             listItem: editor.state.selection.$from.parent.attrs.listItem as string | null,
+            comment: selectionAnchor(editor.state.doc, editor.state.selection.from, editor.state.selection.to),
           }
         : null,
   });
@@ -142,10 +181,11 @@ export function BodyEditor({
     return false;
   }
 
-  // A toolbar is one tab stop; arrow keys move between its controls.
+  // The formatting controls are one tab stop; arrow keys move between them.
+  // Comment is a tab stop of its own, so a reviewer reaches it with Tab.
   function toolbarKeys(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled, .toolbar-comment)')];
     const at = items.indexOf(e.target as HTMLElement);
     if (at < 0) return;
     e.preventDefault();
@@ -158,6 +198,11 @@ export function BodyEditor({
     item.focus();
   }
 
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(editor.state.tr.setMeta(commentMarksKey, { threads: marks, active: activeMark }).setMeta('addToHistory', false));
+  }, [editor, marks, activeMark]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -166,6 +211,28 @@ export function BodyEditor({
         const selection = resolveOutlineSelection(editor.state.doc, pos);
         if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
         editor.view.dispatch(editor.state.tr.setSelection(selection).scrollIntoView());
+      },
+      commentAnchor() {
+        if (!editor || editor.isDestroyed) return null;
+        const { from, to } = editor.state.selection;
+        return selectionAnchor(editor.state.doc, from, to);
+      },
+      pinKey(index: number, key: string) {
+        if (!editor || editor.isDestroyed) return;
+        const { doc } = editor.state;
+        if (index >= doc.childCount) return;
+        let pos = 0;
+        for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
+        if (doc.child(index).attrs.key !== null) return;
+        editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'key', key).setMeta('addToHistory', false));
+      },
+      selectAnchor(anchor: ThreadAnchor) {
+        if (!editor || editor.isDestroyed) return false;
+        const range = anchorRange(editor.state.doc, anchor);
+        if (!range) return false;
+        if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
+        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from, range.to)).scrollIntoView());
+        return true;
       },
     }),
     [editor],
@@ -243,6 +310,24 @@ export function BodyEditor({
         >
           Edit image
         </button>
+        <Tooltip content={state.comment.ok ? 'Comment on the selected text (Ctrl+Alt+M, ⌘⌥M)' : state.comment.reason}>
+          <button
+            type="button"
+            className="toolbar-comment"
+            aria-disabled={!state.comment.ok || undefined}
+            aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
+            aria-describedby={state.comment.ok ? undefined : `${menuId}-comment-why`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (state.comment.ok) onComment();
+            }}
+          >
+            Comment
+          </button>
+        </Tooltip>
+        <span id={`${menuId}-comment-why`} hidden>
+          {state.comment.ok ? '' : state.comment.reason}
+        </span>
       </div>
       {unsafeLinks > 0 && (
         <p role="status" className="form-error">

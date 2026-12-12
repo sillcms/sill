@@ -126,6 +126,19 @@ export function primaryAction(entry: Pick<Entry, 'status' | 'has_draft'>): Prima
   return { kind: 'publish', label: 'Publish' };
 }
 
+// The review badge beside the stage badge; a draft that was never sent, or
+// whose round ended, shows none.
+const REVIEW_BADGES: Record<string, { tone: StageTone; label: string }> = {
+  in_review: { tone: 'review', label: 'In review' },
+  changes_requested: { tone: 'idea', label: 'Changes requested' },
+  approved: { tone: 'published', label: 'Approved' },
+  approval_outdated: { tone: 'draft', label: 'Approval out of date' },
+};
+
+export function reviewBadge(state: Entry['review_state']): { tone: StageTone; label: string } | null {
+  return (state && REVIEW_BADGES[state]) || null;
+}
+
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function publishDateText(entry: Pick<Entry, 'status' | 'publish_at' | 'published_at'>, format = dateFormat): string {

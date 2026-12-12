@@ -1,8 +1,27 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
-import { Check, ChevronLeft, Circle, CircleAlert, Eye, History, Languages, Loader, MoreHorizontal, PanelRight, Save, Search, Trash2, Undo2 } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  Eye,
+  History,
+  Languages,
+  Loader,
+  MessageSquare,
+  MessageSquareShare,
+  MessageSquareX,
+  MoreHorizontal,
+  PanelRight,
+  Save,
+  Search,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { type KeyboardEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
@@ -13,6 +32,7 @@ import { applyServerErrors } from '../form-errors';
 import { formatTime } from '../format';
 import { shellKeys } from '../nav';
 import { createPreviewLink } from '../preview';
+import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
 import { showToast } from '../toast';
@@ -20,12 +40,15 @@ import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
+import { NO_KEY } from './comments';
+import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
+import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { type PanelTab, SidePanel } from './SidePanel';
-import { CHANGED_ELSEWHERE, canPickTags, canPublish, canSchedule, entryStage, notSavedText, saveStateText } from './view';
+import { CHANGED_ELSEWHERE, canPickTags, canPublish, canSchedule, entryStage, notSavedText, reviewBadge, saveStateText } from './view';
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
@@ -63,6 +86,13 @@ export function EntryEditor({
   const [sheet, setSheet] = useState(false);
   const [tab, setTab] = useState<PanelTab>('seo');
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
+  const [sending, setSending] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
+  const [activeThread, setActiveThread] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const threads = useQuery(threadsQuery(entry.id));
+  const marks = useMemo(() => (threads.data ?? []).filter((t) => t.state === 'open'), [threads.data]);
 
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
@@ -114,6 +144,9 @@ export function EntryEditor({
       onSaved: (saved, autosave, values) => {
         written(saved);
         if (!autosave) void queryClient.invalidateQueries({ queryKey: entryKeys.revisions(saved.id) });
+        // Thread states and an approval follow the saved draft.
+        void queryClient.invalidateQueries({ queryKey: entryKeys.threads(saved.id) });
+        if (entryRef.current.review_state === 'approved') refreshReview();
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
@@ -145,7 +178,14 @@ export function EntryEditor({
 
   function written(saved: Entry) {
     saver.version = saved.version;
-    queryClient.setQueryData(entryKeys.detail(saved.id), saved);
+    // Only the detail read carries the review fields, so a write keeps the
+    // ones the editor already has.
+    queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => ({ ...reviewFields(prev), ...saved }));
+    void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+  }
+
+  function refreshReview() {
+    void queryClient.invalidateQueries({ queryKey: entryKeys.detail(entry.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   }
 
@@ -243,6 +283,108 @@ export function EntryEditor({
     publish.mutate(entry.status === 'published' ? 'draft' : { status: 'published' });
   }
 
+  // The reviewer reviews the stored entry, so edits are saved before the
+  // dialog opens.
+  async function startReview() {
+    try {
+      await flush();
+      setSending(true);
+    } catch (err) {
+      showToast(`Not sent for review: ${failText(err)}`);
+    }
+  }
+
+  async function sendForReview(values: SendValues) {
+    await submitReview(entry.id, {
+      ...(values.reviewer_id && { reviewer_id: values.reviewer_id }),
+      ...(values.note.trim() && { note: values.note }),
+    });
+    setSending(false);
+    setAnnouncement('Sent for review.');
+    refreshReview();
+  }
+
+  async function sendChanges(note: string) {
+    await requestChanges(entry.id, note);
+    setRequesting(false);
+    setAnnouncement('Changes requested.');
+    refreshReview();
+  }
+
+  const approve = useMutation({
+    mutationFn: async () => {
+      const version = heldVersion(await flush());
+      return approveReview(entry.id, version, entry.terms_version);
+    },
+    meta: { errorToast: false },
+    onSuccess: () => {
+      setAnnouncement('Approved.');
+      refreshReview();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        showToast('This entry changed after you opened it. Reload to see the latest version, then approve.', {
+          label: 'Reload',
+          onClick: () => reload(),
+        });
+      } else if (err instanceof ApiError && err.status === 403) {
+        showToast('You may not approve this round of review.');
+      } else showToast(`Not approved: ${failText(err)}`);
+    },
+  });
+
+  const withdraw = useMutation({
+    mutationFn: () => withdrawReview(entry.id),
+    meta: { errorMessage: (err) => `Not withdrawn: ${errorText(err)}` },
+    onSuccess: () => {
+      setAnnouncement('Withdrawn from review.');
+      refreshReview();
+    },
+  });
+
+  // A thread's anchor names its block by the saved _key and quotes the saved
+  // text, so pending edits are saved first.
+  async function startComment() {
+    if (!bodyEditorRef.current?.commentAnchor()?.ok) return;
+    try {
+      await flush();
+    } catch (err) {
+      showToast(`Not saved: ${failText(err)}`);
+      return;
+    }
+    const result = bodyEditorRef.current?.commentAnchor();
+    if (!result?.ok) return;
+    const { index, quote, start, end } = result.anchor;
+    let key = result.anchor.key;
+    if (key === null) {
+      const stored = getValues('body')[index]?._key;
+      key = typeof stored === 'string' ? stored : null;
+      if (key !== null) bodyEditorRef.current?.pinKey(index, key);
+    }
+    if (key === null) {
+      showToast(NO_KEY);
+      return;
+    }
+    setCommentDraft({ block_id: key, quote, start, end });
+  }
+
+  async function postComment(body: string) {
+    if (!commentDraft) return;
+    const thread = await openThread(entry.id, commentDraft, body);
+    setCommentDraft(null);
+    setActiveThread(thread.id);
+    setAnnouncement(`Comment posted on “${thread.anchor.quote}”.`);
+    void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entry.id) });
+    showPanel('comments');
+  }
+
+  function selectThread(thread: ReviewThread) {
+    setActiveThread(thread.id);
+    // The phone sheet covers the body.
+    setSheet(false);
+    if (!bodyEditorRef.current?.selectAnchor(thread.anchor)) setAnnouncement('That text is no longer in the body.');
+  }
+
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,
@@ -273,6 +415,14 @@ export function EntryEditor({
   const saveIcon = conflict || autosaveFailed ? <CircleAlert size={14} aria-hidden /> : saving ? <Loader size={14} aria-hidden /> : isDirty ? <Circle size={8} fill="currentColor" aria-hidden /> : <Check size={14} aria-hidden />;
   const backTo = entry.type === 'page' ? 'page' : 'post';
   const stageBadge = <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
+  const review = reviewBadge(entry.review_state);
+  const reviewBadgeEl = review && (
+    <span className="ed-review">
+      <span className={`ui-stage ui-stage-${review.tone}`}>{review.label}</span>
+      {entry.reviewer_name && <span className="ed-review-who">{entry.reviewer_name}</span>}
+    </span>
+  );
+  const decide = entry.can_decide_review === true;
 
   const moreMenu = (
     <Menu
@@ -296,9 +446,28 @@ export function EntryEditor({
       <MenuItem icon={<History size={16} />} onClick={() => showPanel('history')}>
         History
       </MenuItem>
+      <MenuItem icon={<MessageSquare size={16} />} onClick={() => showPanel('comments')}>
+        Comments
+      </MenuItem>
       <MenuItem icon={<Languages size={16} />} onClick={() => showPanel('language')}>
         Language
       </MenuItem>
+      {(decide || entry.can_withdraw_review) && <MenuSeparator />}
+      {decide && (
+        <>
+          <MenuItem icon={<CircleCheck size={16} />} onClick={() => approve.mutate()} disabled={approve.isPending || conflict}>
+            Approve
+          </MenuItem>
+          <MenuItem icon={<MessageSquareX size={16} />} onClick={() => setRequesting(true)}>
+            Request changes…
+          </MenuItem>
+        </>
+      )}
+      {entry.can_withdraw_review && (
+        <MenuItem icon={<Undo2 size={16} />} onClick={() => withdraw.mutate()} disabled={withdraw.isPending}>
+          Withdraw from review
+        </MenuItem>
+      )}
       {entry.has_draft && (
         <>
           <MenuSeparator />
@@ -342,7 +511,10 @@ export function EntryEditor({
         </div>
       </PageSlot>
       <PageSlot name="crumb">
-        <span className="ed-crumb-stage">{stageBadge}</span>
+        <span className="ed-crumb-stage">
+          {stageBadge}
+          {reviewBadgeEl}
+        </span>
       </PageSlot>
       <PageSlot name="status">
         <span className="ed-save ed-save-top" title={status || undefined} data-tone={conflict || autosaveFailed ? 'err' : undefined}>
@@ -355,7 +527,18 @@ export function EntryEditor({
           <Eye size={16} aria-hidden />
           Preview
         </Button>
-        {publisher && (
+        {decide && (
+          <>
+            <Button className="ed-top-decide" onClick={() => setRequesting(true)}>
+              Request changes
+            </Button>
+            <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} disabled={approve.isPending || conflict} aria-busy={approve.isPending}>
+              <CircleCheck size={16} aria-hidden />
+              Approve
+            </Button>
+          </>
+        )}
+        {publisher ? (
           <PublishButton
             className="ed-top-publish"
             entry={entry}
@@ -363,9 +546,18 @@ export function EntryEditor({
             onPublish={primary}
             onStatus={(change) => publish.mutate(change)}
             onSchedule={() => setScheduling(true)}
+            onSendForReview={() => void startReview()}
           />
+        ) : (
+          <Button variant="primary" className="ed-top-publish" onClick={() => void startReview()} disabled={conflict}>
+            <MessageSquareShare size={16} aria-hidden />
+            Send for review
+          </Button>
         )}
-        <span className="ed-phone-stage">{stageBadge}</span>
+        <span className="ed-phone-stage">
+          {stageBadge}
+          {reviewBadgeEl}
+        </span>
         {moreMenu}
         {!panelOpen && (
           <IconButton label="Show side panel" className="ed-panel-open" onClick={() => togglePanel(true)}>
@@ -383,6 +575,12 @@ export function EntryEditor({
             <div role="alert" id="entry-error" className="ed-error">
               {errors.root?.server?.message}
             </div>
+            {entry.review_state === 'changes_requested' && entry.review_note && (
+              <section className="ed-review-note" aria-labelledby="review-note-title">
+                <h2 id="review-note-title">Changes requested{entry.reviewer_name ? ` by ${entry.reviewer_name}` : ''}</h2>
+                <p>{entry.review_note}</p>
+              </section>
+            )}
             <textarea
               id="title"
               className="ed-title"
@@ -432,9 +630,19 @@ export function EntryEditor({
               labelledBy="body-label"
               onChange={(next) => setValue('body', next, { shouldDirty: true })}
               onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
+              marks={marks}
+              activeMark={activeThread}
+              onComment={() => void startComment()}
+              onMarkSelect={(id) => {
+                setActiveThread(id);
+                showPanel('comments');
+              }}
             />
             <p className="visually-hidden" aria-live="polite">
               {saving ? 'Saving…' : isDirty ? '' : status}
+            </p>
+            <p className="visually-hidden" aria-live="polite">
+              {announcement}
             </p>
             {!versioned && <p className="ed-muted ed-note">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</p>}
           </div>
@@ -455,6 +663,9 @@ export function EntryEditor({
           outline={outline}
           onOutlineSelect={(pos) => bodyEditorRef.current?.focusAt(pos)}
           onRestored={(fresh) => reload(fresh)}
+          activeThread={activeThread}
+          onThreadSelect={selectThread}
+          onAnnounce={setAnnouncement}
         />
 
         <div className="ed-phone-bar">
@@ -462,7 +673,7 @@ export function EntryEditor({
             <Eye size={16} aria-hidden />
             Preview
           </Button>
-          {publisher && (
+          {publisher ? (
             <Button
               size="lg"
               variant="primary"
@@ -471,6 +682,10 @@ export function EntryEditor({
               disabled={publish.isPending || conflict || (entry.status === 'published' && !entry.has_draft)}
             >
               {entry.status === 'published' ? 'Publish changes' : entry.status === 'scheduled' ? 'Publish now' : 'Publish'}
+            </Button>
+          ) : (
+            <Button size="lg" variant="primary" className="ed-phone-primary" onClick={() => void startReview()} disabled={conflict}>
+              Send for review
             </Button>
           )}
         </div>
@@ -486,6 +701,21 @@ export function EntryEditor({
           onSchedule={(publishAt) => publish.mutate({ status: 'scheduled', publishAt })}
         />
       )}
+
+      <SendForReviewDialog
+        open={sending}
+        onOpenChange={setSending}
+        current={entry.reviewer_id && entry.reviewer_name ? { id: entry.reviewer_id, name: entry.reviewer_name } : null}
+        onSend={sendForReview}
+      />
+      <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
+      <NewCommentDialog
+        quote={commentDraft?.quote ?? null}
+        onOpenChange={(open) => {
+          if (!open) setCommentDraft(null);
+        }}
+        onPost={postComment}
+      />
 
       <Dialog
         open={conflict}
@@ -527,4 +757,20 @@ export function EntryEditor({
       </Dialog>
     </FormProvider>
   );
+}
+
+const REVIEW_FIELDS = [
+  'review_state',
+  'review_note',
+  'reviewer_id',
+  'reviewer_name',
+  'review_submitted_by',
+  'can_decide_review',
+  'can_withdraw_review',
+] as const;
+
+function reviewFields(entry: Entry | undefined): Partial<Entry> {
+  const out: Partial<Entry> = {};
+  for (const key of REVIEW_FIELDS) if (entry?.[key] !== undefined) Object.assign(out, { [key]: entry[key] });
+  return out;
 }

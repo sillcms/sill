@@ -1,26 +1,29 @@
 import { PanelRight, X } from 'lucide-react';
 import type { Entry } from '../entries';
 import type { PTObject } from '../pt/convert';
+import type { ReviewThread } from '../review';
 import { IconButton } from '../ui/Button';
 import { TabPanel, Tabs } from '../ui/Tabs';
 import { AnalysisPanel } from './AnalysisPanel';
+import { CommentsPanel } from './CommentsPanel';
 import { OutlinePanel } from './OutlinePanel';
 import type { OutlineHeading } from './outline';
 import { LanguagePanel, RevisionsPanel, SeoPanel } from './panels';
 
-export type PanelTab = 'seo' | 'history' | 'language';
+export type PanelTab = 'seo' | 'history' | 'comments' | 'language';
 
 const TABS = [
   { value: 'seo', label: 'SEO' },
   { value: 'history', label: 'History' },
+  { value: 'comments', label: 'Comments' },
   { value: 'language', label: 'Language' },
 ];
 
-const isTab = (v: string): v is PanelTab => v === 'seo' || v === 'history' || v === 'language';
+const isTab = (v: string): v is PanelTab => v === 'seo' || v === 'history' || v === 'comments' || v === 'language';
 
 // The right panel on a desktop, a full-screen sheet on a phone. Publishing
 // lives in the top bar; outline and content analysis sit under SEO, revisions
-// under History, translations under Language.
+// under History, review threads under Comments, translations under Language.
 export function SidePanel({
   entry,
   tab,
@@ -33,6 +36,9 @@ export function SidePanel({
   outline,
   onOutlineSelect,
   onRestored,
+  activeThread,
+  onThreadSelect,
+  onAnnounce,
 }: {
   entry: Entry;
   tab: PanelTab;
@@ -45,6 +51,9 @@ export function SidePanel({
   outline: OutlineHeading[];
   onOutlineSelect: (pos: number) => void;
   onRestored: (entry: Entry) => void;
+  activeThread: string | null;
+  onThreadSelect: (thread: ReviewThread) => void;
+  onAnnounce: (text: string) => void;
 }) {
   return (
     <aside className="ed-side" aria-label="Entry details" data-sheet={sheet || undefined}>
@@ -64,6 +73,9 @@ export function SidePanel({
             </TabPanel>
             <TabPanel value="history">
               <RevisionsPanel entry={entry} current={{ title, body }} dirty={dirty} onRestored={onRestored} />
+            </TabPanel>
+            <TabPanel value="comments">
+              <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
             </TabPanel>
             <TabPanel value="language">
               <LanguagePanel entry={entry} />

@@ -657,7 +657,10 @@
 }
 
 .ed-crumb-stage {
+  display: inline-flex;
+  align-items: center;
   margin-left: 4px;
+  white-space: nowrap;
 }
 
 .ui-stage-trash {
@@ -788,6 +791,202 @@
 }
 
 /* Phone, after Editor-Phone */
+
+/* Review: the badge beside the stage, the requested changes above the title */
+.ed-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.ed-review-who {
+  font-size: var(--text-sm);
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.ed-review-note {
+  padding: 12px 14px;
+  border: 1px solid var(--idea-bd);
+  border-radius: var(--r-lg);
+  background: var(--idea-bg);
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.ed-review-note h2 {
+  margin: 0 0 4px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--idea-fg);
+}
+
+.ed-review-note p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.ed-reviewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-reviewer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.ed-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Comments: marked quotes in the body. The underline keeps the mark visible
+   where forced colors drop the background. */
+.ed .pt-editor .ed-cmark {
+  background: var(--rev-bg);
+  text-decoration: underline 2px var(--rev-dot);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ed .pt-editor .ed-cmark-on {
+  background: var(--rev-bd);
+}
+
+@media (forced-colors: active) {
+  .ed .pt-editor .ed-cmark {
+    background: Mark;
+    color: MarkText;
+    text-decoration-color: MarkText;
+  }
+}
+
+.ed .toolbar .toolbar-comment[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ed-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow-wrap: break-word;
+}
+
+.ed-thread[data-active] {
+  border-color: var(--rev-dot);
+}
+
+.ed-thread:is([data-state='resolved'], [data-state='text_changed'], [data-state='outdated']) .ed-thread-quote {
+  text-decoration: none;
+  color: var(--sub);
+}
+
+.ed-thread-h {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.ed-thread-state {
+  font-size: var(--text-xs);
+  color: var(--sub);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ed-thread[data-state='open'] .ed-thread-state {
+  color: var(--rev-fg);
+}
+
+.ed-side .panel .ed-thread-quote {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-align: left;
+  text-decoration: underline 2px var(--rev-dot);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ed-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-comment-meta {
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.ed-comment-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ed-side .panel .ed-comment-body {
+  margin-top: 2px;
+  white-space: pre-wrap;
+}
+
+.ed-reply {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ed-reply .ui-field {
+  align-self: stretch;
+}
+
+.ed-thread-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ed-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--rev-dot);
+  color: var(--sub);
+  font-family: var(--font-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
 @media (max-width: 767px) {
   .shell:has(.ed) :is(.shell-menu, .shell-title, .shell-bell, .shell-lang, .shell-status) {
     display: none;
@@ -831,6 +1030,8 @@
 
   .ed-top-preview,
   .ed-top-publish,
+  .ed-top-decide,
+  .ed-review-who,
   .ed-panel-open,
   .ed-desk,
   .ed-hr {
