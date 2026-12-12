@@ -789,6 +789,19 @@ const (
 
 var errImageRendersBusy = errors.New("image renders busy")
 
+// ImagePaths returns the /_image/ path of every resized copy the site can link
+// for the media file at href, a /media/ path or a public media object URL,
+// written as web/src/lib/image-service.ts writes them: Astro orders the query
+// href, w, q, f, and a CDN caches each spelling separately.
+func ImagePaths(href string) []string {
+	href = url.QueryEscape(href)
+	paths := make([]string, len(imageWidths))
+	for i, w := range imageWidths {
+		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	}
+	return paths
+}
+
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
 func canonicalImageQuery(raw, publicBase string) (string, bool) {

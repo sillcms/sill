@@ -10,9 +10,11 @@ import (
 
 	"gocms/api/internal/config"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/media"
 	"gocms/api/internal/purgeurls"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 )
 
 func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settings, staticActive func(context.Context) (bool, error)) []deploy.Publisher {
@@ -48,13 +50,20 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error)) deploy.Publisher {
 	cdn := deploy.NewCDNPurgePublisher(cdnPurgeSettings(cfg, pool))
 	static := slices.Contains(cfg.Publishers, "static")
+	urls := cfg.CDNPurgeMode == "urls"
 	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
+		if !urls {
+			// Only a URL purge reads media-file tags; no response carries one.
+			event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool { return strings.HasPrefix(tag, media.FileTagPrefix) })
+		}
 		if pool != nil {
 			// An unreadable flag purges: a needless purge is only slower.
 			if on, err := sitesettings.CDNPurgeEnabled(ctx, pool); err == nil && !on {
 				// Deleted or replaced media still go: the CDN keeps a public
 				// image for a year, and Clear cache does not reach it.
-				event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool { return !strings.HasPrefix(tag, "media:") })
+				event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool {
+					return !strings.HasPrefix(tag, "media:") && !strings.HasPrefix(tag, media.FileTagPrefix)
+				})
 				if len(event.Tags) == 0 {
 					slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
 					return nil
@@ -101,8 +110,12 @@ func cdnPurgeSettings(cfg config.Config, pool *pgxpool.Pool) deploy.CDNPurgeSett
 	}
 	if cfg.CDNPurgeMode == "urls" {
 		settings.MaxURLs, settings.PurgeAllURL, settings.PurgeAllBody = cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllURL, cfg.CDNPurgeAllBody
+		var mediaURL func(string) string
+		if cfg.MediaDriver == "s3" && cfg.MediaPublicURL != "" {
+			mediaURL = func(key string) string { return storage.PublicObjectURL(cfg.MediaPublicURL, cfg.MediaS3Prefix, key) }
+		}
 		settings.URLs = func(ctx context.Context, tags []string) ([]string, error) {
-			return purgeurls.Expand(ctx, pool, cfg.SiteURL, tags)
+			return purgeurls.Expand(ctx, pool, cfg.SiteURL, mediaURL, tags)
 		}
 	}
 	return settings

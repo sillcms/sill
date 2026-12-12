@@ -2,6 +2,7 @@ package purgeurls_test
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/purgeurls"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
 )
 
@@ -66,7 +68,12 @@ func setup(t *testing.T) fixture {
 
 func expand(t *testing.T, f fixture, tags ...string) []string {
 	t.Helper()
-	urls, err := purgeurls.Expand(t.Context(), f.pool, base, tags)
+	return expandMedia(t, f, nil, tags...)
+}
+
+func expandMedia(t *testing.T, f fixture, mediaURL func(string) string, tags ...string) []string {
+	t.Helper()
+	urls, err := purgeurls.Expand(t.Context(), f.pool, base, mediaURL, tags)
 	if err != nil {
 		t.Fatalf("Expand(%v): %v", tags, err)
 	}
@@ -171,5 +178,63 @@ func TestExpandSkipsTagsWithoutURLs(t *testing.T) {
 	f := setup(t)
 	if got := expand(t, f, "public-api", "every-publish", "redirects", "media:"+uuid.NewString(), "entry:not-a-uuid"); len(got) != 0 {
 		t.Fatalf("Expand = %v, want no URLs", got)
+	}
+}
+
+func TestExpandMediaTagsGiveFileAndResizedImageURLs(t *testing.T) {
+	f := setup(t)
+	live, gone := uuid.New(), uuid.New()
+	liveKey := "2026/12/" + live.String() + ".png"
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',1,'','x','live')`, live, liveKey); err != nil {
+		t.Fatal(err)
+	}
+	goneKey := "2026/11/" + uuid.NewString() + "/" + gone.String() + ".jpg"
+	got := expand(t, f, "media:"+live.String(), "media:"+gone.String(), "media-file:"+goneKey, "entry:"+f.about.String())
+	for _, key := range []string{liveKey, goneKey} {
+		href := strings.ReplaceAll("/media/"+key, "/", "%2F")
+		want := []string{"/media/" + key}
+		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=webp")
+		}
+		checkPaths(t, got, want, nil)
+	}
+	if n := len(got); n != 2*9+2 {
+		t.Fatalf("Expand gave %d URLs, want 2 files with 8 copies each and the entry page with its mirror: %v", n, got)
+	}
+}
+
+func TestExpandMediaTagsGivePublicMediaURLs(t *testing.T) {
+	f := setup(t)
+	id := uuid.New()
+	key := "2026/12/" + id.String() + ".png"
+	images := func(href string) []string {
+		var paths []string
+		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+			paths = append(paths, "/_image/?href="+url.QueryEscape(href)+"&w="+w+"&q=85&f=webp")
+		}
+		return paths
+	}
+	for _, tc := range []struct {
+		name, publicURL string
+		object          bool
+	}{
+		{"own host", "https://www.example.com/files", true},
+		{"other host", "https://media.example.net/bucket", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mediaURL := func(k string) string { return storage.PublicObjectURL(tc.publicURL, "site", k) }
+			public := tc.publicURL + "/site/" + key
+			got := expandMedia(t, f, mediaURL, "media-file:"+key)
+			want := append([]string{"/media/" + key}, images("/media/"+key)...)
+			want = append(want, images(public)...)
+			objectPath := strings.TrimPrefix(public, "https://www.example.com")
+			if tc.object {
+				want = append(want, objectPath)
+			}
+			checkPaths(t, got, want, nil)
+			if len(got) != len(want) {
+				t.Fatalf("Expand gave %d URLs, want %d: %v", len(got), len(want), got)
+			}
+		})
 	}
 }
