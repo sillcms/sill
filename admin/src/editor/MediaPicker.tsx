@@ -100,6 +100,10 @@ export function FolderNav({
   const current = path.at(-1);
   const nav = useRef<HTMLElement>(null);
   const navigated = useRef(false);
+  // The status region must be in the page, empty, before its text changes, or
+  // screen readers skip the announcement on the picker's first open.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   useEffect(() => {
     if (navigated.current) focusCurrentCrumb(nav.current);
     navigated.current = false;
@@ -132,7 +136,7 @@ export function FolderNav({
         </ol>
       </nav>
       <p role="status" className="visually-hidden">
-        {folders.isPending ? 'Loading folders…' : ''}
+        {mounted && folders.isPending ? 'Loading folders…' : ''}
       </p>
       {folders.isPending ? (
         <p className="ed-muted" aria-hidden="true">
