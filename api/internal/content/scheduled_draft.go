@@ -159,7 +159,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			if err := recordChangeTx(ctx, tx, id, scheduler, nil); err != nil {
 				return Entry{}, err
 			}
-			return e, nil
+			return e, recordPublisherTx(ctx, tx, id, scheduler)
 		})
 		return err
 	})

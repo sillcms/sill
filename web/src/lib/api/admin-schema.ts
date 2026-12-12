@@ -2885,9 +2885,9 @@ export interface components {
             due_at?: string;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
-            /** @description Admin entry list only, the note left on the latest save; absent when that save had none. */
+            /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
-            /** @description Admin entry list only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
+            /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
             updated_by?: {
                 /**
                  * Format: uuid
@@ -2901,6 +2901,18 @@ export interface components {
                 /** @description Site path of the user's profile photo; absent when they have none. */
                 avatar_url?: string;
             };
+            /** @description Admin entry detail only, who created the entry; absent when unknown. */
+            created_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last made the entry's content live; absent when unknown or never published. */
+            published_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the entry; present while its status is scheduled. */
+            scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last saved the working draft; present with draft_updated_at. */
+            draft_updated_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the working draft; present with draft_publish_at. */
+            draft_scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, how many revisions the entry keeps. */
+            revision_count?: number;
         };
         EntryInput: {
             /** @enum {string} */
@@ -3073,6 +3085,22 @@ export interface components {
             author_id?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Display name, or name, of the user whose save replaced this version; empty when unknown. */
+            author_name: string;
+            /** @description The note left on the save that replaced this version; empty when it had none. */
+            note: string;
+            /**
+             * @description agent when that save used an API token or OAuth app.
+             * @enum {string}
+             */
+            actor_type: "person" | "agent";
+        };
+        /** @description A user who changed an entry. */
+        EntryActor: {
+            /** Format: uuid */
+            id: string | null;
+            /** @description The user's display name, or their name when they have not set one. */
+            name: string;
         };
         TermSummary: {
             /** Format: uuid */
@@ -4840,6 +4868,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Revision"][];
+                        /** @description How many revisions the entry keeps. */
+                        total: number;
                     };
                 };
             };

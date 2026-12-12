@@ -80,9 +80,9 @@ type TagCount struct {
 	Count int64     `json:"count"`
 }
 
-// UpdatedBy is who last changed an entry. Agent is the API token or OAuth app
-// they used, empty for a change made in the admin. ID is nil once the user
-// is deleted.
+// UpdatedBy names the user behind a change to an entry. Agent, the API token
+// or OAuth app they used, is set only on an entry's updated_by and is empty for
+// a change made in the admin. ID is nil once the user is deleted.
 type UpdatedBy struct {
 	ID        *uuid.UUID `json:"id"`
 	Name      string     `json:"name"`

@@ -98,10 +98,19 @@ type Entry struct {
 	ReviewerID   *uuid.UUID `json:"reviewer_id,omitempty"`
 	ReviewerName *string    `json:"reviewer_name,omitempty"`
 	DueAt        *time.Time `json:"due_at,omitempty"`
-	// Tags, RevisionNote and UpdatedBy are set only by ListPage.
+	// Tags is set only by ListPage, RevisionNote and UpdatedBy by ListPage and
+	// WithAudit.
 	Tags         []TermSummary `json:"tags,omitempty"`
 	RevisionNote string        `json:"revision_note,omitempty"`
 	UpdatedBy    *UpdatedBy    `json:"updated_by,omitempty"`
+	// The fields from CreatedBy to RevisionCount are set only by WithAudit,
+	// for the admin entry detail; public routes never carry them.
+	CreatedBy        *UpdatedBy `json:"created_by,omitempty"`
+	PublishedBy      *UpdatedBy `json:"published_by,omitempty"`
+	ScheduledBy      *UpdatedBy `json:"scheduled_by,omitempty"`
+	DraftUpdatedBy   *UpdatedBy `json:"draft_updated_by,omitempty"`
+	DraftScheduledBy *UpdatedBy `json:"draft_scheduled_by,omitempty"`
+	RevisionCount    *int       `json:"revision_count,omitempty"`
 	// Cover is set on admin and public reads, Author only on admin reads.
 	Cover  *Cover  `json:"cover,omitempty"`
 	Author *Author `json:"author,omitempty"`
@@ -400,6 +409,15 @@ func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.U
 	return err
 }
 
+// recordPublisherTx records u as who made the entry's current content live.
+func recordPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
+	if u == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE entries SET published_by = $2 WHERE id = $1`, id, u.ID)
+	return err
+}
+
 // MaxListQuery is the longest q an admin entry list accepts, in characters.
 const MaxListQuery = 200
 
@@ -509,10 +527,10 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 		if err != nil {
 			return Entry{}, err
 		}
-		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+EntryCols,
+		e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries (id, type, slug, lang, translation_group, author_id, title, body, seo, publish_at, translation_status, cover_media_id, excerpt, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING `+EntryCols,
 			id, in.Type, in.Slug, in.Lang, group, authorID, in.Title, in.Body, in.SEO, in.PublishAt, translationStatusOrDefault(in.TranslationStatus),
-			in.CoverMediaID.ID, *in.Excerpt))
+			in.CoverMediaID.ID, *in.Excerpt, author.ID))
 		if err != nil {
 			return e, mapErr(err)
 		}
@@ -647,11 +665,19 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 	if status == "scheduled" && !publishAt.After(time.Now()) {
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
+	var userID *uuid.UUID
+	if u != nil {
+		userID = &u.ID
+	}
 	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+		// A nil u is an internal caller, recorded as nobody rather than as
+		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
 			published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
+			published_by = CASE WHEN $2 = 'published' AND status <> 'published' THEN $4 ELSE published_by END,
 			publish_at = CASE WHEN $2 = 'scheduled' THEN $3 ELSE publish_at END,
-			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, id, status, publishAt))
+			scheduled_by = CASE WHEN $2 = 'scheduled' THEN $4 ELSE scheduled_by END,
+			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, id, status, publishAt, userID))
 		if err != nil {
 			return e, err
 		}

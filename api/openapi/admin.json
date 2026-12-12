@@ -908,7 +908,8 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "data"
+                    "data",
+                    "total"
                   ],
                   "properties": {
                     "data": {
@@ -916,6 +917,10 @@
                       "items": {
                         "$ref": "#/components/schemas/Revision"
                       }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many revisions the entry keeps."
                     }
                   }
                 }
@@ -11208,11 +11213,11 @@
           },
           "revision_note": {
             "type": "string",
-            "description": "Admin entry list only, the note left on the latest save; absent when that save had none."
+            "description": "Admin entry list and detail only, the note left on the latest save; absent when that save had none."
           },
           "updated_by": {
             "type": "object",
-            "description": "Admin entry list only, who last changed the entry; absent for entries nobody has changed since this was recorded.",
+            "description": "Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded.",
             "required": ["id", "name"],
             "properties": {
               "id": {"type": ["string", "null"], "format": "uuid", "description": "null once the user is deleted"},
@@ -11220,6 +11225,30 @@
               "agent": {"type": "string", "description": "The API token or OAuth app the change was made with; absent for a change made in the admin."},
               "avatar_url": {"type": "string", "description": "Site path of the user's profile photo; absent when they have none."}
             }
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/EntryActor",
+            "description": "Admin entry detail only, who created the entry; absent when unknown."
+          },
+          "published_by": {
+            "$ref": "#/components/schemas/EntryActor",
+            "description": "Admin entry detail only, who last made the entry's content live; absent when unknown or never published."
+          },
+          "scheduled_by": {
+            "$ref": "#/components/schemas/EntryActor",
+            "description": "Admin entry detail only, who scheduled the entry; present while its status is scheduled."
+          },
+          "draft_updated_by": {
+            "$ref": "#/components/schemas/EntryActor",
+            "description": "Admin entry detail only, who last saved the working draft; present with draft_updated_at."
+          },
+          "draft_scheduled_by": {
+            "$ref": "#/components/schemas/EntryActor",
+            "description": "Admin entry detail only, who scheduled the working draft; present with draft_publish_at."
+          },
+          "revision_count": {
+            "type": "integer",
+            "description": "Admin entry detail only, how many revisions the entry keeps."
           }
         },
         "required": [
@@ -11504,6 +11533,19 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "author_name": {
+            "type": "string",
+            "description": "Display name, or name, of the user whose save replaced this version; empty when unknown."
+          },
+          "note": {
+            "type": "string",
+            "description": "The note left on the save that replaced this version; empty when it had none."
+          },
+          "actor_type": {
+            "type": "string",
+            "enum": ["person", "agent"],
+            "description": "agent when that save used an API token or OAuth app."
           }
         },
         "required": [
@@ -11512,9 +11554,21 @@
           "title",
           "slug",
           "status",
-          "created_at"
+          "created_at",
+          "author_name",
+          "note",
+          "actor_type"
         ],
         "description": "List responses omit body and seo"
+      },
+      "EntryActor": {
+        "type": "object",
+        "description": "A user who changed an entry.",
+        "required": ["id", "name"],
+        "properties": {
+          "id": {"type": ["string", "null"], "format": "uuid"},
+          "name": {"type": "string", "description": "The user's display name, or their name when they have not set one."}
+        }
       },
       "TermSummary": {
         "type": "object",
