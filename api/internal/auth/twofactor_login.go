@@ -90,7 +90,7 @@ func (s *Store) CompleteTwoFactorLogin(ctx context.Context, plaintext, code stri
 		remainingRecovery = remaining
 	} else {
 		var err error
-		totpStep, err = s.checkTOTPCode(ctx, u.ID, rec, code)
+		totpStep, err = s.checkTOTPCode(rec, code)
 		if err != nil {
 			if errors.Is(err, ErrInvalidTwoFactorCode) {
 				if recordErr := s.recordLogin(ctx, &u.ID, u.Email, false, method, meta); recordErr != nil {

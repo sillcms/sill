@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,15 +181,12 @@ func consumeRecoveryCode(stored, code string) (remaining string, ok bool, err er
 	return "", false, nil
 }
 
-// checkTOTPCode returns the time step of a valid code. A secret sealed under
-// the legacy key is re-sealed under the current one once an unused code proves
-// it, and rec.secretCiphertext is updated so the caller's compare-and-set still
-// matches, also when a concurrent request re-sealed the row first.
-func (s *Store) checkTOTPCode(ctx context.Context, userID uuid.UUID, rec *totpRecord, code string) (int64, error) {
+// checkTOTPCode returns the time step of a valid code.
+func (s *Store) checkTOTPCode(rec *totpRecord, code string) (int64, error) {
 	if err := s.twoFactorReady(); err != nil {
 		return 0, err
 	}
-	secret, stale, err := s.totpCipher.decrypt(rec.secretCiphertext)
+	secret, err := s.totpCipher.decrypt(rec.secretCiphertext)
 	if err != nil {
 		return 0, ErrTwoFactorKeyChanged
 	}
@@ -198,46 +194,52 @@ func (s *Store) checkTOTPCode(ctx context.Context, userID uuid.UUID, rec *totpRe
 	if !ok {
 		return 0, ErrInvalidTwoFactorCode
 	}
-	if stale {
-		sealed, err := s.totpCipher.encrypt(secret)
-		if err != nil {
-			return 0, err
-		}
-		res, err := s.pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $3
-			WHERE user_id = $1 AND secret_ciphertext = $2
-			AND (last_used_step IS NULL OR last_used_step < $4)`, userID, rec.secretCiphertext, sealed, step)
-		if err != nil {
-			return 0, fmt.Errorf("re-seal two-factor secret: %w", err)
-		}
-		if res.RowsAffected() == 1 {
-			rec.secretCiphertext = sealed
-			return step, nil
-		}
-		if err := s.adoptResealedSecret(ctx, userID, rec, secret); err != nil {
-			return 0, err
-		}
-	}
 	return step, nil
 }
 
-// adoptResealedSecret points rec at the stored ciphertext when it opens under
-// the current key to the same secret, which is the case when a concurrent
-// request won the re-seal. A row that is gone, still legacy-sealed or holds a
-// different secret leaves rec alone, so the caller's compare-and-set fails.
-func (s *Store) adoptResealedSecret(ctx context.Context, userID uuid.UUID, rec *totpRecord, secret string) error {
-	var current string
-	err := s.pool.QueryRow(ctx, `SELECT secret_ciphertext FROM user_totp WHERE user_id = $1`, userID).Scan(&current)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+// ResealLegacyTwoFactorSecrets moves every secret only the legacy unlabelled
+// key opens to the current key, without needing a code. It reports how many
+// rows it re-sealed and how many neither key opens; those keep failing with
+// ErrTwoFactorKeyChanged until the user enrolls again. Rows changed
+// concurrently are skipped by the compare-and-set, so it is safe to run on
+// every replica at startup.
+func (s *Store) ResealLegacyTwoFactorSecrets(ctx context.Context) (resealed, unreadable int, err error) {
+	if err := s.twoFactorReady(); err != nil {
+		return 0, 0, err
 	}
+	type row struct {
+		userID     uuid.UUID
+		ciphertext string
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id, secret_ciphertext FROM user_totp`)
 	if err != nil {
-		return fmt.Errorf("re-read two-factor secret: %w", err)
+		return 0, 0, fmt.Errorf("list two-factor secrets: %w", err)
 	}
-	plain, stale, err := s.totpCipher.decrypt(current)
-	if err == nil && !stale && subtle.ConstantTimeCompare([]byte(plain), []byte(secret)) == 1 {
-		rec.secretCiphertext = current
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var out row
+		err := r.Scan(&out.userID, &out.ciphertext)
+		return out, err
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list two-factor secrets: %w", err)
 	}
-	return nil
+	for _, r := range all {
+		sealed, ok, err := s.totpCipher.reseal(r.ciphertext)
+		if err != nil {
+			unreadable++
+			continue
+		}
+		if !ok {
+			continue
+		}
+		tag, err := s.pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $3
+			WHERE user_id = $1 AND secret_ciphertext = $2`, r.userID, r.ciphertext, sealed)
+		if err != nil {
+			return resealed, unreadable, fmt.Errorf("re-seal two-factor secret: %w", err)
+		}
+		resealed += int(tag.RowsAffected())
+	}
+	return resealed, unreadable, nil
 }
 
 // CompleteTwoFactorEnrollment enables a started enrollment after the user
@@ -253,7 +255,7 @@ func (s *Store) CompleteTwoFactorEnrollment(ctx context.Context, userID uuid.UUI
 	if rec.enabled {
 		return ErrTwoFactorAlreadyOn
 	}
-	step, err := s.checkTOTPCode(ctx, userID, rec, code)
+	step, err := s.checkTOTPCode(rec, code)
 	if err != nil {
 		return err
 	}
@@ -305,7 +307,7 @@ func (s *Store) ConsumeTwoFactorCode(ctx context.Context, userID uuid.UUID, code
 	if rec == nil || !rec.enabled {
 		return ErrTwoFactorNotEnabled
 	}
-	step, err := s.checkTOTPCode(ctx, userID, rec, code)
+	step, err := s.checkTOTPCode(rec, code)
 	if err != nil {
 		if errors.Is(err, ErrInvalidTwoFactorCode) {
 			if recordErr := s.recordReauthenticationFailure(ctx, userID, "reauth_totp", meta); recordErr != nil {
