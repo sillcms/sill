@@ -1,0 +1,543 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"gocms/api/internal/db"
+)
+
+const (
+	defaultInviteDays = 7
+	maxInviteDays     = 30
+	maxInviteNote     = 1000
+)
+
+// InvitePending is the state of an invite that can still be accepted.
+const InvitePending = "pending"
+
+var (
+	// ErrInviteExists means the email already has a pending invite or an account.
+	ErrInviteExists = db.Conflict("this email already has an account or a pending invite")
+	// ErrInviteClosed means the invite was used or revoked, so it cannot be sent again.
+	ErrInviteClosed = db.Conflict("this invite was used or revoked")
+)
+
+// InviteGoneError is returned for a known invite token that can no longer be
+// accepted. State is expired, used or revoked.
+type InviteGoneError struct{ State string }
+
+func (e InviteGoneError) Error() string { return "this invite is " + e.State }
+
+// Invite is an invitation as administrators see it. It never carries a token.
+type Invite struct {
+	ID            uuid.UUID  `json:"id"`
+	Email         string     `json:"email"`
+	Role          Role       `json:"role"`
+	CanPublish    bool       `json:"can_publish"`
+	Note          string     `json:"note"`
+	InvitedBy     *uuid.UUID `json:"invited_by"`
+	InvitedByName string     `json:"invited_by_name"`
+	Status        string     `json:"status"`
+	EmailStatus   string     `json:"email_status"`
+	SentAt        *time.Time `json:"sent_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	UsedAt        *time.Time `json:"used_at"`
+	RevokedAt     *time.Time `json:"revoked_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+// InviteDetails is what the holder of an invite link may see before accepting.
+type InviteDetails struct {
+	Email         string    `json:"email"`
+	Role          Role      `json:"role"`
+	CanPublish    bool      `json:"can_publish"`
+	InvitedByName string    `json:"invited_by_name"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	State         string    `json:"state"`
+}
+
+// InviteInput is a new invite. Nil fields take their defaults: Can publish
+// on, 7 days and an emailed link.
+type InviteInput struct {
+	Email         string
+	Role          string
+	CanPublish    *bool
+	Note          string
+	ExpiresInDays *int
+	SendEmail     *bool
+}
+
+// InviteCounts are the numbers on the People and Invites tabs.
+type InviteCounts struct {
+	People  int64 `json:"people"`
+	Invites int64 `json:"invites"`
+}
+
+// AcceptInput is what an invitee fills in to create their account.
+type AcceptInput struct {
+	Token    string
+	Name     string
+	Password string
+	Language string
+}
+
+const inviteStatusSQL = `CASE WHEN i.used_at IS NOT NULL THEN 'used' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+	WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END`
+
+const inviteCols = `i.id, i.email, i.role, i.can_publish, i.note, i.invited_by, COALESCE(u.name, ''), ` + inviteStatusSQL + `,
+	i.email_status, i.last_sent_at, i.expires_at, i.used_at, i.revoked_at, i.created_at`
+
+const inviteFrom = ` FROM user_invites i LEFT JOIN users u ON u.id = i.invited_by`
+
+func scanInvite(row pgx.Row) (Invite, error) {
+	var inv Invite
+	var role string
+	err := row.Scan(&inv.ID, &inv.Email, &role, &inv.CanPublish, &inv.Note, &inv.InvitedBy, &inv.InvitedByName,
+		&inv.Status, &inv.EmailStatus, &inv.SentAt, &inv.ExpiresAt, &inv.UsedAt, &inv.RevokedAt, &inv.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Invite{}, ErrNotFound
+	}
+	inv.Role = Role(role)
+	return inv, err
+}
+
+// InviteLink is the accept page URL for token. The token sits in the fragment
+// so it never reaches a server log.
+func InviteLink(adminURL, token string) string {
+	return strings.TrimRight(adminURL, "/") + "/accept-invite#token=" + token
+}
+
+func inviteDays(days *int) (int, error) {
+	if days == nil {
+		return defaultInviteDays, nil
+	}
+	if *days < 1 || *days > maxInviteDays {
+		return 0, ValidationError{Msg: fmt.Sprintf("expires_in_days must be between 1 and %d", maxInviteDays), Field: "expires_in_days"}
+	}
+	return *days, nil
+}
+
+func validatePublishing(role Role, canPublish *bool) error {
+	switch {
+	case canPublish == nil:
+		return nil
+	case *canPublish && role == RoleContributor:
+		return ValidationError{Msg: "contributors cannot publish; make them an author to let them publish", Field: "can_publish"}
+	case !*canPublish && role == RoleAdministrator:
+		return ValidationError{Msg: "administrators can always publish", Field: "can_publish"}
+	}
+	return nil
+}
+
+// CreateInvite records an invite from inviter. With SendEmail (the default) a
+// mail job issues and emails the link, and the returned link is empty;
+// without it the link is issued here and returned once. It returns
+// ErrInviteExists when the email has a pending invite or an account, and
+// ErrEmailDeliveryUnavailable when the email cannot be sent.
+func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteInput) (Invite, string, error) {
+	email := normalizeEmail(in.Email)
+	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email || len(email) > 320 {
+		return Invite{}, "", ValidationError{Msg: "email must be a valid email address", Field: "email"}
+	}
+	role, err := ParseRole(in.Role)
+	if err != nil {
+		return Invite{}, "", err
+	}
+	if err := validatePublishing(role, in.CanPublish); err != nil {
+		return Invite{}, "", err
+	}
+	canPublish := in.CanPublish == nil || *in.CanPublish
+	note := strings.TrimSpace(in.Note)
+	if utf8.RuneCountInString(note) > maxInviteNote {
+		return Invite{}, "", ValidationError{Msg: fmt.Sprintf("note must be at most %d characters", maxInviteNote), Field: "note"}
+	}
+	days, err := inviteDays(in.ExpiresInDays)
+	if err != nil {
+		return Invite{}, "", err
+	}
+	send := in.SendEmail == nil || *in.SendEmail
+	if send && s.emailJobs == nil {
+		return Invite{}, "", ErrEmailDeliveryUnavailable
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Invite{}, "", err
+	}
+	var token string
+	var tokenHash []byte
+	status := "queued"
+	if !send {
+		status = "not_sent"
+		if token, err = randomHex(); err != nil {
+			return Invite{}, "", err
+		}
+		h := HashToken(token)
+		tokenHash = h[:]
+	}
+	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
+		// The share lock waits out a deactivation or delete in flight, so an
+		// invite cannot slip in after that revoked the inviter's invites.
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, inviter).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Invite{}, ErrInvalidToken
+		}
+		if err != nil {
+			return Invite{}, err
+		}
+		var taken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, email).Scan(&taken); err != nil {
+			return Invite{}, err
+		}
+		if taken {
+			return Invite{}, ErrInviteExists
+		}
+		// An expired invite still holds the open-email index; a new invite replaces it.
+		if _, err := tx.Exec(ctx, `DELETE FROM user_invites
+			WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at <= now()`, email); err != nil {
+			return Invite{}, err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO user_invites
+			(id, email, role, can_publish, note, invited_by, token_hash, expires_at, email_status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9)`,
+			id, email, string(role), canPublish, note, inviter, tokenHash, days, status)
+		if db.IsUniqueViolation(err) {
+			return Invite{}, ErrInviteExists
+		}
+		if err != nil {
+			return Invite{}, err
+		}
+		if send {
+			if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id, Generation: 1}, nil); err != nil {
+				return Invite{}, err
+			}
+		}
+		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
+	})
+	if err != nil {
+		return Invite{}, "", err
+	}
+	if token == "" {
+		return inv, "", nil
+	}
+	return inv, InviteLink(s.AdminURL, token), nil
+}
+
+// ListInvites returns invites newest first, how many there are in all, and
+// the tab counts: active users and pending invites.
+func (s *Store) ListInvites(ctx context.Context, limit, offset int) ([]Invite, int64, InviteCounts, error) {
+	var total int64
+	var counts InviteCounts
+	if err := s.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM user_invites),
+		(SELECT count(*) FROM users WHERE deactivated_at IS NULL),
+		(SELECT count(*) FROM user_invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now())`).
+		Scan(&total, &counts.People, &counts.Invites); err != nil {
+		return nil, 0, InviteCounts{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+inviteCols+inviteFrom+`
+		ORDER BY i.created_at DESC, i.id LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, 0, InviteCounts{}, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invite, error) { return scanInvite(row) })
+	if err != nil {
+		return nil, 0, InviteCounts{}, err
+	}
+	return list, total, counts, nil
+}
+
+// ResendInvite replaces the invite's link with one the mail job emails, and
+// gives it a new expiry of days (7 when nil). The previous link stops working
+// at once. It returns ErrInviteClosed for a used or revoked invite.
+func (s *Store) ResendInvite(ctx context.Context, id uuid.UUID, days *int) (Invite, error) {
+	n, err := inviteDays(days)
+	if err != nil {
+		return Invite{}, err
+	}
+	if s.emailJobs == nil {
+		return Invite{}, ErrEmailDeliveryUnavailable
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
+		gen, err := reopenInvite(ctx, tx, id, nil, n, "queued")
+		if err != nil {
+			return Invite{}, err
+		}
+		if _, err := s.emailJobs.InsertTx(ctx, tx, InviteMailArgs{InviteID: id, Generation: gen}, nil); err != nil {
+			return Invite{}, err
+		}
+		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
+	})
+}
+
+// NewInviteLink replaces the invite's link with a new one that is returned
+// instead of emailed, with a new expiry of days (7 when nil). The previous
+// link stops working, and a resend still waiting in the queue sends nothing.
+func (s *Store) NewInviteLink(ctx context.Context, id uuid.UUID, days *int) (Invite, string, error) {
+	n, err := inviteDays(days)
+	if err != nil {
+		return Invite{}, "", err
+	}
+	token, err := randomHex()
+	if err != nil {
+		return Invite{}, "", err
+	}
+	hash := HashToken(token)
+	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
+		if _, err := reopenInvite(ctx, tx, id, hash[:], n, "not_sent"); err != nil {
+			return Invite{}, err
+		}
+		return scanInvite(tx.QueryRow(ctx, `SELECT `+inviteCols+inviteFrom+` WHERE i.id = $1`, id))
+	})
+	if err != nil {
+		return Invite{}, "", err
+	}
+	return inv, InviteLink(s.AdminURL, token), nil
+}
+
+// reopenInvite replaces the token hash, expiry and email status of an invite
+// that is neither used nor revoked, and returns its new email generation. A
+// nil hash leaves the invite without a live link until the mail job issues
+// one. The new generation retires every mail job queued before it, so a slow
+// old job can neither send nor mark the invite failed.
+func reopenInvite(ctx context.Context, tx pgx.Tx, id uuid.UUID, hash []byte, days int, emailStatus string) (int64, error) {
+	var gen int64
+	err := tx.QueryRow(ctx, `UPDATE user_invites SET token_hash = $2, expires_at = now() + make_interval(days => $3),
+		email_status = $4, email_generation = email_generation + 1
+		WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING email_generation`, id, hash, days, emailStatus).Scan(&gen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, closedOrMissing(ctx, tx, id)
+	}
+	return gen, err
+}
+
+func closedOrMissing(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_invites WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrInviteClosed
+	}
+	return ErrNotFound
+}
+
+// RevokeInvite stops the invite's link from working. It returns
+// ErrInviteClosed when the invite was already used or revoked.
+func (s *Store) RevokeInvite(ctx context.Context, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
+			WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			return nil
+		}
+		return closedOrMissing(ctx, tx, id)
+	})
+}
+
+// LookupInvite returns the invite a link's token belongs to. It returns
+// ErrNotFound for an unknown or replaced token and InviteGoneError for an
+// invite that is expired, used or revoked.
+func (s *Store) LookupInvite(ctx context.Context, token string) (InviteDetails, error) {
+	if !validHex64(token) {
+		return InviteDetails{}, ErrNotFound
+	}
+	hash := HashToken(token)
+	var d InviteDetails
+	var role string
+	var stored []byte
+	err := s.pool.QueryRow(ctx, `SELECT i.token_hash, i.email, i.role, i.can_publish, COALESCE(u.name, ''), i.expires_at, `+inviteStatusSQL+
+		inviteFrom+` WHERE i.token_hash = $1`, hash[:]).
+		Scan(&stored, &d.Email, &role, &d.CanPublish, &d.InvitedByName, &d.ExpiresAt, &d.State)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InviteDetails{}, ErrNotFound
+	}
+	if err != nil {
+		return InviteDetails{}, err
+	}
+	// The index finds the row; the token is accepted only by a constant-time
+	// comparison, as in ResolveToken.
+	if constantTimeCompare(stored, hash[:]) != 1 {
+		return InviteDetails{}, ErrNotFound
+	}
+	d.Role = Role(role)
+	if d.State != InvitePending {
+		return InviteDetails{}, InviteGoneError{State: d.State}
+	}
+	return d, nil
+}
+
+// AcceptInvite creates the invitee's account with the invite's email, role
+// and Can publish, and marks the invite used, in one transaction. The
+// password must meet the password policy, breach check included. Errors are
+// those of LookupInvite, a ValidationError, or ErrConflict when an account
+// with the email appeared since the invite was sent.
+func (s *Store) AcceptInvite(ctx context.Context, in AcceptInput) (User, error) {
+	inv, err := s.LookupInvite(ctx, in.Token)
+	if err != nil {
+		return User{}, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > maxNameBytes {
+		return User{}, ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
+	}
+	lang := strings.TrimSpace(in.Language)
+	if lang != "" && (len(lang) > 35 || !adminLocaleRe.MatchString(lang)) {
+		return User{}, ValidationError{Msg: "language must be a language tag such as en or he", Field: "language"}
+	}
+	if err := s.validateNewPassword(ctx, in.Password, PasswordOwner{Name: name, Email: inv.Email}); err != nil {
+		return User{}, err
+	}
+	hashed, err := hashPassword(in.Password)
+	if err != nil {
+		return User{}, err
+	}
+	hash := HashToken(in.Token)
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
+		var inviteID uuid.UUID
+		var email, role, state string
+		var canPublish bool
+		var stored []byte
+		err := tx.QueryRow(ctx, `SELECT i.token_hash, i.id, i.email, i.role, i.can_publish, `+inviteStatusSQL+`
+			FROM user_invites i WHERE i.token_hash = $1 FOR UPDATE`, hash[:]).Scan(&stored, &inviteID, &email, &role, &canPublish, &state)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNotFound
+		}
+		if err != nil {
+			return User{}, err
+		}
+		if constantTimeCompare(stored, hash[:]) != 1 {
+			return User{}, ErrNotFound
+		}
+		if state != InvitePending {
+			return User{}, InviteGoneError{State: state}
+		}
+		id, err := db.NewID()
+		if err != nil {
+			return User{}, err
+		}
+		u, err := scanUser(tx.QueryRow(ctx, `INSERT INTO users (id, email, name, role, can_publish, password_hash, password_changed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING `+userCols, id, email, name, role, canPublish, hashed))
+		if err != nil {
+			return User{}, mapErr(err)
+		}
+		if lang != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO user_preferences (user_id, admin_locale) VALUES ($1, $2)`, id, lang); err != nil {
+				return User{}, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE user_invites SET used_at = now(), used_by = $2 WHERE id = $1`, inviteID, id); err != nil {
+			return User{}, err
+		}
+		return u, nil
+	})
+}
+
+// InviteMailArgs emails a new link for one invite. It holds no token: the
+// worker issues one when it sends. Generation is the invite's
+// email_generation when the job was queued; once a resend or a copied link
+// moves the invite on, the job does nothing.
+type InviteMailArgs struct {
+	InviteID   uuid.UUID `json:"invite_id"`
+	Generation int64     `json:"generation"`
+}
+
+func (InviteMailArgs) Kind() string { return "invite_mail" }
+
+// Five attempts span about six minutes of River's backoff, so a failed
+// invitation shows as failed while the administrator is still on the page.
+func (InviteMailArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 5}
+}
+
+type InviteWorker struct {
+	river.WorkerDefaults[InviteMailArgs]
+	pool     *pgxpool.Pool
+	mailer   Mailer
+	adminURL string
+}
+
+// NewInviteWorker sends invitations through mailer, with links to adminURL's
+// accept-invite page.
+func NewInviteWorker(pool *pgxpool.Pool, mailer Mailer, adminURL string) *InviteWorker {
+	return &InviteWorker{pool: pool, mailer: mailer, adminURL: adminURL}
+}
+
+func (w *InviteWorker) Work(ctx context.Context, job *river.Job[InviteMailArgs]) error {
+	err := w.send(ctx, job.Args)
+	if err == nil || job.Attempt < job.MaxAttempts {
+		return err
+	}
+	if _, uerr := w.pool.Exec(ctx, `UPDATE user_invites SET email_status = 'failed'
+		WHERE id = $1 AND email_generation = $2 AND email_status = 'queued'`, job.Args.InviteID, job.Args.Generation); uerr != nil {
+		slog.ErrorContext(ctx, "record invite email failure", "event", "auth.invite_mail_status_failed",
+			"invite_id", job.Args.InviteID, "err", uerr)
+	}
+	return err
+}
+
+func (w *InviteWorker) send(ctx context.Context, args InviteMailArgs) error {
+	id := args.InviteID
+	token, err := randomHex()
+	if err != nil {
+		return err
+	}
+	hash := HashToken(token)
+	var email, role, note, inviter string
+	var expiresAt time.Time
+	// Each attempt issues a fresh token, so the plaintext is never stored and
+	// a retry replaces the link an earlier attempt may have sent. Only a
+	// queued invite of this job's generation is sent: a resend or a link
+	// issued by hand since then, a revoke or a use leaves nothing to send.
+	err = w.pool.QueryRow(ctx, `UPDATE user_invites i SET token_hash = $2
+		WHERE i.id = $1 AND i.email_generation = $3 AND i.email_status = 'queued'
+			AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
+		RETURNING i.email, i.role, i.note,
+			COALESCE((SELECT u.name FROM users u WHERE u.id = i.invited_by), ''), i.expires_at`, id, hash[:], args.Generation).
+		Scan(&email, &role, &note, &inviter, &expiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	who := inviter
+	if who == "" {
+		who = "An administrator"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s invited you to join the site's admin as %s %s.\n\n", who, article(role), role)
+	if note != "" {
+		fmt.Fprintf(&b, "%s\n\n", note)
+	}
+	fmt.Fprintf(&b, "Set your name and password here:\n\n%s\n\n", InviteLink(w.adminURL, token))
+	fmt.Fprintf(&b, "The link works once and expires on %s.\n", expiresAt.UTC().Format("2 January 2006 at 15:04 UTC"))
+	if err := w.mailer.Send(ctx, Mail{To: email, Subject: "You are invited to join the admin", Text: b.String()}); err != nil {
+		return err
+	}
+	_, err = w.pool.Exec(ctx, `UPDATE user_invites SET email_status = 'sent', last_sent_at = now()
+		WHERE id = $1 AND token_hash = $2`, id, hash[:])
+	return err
+}
+
+func article(role string) string {
+	if role == string(RoleAdministrator) || role == string(RoleEditor) || role == string(RoleAuthor) {
+		return "an"
+	}
+	return "a"
+}

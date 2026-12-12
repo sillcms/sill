@@ -82,6 +82,7 @@ GET /api/v1/admin/deploys 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/tokens 2
 GET /api/v1/admin/users/:id/tokens 2
+GET /api/v1/admin/invites 2
 GET /api/v1/admin/oauth/grants 2
 GET /api/v1/admin/tokens 2
 GET /api/v1/admin/counts 2
@@ -115,6 +116,8 @@ POST /api/v1/admin/session 1
 POST /api/v1/admin/session/two-factor 1
 POST /api/v1/admin/password-reset/request 1
 POST /api/v1/admin/password-reset 1
+POST /api/v1/admin/invite/lookup 1
+POST /api/v1/admin/invite/accept 1
 POST /api/v1/admin/email-change/confirm 1
 POST /api/v1/admin/security/two-factor 1
 POST /api/v1/admin/security/two-factor/verify 1
@@ -166,6 +169,9 @@ POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 2
 POST /api/v1/admin/users/:id/password-reset 2
+POST /api/v1/admin/invites 2
+POST /api/v1/admin/invites/:id/resend 2
+POST /api/v1/admin/invites/:id/link 2
 POST /api/v1/admin/tokens 3
 POST /api/v1/admin/tokens/:id/rotate 3
 PUT / 2
@@ -218,6 +224,7 @@ DELETE /api/v1/admin/entries/:id/assignees/:userId 2
 DELETE /api/v1/admin/entries/:id 2
 DELETE /api/v1/admin/users/:id 2
 DELETE /api/v1/admin/users/:id/tokens 2
+DELETE /api/v1/admin/invites/:id 2
 DELETE /api/v1/admin/oauth/grants/:clientID 2
 DELETE /api/v1/admin/tokens/:id 2
 CONNECT / 2

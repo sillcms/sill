@@ -245,7 +245,9 @@ func (s *Store) DeactivateUser(ctx context.Context, id uuid.UUID) (DirectoryUser
 			access AS (DELETE FROM oauth_access_tokens WHERE user_id = $1),
 			refresh AS (DELETE FROM oauth_refresh_tokens WHERE user_id = $1),
 			codes AS (DELETE FROM oauth_authorization_codes WHERE user_id = $1),
-			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1)
+			resets AS (DELETE FROM password_reset_tokens WHERE user_id = $1),
+			invites AS (UPDATE user_invites SET revoked_at = now()
+				WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL)
 			UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
 			WHERE id = $1`, id); err != nil {
 			return DirectoryUser{}, err
