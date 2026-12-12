@@ -275,7 +275,7 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 			return Review{}, err
 		}
 		submitter := u != nil && l.submittedBy != nil && *l.submittedBy == u.ID
-		if !auth.CanAccessEntry(u, l.authorID) || !(submitter || u.Has(auth.CapEntriesEditAny)) {
+		if !auth.CanAccessEntry(u, l.authorID) || (!submitter && !u.Has(auth.CapEntriesEditAny)) {
 			return Review{}, ErrForbidden
 		}
 		if !l.open() {
