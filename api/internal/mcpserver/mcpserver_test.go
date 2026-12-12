@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"gocms/api/internal/auth"
@@ -99,6 +100,7 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 type mcpTestServer struct {
 	url      string
+	pool     *pgxpool.Pool
 	auth     *auth.Store
 	entries  *content.Store
 	notifier *testdb.Notifier
@@ -125,7 +127,7 @@ func newMCPTestServer(t *testing.T) mcpTestServer {
 	})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return mcpTestServer{url: server.URL, auth: authStore, entries: entryStore, notifier: notifier}
+	return mcpTestServer{url: server.URL, pool: pool, auth: authStore, entries: entryStore, notifier: notifier}
 }
 
 func (s mcpTestServer) connect(t *testing.T, token string) *mcp.ClientSession {
@@ -315,5 +317,27 @@ func TestBodiesUpToTheAdminLimitAreAccepted(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200 for a body under the configured limit", resp.StatusCode)
+	}
+}
+
+// Writes through MCP record the token's user as the deploy actor, including
+// tools whose stores take no user, such as delete_redirect.
+func TestWritesRecordTheTokenUserAsDeployActor(t *testing.T) {
+	server := newMCPTestServer(t)
+	token, admin := createToken(t, server.auth, auth.RoleAdministrator)
+	session := server.connect(t, token)
+
+	saved := toolData[redirects.Redirect](t, callTool(t, session, "create_redirect", map[string]any{
+		"source_path": "/" + uniqueSlug("mcp-actor"), "target": "/landing", "status": 301,
+	}))
+	if res := callTool(t, session, "delete_redirect", map[string]any{"id": saved.ID.String()}); res.IsError {
+		t.Fatalf("delete_redirect: %s", toolText(t, res))
+	}
+	var credited int
+	if err := server.pool.QueryRow(t.Context(), `SELECT count(*) FROM pending_publish_changes WHERE actor_id = $1`, admin.ID).Scan(&credited); err != nil {
+		t.Fatal(err)
+	}
+	if credited != 2 {
+		t.Fatalf("%d pending changes credited to the token user, want 2 (create and delete)", credited)
 	}
 }

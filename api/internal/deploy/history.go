@@ -98,9 +98,13 @@ func countSummary(n int) string {
 }
 
 // RecordChangeTx records c for the next deploy run inside the writing
-// transaction. A write records its tags first and its change second, the order
-// the worker locks the two tables in, so the two cannot deadlock.
+// transaction. It first key-share locks the purge_generation_state row, the
+// first lock in the order lockPendingTx documents; the lock does not block
+// other writes, only a worker draining or restoring pending work.
 func RecordChangeTx(ctx context.Context, tx pgx.Tx, c Change) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM purge_generation_state WHERE id = true FOR KEY SHARE`); err != nil {
+		return fmt.Errorf("record publish change: %w", err)
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary) VALUES ($1, $2, $3)`,
 		c.Kind, c.ActorID, c.Summary)
 	if err != nil {
@@ -160,9 +164,12 @@ func drainChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
 
 // restoreChangesTx puts drained changes back after a failed run, keeping
 // their times, so the retry is recorded with the same kind, actor and summary.
+// An actor deleted since the drain is restored as NULL, as ON DELETE SET NULL
+// would have left it.
 func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) error {
 	for _, c := range changes {
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, created_at) VALUES ($1, $2, $3, $4)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, created_at)
+			VALUES ($1, (SELECT id FROM users WHERE id = $2), $3, $4)`,
 			c.Kind, c.ActorID, c.Summary, c.at); err != nil {
 			return fmt.Errorf("restore publish changes: %w", err)
 		}

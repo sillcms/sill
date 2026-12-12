@@ -333,13 +333,28 @@ type payloadChange struct {
 // before recording an outcome.
 const interruptedReason = "The run stopped before it finished; a later run took over its changes."
 
+// pendingLockTimeout bounds how long the worker waits for the pending-work
+// locks, so a slow writer fails the attempt for River to retry instead of
+// stalling the worker. Tests shorten it.
+var pendingLockTimeout = "10s"
+
 // lockPendingTx locks the pending tags and changes against writes until tx
-// ends, so no write lands between draining one table and the other. Writes
-// record tags first, then their change; locking in the same order cannot
-// deadlock with them.
+// ends, so no write lands between draining one table and the other.
+//
+// Every transaction takes these locks in one order: the purge_generation_state
+// row, then pending_publish_tags, then pending_publish_changes. A write bumps
+// or key-share locks the row (RecordTagsTx, RecordChangeTx) before it touches
+// either table, and the worker locks the row FOR UPDATE before the tables, so
+// a worker restoring tags (which bumps the row) never waits on a write that
+// waits on it.
 func lockPendingTx(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `LOCK TABLE pending_publish_tags, pending_publish_changes IN SHARE ROW EXCLUSIVE MODE`)
-	if err != nil {
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, pendingLockTimeout); err != nil {
+		return fmt.Errorf("lock pending publish work: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM purge_generation_state WHERE id = true FOR UPDATE`); err != nil {
+		return fmt.Errorf("lock pending publish work: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE pending_publish_tags, pending_publish_changes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return fmt.Errorf("lock pending publish work: %w", err)
 	}
 	return nil

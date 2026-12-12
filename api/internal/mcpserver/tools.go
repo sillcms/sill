@@ -10,6 +10,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
@@ -425,8 +426,12 @@ func addTool[In, Out any](server *mcp.Server, tools *[]toolMetadata, name, descr
 		Annotations:  annotations,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, toolOutput[Out], error) {
 		if annotations == nil || !annotations.ReadOnlyHint {
-			if u, err := userFromRequest(req); err == nil && u.ReadOnly {
-				return nil, toolOutput[Out]{}, safeToolError(ctx, name, errForbidden)
+			if u, err := userFromRequest(req); err == nil {
+				if u.ReadOnly {
+					return nil, toolOutput[Out]{}, safeToolError(ctx, name, errForbidden)
+				}
+				// The token's user is the actor of any deploy change the write records.
+				ctx = deploy.WithActor(ctx, u.ID)
 			}
 		}
 		out, err := handler(ctx, req, in)
