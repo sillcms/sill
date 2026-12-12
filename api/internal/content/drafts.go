@@ -247,6 +247,9 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if !approved && !override {
 			return Entry{}, ErrApprovalRequired
 		}
+		if err := applyDraftTermsTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		}
 		d, ok, err := takeDraftTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
@@ -309,6 +312,9 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 // content as a revision. It is used when the entry stops being public, after
 // which edits go to the entry directly.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
+	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
+		return Entry{}, err
+	}
 	d, ok, err := takeDraftTx(ctx, tx, e.ID)
 	if err != nil || !ok {
 		return e, err

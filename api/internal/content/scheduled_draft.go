@@ -163,6 +163,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			if err := s.saveRevisionTx(ctx, tx, before, d.in, scheduler); err != nil {
 				return Entry{}, err
 			}
+			if err := applyDraftTermsTx(ctx, tx, id); err != nil {
+				return Entry{}, err
+			}
 			if _, ok, err := takeDraftTx(ctx, tx, id); err != nil {
 				return Entry{}, err
 			} else if !ok {

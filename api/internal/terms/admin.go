@@ -176,10 +176,11 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 	if err != nil {
 		return err
 	}
-	// entry_terms loses the rows by cascade, so an approval of each entry's
-	// old term set must stop counting, as for a merge.
+	// entry_terms and entry_draft_terms lose the rows by cascade, so an
+	// approval of each entry's old term set must stop counting, as for a merge.
 	if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1
-		WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1))`, ids); err != nil {
+		WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
+			UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1))`, ids); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
