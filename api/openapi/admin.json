@@ -12718,11 +12718,11 @@
           "reviewer_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Admin list reads only, present when the entry has an assigned reviewer."
+            "description": "Admin list reads and the admin entry detail, present when the entry has an assigned reviewer."
           },
           "reviewer_name": {
             "type": "string",
-            "description": "Admin list reads only, the assigned reviewer's display name."
+            "description": "Admin list reads and the admin entry detail, the assigned reviewer's display name."
           },
           "due_at": {
             "type": "string",
@@ -12742,6 +12742,19 @@
             "type": "integer",
             "minimum": 0,
             "description": "Admin reads of one entry only (GET /entries/{id} and the entry a create or save returns): counts changes to the entry's terms. A reviewer sends it to approve as expected_terms_version."
+          },
+          "review_submitted_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Admin entry detail only, present while a review round is open: the user who sent the entry for review."
+          },
+          "can_decide_review": {
+            "type": "boolean",
+            "description": "Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live; approving also needs expected_version and expected_terms_version to match the entry."
+          },
+          "can_withdraw_review": {
+            "type": "boolean",
+            "description": "Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs."
           },
           "tags": {
             "type": "array",

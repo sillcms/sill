@@ -100,8 +100,9 @@ func reviewNote(note string) (string, error) {
 	return note, nil
 }
 
-// reviewLock is an entry and its review round, read with the entry row share
-// locked and the review row, when there is one, locked for update.
+// reviewLock is an entry and its review round. lockReviewTx reads it with the
+// entry row share locked and the review row, when there is one, locked for
+// update; WithReview reads it unlocked.
 type reviewLock struct {
 	authorID     *uuid.UUID
 	status       string
@@ -152,6 +153,27 @@ func (l reviewLock) mayDecide(u *auth.User, edited bool) bool {
 		return *l.reviewerID == u.ID
 	}
 	return u.Has(auth.CapEntriesEditAny)
+}
+
+// canDecide is the permission check decideReview runs: u may edit the entry
+// and may decide its round, and edited, whether u edited the entry since it
+// last went live, is false.
+func (l reviewLock) canDecide(u *auth.User, edited bool) bool {
+	return auth.CanEditEntry(u, l.authorID, l.status) && l.mayDecide(u, edited)
+}
+
+// awaitingDecision reports whether the round can be approved or sent back
+// now: it is open and changes have not already been requested.
+func (l reviewLock) awaitingDecision() bool {
+	return l.open() && l.state != ReviewChangesRequested
+}
+
+// canWithdraw is the permission check WithdrawReview runs: the user who
+// submitted the round, while they can still reach the entry, or one who may
+// edit any entry.
+func (l reviewLock) canWithdraw(u *auth.User) bool {
+	submitter := u != nil && l.submittedBy != nil && *l.submittedBy == u.ID
+	return auth.CanAccessEntry(u, l.authorID) && (submitter || u.Has(auth.CapEntriesEditAny))
 }
 
 func reviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (Review, error) {
@@ -238,9 +260,6 @@ func (s *Store) ApproveReview(ctx context.Context, entryID uuid.UUID, expectedVe
 		return Review{}, ValidationError{Msg: "expected_terms_version is required", Field: "expected_terms_version"}
 	}
 	return s.decideReview(ctx, entryID, u, func(tx pgx.Tx, l reviewLock) error {
-		if l.state == ReviewChangesRequested {
-			return ErrNotInReview
-		}
 		if expectedVersion != l.version || *expectedTermsVersion != l.termsVersion {
 			return StaleVersionError{Current: l.version}
 		}
@@ -262,9 +281,6 @@ func (s *Store) RequestChanges(ctx context.Context, entryID uuid.UUID, note stri
 		return Review{}, ValidationError{Msg: "note is required", Field: "note"}
 	}
 	return s.decideReview(ctx, entryID, u, func(tx pgx.Tx, l reviewLock) error {
-		if l.state == ReviewChangesRequested {
-			return ErrNotInReview
-		}
 		_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'changes_requested', approved_version = NULL,
 			approved_terms_version = NULL, decided_by = $2, decided_at = now(), note = $3, updated_at = now() WHERE entry_id = $1`, entryID, u.ID, note)
 		return err
@@ -284,10 +300,10 @@ func (s *Store) decideReview(ctx context.Context, entryID uuid.UUID, u *auth.Use
 				return Review{}, err
 			}
 		}
-		if !auth.CanEditEntry(u, l.authorID, l.status) || !l.mayDecide(u, edited) {
+		if !l.canDecide(u, edited) {
 			return Review{}, ErrForbidden
 		}
-		if !l.open() {
+		if !l.awaitingDecision() {
 			return Review{}, ErrNotInReview
 		}
 		if err := apply(tx, l); err != nil {
@@ -306,8 +322,7 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 		if err != nil {
 			return Review{}, err
 		}
-		submitter := u != nil && l.submittedBy != nil && *l.submittedBy == u.ID
-		if !auth.CanAccessEntry(u, l.authorID) || (!submitter && !u.Has(auth.CapEntriesEditAny)) {
+		if !l.canWithdraw(u) {
 			return Review{}, ErrForbidden
 		}
 		if !l.open() {
@@ -318,6 +333,63 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 		}
 		return reviewTx(ctx, tx, entryID)
 	})
+}
+
+// WithReview adds the entry's review state, reviewer, who submitted its open
+// review round, and whether u may decide or withdraw that round now, for the
+// admin entry detail. One statement reads them all, so they agree with each
+// other. A flag is true only when the matching review route would accept u's
+// credential and its store check would pass. session reports whether u signed
+// in with a browser session, which approving needs.
+func (s *Store) WithReview(ctx context.Context, e Entry, u *auth.User, session bool) (Entry, error) {
+	var l reviewLock
+	var state, note *string
+	var approved *int
+	var termsCurrent, edited bool
+	var userID *uuid.UUID
+	if u != nil {
+		userID = &u.ID
+	}
+	err := s.pool.QueryRow(ctx, `SELECT e.author_id, e.status, e.version, r.state, r.approved_version,
+			r.approved_terms_version IS NOT DISTINCT FROM e.terms_version, r.note, r.submitted_by, a.reviewer_id, rv.name,
+			EXISTS (SELECT 1 FROM entry_review_editors ed WHERE ed.entry_id = e.id AND ed.user_id = $2)
+		FROM entries e
+		LEFT JOIN entry_reviews r ON r.entry_id = e.id
+		LEFT JOIN entry_assignments a ON a.entry_id = e.id
+		LEFT JOIN users rv ON rv.id = a.reviewer_id
+		WHERE e.id = $1`, e.ID, userID).
+		Scan(&l.authorID, &l.status, &l.version, &state, &approved, &termsCurrent, &note,
+			&l.submittedBy, &l.reviewerID, &e.ReviewerName, &edited)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Entry{}, ErrNotFound
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	if state != nil {
+		l.state = *state
+	}
+	e.ReviewState, e.ReviewNote = reviewState(l.state, approved, e.Version, termsCurrent), ""
+	if note != nil {
+		e.ReviewNote = *note
+	}
+	e.ReviewerID = l.reviewerID
+	e.ReviewSubmittedBy = nil
+	if l.open() {
+		e.ReviewSubmittedBy = l.submittedBy
+	}
+	routes := reviewRoutesAllow(u)
+	decide := routes && session && l.canDecide(u, edited) && l.awaitingDecision()
+	withdraw := routes && l.canWithdraw(u) && l.open()
+	e.CanDecideReview, e.CanWithdrawReview = &decide, &withdraw
+	return e, nil
+}
+
+// reviewRoutesAllow reports whether u's credential passes the guards in front
+// of the decide and withdraw routes: a token with write access and
+// entries:edit_own within its scopes.
+func reviewRoutesAllow(u *auth.User) bool {
+	return u != nil && !u.ReadOnly && u.Has(auth.CapEntriesEditOwn)
 }
 
 // endReviewTx returns an open review round to draft, recording by as who

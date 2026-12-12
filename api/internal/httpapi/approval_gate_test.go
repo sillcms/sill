@@ -705,3 +705,39 @@ func TestBulkAddTagOutdatesApproval(t *testing.T) {
 		t.Fatalf("publish an entry that already had the tag: %d %s", status, raw)
 	}
 }
+
+// TestCanDecideReviewFollowsApprovalGate checks the detail flag against
+// approve under the rules from https://github.com/sillcms/sill/issues/364: a
+// reviewer who edited the entry since it last went live gets false and a 403,
+// and one who did not gets true and approves with the versions the detail
+// reports.
+func TestCanDecideReviewFollowsApprovalGate(t *testing.T) {
+	f := newGateFixture(t)
+	for _, tc := range []struct {
+		name   string
+		edited bool
+		want   bool
+	}{
+		{"reviewer who edited the entry", true, false},
+		{"reviewer who did not edit it", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := f.draftPost(t, f.author)
+			if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+				t.Fatalf("submit: %d %s", status, raw)
+			}
+			if tc.edited {
+				f.saveTitle(t, e, f.editor, "Reviewer's own edit")
+			}
+			got := f.entryAs(t, e.ID, f.editor)
+			if got.CanDecideReview == nil || got.TermsVersion == nil {
+				t.Fatalf("can_decide_review %v, terms_version %v; want both present", got.CanDecideReview, got.TermsVersion)
+			}
+			status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor,
+				map[string]any{"expected_version": got.Version, "expected_terms_version": *got.TermsVersion})
+			if *got.CanDecideReview != tc.want || (status == http.StatusOK) != tc.want {
+				t.Errorf("can_decide_review %v, approve %d %s; want both %v", *got.CanDecideReview, status, raw, tc.want)
+			}
+		})
+	}
+}

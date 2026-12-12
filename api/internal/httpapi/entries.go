@@ -188,6 +188,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		_, noSession := sessionCookieUser(c)
+		e, err = d.Store.WithReview(c.Context(), e, u, noSession == nil)
+		if err != nil {
+			return err
+		}
 		return entryWithETag(c, e)
 	})
 	adm.Get("/entries/:id/translations", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
