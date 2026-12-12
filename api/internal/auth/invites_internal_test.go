@@ -76,6 +76,56 @@ func TestDeactivatingAUserRevokesTheirPendingInvites(t *testing.T) {
 	}
 }
 
+func TestDeletingAUserRevokesTheirPendingInvites(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	ctx := t.Context()
+	if _, err := store.CreateUser(ctx, "del-keeper@example.test", "Keeper", RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	leaver, err := store.CreateUser(ctx, "del-leaver@example.test", "Leaver", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := copiedInvite(t, store, leaver.ID, "invited-by-deleted@example.test")
+	if err := store.DeleteUser(ctx, leaver.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	var gone InviteGoneError
+	if _, err := store.LookupInvite(ctx, token); !errors.As(err, &gone) || gone.State != "revoked" {
+		t.Fatalf("lookup after the inviter was deleted = %v, want revoked", err)
+	}
+	if _, err := store.AcceptInvite(ctx, AcceptInput{Token: token, Name: "Late", Password: "a strong passphrase 42"}); !errors.As(err, &gone) {
+		t.Fatalf("accept after the inviter was deleted = %v, want gone", err)
+	}
+}
+
+func TestADeactivatedInviterCannotCreateAnInvite(t *testing.T) {
+	store := NewStore(testdb.Open(t))
+	ctx := t.Context()
+	if _, err := store.CreateUser(ctx, "gate-keeper@example.test", "Keeper", RoleAdministrator); err != nil {
+		t.Fatal(err)
+	}
+	leaver, err := store.CreateUser(ctx, "gate-leaver@example.test", "Leaver", RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeactivateUser(ctx, leaver.ID); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	off := false
+	in := InviteInput{Email: "after-deactivation@example.test", Role: "editor", SendEmail: &off}
+	if _, _, err := store.CreateInvite(ctx, leaver.ID, in); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("create by a deactivated inviter = %v, want ErrInvalidToken", err)
+	}
+	if _, _, err := store.CreateInvite(ctx, uuid.New(), in); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("create by a deleted inviter = %v, want ErrInvalidToken", err)
+	}
+	var n int
+	if err := store.pool.QueryRow(ctx, `SELECT count(*) FROM user_invites WHERE email = $1`, in.Email).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("invites stored = %d (%v), want 0", n, err)
+	}
+}
+
 func TestConcurrentAcceptsCreateOneUser(t *testing.T) {
 	pool := testdb.Open(t)
 	store := NewStore(pool)

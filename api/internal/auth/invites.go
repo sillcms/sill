@@ -187,6 +187,16 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 		tokenHash = h[:]
 	}
 	inv, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Invite, error) {
+		// The share lock waits out a deactivation or delete in flight, so an
+		// invite cannot slip in after that revoked the inviter's invites.
+		var active bool
+		err := tx.QueryRow(ctx, `SELECT true FROM users WHERE id = $1 AND deactivated_at IS NULL FOR SHARE`, inviter).Scan(&active)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Invite{}, ErrInvalidToken
+		}
+		if err != nil {
+			return Invite{}, err
+		}
 		var taken bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, email).Scan(&taken); err != nil {
 			return Invite{}, err
@@ -199,7 +209,7 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 			WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at <= now()`, email); err != nil {
 			return Invite{}, err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO user_invites
+		_, err = tx.Exec(ctx, `INSERT INTO user_invites
 			(id, email, role, can_publish, note, invited_by, token_hash, expires_at, email_status)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9)`,
 			id, email, string(role), canPublish, note, inviter, tokenHash, days, status)

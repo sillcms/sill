@@ -195,6 +195,12 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		if err := unscheduleEntries(ctx, tx, id); err != nil {
 			return err
 		}
+		// Before the delete, which sets invited_by to NULL: a link must not
+		// outlive the user who sent it.
+		if _, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
+			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
+			return err
+		}
 		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 		if err != nil {
 			return err
