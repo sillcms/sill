@@ -252,7 +252,7 @@ func (s *Store) decideReview(ctx context.Context, entryID uuid.UUID, u *auth.Use
 		if err != nil {
 			return Review{}, err
 		}
-		if !auth.CanAccessEntry(u, l.authorID) || !l.mayDecide(u) {
+		if !auth.CanEditEntry(u, l.authorID, l.status) || !l.mayDecide(u) {
 			return Review{}, ErrForbidden
 		}
 		if !l.open() {
@@ -266,8 +266,8 @@ func (s *Store) decideReview(ctx context.Context, entryID uuid.UUID, u *auth.Use
 }
 
 // WithdrawReview ends the entry's review round and returns it to draft. Only
-// the user who submitted the round or one who may edit any entry may; others
-// get ErrForbidden.
+// the user who submitted the round, while they can still reach the entry, or
+// one who may edit any entry may; others get ErrForbidden.
 func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.User) (Review, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Review, error) {
 		l, err := lockReviewTx(ctx, tx, entryID)
@@ -275,7 +275,7 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 			return Review{}, err
 		}
 		submitter := u != nil && l.submittedBy != nil && *l.submittedBy == u.ID
-		if u == nil || !(submitter || u.Has(auth.CapEntriesEditAny)) {
+		if !auth.CanAccessEntry(u, l.authorID) || !(submitter || u.Has(auth.CapEntriesEditAny)) {
 			return Review{}, ErrForbidden
 		}
 		if !l.open() {
@@ -293,6 +293,19 @@ func (s *Store) WithdrawReview(ctx context.Context, entryID uuid.UUID, u *auth.U
 func endReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, by *uuid.UUID) error {
 	_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'draft', note = '', reset_by = $2, reset_at = now(), updated_at = now()
 		WHERE entry_id = $1 AND state <> 'draft'`, entryID, by)
+	return err
+}
+
+// EndReviewsTx ends the open review round of each entry in ids, recording the
+// entry's published_by as who ended it. The scheduler calls it for the entries
+// it publishes.
+func EndReviewsTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE entry_reviews r SET state = 'draft', note = '', reset_by = e.published_by,
+			reset_at = now(), updated_at = now()
+		FROM entries e WHERE e.id = r.entry_id AND r.entry_id = ANY($1) AND r.state <> 'draft'`, ids)
 	return err
 }
 

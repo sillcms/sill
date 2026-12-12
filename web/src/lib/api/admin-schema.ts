@@ -287,7 +287,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Changing or clearing the reviewer of an entry in review returns it to draft and records who did it on the review.
          */
         put: operations["assignEntry"];
         post?: never;
@@ -333,7 +333,7 @@ export interface paths {
         post: operations["submitEntryForReview"];
         /**
          * Withdraw an entry from review
-         * @description Returns the entry to draft. Only the user who submitted the round or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
+         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
          */
         delete: operations["withdrawEntryReview"];
         options?: never;
@@ -352,7 +352,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an entry in review
-         * @description Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any; the user who submitted the round never may (403). 409 when no round is open or changes were requested. A later save to the entry reports the approval as approval_outdated until someone approves again. Publishing ignores review state until the Require approval setting (#364).
+         * @description Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may (403). 409 when no round is open or changes were requested. A later save to the entry reports the approval as approval_outdated until someone approves again. Publishing ignores review state until the Require approval setting (#364).
          */
         post: operations["approveEntryReview"];
         delete?: never;

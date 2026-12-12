@@ -93,6 +93,7 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		defer rows.Close()
 		var tags []string
 		var published []content.Entry
+		var ids []uuid.UUID
 		for rows.Next() {
 			before := content.Entry{Status: "scheduled"}
 			var inMenu bool
@@ -104,12 +105,17 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			after := before
 			after.Status = "published"
 			published = append(published, after)
+			ids = append(ids, before.ID)
 			tags = append(tags, content.PublicChangeTags(before, after, false, inMenu, false, termTags)...)
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
 		rows.Close()
+		// Publishing ends any review round, as content's publish paths do.
+		if err := content.EndReviewsTx(ctx, tx, ids); err != nil {
+			return err
+		}
 		if len(tags) > 0 {
 			if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 				return fmt.Errorf("queue publish: %w", err)

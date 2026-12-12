@@ -309,3 +309,95 @@ func TestPublishIgnoresReviewState(t *testing.T) {
 		t.Fatalf("public list: %d, carries review fields: %v", status, strings.Contains(string(raw), `"review_`))
 	}
 }
+
+// A reviewer must still be able to edit the entry to decide a round. Here the
+// reviewer is the contributor who wrote the draft: once it is published they
+// can no longer edit it, so a later round with the same reviewer is refused.
+func TestReviewerWhoCannotEditMayNotDecide(t *testing.T) {
+	f := newReviewFixture(t)
+	e := f.draftPost(t, f.contributor)
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.editor, map[string]any{"reviewer_id": f.contributorID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	// While the draft is theirs to edit, the contributor may decide.
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.contributor,
+		map[string]any{"expected_version": f.entry(t, e.ID).Version}); status != http.StatusOK {
+		t.Fatalf("contributor approves own draft: %d %s", status, raw)
+	}
+	status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/entries/"+e.ID.String()+"/status", f.editor, map[string]any{"status": "published"})
+	if status != http.StatusOK {
+		t.Fatalf("publish: %d %s", status, raw)
+	}
+	status, r, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.editor, map[string]any{})
+	if status != http.StatusOK || r.ReviewerID == nil || *r.ReviewerID != f.contributorID {
+		t.Fatalf("resubmit keeping the reviewer: %d %s", status, raw)
+	}
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.contributor,
+		map[string]any{"expected_version": f.entry(t, e.ID).Version}); status != http.StatusForbidden {
+		t.Errorf("contributor approves published entry: %d %s, want 403", status, raw)
+	}
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/request-changes"), f.contributor, map[string]any{"note": "x"}); status != http.StatusForbidden {
+		t.Errorf("contributor requests changes on published entry: %d %s, want 403", status, raw)
+	}
+	if got := f.entry(t, e.ID); got.ReviewState != content.ReviewInReview {
+		t.Fatalf("review_state = %q, want in_review", got.ReviewState)
+	}
+}
+
+// A submitter who can no longer reach the entry may not withdraw its round.
+func TestWithdrawNeedsEntryAccess(t *testing.T) {
+	f := newReviewFixture(t)
+	e := f.draftPost(t, f.author)
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, e.ID, f.editorID); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, raw := f.review(t, http.MethodDelete, reviewPath(e.ID, ""), f.author, nil); status != http.StatusForbidden {
+		t.Fatalf("former author withdraws: %d %s, want 403", status, raw)
+	}
+	if got := f.entry(t, e.ID); got.ReviewState != content.ReviewInReview {
+		t.Fatalf("review_state = %q, want in_review", got.ReviewState)
+	}
+}
+
+// Changing or clearing the reviewer through PUT assignees ends a round in
+// review, as removing the reviewer does; keeping the reviewer does not.
+func TestReassigningReviewerEndsRound(t *testing.T) {
+	f := newReviewFixture(t)
+	otherID, _ := userToken(t, f.pool, "editor")
+	due := time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)
+	for name, body := range map[string]map[string]any{
+		"changed": {"reviewer_id": otherID},
+		"cleared": {"due_at": due},
+	} {
+		e := f.draftPost(t, f.author)
+		assignees := "/api/v1/admin/entries/" + e.ID.String() + "/assignees"
+		if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+			t.Fatalf("%s: submit: %d %s", name, status, raw)
+		}
+		// Keeping the reviewer while setting a due date leaves the round open.
+		if status, raw := apiRequest(t, f.app, http.MethodPut, assignees, f.author, map[string]any{"reviewer_id": f.editorID, "due_at": due}); status != http.StatusOK {
+			t.Fatalf("%s: keep reviewer: %d %s", name, status, raw)
+		}
+		if got := f.entry(t, e.ID); got.ReviewState != content.ReviewInReview {
+			t.Fatalf("%s: after keeping the reviewer review_state = %q, want in_review", name, got.ReviewState)
+		}
+		before := time.Now().Add(-time.Minute)
+		if status, raw := apiRequest(t, f.app, http.MethodPut, assignees, f.author, body); status != http.StatusOK {
+			t.Fatalf("%s: reassign: %d %s", name, status, raw)
+		}
+		if got := f.entry(t, e.ID); got.ReviewState != content.ReviewDraft {
+			t.Fatalf("%s: review_state = %q, want draft", name, got.ReviewState)
+		}
+		var resetBy *uuid.UUID
+		var resetAt *time.Time
+		if err := f.pool.QueryRow(t.Context(), `SELECT reset_by, reset_at FROM entry_reviews WHERE entry_id = $1`, e.ID).Scan(&resetBy, &resetAt); err != nil {
+			t.Fatal(err)
+		}
+		if resetBy == nil || *resetBy != f.authorID || resetAt == nil || resetAt.Before(before) {
+			t.Fatalf("%s: reset_by %v reset_at %v, want the author just now", name, resetBy, resetAt)
+		}
+	}
+}

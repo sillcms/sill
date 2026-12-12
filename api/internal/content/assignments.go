@@ -83,7 +83,8 @@ func checkAssigneeTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, field, ro
 
 // Assign sets the entry's editor, reviewer and due date, replacing any
 // earlier assignment. The caller and each assignee must be users who may edit
-// the entry.
+// the entry. Changing or clearing the reviewer of an entry in review returns
+// it to draft, recording by as who ended the round.
 func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInput, by *auth.User) (Assignment, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Assignment, error) {
 		authorID, status, err := lockAssignableEntryTx(ctx, tx, entryID, by)
@@ -101,6 +102,14 @@ func (s *Store) Assign(ctx context.Context, entryID uuid.UUID, in AssignmentInpu
 			if err := checkAssigneeTx(ctx, tx, *who.id, who.field, who.role, authorID, status); err != nil {
 				return Assignment{}, err
 			}
+		}
+		// A round in review was sent to its reviewer; changing or clearing
+		// that reviewer ends it, as Unassign does.
+		if _, err := tx.Exec(ctx, `UPDATE entry_reviews r SET state = 'draft', note = '', reset_by = $3, reset_at = now(), updated_at = now()
+			FROM entry_assignments a
+			WHERE r.entry_id = $1 AND a.entry_id = $1 AND a.reviewer_id IS NOT NULL
+				AND a.reviewer_id IS DISTINCT FROM $2::uuid AND r.state = 'in_review'`, entryID, in.ReviewerID, by.ID); err != nil {
+			return Assignment{}, err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO entry_assignments (entry_id, editor_id, reviewer_id, due_at, assigned_by)
 			VALUES ($1, $2, $3, $4, $5)

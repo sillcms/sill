@@ -433,6 +433,7 @@ func addTool[In, Out any](server *mcp.Server, tools *[]toolMetadata, name, descr
 		if err != nil {
 			return nil, toolOutput[Out]{}, safeToolError(ctx, name, err)
 		}
+		withoutReviewFields(&out)
 		return nil, toolOutput[Out]{Data: out}, nil
 	})
 }
@@ -602,3 +603,17 @@ var restoreRevisionSchema = schema(map[string]any{
 	"entry_id":    idStringSchema("entry id"),
 	"revision_id": idStringSchema("revision id"),
 }, "entry_id", "revision_id")
+
+// withoutReviewFields clears the review state and note the store's admin
+// reads set on entries: MCP tools report review rounds only through
+// submit_entry_for_review.
+func withoutReviewFields(out any) {
+	switch v := out.(type) {
+	case *content.Entry:
+		v.ReviewState, v.ReviewNote = "", ""
+	case *[]content.Entry:
+		for i := range *v {
+			(*v)[i].ReviewState, (*v)[i].ReviewNote = "", ""
+		}
+	}
+}
