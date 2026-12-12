@@ -157,3 +157,69 @@ export function fileName(url: string): string {
     return last;
   }
 }
+
+// The review fields only the entry detail read carries.
+const REVIEW_FIELDS = [
+  'review_state',
+  'review_note',
+  'reviewer_id',
+  'reviewer_name',
+  'review_submitted_by',
+  'can_decide_review',
+  'can_withdraw_review',
+] as const;
+
+// Publishing, now or a working draft, ends the entry's review round on the
+// server.
+export function statusWriteEndsReview(change: { status: string } | 'draft'): boolean {
+  return change === 'draft' || change.status === 'published';
+}
+
+// The cached detail after a write. A write's response has no review fields, so
+// the ones the editor has stay; a write that ended the round clears the round's
+// state and keeps the assigned reviewer, until the detail refetches.
+export function afterWrite(prev: Entry | undefined, saved: Entry, endedReview: boolean): Entry {
+  const kept: Partial<Entry> = {};
+  for (const key of REVIEW_FIELDS) if (prev?.[key] !== undefined) Object.assign(kept, { [key]: prev[key] });
+  const next: Entry = { ...kept, ...saved };
+  if (!endedReview) return next;
+  delete next.review_note;
+  delete next.review_submitted_by;
+  return { ...next, review_state: 'draft', can_decide_review: false, can_withdraw_review: false };
+}
+
+export type ReviewActions = {
+  // Approve and Request changes as buttons in the top bar.
+  decideButtons: boolean;
+  approve: boolean;
+  requestChanges: boolean;
+  withdraw: boolean;
+  // Send for review in the More menu, for a publisher whose Publish menu,
+  // which also has it, is hidden on a phone.
+  sendInMore: boolean;
+};
+
+// Which review actions the editor offers, from the detail's flags. The API
+// lets the reviewer of an approved round approve it again, which changes
+// nothing, or take the approval back with Request changes; so an approved entry
+// keeps only Request changes, in the More menu.
+export function reviewActions(
+  entry: Pick<Entry, 'review_state' | 'can_decide_review' | 'can_withdraw_review'>,
+  publisher: boolean,
+): ReviewActions {
+  const decide = entry.can_decide_review === true;
+  const pending = decide && entry.review_state !== 'approved';
+  return {
+    decideButtons: pending,
+    approve: pending,
+    requestChanges: decide,
+    withdraw: entry.can_withdraw_review === true,
+    sendInMore: publisher,
+  };
+}
+
+// The text for a polite live region. A screen reader announces only a change,
+// so the same message twice in a row alternates a trailing no-break space.
+export function nextAnnouncement(prev: string, text: string): string {
+  return prev === text ? `${text} ` : text;
+}

@@ -54,7 +54,7 @@ export function SendForReviewDialog({
   );
 }
 
-function SendForm({ current, onSend }: { current: Person | null; onSend: (values: SendValues) => Promise<unknown> }) {
+export function SendForm({ current, onSend }: { current: Person | null; onSend: (values: SendValues) => Promise<unknown> }) {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<Person | null>(current);
   const people = useQuery({ ...peopleQuery(q.trim()), placeholderData: keepPreviousData });
@@ -108,7 +108,9 @@ function SendForm({ current, onSend }: { current: Person | null; onSend: (values
               aria-invalid={errors.reviewer_id ? true : undefined}
               aria-describedby={errors.reviewer_id ? errorId : undefined}
             >
-              <Radio value="">No one in particular</Radio>
+              {/* The API keeps an assigned reviewer when none is sent, so
+                  "no one" is offered only while nobody is assigned. */}
+              {!current && <Radio value="">No one in particular</Radio>}
               {options.map((p) => (
                 <Radio key={p.id} value={p.id}>
                   <span className="ed-person">

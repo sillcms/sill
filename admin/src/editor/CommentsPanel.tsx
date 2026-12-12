@@ -1,13 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { errorText } from '../api';
 import { entryKeys } from '../entries';
 import { applyServerErrors } from '../form-errors';
 import { formatDateTime } from '../format';
-import { COMMENT_MAX, type ReviewThread, replyToThread, setThreadResolved, threadsQuery } from '../review';
+import { COMMENT_MAX, type ReviewThread, replyToThread, setThreadResolved, THREAD_PAGE, threadsQuery } from '../review';
 import { Button } from '../ui/Button';
 import { Field, FormAlert, Textarea } from '../ui/Field';
 import { Dialog } from '../ui/Overlay';
@@ -49,20 +49,30 @@ export function CommentsPanel({
         <p>Loading…</p>
       ) : list.isError ? (
         <p role="alert">Could not load comments.</p>
-      ) : list.data.length === 0 ? (
+      ) : list.data.items.length === 0 ? (
         <p className="ed-muted">No comments yet. Select text in the body and press Comment.</p>
       ) : (
-        <ol className="ed-threads">
-          {list.data.map((t) => (
-            <li key={t.id}>
-              <Thread entryId={entryId} thread={t} active={t.id === active} onSelect={onSelect} onAnnounce={onAnnounce} />
-            </li>
-          ))}
-        </ol>
+        <>
+          <ol className="ed-threads">
+            {list.data.items.map((t) => (
+              <li key={t.id}>
+                <Thread entryId={entryId} thread={t} active={t.id === active} onSelect={onSelect} onAnnounce={onAnnounce} />
+              </li>
+            ))}
+          </ol>
+          {list.data.more && <MoreThreads />}
+        </>
       )}
     </section>
   );
 }
+
+export function MoreThreads() {
+  return <p className="ed-muted">Showing the oldest {THREAD_PAGE} threads. Newer threads are not listed here.</p>;
+}
+
+// A comment over the limit cannot be posted: the count shows by how much.
+export const commentTooLong = (body: string) => body.length > COMMENT_MAX;
 
 export function Thread({
   entryId,
@@ -170,7 +180,7 @@ function ReplyForm({
         <Textarea rows={2} aria-label={label} {...register('body')} />
       </Field>
       {body.trim() !== '' && (
-        <Button type="submit" size="sm" variant="primary" disabled={reply.isPending}>
+        <Button type="submit" size="sm" variant="primary" disabled={reply.isPending || commentTooLong(body)}>
           Post reply
         </Button>
       )}
@@ -188,6 +198,7 @@ export function NewCommentDialog({
   onOpenChange: (open: boolean) => void;
   onPost: (body: string) => Promise<unknown>;
 }) {
+  const [tooLong, setTooLong] = useState(false);
   return (
     <Dialog
       open={quote !== null}
@@ -196,18 +207,26 @@ export function NewCommentDialog({
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="new-comment-form" variant="primary">
+          <Button type="submit" form="new-comment-form" variant="primary" disabled={tooLong}>
             Post comment
           </Button>
         </>
       }
     >
-      {quote !== null && <NewCommentForm quote={quote} onPost={onPost} />}
+      {quote !== null && <NewCommentForm quote={quote} onPost={onPost} onTooLong={setTooLong} />}
     </Dialog>
   );
 }
 
-function NewCommentForm({ quote, onPost }: { quote: string; onPost: (body: string) => Promise<unknown> }) {
+function NewCommentForm({
+  quote,
+  onPost,
+  onTooLong,
+}: {
+  quote: string;
+  onPost: (body: string) => Promise<unknown>;
+  onTooLong: (tooLong: boolean) => void;
+}) {
   const {
     register,
     handleSubmit,
@@ -216,6 +235,9 @@ function NewCommentForm({ quote, onPost }: { quote: string; onPost: (body: strin
     formState: { errors, isSubmitting },
   } = useForm<CommentValues>({ resolver: zodResolver(CommentSchema), defaultValues: { body: '' } });
   const body = watch('body');
+  const over = commentTooLong(body);
+  // The Post button sits in the dialog's footer, outside this form.
+  useEffect(() => onTooLong(over), [over, onTooLong]);
   return (
     <form
       id="new-comment-form"

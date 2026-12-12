@@ -21,7 +21,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
@@ -40,7 +40,7 @@ import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
 import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
-import { NO_KEY } from './comments';
+import { NO_KEY, sameSelection } from './comments';
 import { NewCommentDialog } from './CommentsPanel';
 import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
@@ -48,7 +48,20 @@ import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { type PanelTab, SidePanel } from './SidePanel';
-import { CHANGED_ELSEWHERE, canPickTags, canPublish, canSchedule, entryStage, notSavedText, reviewBadge, saveStateText } from './view';
+import {
+  afterWrite,
+  CHANGED_ELSEWHERE,
+  canPickTags,
+  canPublish,
+  canSchedule,
+  entryStage,
+  nextAnnouncement,
+  notSavedText,
+  reviewActions,
+  reviewBadge,
+  saveStateText,
+  statusWriteEndsReview,
+} from './view';
 import './editor.css';
 
 const PHONE = '(max-width: 767px)';
@@ -90,9 +103,10 @@ export function EntryEditor({
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
   const [activeThread, setActiveThread] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncementText] = useState('');
+  const setAnnouncement = useCallback((text: string) => setAnnouncementText((prev) => nextAnnouncement(prev, text)), []);
   const threads = useQuery(threadsQuery(entry.id));
-  const marks = useMemo(() => (threads.data ?? []).filter((t) => t.state === 'open'), [threads.data]);
+  const marks = useMemo(() => (threads.data?.items ?? []).filter((t) => t.state === 'open'), [threads.data]);
 
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
@@ -176,11 +190,9 @@ export function EntryEditor({
     }),
   );
 
-  function written(saved: Entry) {
+  function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
-    // Only the detail read carries the review fields, so a write keeps the
-    // ones the editor already has.
-    queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => ({ ...reviewFields(prev), ...saved }));
+    queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   }
 
@@ -262,10 +274,13 @@ export function EntryEditor({
       return setStatus(entry.id, change.status, change.publishAt);
     },
     meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
-    onSuccess: (saved) => {
+    onSuccess: (saved, change) => {
       setScheduling(false);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
-      written(saved);
+      const ended = statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
+      written(saved, ended);
+      // The detail read has the server's word on the round and its flags.
+      if (ended) refreshReview();
     },
   });
 
@@ -345,15 +360,20 @@ export function EntryEditor({
   // A thread's anchor names its block by the saved _key and quotes the saved
   // text, so pending edits are saved first.
   async function startComment() {
-    if (!bodyEditorRef.current?.commentAnchor()?.ok) return;
+    const before = bodyEditorRef.current?.commentAnchor();
+    if (!before?.ok) return;
     try {
       await flush();
     } catch (err) {
       showToast(`Not saved: ${failText(err)}`);
       return;
     }
+    // Typing or a new selection while the save ran would quote other text.
     const result = bodyEditorRef.current?.commentAnchor();
-    if (!result?.ok) return;
+    if (!result?.ok || !sameSelection(before.anchor, result.anchor)) {
+      showToast('The selection changed while your edits were saving. Select the text again and press Comment.');
+      return;
+    }
     const { index, quote, start, end } = result.anchor;
     let key = result.anchor.key;
     if (key === null) {
@@ -422,7 +442,7 @@ export function EntryEditor({
       {entry.reviewer_name && <span className="ed-review-who">{entry.reviewer_name}</span>}
     </span>
   );
-  const decide = entry.can_decide_review === true;
+  const actions = reviewActions(entry, publisher);
 
   const moreMenu = (
     <Menu
@@ -452,18 +472,23 @@ export function EntryEditor({
       <MenuItem icon={<Languages size={16} />} onClick={() => showPanel('language')}>
         Language
       </MenuItem>
-      {(decide || entry.can_withdraw_review) && <MenuSeparator />}
-      {decide && (
-        <>
-          <MenuItem icon={<CircleCheck size={16} />} onClick={() => approve.mutate()} disabled={approve.isPending || conflict}>
-            Approve
-          </MenuItem>
-          <MenuItem icon={<MessageSquareX size={16} />} onClick={() => setRequesting(true)}>
-            Request changes…
-          </MenuItem>
-        </>
+      {(actions.sendInMore || actions.requestChanges || actions.withdraw) && <MenuSeparator />}
+      {actions.sendInMore && (
+        <MenuItem icon={<MessageSquareShare size={16} />} onClick={() => void startReview()} disabled={conflict}>
+          Send for review…
+        </MenuItem>
       )}
-      {entry.can_withdraw_review && (
+      {actions.approve && (
+        <MenuItem icon={<CircleCheck size={16} />} onClick={() => approve.mutate()} disabled={approve.isPending || conflict}>
+          Approve
+        </MenuItem>
+      )}
+      {actions.requestChanges && (
+        <MenuItem icon={<MessageSquareX size={16} />} onClick={() => setRequesting(true)}>
+          Request changes…
+        </MenuItem>
+      )}
+      {actions.withdraw && (
         <MenuItem icon={<Undo2 size={16} />} onClick={() => withdraw.mutate()} disabled={withdraw.isPending}>
           Withdraw from review
         </MenuItem>
@@ -517,19 +542,19 @@ export function EntryEditor({
         </span>
       </PageSlot>
       <PageSlot name="status">
-        <span className="ed-save ed-save-top" title={status || undefined} data-tone={conflict || autosaveFailed ? 'err' : undefined}>
+        <span className="ed-save ed-save-top" title={status || saveText} data-tone={conflict || autosaveFailed ? 'err' : undefined}>
           {saveIcon}
-          {saveText}
+          <span className="ed-save-text">{saveText}</span>
         </span>
       </PageSlot>
       <PageSlot name="action">
         <Button className="ed-top-preview" onClick={openPreview} disabled={conflict || preview.isPending} aria-busy={preview.isPending}>
           <Eye size={16} aria-hidden />
-          Preview
+          <span className="ed-top-label">Preview</span>
         </Button>
-        {decide && (
+        {actions.decideButtons && (
           <>
-            <Button className="ed-top-decide" onClick={() => setRequesting(true)}>
+            <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
               Request changes
             </Button>
             <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} disabled={approve.isPending || conflict} aria-busy={approve.isPending}>
@@ -757,20 +782,4 @@ export function EntryEditor({
       </Dialog>
     </FormProvider>
   );
-}
-
-const REVIEW_FIELDS = [
-  'review_state',
-  'review_note',
-  'reviewer_id',
-  'reviewer_name',
-  'review_submitted_by',
-  'can_decide_review',
-  'can_withdraw_review',
-] as const;
-
-function reviewFields(entry: Entry | undefined): Partial<Entry> {
-  const out: Partial<Entry> = {};
-  for (const key of REVIEW_FIELDS) if (entry?.[key] !== undefined) Object.assign(out, { [key]: entry[key] });
-  return out;
 }

@@ -104,3 +104,10 @@ export function threadAt(state: EditorState, pos: number): string | null {
   }
   return null;
 }
+
+// Whether two selections quote the same text of the same block. A comment
+// started on one selection is not opened on another that the editor moved to
+// while its edits were saving.
+export function sameSelection(a: SelectionAnchor, b: SelectionAnchor): boolean {
+  return a.index === b.index && a.quote === b.quote && a.start === b.start && a.end === b.end;
+}
