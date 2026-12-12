@@ -51,7 +51,7 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 
 	files := map[string]uuid.UUID{}
 	keys := map[string]string{}
-	for _, name := range []string{"cover", "body", "share", "draft", "html", "unused"} {
+	for _, name := range []string{"cover", "body", "share", "draft", "html", "suffix", "subpath", "nested", "unused"} {
 		id := uuid.New()
 		files[name], keys[name] = id, "2026/12/"+id.String()+".png"
 		if _, err := pool.Exec(ctx, `INSERT INTO media (id, storage_key, filename, mime, size, sha256, status)
@@ -77,6 +77,10 @@ func TestMigration083MatchesTheBodyScan(t *testing.T) {
 	entry("share-absolute", "draft", "[]", `{"og_image":"https://example.test`+path("share")+`"}`, nil)
 	entry("prose", "published", `[{"_type":"block","children":[{"_type":"span","text":"See `+path("body")+`."}]}]`, "{}", nil)
 	entry("html", "published", `[{"_type":"html","html":"<img src=\"`+path("html")+`\" alt=\"\">"}]`, "{}", nil)
+	// The old scan matched the path as a prefix of any longer text.
+	entry("suffix", "published", `[{"_type":"block","children":[{"_type":"span","text":"`+path("suffix")+`x"}]}]`, "{}", nil)
+	entry("subpath", "draft", `[{"_type":"block","children":[{"_type":"span","text":"`+path("subpath")+`/extra"}]}]`, `{"og_image":"`+path("suffix")+`?w=1"}`, nil)
+	entry("nested", "published", `[{"_type":"block","children":[{"_type":"span","text":"/media/x`+path("nested")+`"}]}]`, "{}", nil)
 	entry("no-files", "published", `[{"_type":"block","children":[{"_type":"span","text":"/media/ nothing"}]}]`, "{}", nil)
 	live := entry("live-with-draft", "published", image("body"), "{}", nil)
 	if _, err := pool.Exec(ctx, `INSERT INTO entry_drafts (entry_id,type,slug,lang,title,body,seo,cover_media_id)

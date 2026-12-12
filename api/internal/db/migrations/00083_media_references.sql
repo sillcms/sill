@@ -14,36 +14,62 @@ CREATE TABLE IF NOT EXISTS media_references (
 );
 CREATE INDEX IF NOT EXISTS media_references_entry_id ON media_references (entry_id);
 
--- media_reference_keys returns the storage keys of the /media/ paths in t. A
--- key ends at the first character that cannot be part of one (a quote, space,
--- bracket, query or fragment), and a trailing full stop is dropped.
+-- media_reference_keys returns every storage key that a /media/ path in t
+-- could name. A file counts as used when its key follows /media/ anywhere in
+-- t, even with more text after it (/media/<key>x, /media/<key>/extra), as the
+-- old body scan read it. So the text after each /media/ is cut at the first
+-- character a key cannot hold (a quote, space, bracket, query or fragment),
+-- capped at 255 characters, and every prefix of it is a candidate. Callers
+-- look the candidates up through the unique storage_key index.
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION media_reference_keys(t text) RETURNS SETOF text
+CREATE OR REPLACE FUNCTION media_reference_keys(t text) RETURNS text[]
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT DISTINCT rtrim(m[1], '.') FROM regexp_matches(t, '/media/([A-Za-z0-9._~/-]+)', 'g') AS m
+    SELECT COALESCE(array_agg(DISTINCT left(c.tok, n.n)), '{}')
+    FROM (
+        SELECT left(substring(p.part FROM '^[A-Za-z0-9._~/-]+'), 255) AS tok
+        FROM unnest(string_to_array(t, '/media/')) WITH ORDINALITY AS p(part, i)
+        WHERE p.i > 1
+    ) c, generate_series(1, length(c.tok)) AS n(n)
+    WHERE c.tok IS NOT NULL
 $$;
 -- +goose StatementEnd
 
+-- media_references_refresh replaces one entry's or draft's rows. Only live
+-- files count: a pending signed upload is not in the library yet, and its key
+-- changes when the upload completes.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION media_references_refresh(p_entry uuid, p_draft boolean, p_cover uuid, p_body jsonb, p_seo jsonb)
-RETURNS void LANGUAGE sql AS $$
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    body_keys  text[] := media_reference_keys(p_body::text);
+    share_keys text[] := media_reference_keys(COALESCE(p_seo->>'og_image', ''));
+BEGIN
     DELETE FROM media_references WHERE entry_id = p_entry AND in_draft = p_draft;
     INSERT INTO media_references (media_id, entry_id, in_draft, slot)
-    SELECT m.id, p_entry, p_draft, 'cover' FROM media m WHERE m.id = p_cover
+    SELECT m.id, p_entry, p_draft, 'cover' FROM media m WHERE m.id = p_cover AND m.status = 'live'
     UNION
     SELECT m.id, p_entry, p_draft, 'body' FROM media m
-    WHERE m.storage_key IN (SELECT media_reference_keys(p_body::text))
+    WHERE m.storage_key = ANY (body_keys) AND m.status = 'live'
     UNION
     SELECT m.id, p_entry, p_draft, 'share_image' FROM media m
-    WHERE m.storage_key IN (SELECT media_reference_keys(COALESCE(p_seo->>'og_image', '')))
+    WHERE m.storage_key = ANY (share_keys) AND m.status = 'live'
     ON CONFLICT DO NOTHING;
+END
 $$;
 -- +goose StatementEnd
 
+-- The sync triggers skip an update that leaves the cover, body and share
+-- image as they were, such as an autosave of the title, because rescanning
+-- the body would give the same rows.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION media_references_entry_sync() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE' AND OLD.cover_media_id IS NOT DISTINCT FROM NEW.cover_media_id
+        AND OLD.body IS NOT DISTINCT FROM NEW.body
+        AND OLD.seo->>'og_image' IS NOT DISTINCT FROM NEW.seo->>'og_image' THEN
+        RETURN NULL;
+    END IF;
     PERFORM media_references_refresh(NEW.id, false, NEW.cover_media_id, NEW.body, NEW.seo);
     RETURN NULL;
 END
@@ -56,6 +82,11 @@ LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         DELETE FROM media_references WHERE entry_id = OLD.entry_id AND in_draft;
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.cover_media_id IS NOT DISTINCT FROM NEW.cover_media_id
+        AND OLD.body IS NOT DISTINCT FROM NEW.body
+        AND OLD.seo->>'og_image' IS NOT DISTINCT FROM NEW.seo->>'og_image' THEN
         RETURN NULL;
     END IF;
     PERFORM media_references_refresh(NEW.entry_id, true, NEW.cover_media_id, NEW.body, NEW.seo);
