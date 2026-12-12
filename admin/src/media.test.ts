@@ -149,3 +149,16 @@ test('folders list the top level as root and a folder by its id', async () => {
   await client.fetchQuery(mediaFoldersQuery('f1', fetcher));
   expect(calls).toHaveLength(2);
 });
+
+test('folders read every page, so the 101st subfolder is listed', async () => {
+  const folder = (i: number) => ({ id: `f${i}`, name: `Folder ${i}`, parent_id: null, file_count: 0, folder_count: 0, created_at: '', updated_at: '' });
+  const first = Array.from({ length: 100 }, (_, i) => folder(i));
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root': json(200, { data: first, total: 101 }),
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root&offset=100': json(200, { data: [folder(100)], total: 101 }),
+  });
+  const page = await new QueryClient().fetchQuery(mediaFoldersQuery(null, fetcher));
+  expect(calls).toHaveLength(2);
+  expect(page.data).toHaveLength(101);
+  expect(page.data.at(-1)?.name).toBe('Folder 100');
+});

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { type Media, type MediaFolder, mediaFoldersQuery, mediaListQuery } from '../media';
+import { useEffect, useRef, useState } from 'react';
+import { type Media, type MediaFolder, type MediaFolderPage, mediaFoldersQuery, mediaListQuery } from '../media';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Field';
 import { Dialog, DialogClose } from '../ui/Overlay';
+import { focusCurrentCrumb } from './picker-focus';
 
 type Crumb = Pick<MediaFolder, 'id' | 'name'>;
 
@@ -30,7 +31,6 @@ export function MediaPicker({
   });
   const folders = useQuery({ ...mediaFoldersQuery(current?.id ?? null), enabled: open });
   const images = (list.data?.data ?? []).filter((m) => m.mime.startsWith('image/'));
-  const subfolders = folders.data?.data ?? [];
 
   return (
     <Dialog
@@ -45,7 +45,7 @@ export function MediaPicker({
         </DialogClose>
       }
     >
-      <FolderNav path={path} subfolders={subfolders} onOpen={setPath} />
+      <FolderNav path={path} folders={folders} onOpen={setPath} />
       <Input
         aria-label={current ? `Search ${current.name}` : 'Search media'}
         placeholder="Search file name"
@@ -85,23 +85,36 @@ export function MediaPicker({
   );
 }
 
+type FolderState = { isPending: boolean; isError: boolean; data?: MediaFolderPage | undefined };
+
 // FolderNav shows the path to the open folder and the folders inside it.
-function FolderNav({
+export function FolderNav({
   path,
-  subfolders,
+  folders,
   onOpen,
 }: {
   path: Crumb[];
-  subfolders: MediaFolder[];
+  folders: FolderState;
   onOpen: (path: Crumb[]) => void;
 }) {
   const current = path.at(-1);
+  const nav = useRef<HTMLElement>(null);
+  const navigated = useRef(false);
+  useEffect(() => {
+    if (navigated.current) focusCurrentCrumb(nav.current);
+    navigated.current = false;
+  }, [path]);
+  const open = (next: Crumb[]) => {
+    navigated.current = true;
+    onOpen(next);
+  };
+  const subfolders = folders.data?.data ?? [];
   return (
     <>
-      <nav aria-label="Folder path" className="ed-picker-crumbs">
+      <nav ref={nav} aria-label="Folder path" className="ed-picker-crumbs">
         <ol>
           <li>
-            <button type="button" aria-current={path.length === 0 ? 'location' : undefined} onClick={() => onOpen([])}>
+            <button type="button" aria-current={path.length === 0 ? 'location' : undefined} onClick={() => open([])}>
               All files
             </button>
           </li>
@@ -110,7 +123,7 @@ function FolderNav({
               <button
                 type="button"
                 aria-current={i === path.length - 1 ? 'location' : undefined}
-                onClick={() => onOpen(path.slice(0, i + 1))}
+                onClick={() => open(path.slice(0, i + 1))}
               >
                 {crumb.name}
               </button>
@@ -118,16 +131,24 @@ function FolderNav({
           ))}
         </ol>
       </nav>
-      {subfolders.length > 0 && (
-        <ul className="ed-picker-folders" aria-label={current ? `Folders in ${current.name}` : 'Folders'}>
-          {subfolders.map((f) => (
-            <li key={f.id}>
-              <button type="button" onClick={() => onOpen([...path, { id: f.id, name: f.name }])}>
-                {f.name}
-              </button>
-            </li>
-          ))}
-        </ul>
+      {folders.isPending ? (
+        <p className="ed-muted">Loading folders…</p>
+      ) : folders.isError ? (
+        <p role="alert" className="ed-muted">
+          Could not load folders.
+        </p>
+      ) : (
+        subfolders.length > 0 && (
+          <ul className="ed-picker-folders" aria-label={current ? `Folders in ${current.name}` : 'Folders'}>
+            {subfolders.map((f) => (
+              <li key={f.id}>
+                <button type="button" onClick={() => open([...path, { id: f.id, name: f.name }])}>
+                  {f.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
       )}
     </>
   );

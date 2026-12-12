@@ -787,12 +787,6 @@
   background: var(--muted);
 }
 
-.ed-picker-crumbs button:focus-visible,
-.ed-picker-folders button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
 /* Phone, after Editor-Phone */
 @media (max-width: 767px) {
   .shell:has(.ed) :is(.shell-menu, .shell-title, .shell-bell, .shell-lang, .shell-status) {

@@ -8,10 +8,12 @@ export type MediaUse = components['schemas']['MediaUse'];
 export type MediaFolder = components['schemas']['MediaFolder'];
 export type MediaText = components['schemas']['MediaText'];
 export type MediaUsage = operations['getMediaUsage']['responses'][200]['content']['application/json'];
+export type MediaFolderPage = operations['listMediaFolders']['responses'][200]['content']['application/json'];
 type SignedUpload = components['schemas']['SignedUpload'];
 export type MediaPage = { data: Media[]; total: number; total_bytes: number };
 
 export const MEDIA_PAGE_SIZE = 50;
+const FOLDER_PAGE_SIZE = 100;
 export const MEDIA_ACCEPT = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf';
 
 export type MediaKind = 'image' | 'document';
@@ -51,17 +53,22 @@ export const mediaListQuery = (filters: MediaFilters, fetcher: Fetcher = fetch) 
     queryFn: ({ signal }) => api<MediaPage>(mediaListPath(filters), { signal }, fetcher),
   });
 
-// mediaFoldersQuery lists the folders directly under parentId, or the top-level
-// folders when parentId is null, up to the API's page cap of 100.
+// mediaFoldersQuery lists every folder directly under parentId, or the
+// top-level folders when parentId is null. The API caps a page at 100, so it
+// reads pages until it has them all.
 export const mediaFoldersQuery = (parentId: string | null, fetcher: Fetcher = fetch) =>
   queryOptions({
     queryKey: mediaKeys.folders(parentId),
-    queryFn: ({ signal }) =>
-      api<{ data: MediaFolder[]; total: number }>(
-        `/media/folders?${new URLSearchParams({ limit: '100', parent_id: parentId ?? 'root' })}`,
-        { signal },
-        fetcher,
-      ),
+    queryFn: async ({ signal }): Promise<MediaFolderPage> => {
+      const data: MediaFolder[] = [];
+      for (;;) {
+        const params = new URLSearchParams({ limit: String(FOLDER_PAGE_SIZE), parent_id: parentId ?? 'root' });
+        if (data.length > 0) params.set('offset', String(data.length));
+        const page = await api<MediaFolderPage>(`/media/folders?${params}`, { signal }, fetcher);
+        data.push(...page.data);
+        if (page.data.length === 0 || data.length >= page.total) return { data, total: page.total };
+      }
+    },
   });
 
 export const mediaDetailQuery = (id: string, fetcher: Fetcher = fetch) =>
