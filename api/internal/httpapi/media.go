@@ -120,7 +120,13 @@ func registerMediaRoutes(adm fiber.Router, d Deps) {
 				return media.ValidationError{Msg: "missing_alt must be true or false", Field: "missing_alt"}
 			}
 		}
-		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MissingAlt: missingAlt, Limit: limit, Offset: offset})
+		var unused bool
+		if raw := c.Query("unused"); raw != "" {
+			if unused, err = strconv.ParseBool(raw); err != nil {
+				return media.ValidationError{Msg: "unused must be true or false", Field: "unused"}
+			}
+		}
+		page, err := d.Media.ListPage(c.Context(), media.ListFilter{InFolder: inFolder, FolderID: folderID, Lang: c.Query("lang"), Q: strings.TrimSpace(c.Query("q")), Kind: c.Query("type"), MissingAlt: missingAlt, Unused: unused, Sort: c.Query("sort"), Limit: limit, Offset: offset})
 		if err != nil {
 			return err
 		}

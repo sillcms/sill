@@ -96,7 +96,7 @@ describe('uploadMedia', () => {
 });
 
 test('the list asks the server for the page and the search text', async () => {
-  const page = { data: [item], total: 51, total_bytes: 3 };
+  const page = { data: [{ ...item, use_count: 2 }], total: 51, total_bytes: 3 };
   const { calls, fetcher } = fakeFetch({
     'GET /api/v1/admin/media?limit=50&offset=50&q=boat': json(200, page),
   });
@@ -110,6 +110,14 @@ test('the list sends the type, missing alt text and content language filters', a
     'GET /api/v1/admin/media?limit=50&offset=0&type=image&missing_alt=true&lang=fr': json(200, { data: [], total: 0, total_bytes: 0 }),
   });
   await new QueryClient().fetchQuery(mediaListQuery({ page: 1, type: 'image', missingAlt: true, lang: 'fr' }, fetcher));
+  expect(calls).toHaveLength(1);
+});
+
+test('the list sends the unused filter and the sort order', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=0&unused=true&sort=size': json(200, { data: [], total: 0, total_bytes: 0 }),
+  });
+  await new QueryClient().fetchQuery(mediaListQuery({ page: 1, unused: true, sort: 'size' }, fetcher));
   expect(calls).toHaveLength(1);
 });
 

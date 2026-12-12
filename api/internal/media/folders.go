@@ -81,15 +81,36 @@ type ListFilter struct {
 	Kind string
 	// MissingAlt keeps only images whose alt text in Lang is empty.
 	MissingAlt bool
-	Limit      int
-	Offset     int
+	// Unused keeps only files that no entry or draft uses.
+	Unused bool
+	// Sort is "newest" (the default when empty), "oldest", "name" or "size".
+	Sort   string
+	Limit  int
+	Offset int
+}
+
+// listOrder maps ListFilter.Sort to its ORDER BY clause. Only these fixed
+// strings reach the SQL.
+var listOrder = map[string]string{
+	"":       `m.created_at DESC,m.id DESC`,
+	"newest": `m.created_at DESC,m.id DESC`,
+	"oldest": `m.created_at,m.id`,
+	"name":   `lower(m.filename),m.filename,m.id`,
+	"size":   `m.size DESC,m.id`,
+}
+
+// ListItem is a file in the library list with the number of entries that
+// use it, counting an entry once however many places in it show the file.
+type ListItem struct {
+	Item
+	UseCount int `json:"use_count"`
 }
 
 // Page is one page of media with totals for the whole filtered set.
 type Page struct {
-	Items      []Item `json:"data"`
-	Total      int64  `json:"total"`
-	TotalBytes int64  `json:"total_bytes"`
+	Items      []ListItem `json:"data"`
+	Total      int64      `json:"total"`
+	TotalBytes int64      `json:"total_bytes"`
 }
 
 // Detail is one file with the uploader's name for the file detail panel.
@@ -457,28 +478,67 @@ func (s *Store) ListPage(ctx context.Context, f ListFilter) (Page, error) {
 	default:
 		return Page{}, ValidationError{Msg: "type must be image or document", Field: "type"}
 	}
+	order, ok := listOrder[f.Sort]
+	if !ok {
+		return Page{}, ValidationError{Msg: "sort must be newest, oldest, name or size", Field: "sort"}
+	}
 	const from = `FROM media m LEFT JOIN media_translations mt ON mt.media_id=m.id AND mt.lang=$3 AND NOT $4
 		WHERE m.status='live' AND (NOT $1 OR ($2::uuid IS NULL AND m.folder_id IS NULL) OR m.folder_id=$2)
 		AND ($5='' OR m.filename ILIKE $5 OR COALESCE(mt.alt,m.alt) ILIKE $5 OR COALESCE(mt.caption,m.caption) ILIKE $5)
 		AND ($6='' OR ($6='image')=(m.mime LIKE 'image/%'))
-		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))`
+		AND (NOT $7 OR (m.mime LIKE 'image/%' AND COALESCE(mt.alt,m.alt)=''))
+		AND (NOT $8 OR NOT EXISTS (SELECT 1 FROM media_references r WHERE r.media_id=m.id))`
 	page := Page{}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*),COALESCE(sum(m.size),0)::bigint `+from,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt).Scan(&page.Total, &page.TotalBytes); err != nil {
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused).Scan(&page.Total, &page.TotalBytes); err != nil {
 		return Page{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.storage_key,m.filename,m.mime,m.size,m.width,m.height,
 		COALESCE(mt.alt,m.alt),COALESCE(mt.caption,m.caption),m.sha256,m.uploaded_by,m.created_at,m.folder_id,m.focal_x,m.focal_y
-		`+from+` ORDER BY m.created_at DESC,m.id DESC LIMIT $8 OFFSET $9`,
-		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Limit, f.Offset)
+		`+from+` ORDER BY `+order+` LIMIT $9 OFFSET $10`,
+		f.InFolder, f.FolderID, lang, isDefault, pattern, f.Kind, f.MissingAlt, f.Unused, f.Limit, f.Offset)
 	if err != nil {
 		return Page{}, err
 	}
 	defer rows.Close()
-	if page.Items, err = scanRows(rows); err != nil {
+	items, err := scanRows(rows)
+	if err != nil {
+		return Page{}, err
+	}
+	if page.Items, err = s.withUseCounts(ctx, items); err != nil {
 		return Page{}, err
 	}
 	return page, nil
+}
+
+// withUseCounts adds each file's use count in one grouped query.
+func (s *Store) withUseCounts(ctx context.Context, items []Item) ([]ListItem, error) {
+	out := make([]ListItem, len(items))
+	ids := make([]uuid.UUID, len(items))
+	index := make(map[uuid.UUID]int, len(items))
+	for i, it := range items {
+		out[i].Item = it
+		ids[i] = it.ID
+		index[it.ID] = i
+	}
+	if len(items) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT media_id,count(DISTINCT entry_id) FROM media_references
+		WHERE media_id=ANY($1) GROUP BY media_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[index[id]].UseCount = n
+	}
+	return out, rows.Err()
 }
 
 // GetDetail returns one file with its uploader's display name, or account name
