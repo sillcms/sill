@@ -791,6 +791,11 @@ func TestRequireApprovalOffNeedsSession(t *testing.T) {
 		t.Fatalf("session plus token turns it off: %d %s, want 403", status, raw)
 	}
 	wantStored(t, "require_approval", true)
+	basic := http.Header{"Authorization": {"Basic x"}}
+	if status, raw := f.sessionCall(t, http.MethodPut, path, f.admin, map[string]any{"require_approval": false}, basic); status != http.StatusForbidden {
+		t.Fatalf("session plus Basic header turns it off: %d %s, want 403", status, raw)
+	}
+	wantStored(t, "require_approval", true)
 
 	// Check 6: a token's save that omits the setting or repeats it is
 	// unaffected. PUT rejects the read-only fields GET returns, so the
