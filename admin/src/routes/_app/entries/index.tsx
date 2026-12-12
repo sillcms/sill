@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
@@ -28,16 +28,19 @@ import {
   COLUMN_LABELS,
   type Column,
   type ColumnId,
+  entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
   moveColumn,
   parseColumns,
+  purgeLabel,
   relativeTime,
   SORT_FIELDS,
   type SortField,
   splitSort,
   STAGES,
+  TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
 import { formatDateTime } from '../../../format';
@@ -124,6 +127,8 @@ function EntriesPage() {
   // The language of every entry ever selected, so the bulk bar knows the
   // selection's language even for entries on another page.
   const [langOf, setLangOf] = useState<Record<string, string>>({});
+  // The status each entry had when selected, for entries no longer on the page.
+  const statusOf = useRef<Record<string, EntryStatus>>({});
   const session = useQuery(sessionQuery);
   const canTag = session.data ? canPickTags(session.data.role) : false;
   const canReassign = session.data ? can(session.data.role, 'entries:edit_any') : false;
@@ -147,6 +152,7 @@ function EntriesPage() {
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
+      if (entry.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
   const duplicate = useMutation({
@@ -185,13 +191,17 @@ function EntriesPage() {
   }
 
   async function bulk(status: EntryStatus, verb: string) {
-    await runBulk({ action: 'status', status }, verb);
+    const statuses = { ...statusOf.current, ...Object.fromEntries(rows.map((e) => [e.id, e.status])) };
+    const notice = status === 'trash' && entersTrash(selected, statuses);
+    if ((await runBulk({ action: 'status', status }, verb)) && notice) showToast(TRASH_NOTICE);
   }
 
-  function select(entries: readonly Pick<Entry, 'id' | 'lang'>[], on: boolean) {
+  function select(entries: readonly Pick<Entry, 'id' | 'lang' | 'status'>[], on: boolean) {
     const ids = new Set(entries.map((e) => e.id));
     setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
-    if (on) setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
+    if (!on) return;
+    setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
+    statusOf.current = { ...statusOf.current, ...Object.fromEntries(entries.map((e) => [e.id, e.status])) };
   }
 
   async function bulkTag(tag: AdminTerm) {
@@ -804,6 +814,7 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return (
         <td>
           <StageBadge status={entry.status} />
+          <PurgeNote entry={entry} now={now} className="el-time" />
         </td>
       );
     case 'note':
@@ -842,6 +853,11 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return <td className="ui-num el-time">{at ? relativeTime(at, now) : ''}</td>;
     }
   }
+}
+
+function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; className: string }) {
+  if (!entry.purge_at) return null;
+  return <span className={className}> {purgeLabel(entry.purge_at, now)}</span>;
 }
 
 function StageBadge({ status }: { status: EntryStatus }) {
@@ -945,6 +961,7 @@ function EntryCards({
             </span>
             <span className="el-card-meta">
               <StageBadge status={entry.status} />
+              <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
             </span>
           </Link>

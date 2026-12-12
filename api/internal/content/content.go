@@ -79,8 +79,12 @@ type Entry struct {
 	Excerpt           string          `json:"excerpt"`
 	PublishedAt       *time.Time      `json:"published_at,omitempty"`
 	PublishAt         *time.Time      `json:"publish_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         time.Time       `json:"updated_at"`
+	// TrashedAt is when the entry went into the trash, and PurgeAt when the
+	// trash purge deletes it for good; both are nil outside the trash.
+	TrashedAt *time.Time `json:"trashed_at,omitempty"`
+	PurgeAt   *time.Time `json:"purge_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
@@ -255,16 +259,17 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt`
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
+	e.PurgeAt = purgeAt(e.TrashedAt)
 	return e, err
 }
 
@@ -325,7 +330,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.Cover, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.Cover, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}

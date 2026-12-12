@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"gocms/api/internal/db"
@@ -504,6 +505,9 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		"--use-list="+listPath, path); err != nil {
 		return stageError{"the restore failed; the site is unchanged", err}
 	}
+	if err := restartTrashClock(ctx, s.pool); err != nil {
+		return stageError{"the backup was restored, but its trash could not be kept from the purge", err}
+	}
 
 	if err := s.stage(ctx, id, "signing everyone out", 95); err != nil {
 		return err
@@ -513,4 +517,15 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		return stageError{"the backup was restored, but signing everyone out failed", err}
 	}
 	return nil
+}
+
+// restartTrashClock gives every entry in a restored trash a fresh 30 days.
+// pg_restore loads the entries before it creates their triggers, so a
+// restored entry keeps the trashed_at it had when the backup was taken; one
+// restored to recover an entry the purge took would be past 30 days and
+// purged again by the next run. The purge job is on a queue the fence
+// pauses, so this runs before the purge can.
+func restartTrashClock(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := pool.Exec(ctx, `UPDATE entries SET trashed_at = now() WHERE status = 'trash'`)
+	return err
 }

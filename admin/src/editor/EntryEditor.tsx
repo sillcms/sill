@@ -10,6 +10,7 @@ import { discardDraft, type Entry, entryKeys, publishDraft, setStatus } from '..
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
+import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys } from '../nav';
 import { createPreviewLink } from '../preview';
@@ -226,6 +227,7 @@ export function EntryEditor({
       setScheduling(false);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       written(saved);
+      if (saved.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
 
