@@ -189,6 +189,12 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
   const write = useMutation({
     ...entryTermsWrite(entry.id),
     onSuccess: (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next),
+    // Terms that changed in another tab twice over: show them as they are now
+    // beside the error.
+    onError: (error) =>
+      error instanceof ApiError && error.status === 409
+        ? queryClient.invalidateQueries({ queryKey: entryTermsKey(entry.id), exact: true })
+        : undefined,
     // A created term may exist even when adding it to the entry failed.
     onSettled: (_data, _error, change) =>
       'create' in change ? queryClient.invalidateQueries({ queryKey: termKeys.lists() }) : undefined,

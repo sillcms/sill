@@ -224,8 +224,11 @@ test('termNamed matches a name without regard to case or spaces', () => {
 
 type Call = { method: string; url: string; body?: unknown };
 
-// A fake API holding one entry's terms; it records every request.
-function fakeEntryApi(terms: { id: string; taxonomy: 'category' | 'tag' }[]) {
+type TermRow = { id: string; taxonomy: 'category' | 'tag' };
+
+// A fake API holding one entry's terms; it records every request. Its version
+// is the term ids in order, and a PUT with another version gets 409.
+function fakeEntryApi(terms: TermRow[]) {
   const calls: Call[] = [];
   let stored = terms;
   const fetcher = async (url: string, init: RequestInit) => {
@@ -237,11 +240,24 @@ function fakeEntryApi(terms: { id: string; taxonomy: 'category' | 'tag' }[]) {
     }
     if (method === 'PUT') {
       if (new Set(body.term_ids).size !== body.term_ids.length) return new Response('{}', { status: 422 });
+      if (body.version !== version()) return conflict();
       stored = body.term_ids.map((id: string) => ({ id, taxonomy: id.startsWith('c') ? 'category' : 'tag' }));
     }
-    return new Response(JSON.stringify({ data: stored }), { status: 200 });
+    return new Response(JSON.stringify({ data: stored, version: version() }), { status: 200 });
   };
-  return { calls, fetcher, stored: () => stored };
+  const version = () => stored.map((t) => t.id).join(',');
+  // Another tab's write: the terms change without a call from this one.
+  const elsewhere = (next: TermRow[]) => {
+    stored = next;
+  };
+  return { calls, fetcher, stored: () => stored, elsewhere };
+}
+
+function conflict() {
+  return new Response('{"title":"the entry\'s terms changed since they were read"}', {
+    status: 409,
+    headers: { 'content-type': 'application/problem+json' },
+  });
 }
 
 test('addEntryTerm reads the terms and PUTs them with the term added', async () => {
@@ -254,7 +270,7 @@ test('addEntryTerm reads the terms and PUTs them with the term added', async () 
     'GET /api/v1/admin/entries/e1/terms',
     'PUT /api/v1/admin/entries/e1/terms',
   ]);
-  expect(api.calls[1]?.body).toEqual({ term_ids: ['c1', 't1', 't2'] });
+  expect(api.calls[1]?.body).toEqual({ term_ids: ['c1', 't1', 't2'], version: 'c1,t1' });
   expect(got.map((t) => t.id)).toEqual(['c1', 't1', 't2']);
 });
 
@@ -276,6 +292,35 @@ test('addEntryTerm sends no PUT when the read fails', async () => {
   };
   await expect(addEntryTerm('e1', 't1', fetcher)).rejects.toThrow();
   expect(calls).toEqual(['GET']);
+});
+
+test('a write refused with 409 reads the terms again and keeps the other tab\'s term', async () => {
+  const api = fakeEntryApi([{ id: 't1', taxonomy: 'tag' }]);
+  let first = true;
+  const racing = async (url: string, init: RequestInit) => {
+    const res = await api.fetcher(url, init);
+    // Another tab adds t3 between this tab's first read and its PUT.
+    if (first && (init.method ?? 'GET') === 'GET') {
+      first = false;
+      api.elsewhere([...api.stored(), { id: 't3', taxonomy: 'tag' }]);
+    }
+    return res;
+  };
+  const got = await addEntryTerm('e1', 't2', racing);
+  expect(api.calls.map((c) => c.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+  expect(got.map((t) => t.id)).toEqual(['t1', 't3', 't2']);
+});
+
+test('a second 409 gives up with the error', async () => {
+  const calls: string[] = [];
+  const fetcher = async (_url: string, init: RequestInit) => {
+    const method = init.method ?? 'GET';
+    calls.push(method);
+    if (method === 'PUT') return conflict();
+    return new Response(JSON.stringify({ data: [], version: 'v' }), { status: 200 });
+  };
+  await expect(addEntryTerm('e1', 't1', fetcher)).rejects.toMatchObject({ status: 409 });
+  expect(calls).toEqual(['GET', 'PUT', 'GET', 'PUT']);
 });
 
 test('createEntryTerm creates the term, then adds it to the entry', async () => {
