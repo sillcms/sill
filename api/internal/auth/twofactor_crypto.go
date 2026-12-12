@@ -15,9 +15,9 @@ import (
 const recoveryCodeLength = 12
 
 // totpCipher seals TOTP secrets under a key derived for two-factor use only.
-// legacy is the unlabelled sha256(secret) key earlier releases sealed with; it
-// only opens, so those secrets keep working until they are re-sealed.
-// https://github.com/sillcms/sill/issues/340
+// legacy is the unlabelled sha256(secret) key releases before #340 sealed
+// with. Only reseal opens it; a code check never does.
+// https://github.com/sillcms/sill/issues/347
 type totpCipher struct {
 	aead   cipher.AEAD
 	legacy cipher.AEAD
@@ -55,26 +55,44 @@ func (c *totpCipher) encrypt(plain string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(c.aead.Seal(nonce, nonce, []byte(plain), nil)), nil
 }
 
-// decrypt opens a sealed secret. stale reports that it opened only under the
-// legacy key and should be re-sealed with encrypt.
-func (c *totpCipher) decrypt(encrypted string) (plain string, stale bool, err error) {
-	raw, err := base64.RawURLEncoding.DecodeString(encrypted)
+var errTOTPCiphertext = errors.New("invalid or tampered encrypted two-factor secret")
+
+// decrypt opens a secret sealed under the current key only.
+func (c *totpCipher) decrypt(encrypted string) (string, error) {
+	return openSealed(c.aead, encrypted)
+}
+
+// reseal returns encrypted sealed under the current key when only the legacy
+// key opens it. ok is false when the current key already opens it.
+func (c *totpCipher) reseal(encrypted string) (sealed string, ok bool, err error) {
+	if _, err := openSealed(c.aead, encrypted); err == nil {
+		return "", false, nil
+	}
+	plain, err := openSealed(c.legacy, encrypted)
 	if err != nil {
 		return "", false, err
 	}
-	if len(raw) < chacha20poly1305.NonceSizeX {
-		return "", false, errors.New("invalid encrypted two-factor secret")
+	sealed, err = c.encrypt(plain)
+	if err != nil {
+		return "", false, err
+	}
+	return sealed, true, nil
+}
+
+func openSealed(aead cipher.AEAD, encrypted string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(encrypted)
+	if err != nil {
+		return "", err
 	}
 	n := chacha20poly1305.NonceSizeX
-	if opened, err := c.aead.Open(nil, raw[:n], raw[n:], nil); err == nil {
-		return string(opened), false, nil
+	if len(raw) < n {
+		return "", errTOTPCiphertext
 	}
-	if c.legacy != nil {
-		if opened, err := c.legacy.Open(nil, raw[:n], raw[n:], nil); err == nil {
-			return string(opened), true, nil
-		}
+	opened, err := aead.Open(nil, raw[:n], raw[n:], nil)
+	if err != nil {
+		return "", errTOTPCiphertext
 	}
-	return "", false, errors.New("invalid or tampered encrypted two-factor secret")
+	return string(opened), nil
 }
 
 func generateRecoveryCodes(count int) ([]string, error) {

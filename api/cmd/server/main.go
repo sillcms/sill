@@ -296,6 +296,16 @@ func main() {
 		if err := authStore.ConfigureTwoFactor(twoFactorSecret, cfg.TOTPIssuer); err != nil {
 			fatal("two-factor encryption key", err)
 		}
+		// Sign-in opens only the labelled key, so secrets sealed before #340
+		// must move before the first request.
+		// https://github.com/sillcms/sill/issues/347
+		resealed, unreadable, err := authStore.ResealLegacyTwoFactorSecrets(ctx)
+		if err != nil {
+			fatal("two-factor secret re-seal", err)
+		}
+		if resealed > 0 || unreadable > 0 {
+			slog.Info("two-factor secrets re-sealed", "event", "auth.two_factor_resealed", "resealed", resealed, "unreadable", unreadable)
+		}
 	}
 	if cfg.PasskeysEnabled {
 		if err := authStore.ConfigurePasskeys(cfg.WebAuthnRPID, cfg.WebAuthnOrigins); err != nil {

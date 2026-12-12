@@ -82,7 +82,7 @@ func TestTOTPCipherRoundTripAndTamper(t *testing.T) {
 	if strings.Contains(encrypted, "JBSWY3DPEHPK3PXP") {
 		t.Fatal("ciphertext contains the plaintext secret")
 	}
-	plain, _, err := c.decrypt(encrypted)
+	plain, err := c.decrypt(encrypted)
 	if err != nil || plain != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("decrypt = %q, %v", plain, err)
 	}
@@ -90,12 +90,12 @@ func TestTOTPCipherRoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("other cipher: %v", err)
 	}
-	if _, _, err := other.decrypt(encrypted); err == nil {
+	if _, err := other.decrypt(encrypted); err == nil {
 		t.Fatal("different key decrypted the secret")
 	}
 	tampered := []byte(encrypted)
 	tampered[len(tampered)-2] ^= 1
-	if _, _, err := c.decrypt(string(tampered)); err == nil {
+	if _, err := c.decrypt(string(tampered)); err == nil {
 		t.Fatal("tampered ciphertext decrypted")
 	}
 	if _, err := newTOTPCipher(""); err == nil {
@@ -131,28 +131,33 @@ func TestTwoFactorKeyIsLabelled(t *testing.T) {
 	}
 }
 
-func TestTOTPCipherOpensLegacyCiphertextAndSealsWithNewKey(t *testing.T) {
+func TestTOTPCipherRejectsLegacyCiphertextUntilResealed(t *testing.T) {
 	const secret = "test-only two-factor key"
 	c, err := newTOTPCipher(secret)
 	if err != nil {
 		t.Fatalf("newTOTPCipher: %v", err)
 	}
 	legacySealed := sealWithLegacyKey(t, secret, "JBSWY3DPEHPK3PXP")
-	plain, stale, err := c.decrypt(legacySealed)
-	if err != nil || plain != "JBSWY3DPEHPK3PXP" || !stale {
-		t.Fatalf("decrypt(legacy) = %q, stale %v, %v; want the secret, stale true", plain, stale, err)
+	if plain, err := c.decrypt(legacySealed); err == nil {
+		t.Fatalf("decrypt(legacy) = %q; want the legacy key refused", plain)
 	}
 
-	sealed, err := c.encrypt("JBSWY3DPEHPK3PXP")
+	sealed, ok, err := c.reseal(legacySealed)
+	if err != nil || !ok {
+		t.Fatalf("reseal(legacy) ok %v, %v; want re-sealed", ok, err)
+	}
+	if plain, err := c.decrypt(sealed); err != nil || plain != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("decrypt(re-sealed) = %q, %v; want the secret", plain, err)
+	}
+	if _, ok, err := c.reseal(sealed); err != nil || ok {
+		t.Fatalf("reseal(current) ok %v, %v; want left alone", ok, err)
+	}
+	other, err := newTOTPCipher("another test-only key")
 	if err != nil {
-		t.Fatalf("encrypt: %v", err)
+		t.Fatalf("other cipher: %v", err)
 	}
-	if _, stale, err := c.decrypt(sealed); err != nil || stale {
-		t.Fatalf("decrypt(new) stale %v, %v; want stale false", stale, err)
-	}
-	legacyOnly := &totpCipher{aead: c.legacy}
-	if _, _, err := legacyOnly.decrypt(sealed); err == nil {
-		t.Fatal("new ciphertext opened under the legacy key")
+	if _, _, err := other.reseal(legacySealed); err == nil {
+		t.Fatal("reseal opened a secret sealed under a different key")
 	}
 }
 
