@@ -1,9 +1,11 @@
 package deploy
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -92,11 +94,11 @@ func TestPrunePurgeGenerationsClearsABacklogInBatches(t *testing.T) {
 	}
 
 	before := countPurgeGenerations(t, pool)
-	n, err := prunePurgeGenerationsBatch(ctx, pool, keep, batch)
+	selected, n, err := prunePurgeGenerationsBatch(ctx, pool, keep, batch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != batch || countPurgeGenerations(t, pool) != before-batch {
+	if selected != batch || n != batch || countPurgeGenerations(t, pool) != before-batch {
 		t.Fatalf("one batch deleted %d rows, want %d", n, batch)
 	}
 
@@ -106,6 +108,73 @@ func TestPrunePurgeGenerationsClearsABacklogInBatches(t *testing.T) {
 	if n := countPurgeGenerations(t, pool); n != keep {
 		t.Fatalf("purge generation rows = %d after pruning a backlog of %d, want %d", n, before, keep)
 	}
+}
+
+func TestPrunePurgeGenerationsKeepsGoingWhenAnUpsertSkipsARow(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	suffix := uuid.NewString()[:8]
+	const keep, batch = 3, 4
+	// The first batch selects tags 1 to 4 and leaves tag 0 for a second one.
+	tags := make([]string, 0, keep+batch+1)
+	for i := range keep + batch + 1 {
+		tags = append(tags, "entry:interleave-"+suffix+"-"+strconv.Itoa(i))
+		seedTags(t, pool, tags[i])
+	}
+	upserted := tags[2]
+
+	// Hold an upsert of a selected tag open, so the batch's delete waits on that
+	// row and, once the upsert commits, finds it at a new ctid and skips it.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := RecordTagsTx(ctx, tx, []string{upserted}); err != nil {
+		t.Fatalf("record tags: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := PrunePurgeGenerations(ctx, pool, keep, batch)
+		done <- err
+	}()
+	waitForPruneToBlock(t, pool)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	if n := countPurgeGenerations(t, pool); n != keep {
+		t.Fatalf("purge generation rows = %d after a prune with an upsert during its first batch, want %d", n, keep)
+	}
+	generations, err := ReadPurgeGenerations(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(generations, func(g PurgeGeneration) bool { return g.Tag == upserted }) {
+		t.Fatalf("upserted tag %q was pruned, want it kept as the newest", upserted)
+	}
+}
+
+// waitForPruneToBlock waits until a prune statement is waiting on a row lock.
+func waitForPruneToBlock(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND query LIKE 'WITH candidates AS%')`).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("read pg_stat_activity: %v", err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("prune never waited on the upserted row")
 }
 
 func TestPrunePurgeGenerationsCapsRowsThatShareAGeneration(t *testing.T) {
