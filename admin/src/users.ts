@@ -4,6 +4,7 @@ import { ApiError, api } from './api';
 
 export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
+export type Person = Pick<components['schemas']['Person'], 'id' | 'name'>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
 
@@ -31,6 +32,17 @@ export const userKeys = {
   lists: () => [...userKeys.all, 'list'] as const,
   list: (page: number) => [...userKeys.lists(), { page }] as const,
 };
+
+// People an entry can be given to: active users, matched by name.
+export const peopleQuery = (q: string) =>
+  queryOptions({
+    queryKey: [...userKeys.all, 'people', { q }] as const,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ status: 'active', limit: '8' });
+      if (q) params.set('q', q);
+      return (await api<{ data: Person[] }>(`/users?${params}`, { signal })).data;
+    },
+  });
 
 export const tokenKeys = {
   all: ['tokens'] as const,

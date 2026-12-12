@@ -119,17 +119,19 @@ export function restoreRevision(id: string, rev: string) {
   return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
 }
 
-// A copy is a new draft in the same language with "-copy" on the slug; the
-// server answers 409 if that slug is taken and the editor can rename first.
-export function duplicateEntry(entry: Entry) {
-  return createEntry({
-    type: entry.type,
-    lang: entry.lang,
-    slug: `${entry.slug}-copy`,
-    title: `${entry.title} (copy)`,
-    body: entry.body,
-    seo: entry.seo,
-  });
+// The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live
+// entry's working draft, and makes the caller its author.
+export function duplicateEntry(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/duplicate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export type BulkInput = paths['/api/v1/admin/entries/bulk']['post']['requestBody']['content']['application/json'];
+export type BulkResult = paths['/api/v1/admin/entries/bulk']['post']['responses'][200]['content']['application/json']['results'][number];
+
+// Runs one action on up to 100 entries in one request. Each entry is checked
+// and written on its own, so the results say which ones failed.
+export function bulkEntries(input: BulkInput) {
+  return api<{ results: BulkResult[] }>('/entries/bulk', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.results);
 }
 
 // Copies a published entry's working draft into the live entry. The API

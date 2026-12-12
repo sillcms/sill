@@ -209,6 +209,31 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusCreated, e)
 	})
+	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
+		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
+		in, err := bindBody[content.BulkInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		results, err := d.Store.Bulk(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"results": results})
+	})
+	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.Duplicate(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, e)
+	})
 	adm.Put("/entries/:id", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {

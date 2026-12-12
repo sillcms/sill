@@ -501,6 +501,11 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Entry, error) {
 }
 
 func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry, error) {
+	return s.create(ctx, in, author, nil)
+}
+
+// create is Create with after, when set, run in the insert's transaction.
+func (s *Store) create(ctx context.Context, in Input, author *auth.User, after func(tx pgx.Tx, e Entry) error) (Entry, error) {
 	if err := in.validate(); err != nil {
 		return Entry{}, err
 	}
@@ -553,6 +558,11 @@ func (s *Store) Create(ctx context.Context, in Input, author *auth.User) (Entry,
 			in.CoverMediaID.ID, *in.Excerpt, author.ID))
 		if err != nil {
 			return e, mapErr(err)
+		}
+		if after != nil {
+			if err := after(tx, e); err != nil {
+				return Entry{}, err
+			}
 		}
 		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
 			return e, err
@@ -678,20 +688,34 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // public site folds into it, and of the source change that flags its
 // translations. It does not check u's permissions.
 func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
+	if err := checkStatus(status, publishAt); err != nil {
+		return Entry{}, err
+	}
+	return s.setStatus(ctx, id, status, publishAt, u, nil)
+}
+
+func checkStatus(status string, publishAt *time.Time) error {
 	if !ValidStatus(status) {
-		return Entry{}, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+		return ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
 	}
 	if status == "scheduled" && publishAt == nil {
-		return Entry{}, ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
+		return ValidationError{Msg: "publish_at is required when status is scheduled", Field: "publish_at"}
 	}
 	if status == "scheduled" && !publishAt.After(time.Now()) {
-		return Entry{}, ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
+		return ValidationError{Msg: "publish_at must be in the future when status is scheduled", Field: "publish_at"}
 	}
+	return nil
+}
+
+// setStatus is SetStatusAs after checkStatus, with allowed checked as write
+// checks it.
+func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User,
+	allowed func(before Entry) bool) (Entry, error) {
 	var userID *uuid.UUID
 	if u != nil {
 		userID = &u.ID
 	}
-	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
+	return s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
 		// A nil u is an internal caller, recorded as nobody rather than as
 		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
@@ -789,6 +813,18 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		}
 	}
 	if before.Status == "published" || e.Status == "published" {
+		if !deleted {
+			// fn may have tagged the entry, which puts it on another archive.
+			added, err := entryTermTagsTx(ctx, tx, id)
+			if err != nil {
+				return Entry{}, err
+			}
+			for _, tag := range added {
+				if !slices.Contains(termTags, tag) {
+					termTags = append(termTags, tag)
+				}
+			}
+		}
 		tags := PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
 		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
