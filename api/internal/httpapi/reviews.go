@@ -8,7 +8,7 @@ import (
 )
 
 // registerReviewRoutes adds the editorial review routes. Each needs only
-// entries:edit_own on the route; the store decides who may submit, decide or
+// entries:edit_own on the route, and approve a browser session; the store decides who may submit, decide or
 // withdraw a round from the locked rows.
 func registerReviewRoutes(adm fiber.Router, d Deps) {
 	adm.Post("/entries/:id/review", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
@@ -32,15 +32,22 @@ func registerReviewRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// Approval opens the public site while it requires approval, so it is
+		// a person's act at the admin: a token or an agent gets 403
+		// (https://github.com/sillcms/sill/issues/364).
+		u, err := sessionCookieUser(c)
+		if err != nil {
+			return err
+		}
 		type approveInput struct {
-			ExpectedVersion int `json:"expected_version"`
+			ExpectedVersion      int  `json:"expected_version"`
+			ExpectedTermsVersion *int `json:"expected_terms_version"`
 		}
 		in, err := bindBody[approveInput](c)
 		if err != nil {
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
-		r, err := d.Store.ApproveReview(c.Context(), id, in.ExpectedVersion, u)
+		r, err := d.Store.ApproveReview(c.Context(), id, in.ExpectedVersion, in.ExpectedTermsVersion, u)
 		if err != nil {
 			return err
 		}

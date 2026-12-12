@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 )
 
@@ -21,15 +25,18 @@ type reviewFixture struct {
 	authorID, editorID          uuid.UUID
 	author, editor, contributor string
 	contributorID               uuid.UUID
+	// sessions holds a browser session cookie for each token's user: approve
+	// accepts only a session (https://github.com/sillcms/sill/issues/364).
+	sessions map[string]string
 }
 
 func newReviewFixture(t *testing.T) reviewFixture {
 	t.Helper()
 	app, pool := testApp(t)
-	f := reviewFixture{app: app, pool: pool}
-	f.authorID, f.author = userToken(t, pool, "author")
-	f.editorID, f.editor = userToken(t, pool, "editor")
-	f.contributorID, f.contributor = userToken(t, pool, "contributor")
+	f := reviewFixture{app: app, pool: pool, sessions: map[string]string{}}
+	f.authorID, f.author = f.person(t, auth.RoleAuthor)
+	f.editorID, f.editor = f.person(t, auth.RoleEditor)
+	f.contributorID, f.contributor = f.person(t, auth.RoleContributor)
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET name = 'Eve Editor' WHERE id = $1`, f.editorID); err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +54,57 @@ func (f reviewFixture) draftPost(t *testing.T, token string) content.Entry {
 	return decodeData[content.Entry](t, raw)
 }
 
+// person creates a user with a personal token and a browser session; review
+// approves with the session.
+func (f reviewFixture) person(t *testing.T, role auth.Role) (uuid.UUID, string) {
+	t.Helper()
+	store := auth.NewStore(f.pool)
+	email := uuid.NewString() + "@example.test"
+	u, err := store.CreateUser(t.Context(), email, "Person", role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, _, err := store.CreateResetToken(t.Context(), email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const password = "correct horse battery"
+	if err := store.ResetPassword(t.Context(), reset, password); err != nil {
+		t.Fatal(err)
+	}
+	cookie := ""
+	status, raw, header := apiRequestHeader(t, f.app, http.MethodPost, "/api/v1/admin/session", "",
+		map[string]any{"email": email, "password": password}, http.Header{auth.CSRFHeader: {"1"}})
+	for _, line := range header.Values("Set-Cookie") {
+		if c, err := http.ParseSetCookie(line); err == nil && c.Name == auth.SessionCookieName && c.Value != "" {
+			cookie = c.Value
+		}
+	}
+	if status != http.StatusOK || cookie == "" {
+		t.Fatalf("login: %d %s", status, raw)
+	}
+	id := u.ID
+	// The token is made after the password reset, which revokes tokens.
+	token, _, err := store.CreateToken(t.Context(), id, "test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sessions[token] = cookie
+	return id, token
+}
+
+// review sends a review request as the token's user. An approve goes through
+// the user's browser session, and sends the entry's current terms_version
+// unless body names one.
 func (f reviewFixture) review(t *testing.T, method, path, token string, body any) (int, content.Review, []byte) {
 	t.Helper()
-	status, raw := apiRequest(t, f.app, method, path, token, body)
+	var status int
+	var raw []byte
+	if strings.HasSuffix(path, "/approve") {
+		status, raw = f.approve(t, path, token, body)
+	} else {
+		status, raw = apiRequest(t, f.app, method, path, token, body)
+	}
 	var r content.Review
 	if status == http.StatusOK {
 		r = decodeData[content.Review](t, raw)
@@ -64,6 +119,60 @@ func (f reviewFixture) entry(t *testing.T, id uuid.UUID) content.Entry {
 		t.Fatalf("get entry: %d %s", status, raw)
 	}
 	return decodeData[content.Entry](t, raw)
+}
+
+func (f reviewFixture) approve(t *testing.T, path, token string, body any) (int, []byte) {
+	t.Helper()
+	if _, ok := f.sessions[token]; !ok {
+		t.Fatalf("approve: no browser session for this token")
+	}
+	in, _ := body.(map[string]any)
+	out := map[string]any{}
+	for k, v := range in {
+		out[k] = v
+	}
+	if _, ok := out["expected_terms_version"]; !ok {
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/admin/entries/"), "/review/approve")
+		var tv int
+		if err := f.pool.QueryRow(t.Context(), `SELECT terms_version FROM entries WHERE id = $1`, id).Scan(&tv); err != nil {
+			t.Fatal(err)
+		}
+		out["expected_terms_version"] = tv
+	}
+	return f.sessionCall(t, http.MethodPost, path, token, out, nil)
+}
+
+// sessionCall sends a request with the token's user's browser session cookie
+// and no Authorization header unless header sets one, as the admin does.
+func (f reviewFixture) sessionCall(t *testing.T, method, path, token string, body any, header http.Header) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: f.sessions[token]})
+	resp, err := f.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, raw
 }
 
 func reviewPath(id uuid.UUID, rest string) string {
@@ -186,7 +295,7 @@ func TestReviewWhoMayDecide(t *testing.T) {
 		}
 	}
 	// A second editor is not the assigned reviewer.
-	_, other := userToken(t, f.pool, "editor")
+	_, other := f.person(t, auth.RoleEditor)
 	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), other, approve); status != http.StatusForbidden {
 		t.Errorf("unassigned editor approve: %d %s, want 403", status, raw)
 	}

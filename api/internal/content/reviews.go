@@ -43,7 +43,8 @@ var ErrApprovalRequired = db.Conflict("approval required")
 
 // Review is an entry's editorial review round. Version is the entry's current
 // version; State is approval_outdated when it has passed ApprovedVersion or the
-// entry's terms changed after the approval. OverriddenBy is the administrator
+// entry's terms changed after the approval; TermsVersion counts changes to the
+// entry's terms, as approve expects them. OverriddenBy is the administrator
 // who last published the entry without a current approval.
 type Review struct {
 	EntryID         uuid.UUID  `json:"entry_id"`
@@ -61,6 +62,7 @@ type Review struct {
 	OverriddenBy    *uuid.UUID `json:"overridden_by"`
 	OverriddenAt    *time.Time `json:"overridden_at"`
 	Version         int        `json:"version"`
+	TermsVersion    int        `json:"terms_version"`
 }
 
 // ReviewInput sends an entry for review. A non-nil ReviewerID becomes the
@@ -101,18 +103,19 @@ func reviewNote(note string) (string, error) {
 // reviewLock is an entry and its review round, read with the entry row share
 // locked and the review row, when there is one, locked for update.
 type reviewLock struct {
-	authorID    *uuid.UUID
-	status      string
-	version     int
-	state       string
-	submittedBy *uuid.UUID
-	reviewerID  *uuid.UUID
+	authorID     *uuid.UUID
+	status       string
+	version      int
+	termsVersion int
+	state        string
+	submittedBy  *uuid.UUID
+	reviewerID   *uuid.UUID
 }
 
 func lockReviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (reviewLock, error) {
 	var l reviewLock
-	err := tx.QueryRow(ctx, `SELECT author_id, status, version FROM entries WHERE id = $1 FOR SHARE`, entryID).
-		Scan(&l.authorID, &l.status, &l.version)
+	err := tx.QueryRow(ctx, `SELECT author_id, status, version, terms_version FROM entries WHERE id = $1 FOR SHARE`, entryID).
+		Scan(&l.authorID, &l.status, &l.version, &l.termsVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, ErrNotFound
 	}
@@ -156,14 +159,14 @@ func reviewTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID) (Review, error)
 	var stored *string
 	var note *string
 	var termsCurrent bool
-	err := tx.QueryRow(ctx, `SELECT e.id, e.version, r.state, r.note, a.reviewer_id, rv.name,
+	err := tx.QueryRow(ctx, `SELECT e.id, e.version, e.terms_version, r.state, r.note, a.reviewer_id, rv.name,
 			r.submitted_by, r.submitted_at, r.decided_by, r.decided_at, r.approved_version, r.reset_by, r.reset_at,
 			r.overridden_by, r.overridden_at, r.approved_terms_version IS NOT DISTINCT FROM e.terms_version
 		FROM entries e
 		LEFT JOIN entry_reviews r ON r.entry_id = e.id
 		LEFT JOIN entry_assignments a ON a.entry_id = e.id
 		LEFT JOIN users rv ON rv.id = a.reviewer_id
-		WHERE e.id = $1`, entryID).Scan(&r.EntryID, &r.Version, &stored, &note, &r.ReviewerID, &r.ReviewerName,
+		WHERE e.id = $1`, entryID).Scan(&r.EntryID, &r.Version, &r.TermsVersion, &stored, &note, &r.ReviewerID, &r.ReviewerName,
 		&r.SubmittedBy, &r.SubmittedAt, &r.DecidedBy, &r.DecidedAt, &r.ApprovedVersion, &r.ResetBy, &r.ResetAt,
 		&r.OverriddenBy, &r.OverriddenAt, &termsCurrent)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -222,24 +225,28 @@ func (s *Store) SubmitForReview(ctx context.Context, entryID uuid.UUID, in Revie
 	})
 }
 
-// ApproveReview approves the entry at expectedVersion. It returns
-// StaleVersionError when the entry is at another version, ErrForbidden when u
-// may not decide the round and ErrNotInReview when no round is open or
-// changes were requested.
-func (s *Store) ApproveReview(ctx context.Context, entryID uuid.UUID, expectedVersion int, u *auth.User) (Review, error) {
+// ApproveReview approves the entry at expectedVersion with its terms at
+// expectedTermsVersion, the versions the reviewer read. It returns
+// StaleVersionError when the entry or its terms have changed since,
+// ErrForbidden when u may not decide the round and ErrNotInReview when no
+// round is open or changes were requested.
+func (s *Store) ApproveReview(ctx context.Context, entryID uuid.UUID, expectedVersion int, expectedTermsVersion *int, u *auth.User) (Review, error) {
 	if expectedVersion <= 0 {
 		return Review{}, ValidationError{Msg: "expected_version is required", Field: "expected_version"}
+	}
+	if expectedTermsVersion == nil || *expectedTermsVersion < 0 {
+		return Review{}, ValidationError{Msg: "expected_terms_version is required", Field: "expected_terms_version"}
 	}
 	return s.decideReview(ctx, entryID, u, func(tx pgx.Tx, l reviewLock) error {
 		if l.state == ReviewChangesRequested {
 			return ErrNotInReview
 		}
-		if expectedVersion != l.version {
+		if expectedVersion != l.version || *expectedTermsVersion != l.termsVersion {
 			return StaleVersionError{Current: l.version}
 		}
 		_, err := tx.Exec(ctx, `UPDATE entry_reviews SET state = 'approved', approved_version = $2,
-			approved_terms_version = (SELECT terms_version FROM entries WHERE id = $1), decided_by = $3,
-			decided_at = now(), note = '', updated_at = now() WHERE entry_id = $1`, entryID, l.version, u.ID)
+			approved_terms_version = $4, decided_by = $3,
+			decided_at = now(), note = '', updated_at = now() WHERE entry_id = $1`, entryID, l.version, u.ID, l.termsVersion)
 		return err
 	})
 }

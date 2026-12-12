@@ -267,6 +267,11 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			// The scheduler checks the approval again, so a scheduled override would not hold.
 			return content.ValidationError{Msg: "override_approval applies only to status published", Field: "override_approval"}
 		default:
+			// The override is a person's way out at the admin, never a token's:
+			// an agent must not skip review (https://github.com/sillcms/sill/issues/364).
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
 			e, err = d.Store.PublishOverridingApproval(c.Context(), id, u)
 		}
 		if err != nil {

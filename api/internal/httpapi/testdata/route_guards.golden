@@ -116,7 +116,7 @@ POST /api/v1/admin/entries/:id/draft/publish none=401 administrator=passed autho
 POST /api/v1/admin/entries/:id/draft/schedule none=401 administrator=passed author=passed contributor=403 editor=passed
 POST /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/review none=401 administrator=passed author=passed contributor=passed editor=passed
-POST /api/v1/admin/entries/:id/review/approve none=401 administrator=passed author=passed contributor=passed editor=passed
+POST /api/v1/admin/entries/:id/review/approve none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/entries/:id/review/request-changes none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/revisions/:rev/restore none=401 administrator=passed author=passed contributor=passed editor=passed
 POST /api/v1/admin/entries/:id/status none=401 administrator=passed author=passed contributor=403 editor=passed

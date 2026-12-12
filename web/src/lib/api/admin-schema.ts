@@ -412,7 +412,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an entry in review
-         * @description Approves the entry at expected_version, which must be its current version (409 otherwise). The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read; both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
          */
         post: operations["approveEntryReview"];
         delete?: never;
@@ -3277,6 +3277,8 @@ export interface components {
             overridden_at: string | null;
             /** @description The entry's current version */
             version: number;
+            /** @description Counts changes to the entry's terms; approve expects it as expected_terms_version */
+            terms_version: number;
         };
         ReviewInput: {
             /** Format: uuid */
@@ -5432,7 +5434,7 @@ export interface operations {
                     status: "draft" | "scheduled" | "published" | "private" | "trash";
                     /** Format: date-time */
                     publish_at?: string;
-                    /** @description With status published, publish without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by. Administrators only (403 otherwise); 422 with any other status. */
+                    /** @description With status published, publish without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by. Administrators signed in with a browser session cookie only: a personal API token or an OAuth token gets 403 whatever its role. 422 with any other status. On an entry that is already published nothing goes live, so no override is recorded and the review round is left as it is. */
                     override_approval?: boolean;
                 };
             };
@@ -5599,6 +5601,7 @@ export interface operations {
             content: {
                 "application/json": {
                     expected_version: number;
+                    expected_terms_version: number;
                 };
             };
         };
@@ -9691,7 +9694,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Publish the draft without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by before the draft is applied. Administrators signed in with a browser session cookie only: others, and any personal API token or OAuth token, get 403. */
+                    override_approval?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {

@@ -19,6 +19,17 @@ CREATE TABLE IF NOT EXISTS entry_review_editors (
 );
 CREATE INDEX IF NOT EXISTS entry_review_editors_user_id ON entry_review_editors (user_id);
 
+-- Work saved before this migration is not live yet when the entry is not
+-- published, or when it sits in a working draft. Its creator and last editors
+-- count as editors of it. A live entry without a draft has nothing pending.
+INSERT INTO entry_review_editors (entry_id, user_id)
+SELECT id, created_by FROM entries WHERE status <> 'published' AND created_by IS NOT NULL
+UNION
+SELECT id, updated_by FROM entries WHERE status <> 'published' AND updated_by IS NOT NULL
+UNION
+SELECT entry_id, updated_by FROM entry_drafts WHERE updated_by IS NOT NULL
+ON CONFLICT DO NOTHING;
+
 -- +goose Down
 DROP TABLE IF EXISTS entry_review_editors;
 DROP INDEX IF EXISTS entry_reviews_overridden_by;

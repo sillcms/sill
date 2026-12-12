@@ -680,7 +680,9 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // public site folds into it, and of the source change that flags its
 // translations. It does not check u's permissions. While the site requires
 // approval, publishing or scheduling an entry without an approval of its
-// current version fails with ErrApprovalRequired.
+// current version fails with ErrApprovalRequired. Publishing an entry that is
+// already published puts nothing new live, so it needs no approval and leaves
+// the review alone.
 func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
 	return s.setStatus(ctx, id, status, publishAt, u, false)
 }
@@ -688,7 +690,9 @@ func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, pu
 // PublishOverridingApproval publishes the entry as SetStatusAs does, but
 // without a current approval when the site requires one, recording u on the
 // entry's review as who overrode it. Only an administrator may; others get
-// ErrForbidden.
+// ErrForbidden. An entry already published is left as SetStatusAs leaves it,
+// with no override recorded. The caller checks that u is at the admin in a
+// browser session.
 func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
 	if u == nil || u.Role != auth.RoleAdministrator {
 		return Entry{}, ErrForbidden
@@ -711,7 +715,16 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 		userID = &u.ID
 	}
 	return s.write(ctx, id, u, false, nil, false, func(tx pgx.Tx) (Entry, error) {
-		if status == "published" || status == "scheduled" {
+		// write holds the row locked, so this is the status the change starts from.
+		var was string
+		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
+			return Entry{}, err
+		}
+		// Publishing an entry that is already live puts nothing new on the
+		// public site: its working draft stays a draft. The review round, its
+		// editors and its approval stay as they are.
+		republish := status == "published" && was == "published"
+		if (status == "published" || status == "scheduled") && !republish {
 			approved, err := approvalCurrentTx(ctx, tx, id)
 			if err != nil {
 				return Entry{}, err
@@ -735,6 +748,9 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 			version = version + 1, updated_at = now() WHERE id = $1 RETURNING `+EntryCols, id, status, publishAt, userID))
 		if err != nil {
 			return e, err
+		}
+		if republish {
+			return e, keepApprovalTx(ctx, tx, id, e.Version-1, e.Version)
 		}
 		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
 			return e, err

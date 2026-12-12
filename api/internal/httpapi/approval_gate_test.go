@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/scheduler"
 	"gocms/api/internal/terms"
@@ -26,8 +27,37 @@ type gateFixture struct {
 func newGateFixture(t *testing.T) gateFixture {
 	t.Helper()
 	f := gateFixture{reviewFixture: newReviewFixture(t)}
-	f.adminID, f.admin = userToken(t, f.pool, "administrator")
+	f.adminID, f.admin = f.person(t, auth.RoleAdministrator)
 	return f
+}
+
+func (f gateFixture) publishDraftAs(t *testing.T, id uuid.UUID, token string, session bool, body any) (int, []byte) {
+	t.Helper()
+	path := "/api/v1/admin/entries/" + id.String() + "/draft/publish"
+	header := http.Header{"If-Match": {strconv.Quote(strconv.Itoa(f.version(t, id)))}}
+	if session {
+		return f.sessionCall(t, http.MethodPost, path, token, body, header)
+	}
+	status, raw, _ := apiRequestHeader(t, f.app, http.MethodPost, path, token, body, header)
+	return status, raw
+}
+
+func (f gateFixture) overriddenBy(t *testing.T, id uuid.UUID) *uuid.UUID {
+	t.Helper()
+	var by *uuid.UUID
+	if err := f.pool.QueryRow(t.Context(), `SELECT (SELECT overridden_by FROM entry_reviews WHERE entry_id = $1)`, id).Scan(&by); err != nil {
+		t.Fatal(err)
+	}
+	return by
+}
+
+func (f gateFixture) editorCount(t *testing.T, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM entry_review_editors WHERE entry_id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // requireApproval sets the site setting, and turns it off again when the test
@@ -148,8 +178,17 @@ func TestApprovalGatePublishStatus(t *testing.T) {
 	if status, raw = f.setStatus(t, unapproved.ID, f.editor, override); status != http.StatusForbidden {
 		t.Fatalf("editor override: %d %s, want 403", status, raw)
 	}
-	if status, raw = f.setStatus(t, unapproved.ID, f.admin, override); status != http.StatusOK {
-		t.Fatalf("administrator override: %d %s", status, raw)
+	// The override is for a person at the admin: an administrator's token,
+	// which an agent could hold, may not use it.
+	if status, raw = f.setStatus(t, unapproved.ID, f.admin, override); status != http.StatusForbidden {
+		t.Fatalf("administrator token override: %d %s, want 403", status, raw)
+	}
+	if got := f.entry(t, unapproved.ID).Status; got != "draft" {
+		t.Fatalf("after token override status = %q, want draft", got)
+	}
+	statusPath := "/api/v1/admin/entries/" + unapproved.ID.String() + "/status"
+	if status, raw = f.sessionCall(t, http.MethodPost, statusPath, f.admin, override, nil); status != http.StatusOK {
+		t.Fatalf("administrator session override: %d %s", status, raw)
 	}
 	var overriddenBy *uuid.UUID
 	var overriddenAt *time.Time
@@ -350,8 +389,13 @@ func TestTermChangeOutdatesApproval(t *testing.T) {
 	if got := f.version(t, e.ID); got != version {
 		t.Fatalf("version after term change = %d, want %d", got, version)
 	}
-	// The editor's next save with the version they read is not stale.
-	f.saveTitle(t, e, f.author, "Saved after the term change")
+	// The editor's next save with the version they read before the term
+	// change is not stale.
+	if status, raw, _ := apiRequestHeader(t, f.app, http.MethodPut, "/api/v1/admin/entries/"+e.ID.String(), f.author,
+		map[string]any{"type": "post", "slug": e.Slug, "lang": "en", "title": "Saved after the term change"},
+		http.Header{"If-Match": {strconv.Quote(strconv.Itoa(version))}}); status != http.StatusOK {
+		t.Fatalf("save with the version read before the term change: %d %s", status, raw)
+	}
 
 	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
 		t.Fatalf("resubmit: %d %s", status, raw)
@@ -399,4 +443,157 @@ func TestReassigningReviewerDropsApproval(t *testing.T) {
 	}
 	status, raw := f.setStatus(t, e.ID, f.editor, map[string]any{"status": "published"})
 	wantApprovalRequired(t, "publish after reassign", status, raw)
+}
+
+// An administrator's session may override the gate on a working draft that
+// changed after its approval; a token may not.
+func TestApprovalGateDraftPublishOverride(t *testing.T) {
+	f := newGateFixture(t)
+	e := f.livePost(t)
+	f.requireApproval(t, true)
+	f.saveTitle(t, e, f.author, "Approved change")
+	f.submitAndApprove(t, e.ID)
+	f.saveTitle(t, e, f.author, "Outdated by a later save")
+
+	status, raw := f.publishDraftAs(t, e.ID, f.admin, true, nil)
+	wantApprovalRequired(t, "publish outdated draft without override", status, raw)
+	override := map[string]any{"override_approval": true}
+	if status, raw = f.publishDraftAs(t, e.ID, f.editor, true, override); status != http.StatusForbidden {
+		t.Fatalf("editor session override: %d %s, want 403", status, raw)
+	}
+	if status, raw = f.publishDraftAs(t, e.ID, f.admin, false, override); status != http.StatusForbidden {
+		t.Fatalf("administrator token override: %d %s, want 403", status, raw)
+	}
+	if got := f.liveTitle(t, e.ID); got != "Under review" {
+		t.Fatalf("live title = %q, want it unchanged before the override", got)
+	}
+	if status, raw = f.publishDraftAs(t, e.ID, f.admin, true, override); status != http.StatusOK {
+		t.Fatalf("administrator session override: %d %s", status, raw)
+	}
+	if got := f.liveTitle(t, e.ID); got != "Outdated by a later save" {
+		t.Fatalf("live title = %q, want the draft applied", got)
+	}
+	if by := f.overriddenBy(t, e.ID); by == nil || *by != f.adminID {
+		t.Fatalf("overridden_by = %v, want the administrator", by)
+	}
+}
+
+// Publishing an entry that is already live applies no working draft, so it
+// leaves the review round, its editors and the override record alone.
+func TestRepublishLeavesReviewAlone(t *testing.T) {
+	f := newGateFixture(t)
+	e := f.livePost(t)
+	f.requireApproval(t, true)
+	f.saveTitle(t, e, f.editor, "Editor's draft")
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	editors := f.editorCount(t, e.ID)
+	if editors == 0 {
+		t.Fatal("no editor recorded for the draft save")
+	}
+	statusPath := "/api/v1/admin/entries/" + e.ID.String() + "/status"
+	if status, raw := f.setStatus(t, e.ID, f.editor, map[string]any{"status": "published"}); status != http.StatusOK {
+		t.Fatalf("republish: %d %s", status, raw)
+	}
+	if status, raw := f.sessionCall(t, http.MethodPost, statusPath, f.admin,
+		map[string]any{"status": "published", "override_approval": true}, nil); status != http.StatusOK {
+		t.Fatalf("republish with override: %d %s", status, raw)
+	}
+	if got := f.liveTitle(t, e.ID); got != "Under review" {
+		t.Fatalf("live title = %q, want the draft not applied", got)
+	}
+	if got := f.editorCount(t, e.ID); got != editors {
+		t.Fatalf("entry_review_editors rows = %d, want %d kept", got, editors)
+	}
+	if by := f.overriddenBy(t, e.ID); by != nil {
+		t.Fatalf("overridden_by = %v, want no override recorded", by)
+	}
+	if got := f.entry(t, e.ID).ReviewState; got != content.ReviewInReview {
+		t.Fatalf("review_state = %q, want in_review", got)
+	}
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor,
+		map[string]any{"expected_version": f.version(t, e.ID)}); status != http.StatusForbidden {
+		t.Fatalf("editor approves own draft after republish: %d %s, want 403", status, raw)
+	}
+}
+
+// Approve is a person's act at the admin: a token gets 403, the same user's
+// session may approve. Request-changes stays open to tokens.
+func TestApproveNeedsBrowserSession(t *testing.T) {
+	f := newGateFixture(t)
+	e := f.draftPost(t, f.author)
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	body := map[string]any{"expected_version": f.version(t, e.ID), "expected_terms_version": 0}
+	status, raw := apiRequest(t, f.app, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor, body)
+	if status != http.StatusForbidden || !strings.Contains(string(raw), "browser session cookie") {
+		t.Fatalf("approve with a token: %d %s, want 403", status, raw)
+	}
+	if status, raw = f.sessionCall(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor, body,
+		http.Header{"Authorization": {"Bearer " + f.editor}}); status != http.StatusForbidden {
+		t.Fatalf("approve with a session and a token: %d %s, want 403", status, raw)
+	}
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor, body); status != http.StatusOK {
+		t.Fatalf("approve with a session: %d %s", status, raw)
+	}
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{}); status != http.StatusOK {
+		t.Fatalf("resubmit: %d %s", status, raw)
+	}
+	if status, raw := apiRequest(t, f.app, http.MethodPost, reviewPath(e.ID, "/request-changes"), f.editor,
+		map[string]any{"note": "Fix it"}); status != http.StatusOK {
+		t.Fatalf("request changes with a token: %d %s", status, raw)
+	}
+}
+
+// Approve checks the terms version the reviewer read, so tags changed while
+// they read are not covered by the approval.
+func TestApproveChecksExpectedTermsVersion(t *testing.T) {
+	f := newGateFixture(t)
+	f.requireApproval(t, true)
+	e := f.draftPost(t, f.author)
+	if status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, ""), f.author, map[string]any{"reviewer_id": f.editorID}); status != http.StatusOK {
+		t.Fatalf("submit: %d %s", status, raw)
+	}
+	read := map[string]any{"expected_version": f.version(t, e.ID), "expected_terms_version": 0}
+	f.setTerms(t, e.ID, f.author, f.tag(t).ID)
+	status, _, raw := f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor, read)
+	if status != http.StatusConflict || !strings.Contains(string(raw), `"code":"stale_version"`) {
+		t.Fatalf("approve with the terms version read before a tag change: %d %s, want 409 stale_version", status, raw)
+	}
+	read["expected_terms_version"] = nil
+	if status, _, raw = f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor, read); status != http.StatusUnprocessableEntity {
+		t.Fatalf("approve without expected_terms_version: %d %s, want 422", status, raw)
+	}
+	if status, _, raw = f.review(t, http.MethodPost, reviewPath(e.ID, "/approve"), f.editor,
+		map[string]any{"expected_version": f.version(t, e.ID)}); status != http.StatusOK {
+		t.Fatalf("approve with the current terms version: %d %s", status, raw)
+	}
+}
+
+// Deleting a term an approved entry has changes its term set, so the approval
+// no longer opens the gate.
+func TestTermDeleteOutdatesApproval(t *testing.T) {
+	f := newGateFixture(t)
+	f.requireApproval(t, true)
+	single, bulk := f.draftPost(t, f.author), f.draftPost(t, f.author)
+	singleTag, bulkTag := f.tag(t), f.tag(t)
+	f.setTerms(t, single.ID, f.author, singleTag.ID)
+	f.setTerms(t, bulk.ID, f.author, bulkTag.ID)
+	f.submitAndApprove(t, single.ID)
+	f.submitAndApprove(t, bulk.ID)
+
+	if status, raw := apiRequest(t, f.app, http.MethodDelete, "/api/v1/admin/terms/"+singleTag.ID.String(), f.admin, nil); status >= 300 {
+		t.Fatalf("delete tag: %d %s", status, raw)
+	}
+	status, raw := f.setStatus(t, single.ID, f.editor, map[string]any{"status": "published"})
+	wantApprovalRequired(t, "publish after its tag was deleted", status, raw)
+
+	if status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/terms/bulk-delete", f.admin,
+		map[string]any{"term_ids": []uuid.UUID{bulkTag.ID}}); status >= 300 {
+		t.Fatalf("bulk delete tag: %d %s", status, raw)
+	}
+	status, raw = f.setStatus(t, bulk.ID, f.editor, map[string]any{"status": "published"})
+	wantApprovalRequired(t, "publish after its tag was bulk deleted", status, raw)
 }

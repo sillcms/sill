@@ -212,6 +212,22 @@ func bumpVersionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) 
 // permission check. While the site requires approval, a draft without an
 // approval of its current version fails with ErrApprovalRequired.
 func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	return s.publishDraft(ctx, id, ifVersion, u, false)
+}
+
+// PublishDraftOverridingApproval publishes the draft as PublishDraft does, but
+// without a current approval when the site requires one, recording u on the
+// entry's review as who overrode it before the draft is applied. Only an
+// administrator may; others get ErrForbidden. The caller checks that u is at
+// the admin in a browser session.
+func (s *Store) PublishDraftOverridingApproval(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	if u == nil || u.Role != auth.RoleAdministrator {
+		return Entry{}, ErrForbidden
+	}
+	return s.publishDraft(ctx, id, ifVersion, u, true)
+}
+
+func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User, override bool) (Entry, error) {
 	allowed := func(before Entry) bool {
 		return u == nil || auth.CanPublishEntry(u, before.AuthorID)
 	}
@@ -224,8 +240,12 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if ifVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
-		if err := requireApprovalTx(ctx, tx, id); err != nil {
+		approved, err := approvalCurrentTx(ctx, tx, id)
+		if err != nil {
 			return Entry{}, err
+		}
+		if !approved && !override {
+			return Entry{}, ErrApprovalRequired
 		}
 		d, ok, err := takeDraftTx(ctx, tx, id)
 		if err != nil {
@@ -233,6 +253,11 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		}
 		if !ok {
 			return Entry{}, ErrNoDraft
+		}
+		if !approved {
+			if err := recordOverrideTx(ctx, tx, id, u); err != nil {
+				return Entry{}, err
+			}
 		}
 		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
 			return Entry{}, err

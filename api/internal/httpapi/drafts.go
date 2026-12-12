@@ -58,8 +58,26 @@ func registerDraftRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		type publishInput struct {
+			OverrideApproval bool `json:"override_approval"`
+		}
+		var body publishInput
+		if len(c.Body()) > 0 {
+			if body, err = bindBody[publishInput](c); err != nil {
+				return err
+			}
+		}
 		u, _ := auth.UserFromContext(c)
-		e, err := d.Store.PublishDraft(c.Context(), id, version, u)
+		var e content.Entry
+		if body.OverrideApproval {
+			// As on the status route, only a person at the admin may override.
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
+			e, err = d.Store.PublishDraftOverridingApproval(c.Context(), id, version, u)
+		} else {
+			e, err = d.Store.PublishDraft(c.Context(), id, version, u)
+		}
 		if err != nil {
 			return err
 		}
