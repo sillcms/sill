@@ -38,6 +38,7 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
       - uses: github/codeql-action/init@8aad20d150bbac5944a9f9d289da16a4b0d87c1e # v4.36.2
         with:
           languages: ${{ matrix.language }}
