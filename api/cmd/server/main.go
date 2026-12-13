@@ -173,6 +173,8 @@ func main() {
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
+	termStore := terms.NewStore(pool, notifier)
+	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -351,7 +353,7 @@ func main() {
 		MediaMaxBytes:    int64(cfg.MediaMaxMB) << 20,
 		LogRequests:      cfg.LogRequests,
 		Menus:            menuStore,
-		Terms:            terms.NewStore(pool, notifier),
+		Terms:            termStore,
 		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
 		Previews:         previews.NewStore(pool),
 		TrustedProxies:   trustedProxies,

@@ -278,6 +278,7 @@ type wxrParser struct {
 	synthetic int64
 	depth     int
 	elements  int64
+	fullText  bool
 }
 
 func (p *wxrParser) token() (xml.Token, error) {
@@ -384,7 +385,11 @@ func (p *wxrParser) enterChannel() error {
 func (p *wxrParser) readChild(state *scanState, se xml.StartElement) ([]ObjectIdentity, error) {
 	switch {
 	case se.Name.Local == "item":
-		return p.readItem(state)
+		item, err := p.readWXRItem()
+		if err != nil {
+			return nil, err
+		}
+		return state.processItem(item), nil
 	case se.Name.Local == "author" && isWP(se.Name.Space):
 		flat, err := p.readFlat()
 		if err != nil {
@@ -443,8 +448,10 @@ func (p *wxrParser) readFlat() (map[string]string, error) {
 
 // readText consumes the rest of a started element and returns its top-level
 // character data, capped so one huge post body cannot dominate scan memory.
-// Nested markup is consumed but not captured: content:encoded carries HTML as
-// character data, and anything genuinely nested is not needed for counting.
+// The importing parser sets fullText because the upload's byte cap already
+// bounds the file and truncation would lose content. Nested markup is consumed
+// but not captured: content:encoded carries HTML as character data, and
+// anything genuinely nested is not needed for counting.
 func (p *wxrParser) readText() (string, error) {
 	var b strings.Builder
 	depth := 1
@@ -459,12 +466,16 @@ func (p *wxrParser) readText() (string, error) {
 		case xml.EndElement:
 			depth--
 		case xml.CharData:
-			if depth == 1 && b.Len() < maxFieldBytes {
-				remain := maxFieldBytes - b.Len()
-				if len(t) > remain {
-					b.Write(t[:remain])
-				} else {
+			if depth == 1 && (p.fullText || b.Len() < maxFieldBytes) {
+				if p.fullText {
 					b.Write(t)
+				} else {
+					remain := maxFieldBytes - b.Len()
+					if len(t) > remain {
+						b.Write(t[:remain])
+					} else {
+						b.Write(t)
+					}
 				}
 			}
 		}
@@ -498,30 +509,31 @@ type wxrTermRef struct {
 type wxrItem struct {
 	fields   map[string]string
 	content  string
+	excerpt  string
 	meta     map[string]string
 	terms    []wxrTermRef
 	comments []map[string]string
 }
 
-// readItem consumes one started item element. Children are keyed by local
+// readWXRItem consumes one started item element. Children are keyed by local
 // name because their namespaces are fixed by the WXR format; content:encoded
 // is the one collision-prone name and is matched by its namespace instead.
-func (p *wxrParser) readItem(state *scanState) ([]ObjectIdentity, error) {
+func (p *wxrParser) readWXRItem() (wxrItem, error) {
 	item := wxrItem{fields: map[string]string{}, meta: map[string]string{}}
 	for {
 		tok, err := p.token()
 		if err != nil {
-			return nil, err
+			return item, err
 		}
 		switch t := tok.(type) {
 		case xml.EndElement:
-			return state.processItem(item), nil
+			return item, nil
 		case xml.StartElement:
 			switch {
 			case t.Name.Local == "postmeta" && isWP(t.Name.Space):
 				flat, err := p.readFlat()
 				if err != nil {
-					return nil, err
+					return item, err
 				}
 				if key := flat["meta_key"]; key != "" {
 					if _, dup := item.meta[key]; !dup {
@@ -531,13 +543,13 @@ func (p *wxrParser) readItem(state *scanState) ([]ObjectIdentity, error) {
 			case t.Name.Local == "comment" && isWP(t.Name.Space):
 				flat, err := p.readFlat()
 				if err != nil {
-					return nil, err
+					return item, err
 				}
 				item.comments = append(item.comments, flat)
 			case t.Name.Local == "category":
 				text, err := p.readText()
 				if err != nil {
-					return nil, err
+					return item, err
 				}
 				ref := wxrTermRef{Name: strings.TrimSpace(text)}
 				for _, a := range t.Attr {
@@ -552,13 +564,19 @@ func (p *wxrParser) readItem(state *scanState) ([]ObjectIdentity, error) {
 			case t.Name.Local == "encoded" && strings.Contains(t.Name.Space, "content"):
 				text, err := p.readText()
 				if err != nil {
-					return nil, err
+					return item, err
 				}
 				item.content = text
+			case t.Name.Local == "encoded" && strings.Contains(t.Name.Space, "excerpt"):
+				text, err := p.readText()
+				if err != nil {
+					return item, err
+				}
+				item.excerpt = text
 			default:
 				text, err := p.readText()
 				if err != nil {
-					return nil, err
+					return item, err
 				}
 				if _, dup := item.fields[t.Name.Local]; !dup {
 					item.fields[t.Name.Local] = strings.TrimSpace(text)

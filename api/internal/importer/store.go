@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
@@ -30,7 +31,7 @@ func NewStore(pool *pgxpool.Pool, jobs jobInserter, driver storage.Driver) *Stor
 	return &Store{pool: pool, jobs: jobs, driver: driver}
 }
 
-const cols = `id, mode, source, source_ref, filename, size_bytes, sha256, status, report, error,
+const cols = `id, mode, scan_run_id, source, source_ref, filename, size_bytes, sha256, status, report, error,
 	created_by, created_at, started_at, finished_at, storage_key`
 
 func scanRun(row pgx.Row) (Run, error) {
@@ -40,7 +41,7 @@ func scanRun(row pgx.Row) (Run, error) {
 	var checkpointOffset *int64
 	var checkpointElements *int
 	var checkpointUpdated *time.Time
-	err := row.Scan(&r.ID, &r.Mode, &r.Source, &r.SourceRef, &r.Filename, &r.SizeBytes, &r.SHA256,
+	err := row.Scan(&r.ID, &r.Mode, &r.ScanRunID, &r.Source, &r.SourceRef, &r.Filename, &r.SizeBytes, &r.SHA256,
 		&r.Status, &report, &r.Error, &r.CreatedBy, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.storageKey,
 		&checkpointPhase, &checkpointOffset, &checkpointElements, &checkpointUpdated)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -50,9 +51,17 @@ func scanRun(row pgx.Row) (Run, error) {
 		return r, err
 	}
 	if len(report) > 2 {
-		var rep Report
-		if err := json.Unmarshal(report, &rep); err == nil {
-			r.Report = &rep
+		switch r.Mode {
+		case "import":
+			var rep ImportReport
+			if err := json.Unmarshal(report, &rep); err == nil {
+				r.ImportReport = &rep
+			}
+		default:
+			var rep Report
+			if err := json.Unmarshal(report, &rep); err == nil {
+				r.Report = &rep
+			}
 		}
 	}
 	if checkpointPhase != nil {
@@ -159,9 +168,79 @@ func (s *Store) CreateWXRScan(ctx context.Context, userID uuid.UUID, filename st
 	return run, nil
 }
 
-// Retry requeues the scan of one unfinished run. It never creates a second
-// run: the same run row keeps its checkpoint, and the River job is unique by
-// run ID, so a retry while a job is still active is a no-op.
+// importForScan returns the import run started from scan, or ErrNotFound.
+func (s *Store) importForScan(ctx context.Context, scanID uuid.UUID) (Run, error) {
+	return scanRun(s.pool.QueryRow(ctx, `SELECT `+cols+`, c.phase, c.offset_bytes, c.elements_done, c.updated_at
+		FROM wordpress_import_runs r
+		LEFT JOIN wordpress_import_checkpoints c ON c.run_id = r.id
+		WHERE r.scan_run_id = $1`, scanID))
+}
+
+// StartImport copies the scan's stored export to its own import run and queues
+// the execution job in the same transaction that creates the run. Starting a
+// scan that already has an import returns that import run, so the endpoint
+// cannot start two copies of the same objects.
+func (s *Store) StartImport(ctx context.Context, userID, scanID uuid.UUID) (Run, error) {
+	scan, err := s.Get(ctx, scanID)
+	if err != nil {
+		return Run{}, err
+	}
+	if scan.Mode != "scan" || scan.Status != "scanned" {
+		return Run{}, ErrNotScanned
+	}
+	existing, err := s.importForScan(ctx, scanID)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Run{}, err
+	}
+	source, err := s.driver.Open(ctx, scan.storageKey)
+	if err != nil {
+		return Run{}, err
+	}
+	defer func() { _ = source.Close() }()
+	id, err := db.NewID()
+	if err != nil {
+		return Run{}, err
+	}
+	key := KeyPrefix + "/" + id.String() + ".xml"
+	if err := s.driver.Put(ctx, key, source, scan.SizeBytes, "application/xml"); err != nil {
+		return Run{}, err
+	}
+	var createdBy *uuid.UUID
+	if userID != uuid.Nil {
+		createdBy = &userID
+	}
+	run, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
+		r, err := scanRun(tx.QueryRow(ctx, `INSERT INTO wordpress_import_runs
+			(id, mode, scan_run_id, source, source_ref, filename, storage_key, sha256, size_bytes, created_by)
+			VALUES ($1, 'import', $2, 'wxr', $3, $4, $5, $6, $7, $8)
+			RETURNING `+cols+`, NULL, NULL, NULL, NULL`,
+			id, scanID, scan.SourceRef, scan.Filename, key, scan.SHA256, scan.SizeBytes, createdBy))
+		if err != nil {
+			return Run{}, err
+		}
+		if _, err := s.jobs.InsertTx(ctx, tx, ExecuteArgs{RunID: id}, nil); err != nil {
+			return Run{}, err
+		}
+		return r, nil
+	})
+	if err != nil {
+		_ = s.driver.Delete(ctx, key)
+		if db.IsUniqueViolation(err) {
+			if existing, lookupErr := s.importForScan(ctx, scanID); lookupErr == nil {
+				return existing, nil
+			}
+		}
+		return Run{}, err
+	}
+	return run, nil
+}
+
+// Retry requeues one unfinished run. It never creates a second run: the same
+// run row keeps its checkpoint, and the River job is unique by run ID, so a
+// retry while a job is still active is a no-op.
 func (s *Store) Retry(ctx context.Context, id uuid.UUID) (Run, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Run, error) {
 		var mode, status string
@@ -173,10 +252,7 @@ func (s *Store) Retry(ctx context.Context, id uuid.UUID) (Run, error) {
 		if err != nil {
 			return Run{}, err
 		}
-		if mode != "scan" {
-			return Run{}, ErrNotScanRun
-		}
-		if status == "scanned" || status == "succeeded" {
+		if (mode == "scan" && status == "scanned") || status == "succeeded" {
 			return Run{}, ErrComplete
 		}
 		r, err := scanRun(tx.QueryRow(ctx, `UPDATE wordpress_import_runs
@@ -186,7 +262,11 @@ func (s *Store) Retry(ctx context.Context, id uuid.UUID) (Run, error) {
 		if err != nil {
 			return Run{}, err
 		}
-		if _, err := s.jobs.InsertTx(ctx, tx, RunArgs{RunID: id}, nil); err != nil {
+		var args river.JobArgs = RunArgs{RunID: id}
+		if mode == "import" {
+			args = ExecuteArgs{RunID: id}
+		}
+		if _, err := s.jobs.InsertTx(ctx, tx, args, nil); err != nil {
 			return Run{}, err
 		}
 		return r, nil
