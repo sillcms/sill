@@ -38,7 +38,7 @@ Never edit `api/internal/db/migrations/00001_init.sql` or another migration to m
 
    Read those pull requests, not only the commit subjects. Read every added migration file. From the two configuration files, list every new, removed or renamed setting and decide where the host must set it before the target starts.
 3. If the request does not already authorize the maintenance window, live restart or redeploy, stop here and report the plan. Do not infer permission to change production.
-4. Take the backup immediately before the upgrade with [Backups](../../docs/guides/backups.md): a PostgreSQL dump plus the uploaded media for the same point in time. When no write may be lost, start the editor pause before the backup and keep it until the post-upgrade checks pass. A content export is not a backup, and static-site output can be rebuilt but is not one either. On Railway, open the private PostgreSQL tunnel shown in its deploy guide before using the backup script; use the exact database service name when it is not `Postgres`. Confirm that the database backup finished and that the local `MEDIA_DIR` copy or S3 backup exists before changing the deployment. Writes made after the backup are lost if the upgrade rolls back.
+4. Take the backup immediately before the upgrade with [Backups](../../docs/guides/backups.md): a PostgreSQL dump plus the uploaded media for the same point in time. Sill has no switch that stops editor writes: `maintenance_mode` only makes the front door answer page requests with `503`, and admin API writes continue. When no write may be lost, stop the API before the dump (`scripts/backup.sh` talks to PostgreSQL directly) and keep it stopped until the target starts. Otherwise tell the owner that writes made between the backup and the cutover are lost on a rollback. A content export is not a backup, and static-site output can be rebuilt but is not one either. On Railway, open the private PostgreSQL tunnel shown in its deploy guide before using the backup script; use the exact database service name when it is not `Postgres`. Confirm that the database backup finished and that the local `MEDIA_DIR` copy or S3 backup exists before changing the deployment. Writes made after the backup are lost if the upgrade rolls back.
 
 ## Docker host
 
@@ -68,7 +68,7 @@ Use these steps for the service layout in [Deploy to Railway](../../docs/guides/
 
 1. Apply new or renamed variables before the target build starts. Put server settings on `api` and renderer settings on `web`, following the tables in the guide. With the Railway CLI, use `--skip-deploys` so saving a variable does not redeploy the current build before the planned window. A change to a value the guide says is baked into the web image (`SITE_URL`, `CMS_MEDIA_URL`, `MEDIA_PUBLIC_URL` or `MEDIA_S3_PREFIX`) needs a `web` redeploy, not only a restart.
 2. Deploy the target commit to both services with the source mechanism Railway already uses for them. Restarting the existing deployment, or redeploying without pulling the target source, is not an upgrade.
-3. When the diff adds migrations, schedule the write pause and choose a deployment order that does not leave the old API accepting writes while the target API migrates. Do not push the target ref to a watched branch while the old `api` deployment is live; the push itself can start the target API. Remove the active API deployment before the target API can start. Removing the deployment also takes the public front door down until the target API is healthy, so use this order only inside the authorized maintenance window. In a linked project with the guide's service name, the CLI form is:
+3. When the diff adds migrations, stop the old API before the backup as step 4 of [Plan the upgrade](#plan-the-upgrade) describes, or get the owner's agreement that writes after the backup may be lost, and choose a deployment order that does not leave the old API accepting writes while the target API migrates. Do not push the target ref to a watched branch while the old `api` deployment is live; the push itself can start the target API. Remove the active API deployment before the target API can start. Removing the deployment also takes the public front door down until the target API is healthy, so use this order only inside the authorized maintenance window. In a linked project with the guide's service name, the CLI form is:
 
    ```sh
    railway down --service api --yes
@@ -94,7 +94,7 @@ Use the install's existing service manager, user, working directory and paths; d
 
 ## Verify after startup
 
-Use the public origin for front-door checks. The admin API stays private: use the SSH forwarding step from the Docker or Railway guide. Keep the admin token in the `SILL_TOKEN` environment variable or another secret store; never paste the token itself into a command, shell history or log.
+Use the public origin for front-door checks. The admin API stays private: use the SSH forwarding step from the Docker or Railway guide. Keep the admin token in the `SILL_TOKEN` environment variable or another secret store; never paste the token itself into a command, shell history or log. The same applies to the database connection URL the Railway PostgreSQL tunnel prints: it contains the password.
 
 Run these checks:
 
