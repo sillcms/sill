@@ -368,7 +368,7 @@ test('overlapping term writes on one entry keep both terms', async () => {
 test('entryTermsWritten stores the terms and refetches the entry', async () => {
   const client = new QueryClient();
   client.setQueryData(entryKeys.detail('e1'), { id: 'e1', has_draft: false });
-  const next = [{ id: 't1', taxonomy: 'tag' }] as Term[];
+  const next: Term[] = [{ ...term('t1'), taxonomy: 'tag' }];
   await entryTermsWritten(client, 'e1', next);
   expect(client.getQueryData(entryTermsKey('e1'))).toEqual(next);
   expect(client.getQueryState(entryKeys.detail('e1'))?.isInvalidated).toBe(true);

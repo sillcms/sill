@@ -307,6 +307,43 @@ func TestDraftLanguageChangeKeepsDraftTerms(t *testing.T) {
 	}
 }
 
+// A draft that changes language before any term change starts from no terms,
+// not from the live entry's terms in the old language: the admin shows none,
+// a German term can be set and a bulk German tag adds only itself.
+func TestDraftLanguageChangeWithoutDraftTerms(t *testing.T) {
+	f := newGateFixture(t)
+	c := f.draftTermsCase(t)
+	f.setTerms(t, c.entry.ID, f.author, c.t1.ID, c.t2.ID)
+	f.requireApproval(t, true)
+	if status, raw := putEntry(t, f.app, f.pool, c.entry.ID, f.author,
+		map[string]any{"type": "post", "slug": c.entry.Slug, "lang": "de", "title": "Auf Deutsch"}); status != http.StatusOK {
+		t.Fatalf("save draft in German: %d %s", status, raw)
+	}
+	if got := f.adminTermIDs(t, c.entry.ID); len(got) != 0 {
+		t.Fatalf("admin terms after the language change = %v, want none", got)
+	}
+	german := func() terms.Term {
+		status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/terms", f.editor,
+			map[string]any{"taxonomy": "tag", "lang": "de", "slug": "de-" + uuid.NewString()[:8], "name": "Deutsch"})
+		if status != http.StatusCreated {
+			t.Fatalf("create German tag: %d %s", status, raw)
+		}
+		return decodeData[terms.Term](t, raw)
+	}
+	de1, de2 := german(), german()
+	if results := f.bulk(t, map[string]any{"action": "add_tag", "term_id": de1.ID, "ids": []uuid.UUID{c.entry.ID}}); len(results) != 1 || !results[0].OK {
+		t.Fatalf("bulk add_tag of a German tag = %+v, want ok", results)
+	}
+	if got := f.adminTermIDs(t, c.entry.ID); !sameIDs(got, de1.ID) {
+		t.Fatalf("admin terms after the bulk tag = %v, want only the German tag", got)
+	}
+	f.setTerms(t, c.entry.ID, f.author, de1.ID, de2.ID)
+	if got := f.adminTermIDs(t, c.entry.ID); !sameIDs(got, de1.ID, de2.ID) {
+		t.Fatalf("admin terms = %v, want the two German tags", got)
+	}
+	f.wantPublicTags(t, "while the German draft waits", c, true)
+}
+
 // A term change holds a scheduled draft for review, as a content change does,
 // so the scheduler never publishes terms its scheduler did not see.
 func TestScheduledDraftTermChangeNeedsReview(t *testing.T) {

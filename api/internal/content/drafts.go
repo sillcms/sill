@@ -200,6 +200,19 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			WHERE dt.entry_id = $1 AND t.id = dt.term_id AND t.lang <> $2`, id, in.Lang); err != nil {
 			return Entry{}, err
 		}
+		// A draft without a term set that leaves the live language gets one,
+		// holding the live terms in its language (normally none), so term
+		// reads and writes never start from terms in the old language.
+		if _, err := tx.Exec(ctx, `WITH d AS (
+				UPDATE entry_drafts d SET has_terms = true FROM entries e
+				WHERE d.entry_id = $1 AND e.id = d.entry_id AND NOT d.has_terms AND d.lang <> e.lang
+				RETURNING d.entry_id, d.lang)
+			INSERT INTO entry_draft_terms (entry_id, term_id)
+			SELECT d.entry_id, et.term_id FROM d
+			JOIN entry_terms et ON et.entry_id = d.entry_id
+			JOIN terms t ON t.id = et.term_id AND t.lang = d.lang`, id); err != nil {
+			return Entry{}, err
+		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
