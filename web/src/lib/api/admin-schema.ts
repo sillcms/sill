@@ -191,7 +191,7 @@ export interface paths {
         put?: never;
         /**
          * Publish the site now
-         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have.
+         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["triggerDeploy"];
         delete?: never;
@@ -1491,7 +1491,7 @@ export interface paths {
         put?: never;
         /**
          * Clear the cached copies of single addresses
-         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user.
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. Only those addresses are purged: no public API purge, static rebuild or deploy hook. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
          */
         post: operations["purgeCachePaths"];
         delete?: never;
@@ -5384,6 +5384,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -3,9 +3,11 @@ package sitecache
 import (
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -149,4 +151,30 @@ func addVary(header http.Header, name string) {
 		}
 	}
 	header.Add("Vary", name)
+}
+
+// addressTags returns the path tags of every public address that can serve
+// the entry stored under cacheKey for a request to path. A markdown mirror
+// entry is shared by its own address and by the page negotiated to markdown,
+// so it carries both whichever request filled it.
+func addressTags(path, cacheKey string) []string {
+	tags := []string{deploy.PathTag(path)}
+	for _, p := range []string{cacheKey, mirrorPage(cacheKey)} {
+		if tag := deploy.PathTag(p); p != "" && !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
+
+// mirrorPage returns the page a markdown mirror path belongs to, the inverse
+// of markdownMirrorPath, or "" for any other path.
+func mirrorPage(p string) string {
+	if p == "/index.md" {
+		return "/"
+	}
+	if !strings.HasSuffix(p, ".md") || p == "/.md" {
+		return ""
+	}
+	return strings.TrimSuffix(p, ".md") + "/"
 }

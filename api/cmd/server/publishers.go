@@ -71,6 +71,10 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 				return cdn.Publish(ctx, event)
 			}
 		}
+		if event.PathsOnly() {
+			// An address purge changed nothing: no fallback or site purge.
+			return cdn.Publish(ctx, event)
+		}
 		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)
 		if static {
 			// Like StaticPublisher, no mode check means always static. An

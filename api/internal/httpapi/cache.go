@@ -31,6 +31,7 @@ func registerCacheRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusAccepted, status)
 	})
+	// Counted per API instance: N instances allow up to N x 10 a minute.
 	perUserPurge := auth.NewRateLimiter(10, time.Minute)
 	adm.Post("/cache/purge", auth.Require(auth.CapCachePurgePaths), func(c fiber.Ctx) error {
 		u, _ := auth.UserFromContext(c)

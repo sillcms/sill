@@ -118,3 +118,47 @@ func TestCachePurgeAPI(t *testing.T) {
 		t.Fatalf("11th purge = %d %s Retry-After=%q, want 429 with Retry-After", status, raw, header.Get(fiber.HeaderRetryAfter))
 	}
 }
+
+func TestDeployRunAccessAndEditorLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	authStore := auth.NewStore(pool)
+	app := New(Deps{Pool: pool, Auth: authStore, Settings: settings.NewStore(pool, notifier), Deploys: notifier})
+	token := func(role auth.Role, scopes []string) string {
+		t.Helper()
+		u, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", string(role), role)
+		if err != nil {
+			t.Fatalf("create %s: %v", role, err)
+		}
+		tok, _, err := authStore.IssueToken(ctx, u.ID, auth.Credential{}, auth.NewToken{Name: "test", Scopes: scopes})
+		if err != nil {
+			t.Fatalf("create token: %v", err)
+		}
+		return tok
+	}
+
+	// A token scoped to deploys:manage before deploys:run existed still deploys.
+	manageTok := token(auth.RoleAdministrator, []string{string(auth.CapDeploysManage)})
+	for range 11 {
+		if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", manageTok, nil); status != fiber.StatusAccepted {
+			t.Fatalf("deploys:manage token deploy = %d %s, want 202 (administrators are not limited)", status, raw)
+		}
+	}
+
+	editorTok := token(auth.RoleEditor, nil)
+	for range 10 {
+		if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", editorTok, nil); status != fiber.StatusAccepted {
+			t.Fatalf("editor deploy within the limit = %d %s, want 202", status, raw)
+		}
+	}
+	status, raw, header := apiRequestHeader(t, app, http.MethodPost, "/api/v1/admin/deploys", editorTok, nil, nil)
+	if status != fiber.StatusTooManyRequests || header.Get(fiber.HeaderRetryAfter) == "" {
+		t.Fatalf("11th editor deploy = %d %s Retry-After=%q, want 429 with Retry-After", status, raw, header.Get(fiber.HeaderRetryAfter))
+	}
+}

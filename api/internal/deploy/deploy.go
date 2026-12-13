@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -78,6 +79,23 @@ type PublishEvent struct {
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
+}
+
+// PathsOnly reports a publish that only drops the cached copies of site
+// addresses: it has tags and every one is a path tag. Nothing changed, so it
+// purges exactly those tags, with no public API or site purge, no static
+// rebuild and no deploy hook. A batch that also holds a content change is an
+// ordinary publish.
+func (e PublishEvent) PathsOnly() bool {
+	if len(e.Tags) == 0 {
+		return false
+	}
+	for _, tag := range e.Tags {
+		if !strings.HasPrefix(tag, PathTagPrefix) {
+			return false
+		}
+	}
+	return true
 }
 
 type staticMode struct {
@@ -253,8 +271,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	mode, buildsStatic := w.readStaticMode(ctx)
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, static: mode}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
+	buildsStatic := false
+	if !event.PathsOnly() {
+		event.static, buildsStatic = w.readStaticMode(ctx)
+	}
 
 	var deployID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
@@ -420,6 +441,9 @@ func NewWebhookPublisher(s Settings) *WebhookPublisher {
 }
 
 func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	if event.PathsOnly() {
+		return nil
+	}
 	if p.settings.HookURL == "" {
 		return ErrHookNotConfigured
 	}
