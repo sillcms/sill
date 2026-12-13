@@ -513,6 +513,7 @@
       "post": {
         "operationId": "triggerDeploy",
         "summary": "Publish the site now",
+        "description": "Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.",
         "tags": [
           "deploys"
         ],
@@ -534,6 +535,9 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
         "parameters": [
@@ -5902,6 +5906,64 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/cache/purge": {
+      "post": {
+        "operationId": "purgeCachePaths",
+        "summary": "Clear the cached copies of single addresses",
+        "description": "Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.",
+        "tags": [
+          "settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "paths"
+                ],
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string",
+                      "description": "A site address that starts with a single /, such as /about.",
+                      "maxLength": 2048
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Purge queued"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"

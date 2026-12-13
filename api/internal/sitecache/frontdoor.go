@@ -560,8 +560,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
-		// Static files carry no page tags; in static mode every publish purges site.
-		d.setCDNTags(c, []string{"site"})
+		// Static files have no content tags; their address tags let an address
+		// purge reach them, while every content publish still purges site.
+		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
 	if otherImagePath(string(c.Request().URI().PathOriginal())) {
@@ -672,6 +673,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -680,6 +682,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}

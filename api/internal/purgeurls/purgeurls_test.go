@@ -174,6 +174,21 @@ func TestExpandBorrowedAddressesWithFallback(t *testing.T) {
 	checkPaths(t, expand(t, f, "list:post:en"), []string{"/de/blog/", "/de/blog/page/2/"}, nil)
 }
 
+func TestExpandPathTagsGiveBothAddresses(t *testing.T) {
+	f := setup(t)
+	got := expand(t, f, "path:/about", "path:/")
+	checkPaths(t, got, []string{"/about", "/about/", "/"}, []string{"//", "/blog/"})
+}
+
+func TestExpandPathTagsGiveMarkdownMirrorsAndInversePages(t *testing.T) {
+	f := setup(t)
+	checkPaths(t, expand(t, f, "path:/blog/hello"),
+		[]string{"/blog/hello", "/blog/hello/", "/blog/hello.md"}, nil)
+	checkPaths(t, expand(t, f, "path:/blog/hello.md"),
+		[]string{"/blog/hello.md", "/blog/hello/"}, []string{"/blog/hello.md/"})
+	checkPaths(t, expand(t, f, "path:/"), []string{"/", "/index.md"}, nil)
+}
+
 func TestExpandSkipsTagsWithoutURLs(t *testing.T) {
 	f := setup(t)
 	if got := expand(t, f, "public-api", "every-publish", "redirects", "media:"+uuid.NewString(), "entry:not-a-uuid"); len(got) != 0 {

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
@@ -67,11 +68,16 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
 	var listLangs, pageListLangs, fullLangs, mediaKeys []string
 	site := false
+	var addresses []string
 	for _, tag := range tags {
 		if key, ok := strings.CutPrefix(tag, media.FileTagPrefix); ok {
 			if key != "" {
 				mediaKeys = append(mediaKeys, key)
 			}
+			continue
+		}
+		if p, ok := strings.CutPrefix(tag, deploy.PathTagPrefix); ok {
+			addresses = append(addresses, addressPaths(p)...)
 			continue
 		}
 		kind, value, _ := strings.Cut(tag, ":")
@@ -110,6 +116,7 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
+	x.add(addresses...)
 	if err := x.media(ctx, mediaIDs, mediaKeys); err != nil {
 		return nil, err
 	}
@@ -163,6 +170,35 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 		urls[i] = base + p
 	}
 	return urls, nil
+}
+
+// addressPaths returns the URLs a path tag can name: the address itself, the
+// trailing-slash page it redirects to, and the markdown mirror or inverse page.
+func addressPaths(p string) []string {
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+		if p == "" {
+			p = "/"
+		}
+	}
+	if strings.HasSuffix(p, ".md") {
+		if page := redirects.MarkdownMirrorPage(p); page != "" {
+			return []string{p, page}
+		}
+		return []string{p}
+	}
+	paths := []string{p}
+	page := p
+	if page != "/" && !strings.HasSuffix(page, "/") {
+		page += "/"
+	}
+	if page != p {
+		paths = append(paths, page)
+	}
+	if mirror := redirects.MarkdownMirrorPath(page); mirror != "" {
+		paths = append(paths, mirror)
+	}
+	return paths
 }
 
 func (x *expansion) add(paths ...string) {

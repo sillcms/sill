@@ -178,6 +178,19 @@ debounced publish job in one transaction, so every configured publisher runs and
 `Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
 cleared and by whom.
 
+An editor can clear single addresses instead, with `POST /api/v1/admin/cache/purge` and
+`{"paths": ["/about", "/blog/hello"]}` (up to 50). The front door files every cached page under a
+`path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
+instance and the CDN the same way an edit does. A trailing slash is ignored, so `/about` also clears
+`/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
+`/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
+static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
+the batch also drops the `every-publish` fallback tag: a response whose full tag list did not fit
+the tag header cannot be purged by address. Editors can
+also republish the site with `POST /api/v1/admin/deploys`; clearing everything stays with
+administrators. Both editor actions allow 10 calls a minute per user, counted on each API instance
+separately. A token scoped to `deploys:manage` can still publish: that scope includes `deploys:run`.
+
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
@@ -203,7 +216,7 @@ CDN on publish instead of waiting for that lifetime to run out. It works in two 
 | Public API (`/api/public/...`) | `public-api`, which every publish purges |
 | Redirects served by the front door | `redirects` |
 | `robots.txt` from the site settings | `site` |
-| Static mode files | `site`, which every publish purges while the site is in static mode |
+| Static mode files | `site` and the file's address tags; every publish purges `site` while the site is in static mode |
 
 A response whose tag list would pass 4 KiB, such as a page that references hundreds of terms or
 images, is tagged `every-publish` instead. CDNs drop tags past 16 KiB without an error, so a long
@@ -250,6 +263,7 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 
 | Tag | URLs purged |
 |---|---|
+| `path:<address>` | the address, its trailing-slash page, and its markdown mirror or inverse page |
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |

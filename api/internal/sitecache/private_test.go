@@ -131,9 +131,9 @@ func TestStaticModePreviewIsPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	// The anonymous control: a static page carries the site tag.
-	if _, header, _ := request(t, app, http.MethodGet, "/about/", nil); header.Get("Cache-Tag") != "site" {
-		t.Fatalf("static /about/ Cache-Tag = %q, want site", header.Get("Cache-Tag"))
+	// The anonymous control: a static page carries the site and address tags.
+	if _, header, _ := request(t, app, http.MethodGet, "/about/", nil); header.Get("Cache-Tag") != "site,path:/about,path:/about.md" {
+		t.Fatalf("static /about/ Cache-Tag = %q, want site with the address tags", header.Get("Cache-Tag"))
 	}
 	status, header, _ := request(t, app, http.MethodGet, "/PreView/abc/", nil)
 	if status != http.StatusOK {
