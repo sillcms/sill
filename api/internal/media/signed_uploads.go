@@ -6,8 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ const pendingKeyPrefix = "pending/"
 const signedUploadTTL = 15 * time.Minute
 
 // CreateSignedUpload creates a pending row and signs one direct browser upload.
-func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, size, max int64, user *auth.User) (SignedUpload, error) {
+func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType string, folderID *uuid.UUID, size, max int64, user *auth.User) (SignedUpload, error) {
 	signer, ok := s.driver.(storage.UploadSigner)
 	if !ok {
 		return SignedUpload{}, ErrSignedUploadsUnsupported
@@ -52,6 +53,8 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	if size > max {
 		return SignedUpload{}, ValidationError{Msg: "file is too large", Field: "size"}
 	}
+	// A signed-upload id names the pending object, so it stays random (v4)
+	// rather than time-ordered: it must not be guessed.
 	id := uuid.New()
 	now := time.Now().UTC()
 	key := pendingKeyPrefix + storageKey(id, now, ext)
@@ -59,12 +62,20 @@ func (s *Store) CreateSignedUpload(ctx context.Context, filename, contentType st
 	if err != nil {
 		return SignedUpload{}, err
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending')`,
-		id, key, filepath.Base(filename), contentType, size, user.ID, now)
+	_, err = s.pool.Exec(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,uploaded_by,created_at,status,folder_id) VALUES ($1,$2,$3,$4,$5,'','',$6,$7,'pending',$8)`,
+		id, key, cleanFilename(filename, ext), contentType, size, user.ID, now, folderID)
 	if err != nil {
-		return SignedUpload{}, err
+		return SignedUpload{}, mapFolderErr(err)
 	}
 	return SignedUpload{ID: id, UploadURL: grant.URL, Method: grant.Method, Headers: grant.Headers, ExpiresAt: grant.ExpiresAt}, nil
+}
+
+// signedFinalKey names a completed signed upload YYYY/MM/<attempt>/<id>.<ext>.
+// The file name stays the media id, because the front door and the site take
+// an image's media:<id> cache tag from it; the attempt segment gives every
+// completion attempt its own key.
+func signedFinalKey(id, attempt uuid.UUID, at time.Time, ext string) string {
+	return fmt.Sprintf("%04d/%02d/%s/%s%s", at.Year(), at.Month(), attempt, id, ext)
 }
 
 // CompleteSignedUpload validates the uploaded object and makes its pending row live.
@@ -79,8 +90,8 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
 		var item Item
 		var status string
-		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,status FROM media WHERE id=$1 FOR UPDATE`, id).
-			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.Caption, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &status)
+		err := tx.QueryRow(ctx, `SELECT id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,status FROM media WHERE id=$1 FOR UPDATE`, id).
+			Scan(&item.ID, &item.StorageKey, &item.Filename, &item.MIME, &item.Size, &item.Width, &item.Height, &item.Alt, &item.Caption, &item.SHA256, &item.UploadedBy, &item.CreatedAt, &item.FolderID, &status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -143,23 +154,26 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 			width, height = &widthValue, &heightValue
 		}
 		sum := sha256.Sum256(data)
+		hash, dominant := placeholder(data, mime)
 		item.Size = int64(len(data))
 		item.Width, item.Height = width, height
 		item.SHA256 = hex.EncodeToString(sum[:])
 
 		// The signed URL stays valid after completion, so live content must live at a
 		// key the URL cannot write: the checked bytes are written to their final key.
+		// Each attempt gets a new key, because a failed attempt's bytes were readable
+		// and a retry may carry different bytes, and the bytes under a key never change.
 		pendingKey = item.StorageKey
-		key := strings.TrimPrefix(pendingKey, pendingKeyPrefix)
-		if key == pendingKey {
+		if !strings.HasPrefix(pendingKey, pendingKeyPrefix) {
 			return Item{}, ValidationError{Msg: "upload is not pending"}
 		}
+		key := signedFinalKey(id, uuid.New(), time.Now().UTC(), path.Ext(pendingKey))
 		if err := s.driver.Put(ctx, key, bytes.NewReader(data), item.Size, item.MIME); err != nil {
 			return Item{}, err
 		}
 		finalKey = key
-		result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5 WHERE id=$1 AND status='pending'`,
-			id, item.Size, width, height, item.SHA256, finalKey)
+		result, err := tx.Exec(ctx, `UPDATE media SET status='live',storage_key=$6,size=$2,width=$3,height=$4,sha256=$5,blurhash=NULLIF($7,''),dominant_color=NULLIF($8,'') WHERE id=$1 AND status='pending'`,
+			id, item.Size, width, height, item.SHA256, finalKey, hash, dominant)
 		if err != nil {
 			return Item{}, err
 		}

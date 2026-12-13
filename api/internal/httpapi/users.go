@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -12,16 +13,26 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 	type roleInput struct {
 		Role string `json:"role"`
 	}
-	adm.Get("/users", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+	// Anyone signed in may search people, for example to pick a reviewer;
+	// only user managers see emails, deactivated users and activity.
+	adm.Get("/users", auth.RequireAny(auth.CapUsersManage, auth.CapEntriesRead), func(c fiber.Ctx) error {
 		limit, offset, err := listPage(c)
 		if err != nil {
 			return err
 		}
-		users, err := d.Auth.ListUsers(c.Context(), limit, offset)
+		f := auth.UserFilter{Q: c.Query("q"), Role: c.Query("role"), Status: c.Query("status"), Limit: limit, Offset: offset}
+		if u, _ := auth.UserFromContext(c); !u.Has(auth.CapUsersManage) {
+			people, total, err := d.Auth.SearchPeople(c.Context(), f)
+			if err != nil {
+				return err
+			}
+			return c.JSON(fiber.Map{"data": people, "total": total})
+		}
+		users, total, err := d.Auth.ListDirectory(c.Context(), f)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, users)
+		return c.JSON(fiber.Map{"data": users, "total": total})
 	})
 	adm.Post("/users", auth.Require(auth.CapUsersManage), idempotentCreate(d), func(c fiber.Ctx) error {
 		type userInput struct {
@@ -62,6 +73,69 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, u)
 	})
+	adm.Patch("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		type userChange struct {
+			Role       *string `json:"role"`
+			CanPublish *bool   `json:"can_publish"`
+		}
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		in, err := bindBody[userChange](c)
+		if err != nil {
+			return err
+		}
+		change := auth.UserChange{CanPublish: in.CanPublish}
+		if in.Role != nil {
+			role, err := auth.ParseRole(*in.Role)
+			if err != nil {
+				return err
+			}
+			change.Role = &role
+		}
+		u, err := d.Auth.UpdateUser(c.Context(), id, change)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/deactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, err := d.Auth.DeactivateUser(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/reactivate", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, err := d.Auth.ReactivateUser(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, u)
+	})
+	adm.Post("/users/:id/password-reset", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		err = d.Auth.SendPasswordReset(c.Context(), id)
+		if errors.Is(err, auth.ErrEmailDeliveryUnavailable) {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "password reset email is unavailable: email delivery is not configured")
+		}
+		if err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusAccepted)
+	})
 	adm.Delete("/users/:id", auth.Require(auth.CapUsersManage), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
@@ -73,6 +147,17 @@ func registerUserRoutes(adm fiber.Router, d Deps) {
 		return c.SendStatus(fiber.StatusNoContent)
 	})
 
+	adm.Get("/users/tokens", auth.Require(auth.CapTokensManageAny), func(c fiber.Ctx) error {
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		tokens, err := d.Auth.ListAllTokens(c.Context(), limit, offset)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, tokens)
+	})
 	adm.Get("/users/:id/tokens", auth.Require(auth.CapTokensManageAny), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
 		if err != nil {
@@ -127,8 +212,10 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 	})
 	adm.Post("/tokens", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
 		type tokenInput struct {
-			Name      string     `json:"name"`
-			ExpiresAt *time.Time `json:"expires_at"`
+			Name      string           `json:"name"`
+			ExpiresAt *time.Time       `json:"expires_at"`
+			Access    auth.TokenAccess `json:"access"`
+			Scopes    []string         `json:"scopes"`
 		}
 		var in tokenInput
 		if len(c.Body()) != 0 {
@@ -137,11 +224,47 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 		}
-		u, _ := auth.UserFromContext(c)
-		if u.Scopes != nil {
-			return fiber.NewError(fiber.StatusForbidden, "OAuth tokens cannot create personal tokens")
+		u, err := unscopedUser(c)
+		if err != nil {
+			return err
 		}
-		plaintext, tok, err := d.Auth.CreateToken(c.Context(), u.ID, in.Name, in.ExpiresAt)
+		plaintext, tok, err := d.Auth.IssueToken(c.Context(), u.ID, requestCredential(c), auth.NewToken{
+			Name: in.Name, ExpiresAt: in.ExpiresAt, Access: in.Access, Scopes: in.Scopes,
+		})
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, createdToken{Token: tok, Plaintext: plaintext})
+	})
+	adm.Patch("/tokens/:id", auth.Require(auth.CapTokensManageOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type renameInput struct {
+			Name string `json:"name"`
+		}
+		in, err := bindBody[renameInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		tok, err := d.Auth.RenameToken(c.Context(), u.ID, id, in.Name)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, tok)
+	})
+	adm.Post("/tokens/:id/rotate", auth.Require(auth.CapTokensManageOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, err := unscopedUser(c)
+		if err != nil {
+			return err
+		}
+		plaintext, tok, err := d.Auth.RotateToken(c.Context(), u.ID, id)
 		if err != nil {
 			return err
 		}
@@ -158,4 +281,25 @@ func registerTokenRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+// unscopedUser returns the caller for a route that hands out a token secret.
+// A scoped token could otherwise obtain a token with more than its own scopes.
+// requestCredential is the session or API token that authenticated c.
+func requestCredential(c fiber.Ctx) auth.Credential {
+	if sess, ok := auth.SessionFromContext(c); ok && sess != nil {
+		return auth.Credential{SessionID: sess.ID}
+	}
+	if tok, ok := auth.TokenFromContext(c); ok && tok != nil {
+		return auth.Credential{TokenID: tok.ID}
+	}
+	return auth.Credential{}
+}
+
+func unscopedUser(c fiber.Ctx) (*auth.User, error) {
+	u, _ := auth.UserFromContext(c)
+	if u.Scopes != nil {
+		return nil, fiber.NewError(fiber.StatusForbidden, "scoped tokens cannot create or replace tokens")
+	}
+	return u, nil
 }

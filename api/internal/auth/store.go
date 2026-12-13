@@ -23,15 +23,32 @@ type User struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	Scopes    map[Capability]bool `json:"-"`
+	// ReadOnly is set for a token whose access is read: it may only make
+	// requests that change nothing.
+	ReadOnly bool `json:"-"`
+	// PublishingWithdrawn takes both publish capabilities from an author or
+	// editor whose role would otherwise grant them.
+	PublishingWithdrawn bool `json:"-"`
+	// Agent names the API token or OAuth app a request authenticated with; it
+	// is empty for a person signed in to the admin.
+	Agent string `json:"-"`
 }
 
 type Token struct {
-	ID         uuid.UUID  `json:"id"`
-	UserID     uuid.UUID  `json:"user_id"`
-	Name       string     `json:"name"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	Name   string    `json:"name"`
+	// Prefix and Last4 let people recognise a token without its secret.
+	// Last4 is empty for tokens created before it was recorded.
+	Prefix     string      `json:"token_prefix"`
+	Last4      string      `json:"token_last4"`
+	Access     TokenAccess `json:"access"`
+	Scopes     []string    `json:"scopes"`
+	LastUsedAt *time.Time  `json:"last_used_at"`
+	ExpiresAt  *time.Time  `json:"expires_at,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
+	// ExpiresSoon is true while the token expires within TokenExpiryReminder.
+	ExpiresSoon bool `json:"expires_soon"`
 }
 
 type Store struct {
@@ -39,12 +56,17 @@ type Store struct {
 	totpCipher *totpCipher
 	totpIssuer string
 	passkeys   *passkeyCeremonies
+	// oidc is nil while single sign-on is off.
+	oidc *oidcSignIn
 	// sessionSealer encrypts rotated successor tokens in grace rows. Nil keeps rotation off.
 	sessionSealer         *Sealer
 	passwordBreachChecker BreachChecker
 	// MaxTokenLifetime, when positive, caps the expiry of new tokens and
 	// stops any token older than it from authenticating.
 	MaxTokenLifetime time.Duration
+	// AdminURL is the admin's address, where invite links point.
+	AdminURL  string
+	emailJobs JobInserter
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -74,13 +96,16 @@ func (s *Store) EnableSessionRotation(secret string) error {
 	return nil
 }
 
-const userCols = `id, email, name, role, created_at, updated_at`
-const tokenCols = `id, user_id, name, last_used_at, expires_at, created_at`
+// maxNameBytes is the longest user name, in bytes.
+const maxNameBytes = 200
+
+const userCols = `id, email, name, role, created_at, updated_at, NOT can_publish`
+const tokenCols = `id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	var role string
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	u.Role = Role(role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
@@ -97,10 +122,13 @@ func collectUsers(rows pgx.Rows, err error) ([]User, error) {
 
 func scanToken(row pgx.Row) (Token, error) {
 	var t Token
-	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt)
+	var access string
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.Prefix, &t.Last4, &access, &t.Scopes, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
 	}
+	t.Access = TokenAccess(access)
+	t.ExpiresSoon = expiresSoon(t.ExpiresAt, time.Now())
 	return t, err
 }
 
@@ -117,8 +145,12 @@ func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (
 	if err := validateUserInput(email, name, role); err != nil {
 		return User{}, err
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return User{}, err
+	}
 	u, err := scanUser(s.pool.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
-		VALUES ($1, $2, $3, $4) RETURNING `+userCols, uuid.New(), email, name, string(role)))
+		VALUES ($1, $2, $3, $4) RETURNING `+userCols, id, email, name, string(role)))
 	return u, mapErr(err)
 }
 
@@ -134,43 +166,8 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 
 // UpdateUserRole changes a user's role and signs out their browser sessions.
 func (s *Store) UpdateUserRole(ctx context.Context, id uuid.UUID, role Role) (User, error) {
-	if !role.Valid() {
-		return User{}, ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}
-	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (User, error) {
-		var previous Role
-		if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previous); errors.Is(err, pgx.ErrNoRows) {
-			return User{}, ErrNotFound
-		} else if err != nil {
-			return User{}, err
-		}
-		if role != RoleAdministrator {
-			if err := keepAnAdministrator(ctx, tx, id); err != nil {
-				return User{}, err
-			}
-		}
-		u, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, updated_at = now()
-			WHERE id = $1 RETURNING `+userCols, id, string(role)))
-		if err != nil {
-			return User{}, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, id); err != nil {
-			return User{}, err
-		}
-		if !u.Has(CapEntriesPublishOwn) {
-			if err := unscheduleEntries(ctx, tx, id); err != nil {
-				return User{}, err
-			}
-		}
-		if roleRank(role) < roleRank(previous) {
-			if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, id); err != nil {
-				return User{}, err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, id); err != nil {
-				return User{}, err
-			}
-		}
-		return u, nil
+		return updateUserTx(ctx, tx, id, UserChange{Role: &role})
 	})
 }
 
@@ -198,6 +195,12 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		if err := unscheduleEntries(ctx, tx, id); err != nil {
 			return err
 		}
+		// Before the delete, which sets invited_by to NULL: a link must not
+		// outlive the user who sent it.
+		if _, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
+			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
+			return err
+		}
 		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 		if err != nil {
 			return err
@@ -218,11 +221,11 @@ func unscheduleEntries(ctx context.Context, tx pgx.Tx, authorID uuid.UUID) error
 	return err
 }
 
-// keepAnAdministrator refuses a change that would take away the last
+// keepAnAdministrator refuses a change that would take away the last active
 // administrator. Locking every administrator row makes concurrent demotions
 // wait for each other, so two of them cannot both see a second admin.
 func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
+	rows, err := tx.Query(ctx, `SELECT id, deactivated_at IS NULL FROM users WHERE role = 'administrator' ORDER BY id FOR UPDATE`)
 	if err != nil {
 		return err
 	}
@@ -230,12 +233,15 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 	others, isAdmin := 0, false
 	for rows.Next() {
 		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var active bool
+		if err := rows.Scan(&id, &active); err != nil {
 			return err
 		}
-		if id == leaving {
+		switch {
+		case !active:
+		case id == leaving:
 			isAdmin = true
-		} else {
+		default:
 			others++
 		}
 	}
@@ -243,39 +249,15 @@ func keepAnAdministrator(ctx context.Context, tx pgx.Tx, leaving uuid.UUID) erro
 		return err
 	}
 	if isAdmin && others == 0 {
-		return ValidationError{Msg: "at least one administrator must remain"}
+		return ValidationError{Msg: "at least one active administrator must remain"}
 	}
 	return nil
 }
 
 // CreateToken returns the plaintext token once plus its stored metadata. The
-// database only receives the token's SHA-256 hash.
+// token can read and write with the owner's full role.
 func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, name string, expiresAt *time.Time) (string, Token, error) {
-	name = strings.TrimSpace(name)
-	if len(name) > 100 {
-		return "", Token{}, ValidationError{Msg: "token name must be at most 100 characters", Field: "name"}
-	}
-	if expiresAt != nil && !expiresAt.After(time.Now()) {
-		return "", Token{}, ValidationError{Msg: "expires_at must be in the future", Field: "expires_at"}
-	}
-	if s.MaxTokenLifetime > 0 {
-		limit := time.Now().Add(s.MaxTokenLifetime)
-		if expiresAt == nil || expiresAt.After(limit) {
-			expiresAt = &limit
-		}
-	}
-	plaintext, err := GenerateToken()
-	if err != nil {
-		return "", Token{}, err
-	}
-	hash := HashToken(plaintext)
-	tok, err := scanToken(s.pool.QueryRow(ctx, `INSERT INTO api_tokens (id, user_id, name, token_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+tokenCols,
-		uuid.New(), userID, name, hash[:], expiresAt))
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return plaintext, tok, mapErr(err)
+	return s.IssueToken(ctx, userID, Credential{}, NewToken{Name: name, ExpiresAt: expiresAt})
 }
 
 func (s *Store) ListTokens(ctx context.Context, userID uuid.UUID) ([]Token, error) {
@@ -320,10 +302,11 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	hash := HashToken(plaintext)
 	row := s.pool.QueryRow(ctx, `WITH t AS (
 		SELECT t.token_hash,
-			t.id, t.user_id, t.name, t.last_used_at, t.expires_at, t.created_at,
-			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated
+			t.id, t.user_id, t.name, t.token_prefix, t.token_last4, t.access, t.scopes, t.last_used_at, t.expires_at, t.created_at,
+			u.id AS uid, u.email, u.name AS uname, u.role, u.created_at AS ucreated, u.updated_at AS uupdated,
+			NOT u.can_publish AS withdrawn
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1
+		WHERE t.token_hash = $1 AND u.deactivated_at IS NULL
 			AND (t.expires_at IS NULL OR t.expires_at > now())
 			AND ($2::bigint = 0 OR t.created_at > now() - $2::bigint * interval '1 microsecond')
 	), touched AS (
@@ -331,16 +314,16 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 		WHERE id = (SELECT id FROM t)
 			AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
 	)
-	SELECT token_hash, id, user_id, name, last_used_at, expires_at, created_at,
-		uid, email, uname, role, ucreated, uupdated FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
+	SELECT token_hash, id, user_id, name, token_prefix, token_last4, access, scopes, last_used_at, expires_at, created_at,
+		uid, email, uname, role, ucreated, uupdated, withdrawn FROM t`, hash[:], s.MaxTokenLifetime.Microseconds())
 
 	var storedHash []byte
 	var tok Token
 	var u User
-	var role string
+	var role, access string
 	err := row.Scan(&storedHash,
-		&tok.ID, &tok.UserID, &tok.Name, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+		&tok.ID, &tok.UserID, &tok.Name, &tok.Prefix, &tok.Last4, &access, &tok.Scopes, &tok.LastUsedAt, &tok.ExpiresAt, &tok.CreatedAt,
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
 	}
@@ -351,7 +334,28 @@ func (s *Store) ResolveToken(ctx context.Context, plaintext string) (*User, *Tok
 	if subtle.ConstantTimeCompare(storedHash, hash[:]) != 1 {
 		return nil, nil, ErrInvalidToken
 	}
+	tok.Access = TokenAccess(access)
+	tok.ExpiresSoon = expiresSoon(tok.ExpiresAt, time.Now())
+	u.ReadOnly = tok.Access != AccessReadWrite
+	u.Agent = tokenAgent(tok)
+	if tok.Scopes != nil {
+		// A name no role has grants nothing in Has, so it needs no check here.
+		u.Scopes = make(map[Capability]bool, len(tok.Scopes))
+		for _, name := range tok.Scopes {
+			u.Scopes[Capability(name)] = true
+		}
+	}
 	return &u, &tok, nil
+}
+
+func tokenAgent(tok Token) string {
+	if name := strings.TrimSpace(tok.Name); name != "" {
+		return name
+	}
+	if tok.Last4 != "" {
+		return "API token ending " + tok.Last4
+	}
+	return "API token " + tok.ID.String()
 }
 
 func normalizeEmail(email string) string {
@@ -363,7 +367,7 @@ func validateUserInput(email, name string, role Role) error {
 	switch {
 	case err != nil || addr.Address != email || len(email) > 320:
 		return ValidationError{Msg: "email must be a valid email address", Field: "email"}
-	case name == "" || len(name) > 200:
+	case name == "" || len(name) > maxNameBytes:
 		return ValidationError{Msg: "name is required (at most 200 characters)", Field: "name"}
 	case !role.Valid():
 		return ValidationError{Msg: "role must be administrator, editor, author or contributor", Field: "role"}

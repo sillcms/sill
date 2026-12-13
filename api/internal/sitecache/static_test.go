@@ -135,15 +135,18 @@ func TestStaticMissingPathServesBuilt404AndRecordsHit(t *testing.T) {
 	outputDir, _ := staticSite(t, staticFixtureFiles())
 	app, notFound := newStaticTestApp(t, outputDir, nil, nil, nil)
 
-	status, header, body := request(t, app, http.MethodGet, "/missing/", nil)
+	status, header, body := request(t, app, http.MethodGet, "/missing/", map[string]string{
+		"Referer": "https://example.com/links", "User-Agent": "Mozilla/5.0 (Macintosh)",
+	})
 	if status != http.StatusNotFound || string(body) != "<h1>custom missing</h1>" {
 		t.Fatalf("static 404 = %d %q", status, body)
 	}
 	if got := header.Get("Content-Type"); got != "text/html; charset=utf-8" {
 		t.Fatalf("static 404 Content-Type = %q", got)
 	}
-	if !notFound.recorded("/missing/") {
-		t.Fatalf("/missing/ was not recorded: %+v", notFound.paths)
+	want := redirects.NotFoundHit{Path: "/missing/", Referrer: "https://example.com/links"}
+	if len(notFound.hits) != 1 || notFound.hits[0] != want {
+		t.Fatalf("recorded hits = %+v, want %+v", notFound.hits, want)
 	}
 }
 
@@ -363,5 +366,20 @@ func TestStaticNegotiatesMarkdownMirror(t *testing.T) {
 	status, header, body = request(t, app, http.MethodGet, "/AGENTS.md", map[string]string{"Accept": "text/markdown"})
 	if status != http.StatusOK || string(body) != "# Example\n\n## Setup\n" || !strings.HasPrefix(header.Get("Content-Type"), "text/markdown") {
 		t.Fatalf("AGENTS.md with markdown Accept = %d %q %q, want the markdown file", status, header.Get("Content-Type"), body)
+	}
+}
+
+func TestStaticBuiltImagesAreCachedLong(t *testing.T) {
+	files := staticFixtureFiles()
+	files["_astro/photo.Bx3k9_Zz.webp"] = "RIFF\x00\x00\x00\x00WEBPVP8 "
+	outputDir, _ := staticSite(t, files)
+	app, _ := newStaticTestApp(t, outputDir, nil, nil, nil)
+
+	status, header, _ := request(t, app, http.MethodGet, "/_astro/photo.Bx3k9_Zz.webp", nil)
+	if status != http.StatusOK || header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("built image = %d Cache-Control %q, want 200 immutable", status, header.Get("Cache-Control"))
+	}
+	if _, header, _ := request(t, app, http.MethodGet, "/about/", nil); header.Get("Cache-Control") != "public, max-age=60" {
+		t.Fatalf("page Cache-Control = %q, want the short page lifetime", header.Get("Cache-Control"))
 	}
 }

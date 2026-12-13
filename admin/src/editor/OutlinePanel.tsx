@@ -1,0 +1,35 @@
+import type { OutlineHeading } from './outline';
+
+export function OutlinePanel({
+  headings,
+  onSelect,
+}: {
+  headings: readonly OutlineHeading[];
+  onSelect: (pos: number) => void;
+}) {
+  return (
+    <section className="panel" aria-labelledby="outline-title">
+      <h2 id="outline-title">Document outline</h2>
+      {headings.length === 0 ? (
+        <p className="hint">No headings yet. Add Heading 2, 3 or 4 blocks to build an outline.</p>
+      ) : (
+        <ol className="outline">
+          {headings.map((h) => (
+            <li key={h.pos} className={`outline-item outline-depth-${h.depth}${h.skipped ? ' outline-skipped' : ''}`}>
+              <button type="button" className="outline-button" onClick={() => onSelect(h.pos)}>
+                <span className="outline-level">H{h.level}</span>{' '}
+                <span className="outline-text">{h.text || 'Untitled heading'}</span>
+                {h.skipped && (
+                  <>
+                    {' '}
+                    <span className="outline-skip">Skipped level</span>
+                  </>
+                )}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

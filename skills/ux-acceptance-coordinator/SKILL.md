@@ -19,7 +19,7 @@ The journeys in `acceptance/journeys/` describe editor tasks in the admin app. U
 1. Read the selected journey in `acceptance/journeys/`.
 2. Check its `status` and `requires` frontmatter. If the status is `needs-profile`, report the missing requirements and stop. Do not substitute a simpler setup or relax the journey.
 3. Read the tester instructions in `acceptance/tester/SKILL.md`.
-4. Run `scripts/acceptance-stack.sh up <run-id>`. It starts the compose services and the admin dev server with their own project, database and ports, waits for `/readyz`, writes `acceptance/runs/<run-id>/run.json` and prints the start URL. Use the file's `database_url` with `cms user create` for the journey's users, then seed its content through the admin API using the administrator token.
+4. Run `scripts/acceptance-stack.sh up <run-id>`. It starts the compose services and the admin dev server with their own project, database and ports, waits for `/readyz`, writes `acceptance/runs/<run-id>/run.json` and prints the start URL. Use the file's `database_url` with `sill user create` for the journey's users, then seed its content through the admin API using the administrator token.
 5. Add the tokens and seeded IDs to the run-data file under `acceptance/runs/<run-id>/`. Never send the run-data file or any token to the tester.
 
 ## Isolate the tester

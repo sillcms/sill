@@ -42,7 +42,7 @@ func TestOAuthCodeIsSingleUseAndScoped(t *testing.T) {
 	if err := store.ConsumeOAuthState(t.Context(), user, sessionID, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge, csrf); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("second state consumption error = %v, want ErrInvalidToken", err)
 	}
-	code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
 	if err != nil {
 		t.Fatalf("create authorization code: %v", err)
 	}
@@ -53,10 +53,17 @@ func TestOAuthCodeIsSingleUseAndScoped(t *testing.T) {
 	if grant.AccessToken == "" || grant.RefreshToken == "" {
 		t.Fatal("token exchange returned an empty token")
 	}
+	resolved, err := store.ResolveOAuthToken(t.Context(), grant.AccessToken)
+	if err != nil {
+		t.Fatalf("resolve access token: %v", err)
+	}
+	if !resolved.Has(auth.CapEntriesRead) || resolved.Has(auth.CapUsersManage) {
+		t.Fatalf("resolved token scopes = %v, want only entries:read", resolved.Scopes)
+	}
 	if _, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, "https://agent.example/callback", verifier); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("second code exchange error = %v, want ErrInvalidToken", err)
 	}
-	secondCode, err := store.CreateAuthorizationCode(t.Context(), user, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
+	secondCode, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, "https://agent.example/callback", []string{string(auth.CapEntriesRead)}, challenge)
 	if err != nil {
 		t.Fatalf("create second authorization code: %v", err)
 	}
@@ -66,13 +73,6 @@ func TestOAuthCodeIsSingleUseAndScoped(t *testing.T) {
 	}
 	if _, err := store.ExchangeAuthorizationCode(t.Context(), secondCode, clientID, "https://agent.example/callback", verifier); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("code after wrong verifier error = %v, want ErrInvalidToken", err)
-	}
-	resolved, err := store.ResolveOAuthToken(t.Context(), grant.AccessToken)
-	if err != nil {
-		t.Fatalf("resolve access token: %v", err)
-	}
-	if !resolved.Has(auth.CapEntriesRead) || resolved.Has(auth.CapUsersManage) {
-		t.Fatalf("resolved token scopes = %v, want only entries:read", resolved.Scopes)
 	}
 }
 
@@ -104,7 +104,7 @@ func TestOAuthRefreshReuseRevokesNewestToken(t *testing.T) {
 	user := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
 	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
 	digest := sha256.Sum256([]byte(verifier))
-	code, err := store.CreateAuthorizationCode(t.Context(), user, clientID, redirectURI, []string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, []string{string(auth.CapEntriesRead)}, base64.RawURLEncoding.EncodeToString(digest[:]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,59 @@ func TestOAuthRefreshReuseRevokesNewestToken(t *testing.T) {
 	}
 	if _, err := store.RotateRefreshToken(t.Context(), newest.RefreshToken, clientID); !errors.Is(err, auth.ErrInvalidToken) {
 		t.Fatalf("newest token after replay error = %v, want ErrInvalidToken", err)
+	}
+	if _, err := store.ResolveOAuthToken(t.Context(), newest.AccessToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("newest access token after replay error = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestOAuthReplayedCodeRevokesIssuedTokens(t *testing.T) {
+	pool := testdb.Open(t)
+	clientID := "replay-client-" + uuid.NewString()
+	redirectURI := "https://agent.example/callback"
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (client_id, name, redirect_uris) VALUES ($1, 'Replay', $2)`, clientID, []string{redirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	store := auth.NewStore(pool)
+	user := &auth.User{ID: testdb.User(t, pool, "administrator"), Role: auth.RoleAdministrator}
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	digest := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+	scopes := []string{string(auth.CapEntriesRead)}
+	code, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, scopes, challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, redirectURI, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := store.RotateRefreshToken(t.Context(), first.RefreshToken, clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCode, err := store.CreateAuthorizationCode(t.Context(), user, uuid.Nil, clientID, redirectURI, scopes, challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.ExchangeAuthorizationCode(t.Context(), otherCode, clientID, redirectURI, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.ExchangeAuthorizationCode(t.Context(), code, clientID, redirectURI, verifier); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("replayed code error = %v, want ErrInvalidToken", err)
+	}
+	for name, token := range map[string]string{"first": first.AccessToken, "rotated": rotated.AccessToken} {
+		if _, err := store.ResolveOAuthToken(t.Context(), token); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Errorf("%s access token after code replay error = %v, want ErrInvalidToken", name, err)
+		}
+	}
+	if _, err := store.RotateRefreshToken(t.Context(), rotated.RefreshToken, clientID); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Errorf("refresh token after code replay error = %v, want ErrInvalidToken", err)
+	}
+	if _, err := store.ResolveOAuthToken(t.Context(), other.AccessToken); err != nil {
+		t.Errorf("access token from another code after replay: %v, want still valid", err)
 	}
 }
 

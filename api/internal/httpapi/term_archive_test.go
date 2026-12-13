@@ -27,7 +27,8 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 		t.Fatalf("create english term: %v", err)
 	}
 	group := english.TranslationGroup
-	german, err := termStore.Create(ctx, terms.Input{Taxonomy: "category", Lang: "de", Slug: termSlug("archiv"), Name: "Archiv", TranslationGroup: &group})
+	german, err := termStore.Create(ctx, terms.Input{Taxonomy: "category", Lang: "de", Slug: termSlug("archiv"), Name: "Archiv", TranslationGroup: &group,
+		SEO: json.RawMessage(`{"robots":"NoIndex, follow"}`)})
 	if err != nil {
 		t.Fatalf("create german term: %v", err)
 	}
@@ -77,12 +78,29 @@ func TestPublicTermArchiveReturnsTermAndTranslations(t *testing.T) {
 	if len(archive.Data) != 1 || archive.Data[0].ID != entry.ID {
 		t.Fatalf("archive entries = %+v, want %s", archive.Data, entry.ID)
 	}
-	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug}
+	want := terms.Translation{ID: german.ID, Lang: "de", Slug: german.Slug, Robots: "NoIndex, follow"}
 	if len(archive.Translations) != 1 || archive.Translations[0] != want {
 		t.Fatalf("archive translations = %+v, want [%+v]", archive.Translations, want)
 	}
 	if archive.Term.Count != 1 {
 		t.Fatalf("archive term count = %d, want 1", archive.Term.Count)
+	}
+
+	// Rows saved before robots was validated can still hold a non-string value.
+	if _, err := pool.Exec(ctx, `UPDATE terms SET seo = '{"robots":true}' WHERE id = $1`, german.ID); err != nil {
+		t.Fatalf("store legacy seo: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/en/"+english.Slug+"/entries", public, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("archive with legacy translation status = %d body %s, want 200", status, raw)
+	}
+	archive.Translations = nil
+	if err := json.Unmarshal(raw, &archive); err != nil {
+		t.Fatalf("decode archive with legacy translation: %v", err)
+	}
+	want.Robots = ""
+	if len(archive.Translations) != 1 || archive.Translations[0] != want {
+		t.Fatalf("legacy archive translations = %+v, want [%+v]", archive.Translations, want)
 	}
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/public/v1/terms/category/de/"+german.Slug+"/entries", public, nil)

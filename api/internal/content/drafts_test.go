@@ -48,7 +48,7 @@ func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 		t.Fatalf("entries row after draft save = title %q updated_at %v version %d, want live title, same updated_at, version %d",
 			row.Title, row.UpdatedAt, row.Version, live.Version+1)
 	}
-	if _, _, _, err := store.GetPublished(t.Context(), "post", "en", "draft-notify"); err != nil {
+	if _, _, _, err := store.GetPublished(t.Context(), "post", "en", "draft-notify", content.Fallback{}); err != nil {
 		t.Fatalf("published read after draft save: %v", err)
 	}
 
@@ -65,7 +65,7 @@ func TestPublishedSaveGoesToDraftAndPublishNotifiesOnce(t *testing.T) {
 	if len(notify.Calls()) != 1 || !contains(notify.Calls()[0], "entry:"+live.ID.String()) || !contains(notify.Calls()[0], "list:post:en") {
 		t.Fatalf("publish draft notified %v, want once with the entry and list tags", notify.Calls())
 	}
-	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "draft-notify")
+	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "draft-notify", content.Fallback{})
 	if err != nil || public.Title != "Pending title" {
 		t.Fatalf("public after publish = %q %v", public.Title, err)
 	}

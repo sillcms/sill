@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,122 @@ func seedTags(t *testing.T, pool *pgxpool.Pool, tags ...string) {
 	}
 	if err := tx.Commit(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecordTagsTxBumpsDurablePurgeGenerations(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	firstTag := "entry:generation-" + suffix
+	secondTag := "list:generation-" + suffix
+	seedTags(t, pool, firstTag, secondTag)
+
+	generations, err := ReadPurgeGenerations(ctx, pool)
+	if err != nil {
+		t.Fatalf("read generations: %v", err)
+	}
+	byTag := make(map[string]uint64, len(generations))
+	for _, generation := range generations {
+		byTag[generation.Tag] = generation.Generation
+	}
+	first := byTag[firstTag]
+	if first == 0 || byTag[secondTag] != first {
+		t.Fatalf("generations for one write = %d and %d, want the same non-zero generation", first, byTag[secondTag])
+	}
+	latest, err := LatestPurgeGeneration(ctx, pool)
+	if err != nil {
+		t.Fatalf("read latest generation: %v", err)
+	}
+	if latest < first {
+		t.Fatalf("latest generation = %d, want at least the write's %d", latest, first)
+	}
+
+	seedTags(t, pool, firstTag)
+	latest, err = LatestPurgeGeneration(ctx, pool)
+	if err != nil {
+		t.Fatalf("read latest generation after rewrite: %v", err)
+	}
+	if latest <= first {
+		t.Fatalf("generation after rewrite = %d, want greater than %d", latest, first)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolledBack := "entry:rolled-back-" + suffix
+	if err := RecordTagsTx(ctx, tx, []string{rolledBack}); err != nil {
+		t.Fatalf("record rolled-back tag: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM purge_generations WHERE tag = $1)`, rolledBack).Scan(&exists); err != nil {
+		t.Fatalf("read rolled-back generation: %v", err)
+	}
+	if exists {
+		t.Fatal("rolled-back write left a durable purge generation")
+	}
+}
+
+func TestPurgeGenerationOrderFollowsCommitOrder(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:8]
+	firstTag := "entry:commit-first-" + suffix
+	secondTag := "entry:commit-second-" + suffix
+
+	first, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(context.Background()) }()
+	if err := RecordTagsTx(ctx, first, []string{firstTag}); err != nil {
+		t.Fatalf("record first tag: %v", err)
+	}
+	second, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Rollback(context.Background()) }()
+	done := make(chan error, 1)
+	go func() {
+		if err := RecordTagsTx(ctx, second, []string{secondTag}); err != nil {
+			done <- err
+			return
+		}
+		done <- second.Commit(ctx)
+	}()
+	select {
+	case err := <-done:
+		_ = first.Rollback(context.Background())
+		t.Fatalf("second write finished before the first commit (err %v); generation order would not be commit order", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatalf("commit first write: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("commit second write: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second write did not finish after the first commit")
+	}
+
+	generations, err := ReadPurgeGenerations(ctx, pool)
+	if err != nil {
+		t.Fatalf("read generations: %v", err)
+	}
+	byTag := make(map[string]uint64, len(generations))
+	for _, generation := range generations {
+		byTag[generation.Tag] = generation.Generation
+	}
+	if byTag[firstTag] >= byTag[secondTag] {
+		t.Fatalf("commit generations = %d then %d, want increasing", byTag[firstTag], byTag[secondTag])
 	}
 }
 
@@ -308,7 +425,7 @@ func TestDrainPendingTagsConcurrentlyReturnsEachTagOnce(t *testing.T) {
 	results := make(chan result, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			tags, _, err := drainPendingTags(ctx, pool)
+			tags, _, _, err := drainPendingTags(ctx, pool)
 			results <- result{tags: tags, err: err}
 		}()
 	}
@@ -355,6 +472,82 @@ func TestWorkerRestoresDrainedTagsWhenJobContextEnds(t *testing.T) {
 	}
 	if pending != 1 {
 		t.Fatalf("drained tag after a cancelled job = %d rows, want it restored", pending)
+	}
+}
+
+// A failed deploy puts its tags back with their first pending time, and a
+// second write to a pending tag does not move it: the health check dates the
+// oldest unpublished change from it.
+func TestPendingSinceSurvivesRewritesAndFailedDeploys(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
+		t.Fatalf("clear pending tags: %v", err)
+	}
+	tag := "entry:since-" + uuid.NewString()[:8]
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_publish_tags (tag, changed_at, pending_since)
+		VALUES ($1, now() - interval '40 minutes', now() - interval '40 minutes')`, tag); err != nil {
+		t.Fatal(err)
+	}
+	seedTags(t, pool, tag)
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(context.Context, PublishEvent) error {
+		return errors.New("deploy hook returned 502")
+	}))
+	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err == nil {
+		t.Fatal("work succeeded, want publisher error")
+	}
+	var age time.Duration
+	var changedRecently bool
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM now() - pending_since)::bigint * 1000000000,
+		changed_at > now() - interval '1 minute' FROM pending_publish_tags WHERE tag = $1`, tag).Scan(&age, &changedRecently); err != nil {
+		t.Fatal(err)
+	}
+	if age < 39*time.Minute {
+		t.Fatalf("pending_since is %v old after a rewrite and a failed deploy, want the first write 40 minutes ago", age)
+	}
+	if !changedRecently {
+		t.Fatal("changed_at did not move forward with the newer write")
+	}
+}
+
+func TestWorkerRecordsStaticBuilds(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	mode := func(static bool) *StaticPublisher {
+		return &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+	}
+	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx); !builds {
+		t.Fatal("readStaticMode = no build for a static publisher in static mode")
+	}
+	if _, builds := NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).readStaticMode(ctx); builds {
+		t.Fatal("readStaticMode = build with no static publisher")
+	}
+	// Server mode: the static publisher builds nothing and the deploy succeeds.
+	var before int64
+	if err := pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM deploys`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewWorker(pool, Settings{}, mode(false)).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("server-mode deploy: %v", err)
+	}
+	var builds int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys WHERE id > $1 AND static_build`, before).Scan(&builds); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 0 {
+		t.Fatal("a server-mode deploy was recorded as a static build")
+	}
+
+	// The mode flips to static after the worker read it: the run reads it once,
+	// so it builds nothing and is recorded as no build, instead of building
+	// (here: failing for want of a pool) under a server-mode record.
+	var reads atomic.Int32
+	flips := &StaticPublisher{Active: func(context.Context) (bool, error) { return reads.Add(1) > 1, nil }}
+	if err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("deploy with a mode flip: %v", err)
+	}
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("render mode read %d times in one deploy, want 1", got)
 	}
 }
 

@@ -1,0 +1,331 @@
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Calendar, ChevronDown, Folder, Image as ImageIcon, Link2, Plus, SlidersHorizontal, Tag, User, X } from 'lucide-react';
+import { useState } from 'react';
+import { useFormContext } from 'react-hook-form';
+import type { Entry } from '../entries';
+import { ApiError } from '../api';
+import {
+  type EntryTermsChange,
+  entryTermsKey,
+  entryTermsQuery,
+  entryTermsWrite,
+  entryTermsWriteKey,
+  everyTermQuery,
+  newTermInput,
+  type Taxonomy,
+  type Term,
+  pickerOptions,
+  termKeys,
+} from '../terms';
+import { Avatar } from '../ui/Avatar';
+import { Chip } from '../ui/Badge';
+import { Popover } from '../ui/Overlay';
+import { LoadError } from '../ui/Page';
+import type { EntryFormValues } from './form';
+import { MediaPicker } from './MediaPicker';
+import { fileName, publishDateText } from './view';
+
+// The details under the title: slug, publish date, author, categories, tags and
+// cover. On a phone they fold into one row that opens them.
+export function Details({
+  entry,
+  slugHelp,
+  onSlugEdit,
+  onSchedule,
+  canPickTags,
+}: {
+  entry: Entry;
+  slugHelp: string;
+  onSlugEdit: () => void;
+  onSchedule: (() => void) | undefined;
+  canPickTags: boolean;
+}) {
+  const {
+    register,
+    setValue,
+    watch,
+    formState: { errors },
+  } = useFormContext<EntryFormValues>();
+  const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const coverId = watch('cover_media_id');
+  // The picked image shows at once; the id goes out with the next save.
+  const [cover, setCover] = useState<{ url: string; name: string } | null>(
+    entry.cover ? { url: entry.cover.url, name: fileName(entry.cover.url) } : null,
+  );
+  const shownCover = coverId ? cover : null;
+
+  return (
+    <div className="ed-details" data-open={open || undefined}>
+      <button type="button" className="ed-details-toggle" aria-expanded={open} aria-controls="entry-details" onClick={() => setOpen(!open)}>
+        <span className="ed-row">
+          <SlidersHorizontal size={16} aria-hidden />
+          Details: slug, date, author, terms
+        </span>
+        <ChevronDown size={16} aria-hidden className="ed-chev" />
+      </button>
+      <dl className="ed-fgrid" id="entry-details">
+        <dt>
+          <Link2 size={16} aria-hidden />
+          <label htmlFor="slug">Slug</label>
+        </dt>
+        <dd className="ed-dd-input" data-invalid={errors.slug ? '' : undefined}>
+          <input
+            id="slug"
+            className="ed-slug"
+            spellCheck={false}
+            {...register('slug', { onChange: onSlugEdit })}
+            aria-invalid={errors.slug ? true : undefined}
+            aria-describedby={`slug-help${errors.slug ? ' slug-error' : ''}`}
+          />
+          <span id="slug-help" className="visually-hidden">
+            {slugHelp}
+          </span>
+        </dd>
+
+        <dt>
+          <Calendar size={16} aria-hidden />
+          Publish date
+        </dt>
+        <dd>
+          {onSchedule ? (
+            <button type="button" className="ed-dd-button" onClick={onSchedule} aria-label={`${publishDateText(entry)}, change schedule`}>
+              <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
+            </button>
+          ) : (
+            <span className={entry.publish_at || entry.published_at ? undefined : 'ed-muted'}>{publishDateText(entry)}</span>
+          )}
+        </dd>
+
+        <dt>
+          <User size={16} aria-hidden />
+          Author
+        </dt>
+        <dd>
+          {entry.author ? (
+            <>
+              <Avatar name={entry.author.name} {...(entry.author.avatar_url && { src: entry.author.avatar_url })} />
+              <span>{entry.author.name}</span>
+            </>
+          ) : (
+            <span className="ed-muted">No author</span>
+          )}
+        </dd>
+
+        <dt>
+          <Folder size={16} aria-hidden />
+          Categories
+        </dt>
+        <dd>
+          <Terms entry={entry} taxonomy="category" canPick={canPickTags} />
+        </dd>
+
+        <dt>
+          <Tag size={16} aria-hidden />
+          Tags
+        </dt>
+        <dd>
+          <Terms entry={entry} taxonomy="tag" canPick={canPickTags} />
+        </dd>
+
+        <dt>
+          <ImageIcon size={16} aria-hidden />
+          Cover image
+        </dt>
+        <dd>
+          {shownCover ? (
+            <span className="ed-row ed-grow">
+              <img className="ed-cover-thumb" src={shownCover.url} alt="" />
+              <button type="button" className="ed-dd-button ed-grow" onClick={() => setPicking(true)} aria-label={`Cover: ${shownCover.name}, change`}>
+                {shownCover.name}
+              </button>
+              <button
+                type="button"
+                className="ed-x"
+                aria-label="Remove cover image"
+                onClick={() => setValue('cover_media_id', null, { shouldDirty: true })}
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="ed-dd-button ed-muted" onClick={() => setPicking(true)}>
+              Choose from media
+            </button>
+          )}
+        </dd>
+      </dl>
+      {errors.slug && (
+        <p id="slug-error" className="ed-error" role="alert">
+          Slug: {errors.slug.message}
+        </p>
+      )}
+      <MediaPicker
+        open={picking}
+        onOpenChange={setPicking}
+        title="Cover image"
+        onPick={(m) => {
+          setCover({ url: m.url, name: m.filename });
+          setValue('cover_media_id', m.id, { shouldDirty: true });
+        }}
+      />
+    </div>
+  );
+}
+
+const NOUNS: Record<Taxonomy, { one: string; many: string; Many: string }> = {
+  category: { one: 'category', many: 'categories', Many: 'Categories' },
+  tag: { one: 'tag', many: 'tags', Many: 'Tags' },
+};
+
+// The entry's categories or tags. They save on their own: the entry's terms
+// are a separate resource, and every save goes through entryTermsWrite, which
+// runs one write at a time and keeps the other taxonomy's terms. Adding and
+// creating need terms:manage; removing does not.
+function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy; canPick: boolean }) {
+  const queryClient = useQueryClient();
+  const noun = NOUNS[taxonomy];
+  const terms = useQuery(entryTermsQuery(entry.id));
+  const write = useMutation({
+    ...entryTermsWrite(entry.id),
+    onSuccess: (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next),
+    // Terms that changed in another tab twice over: show them as they are now
+    // beside the error.
+    onError: (error) =>
+      error instanceof ApiError && error.status === 409
+        ? queryClient.invalidateQueries({ queryKey: entryTermsKey(entry.id), exact: true })
+        : undefined,
+    // A created term may exist even when adding it to the entry failed.
+    onSettled: (_data, _error, change) =>
+      'create' in change ? queryClient.invalidateQueries({ queryKey: termKeys.lists() }) : undefined,
+  });
+  // Busy while either picker's write runs, so neither starts from a stale set.
+  const busy = useIsMutating({ mutationKey: entryTermsWriteKey(entry.id) }) > 0;
+
+  if (terms.isPending) return <span className="ed-muted">Loading…</span>;
+  if (terms.isError) return <span className="ed-muted">Could not load {noun.many}.</span>;
+  const mine = terms.data.filter((t) => t.taxonomy === taxonomy);
+  const ids = mine.map((t) => t.id);
+
+  // Each write clears the last one's error, so an old failure does not stay up.
+  function run(change: EntryTermsChange) {
+    write.reset();
+    write.mutate(change);
+  }
+
+  return (
+    <>
+      {mine.map((t) => (
+        <Chip
+          key={t.id}
+          {...(!busy && {
+            onRemove: () => run({ remove: t.id }),
+          })}
+        >
+          {t.name}
+        </Chip>
+      ))}
+      {!canPick && mine.length === 0 && <span className="ed-muted">No {noun.many}</span>}
+      {canPick && (
+        <TermPicker
+          taxonomy={taxonomy}
+          lang={entry.lang}
+          has={ids}
+          disabled={busy}
+          onPick={(termId) => run({ add: termId })}
+          onCreate={(name) => run({ create: newTermInput(taxonomy, entry.lang, name) })}
+        />
+      )}
+      {write.error && (
+        <span className="ed-error" role="alert">
+          {noun.Many} not saved
+          {write.error instanceof ApiError && write.error.message ? `: ${write.error.message}` : '.'}
+        </span>
+      )}
+    </>
+  );
+}
+
+// The add button and its popover: find a term of the entry's language, or
+// create one from the typed name when no term has it.
+function TermPicker({
+  taxonomy,
+  lang,
+  has,
+  disabled,
+  onPick,
+  onCreate,
+}: {
+  taxonomy: Taxonomy;
+  lang: string;
+  has: readonly string[];
+  disabled: boolean;
+  onPick: (termId: string) => void;
+  onCreate: (name: string) => void;
+}) {
+  const noun = NOUNS[taxonomy];
+  const all = useQuery(everyTermQuery(taxonomy, lang));
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const { options, create } = pickerOptions(all.data, taxonomy, has, q);
+
+  function choose(run: () => void) {
+    setOpen(false);
+    setQ('');
+    run();
+  }
+
+  return (
+    <Popover
+      label={`Add a ${noun.one}`}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <button type="button" className="ed-add" aria-label={`Add a ${noun.one}`} disabled={disabled}>
+          <Plus size={14} aria-hidden />
+          {has.length === 0 && `Add ${noun.one}`}
+        </button>
+      }
+    >
+      <div className="ed-tag-pop">
+        <input
+          className="ui-inp"
+          aria-label={`Find or create a ${noun.one}`}
+          placeholder={`Find or create a ${noun.one}`}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        {all.isPending && <p className="ed-muted">Loading…</p>}
+        {all.isError && <LoadError what={noun.many} onRetry={() => void all.refetch()} />}
+        {all.isSuccess && options.length === 0 && create === undefined && (
+          <p className="ed-muted">{all.data.length === 0 ? `No ${noun.many} yet. Type a name to create one.` : 'No matches.'}</p>
+        )}
+        <ul>
+          {options.map(({ term, depth }) => (
+            <li key={term.id}>
+              <button
+                type="button"
+                className="ui-mi"
+                {...(depth > 0 && { style: { paddingInlineStart: `${8 + depth * 14}px` } })}
+                onClick={() => choose(() => onPick(term.id))}
+              >
+                {term.name}
+              </button>
+            </li>
+          ))}
+          {create !== undefined && (
+            <li>
+              <button type="button" className="ui-mi ed-create" onClick={() => choose(() => onCreate(create))}>
+                <Plus size={14} aria-hidden />
+                Create “{create}”
+              </button>
+            </li>
+          )}
+        </ul>
+      </div>
+    </Popover>
+  );
+}

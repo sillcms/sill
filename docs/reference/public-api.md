@@ -1,6 +1,6 @@
 # Public content API
 
-The front door exposes a read-only JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. It is public and untokened: do not send a user token to it. The same routes are also available on the API service for the private Astro renderer; visitor traffic should use the front-door address.
+The front door exposes a JSON API under `/api/public/v1` on `SITE_LISTEN_ADDR`. Its content routes are read-only; the one write route is the [not-found beacon](#not-found-beacon). It is public and untokened: do not send a user token to it. The same routes are also available on the API service for the private Astro renderer; visitor traffic should use the front-door address.
 
 ## Routes
 
@@ -13,7 +13,7 @@ The front door exposes a read-only JSON API under `/api/public/v1` on `SITE_LIST
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug` | One term |
 | `GET/HEAD /api/public/v1/terms/:taxonomy/:lang/:slug/entries` | Published entries assigned to the term |
 | `GET/HEAD /api/public/v1/menus/:location/:lang` | One public navigation menu tree |
-| `GET/HEAD /api/public/v1/settings` | Verification tags and per-language site settings |
+| `GET/HEAD /api/public/v1/settings` | Verification tags, SEO defaults, the default share image path, site address, maintenance mode, robots.txt override and per-language site settings (empty values omitted) |
 | `GET/HEAD /api/public/v1/search?q=&lang=&limit=` | Published entries matching `q`, best match first |
 
 Entry lists return `{"data":[...],"counts":{"en":12,...},"next_cursor":"..."}`. Term lists return `{"data":[...],"next_cursor":"..."}`. Term archives return `{"data":[...],"term":{...},"translations":[...],"next_cursor":"..."}`; `term.count` is the archive's published-entry total. Pass the opaque `next_cursor` back as `cursor` for the next page; the cursor is URL-safe base64. `limit` defaults to 50 and is clamped to at most 100. `lang` is required for entry and term lists; a missing or unknown language returns 422. Invalid cursors also return 422. Draft, scheduled, private and trashed entries are never returned.
@@ -22,7 +22,7 @@ The redirect table is not part of this API. The bundled static build reads it fr
 
 Menu locations are free lowercase slugs. The bundled site renders two: `main` in the header and `footer` in the footer, one menu per language. An unknown location returns an empty `items` list; the site then keeps its built-in Home and Blog header links and shows no footer links. Menu edits publish the `site` cache tag, which every rendered page carries.
 
-An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title and description overrides.
+An entry object has only these fields: `id`, `type`, `lang`, `slug`, `url`, `title`, `body`, `seo`, `published_at`, `updated_at`, `translation_group`, `translations`, and `terms`. URLs are absolute and derive from `SITE_URL`; image `src` values in `body` and `seo.og_image` are absolute as well. Translations contain `lang`, `slug` and `url` for published translations. Embedded terms are compact summaries with `id`, `taxonomy`, `slug`, and `name`; the term routes use the existing public term and counted-term shapes. A term's public `seo` object contains its optional title, description and robots overrides. Archive translations carry `robots`, the translation term's own robots value (empty when unset).
 
 ## Search
 
@@ -64,7 +64,7 @@ curl 'https://cms.example/api/public/v1/entries?lang=en&type=post&cursor=<next_c
 
 ## Caching, CORS and rate limits
 
-Successful GET responses are cached at the front door for 60 seconds and carry:
+Anonymous `GET` responses that succeed are cached at the front door for 60 seconds and, except for search (above), carry:
 
 ```http
 Cache-Control: public, max-age=60, stale-while-revalidate=300
@@ -72,8 +72,12 @@ Cache-Control: public, max-age=60, stale-while-revalidate=300
 
 Cached responses have strong ETags and answer matching `If-None-Match` requests with 304. Publishing content purges this cache through the same publish-tag purge mechanism as pages; a cache hit does not query the database.
 
-CORS allows anonymous cross-origin reads: `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, with no credential support. `OPTIONS` returns 204. Other methods return 405. Visitor `Cookie` and `Authorization` headers are stripped before the request is proxied to the API service.
+CORS allows anonymous cross-origin reads: `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, with no credential support. `OPTIONS` returns 204. Other methods return 405. Visitor `Cookie` and `Authorization` headers are stripped before the request is proxied to the API service. A request that carries a `cms_session` cookie or an `Authorization` header, even an empty one, is never stored in the front-door cache and gets `Cache-Control: private, no-store` with no CDN tag headers; see [Caching and publishing](../guides/caching-and-publishing.md#front-door-and-page-cache).
 
 `PUBLIC_API_RATE` is the per-client-IP token bucket rate in requests per minute (default 120). Exceeded requests return 429 with `Retry-After` and `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers. The immediate peer address is the client key unless it belongs to a CIDR in `TRUSTED_PROXIES`; only then is the rightmost untrusted address in `X-Forwarded-For` used. Because the default trusted proxy list is empty, clients cannot spoof the header to change their bucket. Setting `PUBLIC_API_RATE=0` disables the public API and makes its routes return 404.
 
 Static rendering mode has no public content API: the same routes return 404 regardless of `PUBLIC_API_RATE`.
+
+## Not-found beacon
+
+`POST /api/public/v1/not-found` is the one write route, and only the front door serves it. A static export built with `NOT_FOUND_BEACON_URL` calls it from its 404 page, so 404s served by another host still reach the not-found log (see [Static mode on other hosts](../guides/hosting.md#static-mode-on-other-hosts)). The body is JSON, `{"path":"/old-post/","referrer":"https://example.com/page"}`, at most 1 KiB, sent with any content type; `navigator.sendBeacon` sends it as `text/plain`, so browsers need no CORS preflight. `path` follows the not-found log's rules: it starts with `/`, has at most 200 characters and no control characters, otherwise the response is 400. An accepted beacon returns 204 with no body; the log's write budget and filters still decide whether it is written. Each client may send 10 beacons a minute, keyed like the rate limit above; beyond that it gets 429. The path is recorded only when a GET of it through the front door would be a 404 as well: front-door routes such as `/media/` and `/api/`, redirect sources, files in the static build and pages the renderer serves are never recorded, so a beacon cannot add a row that a plain request could not. In live mode, checking a page the front door has not cached costs one render, as that GET would. `path` must not carry a query or fragment, and the body must be valid UTF-8. It also works in static rendering mode, and returns 404 when `PUBLIC_API_RATE=0`.

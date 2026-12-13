@@ -19,25 +19,47 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_LISTEN_ADDR` | `:8080` | Public front-door listener |
 | `RENDER_ORIGIN_URL` | `http://localhost:4321` | Private Astro render origin in live mode |
 | `SITE_URL` | `http://localhost:8080` | Absolute public origin of the site, used for canonical URLs, absolute URLs in content and the untokened public API, and Web Bot Auth's key-directory URL |
-| `SITE_RENDER_MODE` | `live` | Public rendering mode: `live` or `static` |
+| `SITE_RENDER_MODE` | `live` | Public rendering mode, `live` or `static`, until an administrator saves the `render_mode` site setting |
 | `PUBLIC_API_RATE` | `120` | Untokened public API requests allowed per client IP per minute; `0` disables that API |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
-| `PAGE_CACHE` | `memory` | Page cache driver: `memory` or `off` (`redis` is reserved for later) |
-| `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance |
+| `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
+| `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
+| `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
 | `PAGE_CACHE_TTL` | `60s` | Fresh lifetime for cached HTML and its `s-maxage` (Go duration, minimum `1s`) |
-| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`; static mode requires `static` |
+| `PUBLISHERS` | `cache` | Comma list of publish drivers: `cache`, `webhook`, `static`, `cdn`; static mode requires `static` |
+| `CDN_PURGE_URL` | empty | Purge endpoint of the CDN in front of the site, an absolute http(s) URL; required when `PUBLISHERS` includes `cdn`. See [Purging a CDN](../guides/caching-and-publishing.md#purging-a-cdn) |
+| `CDN_PURGE_METHOD` | `POST` | HTTP method of the purge request: `POST`, `PUT`, `PATCH` or `DELETE` |
+| `CDN_PURGE_AUTH_HEADER` | `Authorization` | Header that carries `CDN_PURGE_AUTH` |
+| `CDN_PURGE_AUTH` | empty | Secret header value for the purge request, such as `Bearer <token>`; empty sends no auth header |
+| `CDN_PURGE_FIELD` | `tags` | JSON key holding the tag list in the purge request body |
+| `CDN_TAG_HEADER` | `Cache-Tag` | Response header the front door puts page tags in while `cdn` is configured; must be an HTTP header name other than `Cache-Control`. `Surrogate-Key` is space-separated, others comma-separated |
 | `DEPLOY_HOOK_URL` | empty | Static export/CI hook; required when `webhook` is enabled |
 | `DEPLOY_HOOK_SECRET` | empty | HMAC secret for the webhook signatures; required when `PUBLISHERS` includes `webhook` |
 | `CMS_SIGNING_KEY` | empty | Optional base64-encoded 32-byte Ed25519 seed for Web Bot Auth. Create one with `openssl genpkey -algorithm ed25519 -outform DER \| tail -c 32 \| base64`. Empty disables the key directory and outgoing Web Bot Auth signatures |
 | `SESSION_ENCRYPTION_KEY` | required in production | Secret (at least 16 characters) encrypting rotated session successor tokens in the database. Use a dedicated long random value independent of `PUBLIC_TOKEN`; in development, empty generates a random key for each process |
 | `TWO_FACTOR_ENABLED` | `false` | Enables the two-step verification API. It is off by default until the admin screens ship. While off, sign-in skips the authenticator code even for enrolled users; turning it back on restores the code step for them |
-| `TOTP_ENCRYPTION_KEY` | required in production when enabled | Secret (at least 16 characters) encrypting authenticator TOTP secrets in the database; use an independent long random value. In development, empty generates a random key for each process. Changing the key makes existing authenticator secrets unreadable, so the code step returns 409 `two-step verification key changed`; set a fixed key in development before enrolling. A changed key cannot recover existing rows: remove them from `user_totp` on the development database and enroll again |
-| `TOTP_ISSUER` | `Go CMS` | Issuer authenticator apps show for CMS accounts |
+| `TOTP_ENCRYPTION_KEY` | required in production when enabled | Secret (at least 16 characters) encrypting authenticator TOTP secrets in the database; use an independent long random value. In development, empty generates a random key for each process. Changing the key makes existing authenticator secrets unreadable, so the code step returns 409 `two-step verification key changed`; set a fixed key in development before enrolling. A changed key cannot recover existing rows: remove them from `user_totp` on the development database and enroll again. Releases before [#340](https://github.com/sillcms/sill/issues/340) sealed secrets under an unlabelled key. From the release that ships [#347](https://github.com/sillcms/sill/issues/347), a code check no longer opens that key: at startup the server re-seals every such secret under the current key, without a code, before it serves a request, and logs `auth.two_factor_resealed` with the counts. A row neither key opens is left alone and counted as `unreadable`; that user enrolls again. Upgrade straight from a release before #340 with every replica stopped, so an old replica cannot seal a new secret under the old key after the re-seal ran |
+| `TOTP_ISSUER` | `Sill` | Issuer authenticator apps show for CMS accounts |
 | `PASSKEYS_ENABLED` | `false` | Enables passkey registration, sign-in and management. It is off by default until the admin screens ship |
 | `WEBAUTHN_RP_ID` | required when passkeys are enabled | Relying-party ID passkeys are bound to: the effective domain without scheme, port or path, such as `cms.example.com` |
 | `WEBAUTHN_ORIGINS` | required when passkeys are enabled | Comma-separated absolute `http(s)` origins allowed to use passkeys, without credentials, paths, queries or fragments, such as `https://cms.example.com` |
-| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions (Go duration) |
+| `OIDC_ISSUER_URL` | empty (single sign-on off) | Issuer URL of the OpenID Connect provider admins can sign in with, such as `https://accounts.google.com`. Sill reads the provider's discovery document from it on the first sign-in, so any standard provider works |
+| `OIDC_CLIENT_ID` | required with `OIDC_ISSUER_URL` | Client ID of the app registered with the provider |
+| `OIDC_CLIENT_SECRET` | required with `OIDC_ISSUER_URL` | Client secret of that app. Sign-ins started before the secret changes fail and must be started again |
+| `OIDC_PROVIDER_NAME` | `Google` for Google's issuer, otherwise required | Name on the "Sign in with" button and on accounts whose email the provider manages |
+| `OIDC_CALLBACK_URL` | `ADMIN_URL` + `/api/v1/admin/session/oidc/callback` | Redirect URI to register with the provider |
+| `OIDC_RETURN_ORIGINS` | empty | Comma-separated absolute `http(s)` origins, besides `ADMIN_URL`'s, that a sign-in may return to |
+| `SESSION_RETENTION` | `2160h` (90 days) | How long login history is kept before the daily cleanup deletes it; the same job deletes expired sessions and expired OAuth codes, authorization states and tokens (Go duration) |
+| `MAIL_DRIVER` | empty (no email) | How the server sends email: `smtp`, `log` or empty. Empty keeps notifications in the admin only and makes email change requests and admin-sent password resets answer 503. `log` writes every message, body and links included, to the log instead of sending it; it needs `APP_ENV=development` |
+| `MAIL_FROM` | required when `MAIL_DRIVER` is set | Sender address, such as `Sill <noreply@example.com>` |
+| `SMTP_HOST` | required for `smtp` | SMTP server host |
+| `SMTP_PORT` | `587` | SMTP server port |
+| `SMTP_TLS` | `starttls` | `starttls` upgrades the connection with STARTTLS (usually port 587) and refuses to send when the server does not offer it, unless `SMTP_HOST` is a loopback address such as `localhost`; `tls` speaks TLS from the start (usually port 465) |
+| `SMTP_USERNAME` | empty | SMTP user name; empty skips authentication |
+| `SMTP_PASSWORD` | empty | SMTP password |
+| `ADMIN_URL` | `http://localhost:5173`; required when `MAIL_DRIVER` is set and `APP_ENV=production` | Absolute `http(s)` URL of the admin app, used for links in email |
+| `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets outgoing webhooks use loopback, private, link-local and other non-public addresses, when saving an endpoint and when delivering. For local development only: the server refuses to start when it is `true` and `APP_ENV` is `production` (the default) |
 | `DEPLOY_DEBOUNCE` | `30s` | Quiet period before a batch of content tags publishes |
 | `STATIC_OUTPUT_DIR` | `./data/site` | Static build output parent containing `builds/` and the `current` symlink; with several API replicas it must be shared storage |
 | `WEB_DIR` | `../web` | Astro project directory used by the static publisher |
@@ -45,10 +67,14 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `STATIC_BUILD_TIMEOUT` | `10m` | Maximum runtime of one static build (Go duration) |
 | `CMS_API_URL` | `http://localhost:8795` | API base URL used by the front door, Astro renderer and static publisher |
 | `MCP_PUBLIC_URL` | empty | The public URL of the MCP endpoint, e.g. `https://cms.example.com/mcp`; empty means the site publishes no MCP discovery files. It must be an absolute `http(s)` URL when set |
-| `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. It appears in resized image URLs. A static build leaves out an image it cannot fetch and logs a warning |
+| `CMS_MEDIA_URL` | `SITE_URL` | Front door origin the renderer and static builds read `/media/` files from to resize them. Read when the site is built (a build argument of the `web` image), not when it runs; use an internal address such as `http://api:8080` when the public URL is not reachable from the renderer. Resized image URLs name only the `/media/` path, so the API needs no copy of this value. A static build leaves out an image it cannot fetch and logs a warning |
 | `MEDIA_DRIVER` | `local` | Media storage driver: `local` or `s3` |
 | `MEDIA_DIR` | `./data/media` | Local media storage directory |
 | `MEDIA_MAX_MB` | `10` | Maximum upload size in MiB |
+| `BACKUP_DIR` | `./data/backups` | Where admin backups are stored. It must not be inside `MEDIA_DIR`, `STATIC_OUTPUT_DIR` or `WEB_DIR`; the server refuses to start otherwise. The Docker image uses `/data/backups` |
+| `BACKUP_INTERVAL` | empty (off) | Time between scheduled backups (Go duration, at least `1h`, e.g. `24h`). An hourly job starts one when no backup was taken within the interval |
+| `BACKUP_RETENTION` | `720h` (30 days) | How long a backup file is kept before the hourly job deletes it; the backup stays in the history (Go duration, at least `1h`) |
+| `EXPORT_DIR` | `./data/exports` | Local directory for admin content exports (`/var/lib/cms/exports` in the image, on the `exports` compose volume). Downloads go through the admin API only. At startup the server creates it and `MEDIA_DIR` (and `STATIC_OUTPUT_DIR` with the `static` publisher), resolves symlinks, and refuses to start when the export files would sit inside the local media or static output directory, or either would sit inside the export directory. Every API replica must see the same directory |
 | `LOG_FORMAT` | `json` | Log output format: `json` or `text` |
 | `LOG_LEVEL` | `info` | Minimum log level: `debug`, `info`, `warn` or `error` |
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |
@@ -57,7 +83,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `MEDIA_S3_ENDPOINT` | AWS endpoint for the region | S3 API endpoint for `s3`; a bare host uses HTTPS, or use an absolute `http(s)` URL. This is not the public media URL |
 | `MEDIA_S3_REGION` | `us-east-1` | S3 region (`auto` for Cloudflare R2) |
 | `MEDIA_S3_BUCKET` | required for `s3` | S3 bucket name |
-| `MEDIA_S3_PREFIX` | empty | Optional key prefix without leading or trailing slashes |
+| `MEDIA_S3_PREFIX` | empty | Optional key prefix without leading or trailing slashes. Also pass it to the site build with `MEDIA_PUBLIC_URL`, so the image renderer knows the public media base |
 | `MEDIA_S3_ACCESS_KEY_ID` | required for `s3` | S3 access key ID |
 | `MEDIA_S3_SECRET_ACCESS_KEY` | required for `s3` | S3 secret access key; never exposed to the browser or static build |
 | `MEDIA_S3_PATH_STYLE` | `false` | Use path-style bucket addressing, commonly needed for MinIO |
@@ -67,7 +93,8 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_AI_INPUT` | `yes` | Allow (`yes`) or block (`no`) user-triggered AI agents; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `SITE_AI_TRAIN` | `no` | Allow (`yes`) or reserve (`no`) use for model training; empty means the default; any other value stops the server-mode renderer at startup (`node start.mjs`) and fails a static build |
 | `ASTRO_OUT_DIR` | `./dist` | Astro build output override. The static publisher sets this for each build; set it only for a hand-run build |
-| `SITE_NAME` | `Go CMS` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
+| `NOT_FOUND_BEACON_URL` | empty | For a static export (`OUTPUT=static`) served by another host: the absolute URL of the front door's not-found beacon, `https://<front door>/api/public/v1/not-found`. The exported 404 page then reports each missing path there, so the not-found log keeps filling. Read when the site is built. The CMS's own static builds never pass it, because the front door logs the 404s it serves itself; see [Hosting](../guides/hosting.md#static-mode-on-other-hosts) |
+| `SITE_NAME` | `Sill` | Public site and organization name used in navigation, structured metadata, `llms.txt` and `AGENTS.md` |
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |

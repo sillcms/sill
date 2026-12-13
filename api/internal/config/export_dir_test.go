@@ -1,0 +1,78 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCheckExportDirRejectsOverlapWithPublicDirs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// Paths are relative to a fresh temporary root; link names a symlink
+		// to target, which exists unless dangling is set.
+		mediaDriver, media, static, export, link, target string
+		dangling                                         bool
+		wantErr                                          string
+	}{
+		{name: "separate", mediaDriver: "local", media: "media", static: "site", export: "private"},
+		{name: "similar prefix", mediaDriver: "local", media: "media", static: "site", export: "media-exports"},
+		{name: "export is media", mediaDriver: "local", media: "media", static: "site", export: "media", wantErr: "MEDIA_DIR"},
+		{name: "export inside media", mediaDriver: "local", media: "media", static: "site", export: "media/private", wantErr: "MEDIA_DIR"},
+		{name: "media is the object directory", mediaDriver: "local", media: "root/exports", static: "site", export: "root", wantErr: "MEDIA_DIR"},
+		{name: "media inside the object directory", mediaDriver: "local", media: "root/exports/media", static: "site", export: "root", wantErr: "MEDIA_DIR"},
+		{name: "export inside static output", mediaDriver: "local", media: "media", static: "site", export: "site/private", wantErr: "STATIC_OUTPUT_DIR"},
+		{name: "static output is the object directory", mediaDriver: "local", media: "media", static: "root/exports", export: "root", wantErr: "STATIC_OUTPUT_DIR"},
+		{name: "media on s3", mediaDriver: "s3", media: "root/exports", static: "site", export: "root"},
+		{name: "through an existing symlink", mediaDriver: "local", media: "media", static: "site", export: "link/private", link: "link", target: "media", wantErr: "MEDIA_DIR"},
+		{name: "through a dangling symlink", mediaDriver: "local", media: "missing/media", static: "site", export: "link/private", link: "link", target: "missing/media", dangling: true, wantErr: "EXPORT_DIR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			at := func(p string) string { return filepath.Join(root, p) }
+			if tc.link != "" && !tc.dangling {
+				if err := os.MkdirAll(at(tc.target), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.link != "" {
+				if err := os.Symlink(at(tc.target), at(tc.link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := Config{MediaDriver: tc.mediaDriver, MediaDir: at(tc.media), StaticOutputDir: at(tc.static), ExportDir: at(tc.export)}
+			err := c.CheckExportDir("exports")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckExportDir: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.wantErr) && !strings.Contains(err.Error(), "overlap "+tc.wantErr) {
+				t.Fatalf("CheckExportDir err = %v, want a %s refusal", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// The stock image runs as an unprivileged user that may not be able to create
+// the default static output directory, which only the static publisher needs.
+func TestCheckExportDirSkipsMissingStaticDirWithoutStaticPublisher(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{
+		MediaDriver: "local", MediaDir: filepath.Join(root, "media"), ExportDir: filepath.Join(root, "private"),
+		StaticOutputDir: filepath.Join(file, "site"), Publishers: []string{"cache"},
+	}
+	if err := c.CheckExportDir("exports"); err != nil {
+		t.Fatalf("CheckExportDir with the cache publisher: %v", err)
+	}
+	c.Publishers = []string{"cache", "static"}
+	if err := c.CheckExportDir("exports"); err == nil || !strings.HasPrefix(err.Error(), "STATIC_OUTPUT_DIR") {
+		t.Fatalf("CheckExportDir with the static publisher err = %v, want a STATIC_OUTPUT_DIR error", err)
+	}
+}
