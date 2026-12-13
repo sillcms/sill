@@ -5815,7 +5815,7 @@
       "post": {
         "operationId": "purgeCachePaths",
         "summary": "Clear the cached copies of single addresses",
-        "description": "Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. Only those addresses are purged: no public API purge, static rebuild or deploy hook. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.",
+        "description": "Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.",
         "tags": [
           "settings"
         ],

@@ -45,8 +45,7 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 }
 
 // cdnPublisher purges the same tags the front door's own cache drops, or the
-// URLs of the pages carrying them. Static files carry only the site tag, and a
-// static publish rebuilds every page.
+// URLs of the pages carrying them. A static publish rebuilds every page.
 func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error)) deploy.Publisher {
 	cdn := deploy.NewCDNPurgePublisher(cdnPurgeSettings(cfg, pool))
 	static := slices.Contains(cfg.Publishers, "static")
@@ -72,7 +71,11 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 			}
 		}
 		if event.PathsOnly() {
-			// An address purge changed nothing: no fallback or site purge.
+			// A page whose tag list fell back to every-publish cannot be told
+			// apart at the CDN, so an address purge has to drop that tag too.
+			if len(event.Tags) > 0 {
+				event.Tags = append(event.Tags, sitecache.CDNFallbackTag)
+			}
 			return cdn.Publish(ctx, event)
 		}
 		event.Tags = append(sitecache.PublishTags(event.Tags), sitecache.CDNFallbackTag)

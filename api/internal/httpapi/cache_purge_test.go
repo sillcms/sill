@@ -106,6 +106,22 @@ func TestCachePurgeAPI(t *testing.T) {
 	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", editorTok, nil); status != fiber.StatusAccepted {
 		t.Errorf("editor deploy = %d %s, want 202", status, raw)
 	}
+	var deployJobs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`).Scan(&deployJobs); err != nil {
+		t.Fatalf("count deploy jobs: %v", err)
+	}
+	if deployJobs != 2 {
+		t.Fatalf("deploy jobs after an address purge and a manual deploy = %d, want separate purge and deploy jobs", deployJobs)
+	}
+	if status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", editorTok, nil); status != fiber.StatusAccepted {
+		t.Errorf("second editor deploy = %d %s, want 202", status, raw)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`).Scan(&deployJobs); err != nil {
+		t.Fatalf("recount deploy jobs: %v", err)
+	}
+	if deployJobs != 2 {
+		t.Fatalf("deploy jobs after a repeated manual deploy = %d, want the full deploys to deduplicate", deployJobs)
+	}
 
 	// The purges above, the refused ones too, used 6 of the editor's 10 a minute.
 	for range 4 {

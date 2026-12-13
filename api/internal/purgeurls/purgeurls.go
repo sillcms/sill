@@ -77,12 +77,7 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 			continue
 		}
 		if p, ok := strings.CutPrefix(tag, deploy.PathTagPrefix); ok {
-			// The page is served at the address with a trailing slash; the
-			// address without one only redirects.
-			addresses = append(addresses, p)
-			if p != "/" {
-				addresses = append(addresses, p+"/")
-			}
+			addresses = append(addresses, addressPaths(p)...)
 			continue
 		}
 		kind, value, _ := strings.Cut(tag, ":")
@@ -175,6 +170,35 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 		urls[i] = base + p
 	}
 	return urls, nil
+}
+
+// addressPaths returns the URLs a path tag can name: the address itself, the
+// trailing-slash page it redirects to, and the markdown mirror or inverse page.
+func addressPaths(p string) []string {
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+		if p == "" {
+			p = "/"
+		}
+	}
+	if strings.HasSuffix(p, ".md") {
+		if page := redirects.MarkdownMirrorPage(p); page != "" {
+			return []string{p, page}
+		}
+		return []string{p}
+	}
+	paths := []string{p}
+	page := p
+	if page != "/" && !strings.HasSuffix(page, "/") {
+		page += "/"
+	}
+	if page != p {
+		paths = append(paths, page)
+	}
+	if mirror := redirects.MarkdownMirrorPath(page); mirror != "" {
+		paths = append(paths, mirror)
+	}
+	return paths
 }
 
 func (x *expansion) add(paths ...string) {

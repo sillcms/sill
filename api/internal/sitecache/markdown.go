@@ -159,22 +159,10 @@ func addVary(header http.Header, name string) {
 // so it carries both whichever request filled it.
 func addressTags(path, cacheKey string) []string {
 	tags := []string{deploy.PathTag(path)}
-	for _, p := range []string{cacheKey, mirrorPage(cacheKey)} {
+	for _, p := range []string{cacheKey, markdownMirrorPath(cacheKey), redirects.MarkdownMirrorPage(cacheKey)} {
 		if tag := deploy.PathTag(p); p != "" && !slices.Contains(tags, tag) {
 			tags = append(tags, tag)
 		}
 	}
 	return tags
-}
-
-// mirrorPage returns the page a markdown mirror path belongs to, the inverse
-// of markdownMirrorPath, or "" for any other path.
-func mirrorPage(p string) string {
-	if p == "/index.md" {
-		return "/"
-	}
-	if !strings.HasSuffix(p, ".md") || p == "/.md" {
-		return ""
-	}
-	return strings.TrimSuffix(p, ".md") + "/"
 }

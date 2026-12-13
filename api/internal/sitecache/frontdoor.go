@@ -560,8 +560,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
-		// Static files carry no page tags; in static mode every publish purges site.
-		d.setCDNTags(c, []string{"site"})
+		// Static files have no content tags; their address tags let an address
+		// purge reach them, while every content publish still purges site.
+		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
 	if otherImagePath(string(c.Request().URI().PathOriginal())) {

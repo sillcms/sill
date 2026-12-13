@@ -29,10 +29,10 @@ import (
 // the CDN endpoint received.
 func purgedTags(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error)) []string {
 	t.Helper()
-	return purgedTagsFor(t, publishers, staticActive, []string{"entry:1"})
+	return purgedTagsFor(t, publishers, staticActive, deploy.PublishEvent{Tags: []string{"entry:1"}})
 }
 
-func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error), tags []string) []string {
+func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.Context) (bool, error), event deploy.PublishEvent) []string {
 	t.Helper()
 	var got []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +47,7 @@ func purgedTagsFor(t *testing.T, publishers []string, staticActive func(context.
 		PageCache: "memory", Publishers: publishers,
 		CDNPurgeURL: logging.Secret(server.URL), CDNPurgeMethod: http.MethodPost, CDNPurgeField: "tags", CDNTagHeader: "Cache-Tag",
 	}, nil, deploy.Settings{}, staticActive)
-	if err := list[len(list)-1].Publish(t.Context(), deploy.PublishEvent{Tags: tags}); err != nil {
+	if err := list[len(list)-1].Publish(t.Context(), event); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	slices.Sort(got)
@@ -61,16 +61,19 @@ func TestCDNPublisherPurgesPublicAPIWithChangedTags(t *testing.T) {
 	}
 }
 
-// An address purge changed nothing, so the CDN drops only that address: not
-// the public API, the fallback tag or, in static mode, the whole site.
-func TestCDNPublisherPurgesOnlyPathTagsForAddressPurge(t *testing.T) {
+// An address purge changed nothing, so the CDN drops only that address and
+// the fallback-tagged pages its own tags no longer identify: not the public
+// API or, in static mode, the whole site.
+func TestCDNPublisherPurgesPathTagsAndFallbackForAddressPurge(t *testing.T) {
 	path := deploy.PathTag("/about")
+	want := []string{"every-publish", path}
 	staticMode := func(context.Context) (bool, error) { return true, nil }
-	if got := purgedTagsFor(t, []string{"cache", "cdn"}, nil, []string{path}); !slices.Equal(got, []string{path}) {
-		t.Fatalf("live: purged tags = %v, want [%s]", got, path)
+	event := deploy.PublishEvent{AddressPurge: true, Tags: []string{path}}
+	if got := purgedTagsFor(t, []string{"cache", "cdn"}, nil, event); !slices.Equal(got, want) {
+		t.Fatalf("live: purged tags = %v, want %v", got, want)
 	}
-	if got := purgedTagsFor(t, []string{"cdn", "static"}, staticMode, []string{path}); !slices.Equal(got, []string{path}) {
-		t.Fatalf("static: purged tags = %v, want [%s]", got, path)
+	if got := purgedTagsFor(t, []string{"cdn", "static"}, staticMode, event); !slices.Equal(got, want) {
+		t.Fatalf("static: purged tags = %v, want %v", got, want)
 	}
 }
 

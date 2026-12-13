@@ -76,6 +76,21 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 	}
 }
 
+func TestMarkdownMirrorPage(t *testing.T) {
+	for path, want := range map[string]string{
+		"/index.md":         "/",
+		"/about.md":         "/about/",
+		"/de/blog/hallo.md": "/de/blog/hallo/",
+		"/.md":              "",
+		"/about/.md":        "",
+		"/about/":           "",
+	} {
+		if got := MarkdownMirrorPage(path); got != want {
+			t.Errorf("MarkdownMirrorPage(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestSitePathRoutesExist pins the addresses built here without a shared rule
 // to the Astro route files that serve them.
 func TestSitePathRoutesExist(t *testing.T) {

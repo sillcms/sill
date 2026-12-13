@@ -36,6 +36,10 @@ import (
 type StaticDeployArgs struct {
 	Reason string   `json:"reason"`
 	Tags   []string `json:"tags,omitempty"`
+	// AddressPurge is the only argument in the uniqueness key, so full
+	// publishes absorb one another and address purges absorb one another,
+	// but neither kind absorbs the other.
+	AddressPurge bool `json:"address_purge" river:"unique"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -45,7 +49,7 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 		Queue:       "deploy",
 		MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{
-			// Reason and tags are excluded on purpose: any pending publish absorbs new requests.
+			ByArgs: true,
 			ByState: []rivertype.JobState{
 				rivertype.JobStateAvailable,
 				rivertype.JobStatePending,
@@ -75,19 +79,23 @@ type PublishEvent struct {
 	Reason    string
 	Tags      []string
 	ChangedAt time.Time
+	// AddressPurge carries the queued job's intent: path tags waiting in the
+	// shared pending batch cannot tell an address purge from a full publish
+	// that happens to drain them.
+	AddressPurge bool
 	// static is the render mode the worker read once for this run, so the
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
 }
 
-// PathsOnly reports a publish that only drops the cached copies of site
-// addresses: it has tags and every one is a path tag. Nothing changed, so it
-// purges exactly those tags, with no public API or site purge, no static
-// rebuild and no deploy hook. A batch that also holds a content change is an
-// ordinary publish.
+// PathsOnly reports an explicit address purge that only drops the cached
+// copies of site addresses. A manual or content publish stays a full publish
+// even when the tags still pending for it are all path tags. An empty address
+// purge is a no-op batch that a full publish already drained. A batch that
+// also holds a content change is an ordinary publish.
 func (e PublishEvent) PathsOnly() bool {
-	if len(e.Tags) == 0 {
+	if !e.AddressPurge {
 		return false
 	}
 	for _, tag := range e.Tags {
@@ -168,9 +176,25 @@ func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags [
 	if err := RecordTagsTx(ctx, tx, tags); err != nil {
 		return err
 	}
-	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "content_changed"},
+	args := StaticDeployArgs{Reason: "content_changed"}
+	if pathTagsOnly(tags) {
+		args.AddressPurge = true
+	}
+	_, err := n.client.InsertTx(ctx, tx, args,
 		&river.InsertOpts{ScheduledAt: time.Now().Add(n.settings.Debounce)})
 	return err
+}
+
+func pathTagsOnly(tags []string) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	for _, tag := range tags {
+		if !strings.HasPrefix(tag, PathTagPrefix) {
+			return false
+		}
+	}
+	return true
 }
 
 // RecordTagsTx upserts pending publish tags and bumps their durable purge
@@ -271,7 +295,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge}
 	buildsStatic := false
 	if !event.PathsOnly() {
 		event.static, buildsStatic = w.readStaticMode(ctx)
