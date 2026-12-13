@@ -2,7 +2,9 @@
 name: migrating-wordpress-site
 description: >-
   Move a whole WordPress site to Sill: export WXR and users, scan and import content, port the
-  theme, place plugin behavior, and verify content, feeds and old URLs. Do NOT use for porting
+  theme, place plugin behavior, and verify content, feeds and old URLs. Use when a task asks to
+  migrate, move or import a WordPress site, or to scan a WXR export. Do NOT use for a users-only
+  import (sill-cli), for porting for porting
   only a WordPress theme (wordpress-theme-port) or mapping one WordPress plugin
   (wordpress-plugin-port).
 ---
@@ -17,7 +19,7 @@ This skill covers the WXR route. Direct WordPress database access is a separate 
 
 - Never read `wp-config.php`, a database connection string, a `.env` file, an API token or a user password into the repository or the chat. Use the deployment's secret mechanism and shell environment variables.
 - The WordPress users export contains password hashes. Treat the users export as a secret: keep it outside the repository, do not print or paste its contents, and pass only its file path to `sill users import`.
-- Keep the Sill administrator token in an environment variable such as `CMS_TOKEN`. Do not write it to a file in the repository.
+- Keep the Sill administrator token in an environment variable such as `SILL_TOKEN`. Do not write it to a file in the repository.
 
 ## Importer status
 
@@ -33,7 +35,16 @@ The WXR importer is built in slices. At the time this skill was written, only th
 
 A pull request that lands any of #469, #470, #471 or #472 updates its row and its step in this skill in the same pull request.
 
-Set these shell variables for the examples: `CMS_API` is the admin API origin (for local development, `http://localhost:8795`), `SITE_ORIGIN` is the public front-door origin (for local development, `http://localhost:8080`), `WXR_FILE` is the path to the WXR export, `WP_USERS_FILE` is the path to the users export, and `RUN_ID` is the import run id returned by the upload. Use an administrator token with the `imports:manage` capability in `CMS_TOKEN`.
+Set these shell variables for the examples: `CMS_API` is the admin API origin (for local development, `http://localhost:8795`), `SITE_ORIGIN` is the public front-door origin (for local development, `http://localhost:8080`), `WXR_FILE` is the path to the WXR export, `WP_USERS_FILE` is the path to the users export, and `RUN_ID` is the import run id returned by the upload. Use an administrator token with the `imports:manage` capability in `SILL_TOKEN`.
+
+## Destination
+
+Name the destination Sill instance before you write anything, and rehearse the whole migration on a non-production instance first.
+
+- Before step 2, confirm that `CMS_API` points at that instance.
+- Before step 4, confirm the database host and name the CLI will use without printing `DATABASE_URL`, and run the CLI from the same commit as the server: any connecting command applies pending migrations first.
+- When the destination already holds content, take a backup with [Backups](../../docs/guides/backups.md) before step 4.
+- Stop for the owner's go-ahead before any write to a production instance.
 
 ## 1. Export the WordPress data
 
@@ -45,7 +56,7 @@ WXR_FILE="$MIGRATION_DIR/wordpress-export.xml"
 wp export --stdout --max_file_size=-1 > "$WXR_FILE"
 ```
 
-If the resulting file is over 64 MiB, stop and report that the shipped scan cannot accept it. Do not trim content out of the export to make it fit.
+If the resulting file is over 64 MiB, or the scan answers `422` that the file is too large or complex to scan (above 50,000 items or 2,000,000 XML elements), stop and report that the shipped scan cannot accept it. Do not trim content out of the export to make it fit.
 
 Export the users separately for the password-aware users importer:
 
@@ -53,6 +64,8 @@ Export the users separately for the password-aware users importer:
 WP_USERS_FILE="$MIGRATION_DIR/wp-users.json"
 wp user list --fields=user_login,user_email,display_name,user_pass,roles --format=json > "$WP_USERS_FILE"
 ```
+
+Both files are made on the WordPress server, but the scan upload and the CLI read them where you run them. Copy them to that machine over a private channel such as `scp`, and after the import delete the users export from both machines: it holds password hashes.
 
 WXR does not contain attachment files themselves, only attachment records and URLs. It also does not contain WordPress settings, widgets, plugin configuration or password hashes.
 
@@ -62,18 +75,18 @@ Upload the WXR file as multipart field `file` to `POST /api/v1/admin/imports/wor
 
 ```sh
 curl -sS -X POST \
-  -H "Authorization: Bearer $CMS_TOKEN" \
+  -H "Authorization: Bearer $SILL_TOKEN" \
   -F "file=@$WXR_FILE" \
   "$CMS_API/api/v1/admin/imports/wordpress/wxr"
 ```
 
-A valid upload returns `202` with `{"data":{"id":...,"status":"queued",...}}`; save `data.id` as `RUN_ID`. A malformed file returns `422` and a file over 64 MiB returns `413`, with no import run queued. The scan writes no entries, users, terms, media, menus or redirects.
+A valid upload returns `202` with `{"data":{"id":...,"status":"queued",...}}`; save `data.id` as `RUN_ID`. A malformed or too complex file returns `422`, a file over 64 MiB returns `413`, and a request without the `file` field returns `400`, with no import run queued. The scan writes no entries, users, terms, media, menus or redirects.
 
 Poll `GET /api/v1/admin/imports/wordpress/runs/:id` until `data.status` is `scanned` or `failed`:
 
 ```sh
 curl -sS \
-  -H "Authorization: Bearer $CMS_TOKEN" \
+  -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID"
 ```
 
@@ -81,7 +94,7 @@ When a scan fails before completion, resume the same run with `POST /api/v1/admi
 
 ```sh
 curl -sS -X POST \
-  -H "Authorization: Bearer $CMS_TOKEN" \
+  -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID/retry"
 ```
 
@@ -91,7 +104,7 @@ Read the same run endpoint and inspect `data.report` before importing:
 
 ```sh
 curl -sS \
-  -H "Authorization: Bearer $CMS_TOKEN" \
+  -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID"
 ```
 
@@ -154,17 +167,17 @@ Use the scan report and the adjusted destination counts from before the import a
 Read these admin API totals with the same administrator token:
 
 ```sh
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/entries?type=post&limit=1"
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/entries?type=page&limit=1"
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/terms?taxonomy=category&limit=1"
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/terms?taxonomy=tag&limit=1"
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/media?limit=1"
-curl -sS -H "Authorization: Bearer $CMS_TOKEN" \
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
   "$CMS_API/api/v1/admin/menus"
 ```
 
@@ -173,7 +186,7 @@ Compare:
 - for posts and pages, each `total` minus that response's `status_counts.trash` with the scan report's `posts` and `pages` (the scan leaves out WordPress trash and auto-drafts, while the unfiltered admin list includes Sill trash);
 - the category and tag `total` fields with `categories` and `tags` separately;
 - the media `total` field with `media`;
-- the number of objects in the menus response's `data` array with `menus`.
+- the number of objects in the menus response's `data` array with `menus`. These can differ for a correct import: Sill keeps one menu per location and language, while the scan counts WordPress `nav_menu` terms. Report a difference rather than treating it as a failure until the menu import (#471) defines the mapping.
 
 Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, covering both the kept and redirect partitions when both are nonzero; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path and query exactly, including the path's trailing slash:
 
