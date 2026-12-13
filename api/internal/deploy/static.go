@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -121,12 +119,10 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	output := &staticTailBuffer{limit: 64 << 10}
 	progress := &buildProgress{}
 	// One writer for both streams, so exec writes from one goroutine.
-	stream := io.MultiWriter(output, progress)
-	cmd.Stdout = stream
-	cmd.Stderr = stream
+	cmd.Stdout = progress
+	cmd.Stderr = progress
 
 	runErr := cmd.Run()
 	progress.finish()
@@ -136,9 +132,6 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
 		base := staticBuildFailure(runErr, buildCtx.Err(), timeout)
-		// Build output can hold paths, hosts, invalid UTF-8 and NUL bytes, so
-		// it goes to the server log only, never into the returned error.
-		slog.ErrorContext(ctx, "static build output", "event", "deploy.build_output", "err", base, "output", output.String())
 		if removeErr != nil {
 			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
@@ -281,26 +274,4 @@ func staticEnvWith(base []string, values map[string]string) []string {
 		out = append(out, key+"="+values[key])
 	}
 	return out
-}
-
-type staticTailBuffer struct {
-	limit int
-	mu    sync.Mutex
-	data  []byte
-}
-
-func (b *staticTailBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.data = append(b.data, p...)
-	if len(b.data) > b.limit {
-		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
-	}
-	return len(p), nil
-}
-
-func (b *staticTailBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return string(b.data)
 }
