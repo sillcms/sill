@@ -139,8 +139,9 @@ exit 1
 	if err == nil {
 		t.Fatal("second Publish error = nil, want build failure")
 	}
-	if !strings.Contains(err.Error(), "broken-build-output") {
-		t.Fatalf("Publish error does not include build output: %q", err.Error())
+	// Raw build output is discarded, never put into the error.
+	if strings.Contains(err.Error(), "broken-build-output") {
+		t.Fatalf("Publish error includes build output: %q", err.Error())
 	}
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Fatalf("current = %q after failure, want unchanged %q", after, before)

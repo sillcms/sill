@@ -34,6 +34,8 @@ GET /api/v1/admin/backups/status none=401 administrator=passed author=403 contri
 GET /api/v1/admin/cache none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/counts none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/deploys none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/deploys/:id none=401 administrator=passed author=403 contributor=403 editor=403
+GET /api/v1/admin/deploys/live none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/entries none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/preview-links none=401 administrator=passed author=passed contributor=passed editor=passed

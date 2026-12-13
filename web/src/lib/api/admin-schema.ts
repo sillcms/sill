@@ -186,11 +186,51 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent publish history */
+        /** Deploy history, newest first */
         get: operations["listDeploys"];
         put?: never;
         /** Publish the site now */
         post: operations["triggerDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run visitors see
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         */
+        get: operations["getLiveDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One deploy run
+         * @description A non-numeric or unknown id is a 404.
+         */
+        get: operations["getDeploy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4083,15 +4123,35 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
             id: number;
-            status: string;
-            detail: string;
+            /**
+             * @description unknown marks runs recorded before kinds were.
+             * @enum {string}
+             */
+            kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
-            finished_at?: string;
+            finished_at: string | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+            /** @description Pages the static build wrote; null while running, after a failed build, or when no static build ran. */
+            pages_total: number | null;
+            /** @description Pages the static build finished, also on failure; null when no static build ran. */
+            pages_done: number | null;
+            /** @description The page path the failed build was rendering, or empty. */
+            failed_page: string;
+            /** @description Empty unless the run failed. */
+            failure_reason: string;
+        };
+        DeployLiveState: {
+            live: components["schemas"]["Deploy"] | null;
+            latest_failed: components["schemas"]["Deploy"] | null;
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
@@ -5315,7 +5375,11 @@ export interface operations {
     };
     listDeploys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5333,6 +5397,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
@@ -5361,6 +5426,59 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLiveDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployLiveState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Deploy"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

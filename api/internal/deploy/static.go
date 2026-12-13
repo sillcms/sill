@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -120,23 +119,30 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	output := &staticTailBuffer{limit: 64 << 10}
-	cmd.Stdout = output
-	cmd.Stderr = output
+	progress := &buildProgress{}
+	// One writer for both streams, so exec writes from one goroutine.
+	cmd.Stdout = progress
+	cmd.Stderr = progress
 
 	runErr := cmd.Run()
+	progress.finish()
 	if runErr == nil {
 		runErr = checkStaticBuildOutput(buildDir)
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
-		buildOutput := output.String()
-		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
+		base := staticBuildFailure(runErr, buildCtx.Err(), timeout)
 		if removeErr != nil {
-			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
+			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
-		return base
+		event.report.setPages(nil, &progress.done)
+		return &BuildError{
+			TimedOut: errors.Is(buildCtx.Err(), context.DeadlineExceeded),
+			Page:     progress.failedPage(),
+			err:      base,
+		}
 	}
+	event.report.setPages(&progress.done, &progress.done)
 
 	current := filepath.Join(outputDir, "current")
 	tmpLink := filepath.Join(outputDir, ".current-"+id)
@@ -225,18 +231,11 @@ func checkStaticBuildOutput(dir string) error {
 	return nil
 }
 
-func staticBuildFailure(runErr, ctxErr error, timeout time.Duration, output string) error {
-	output = strings.TrimSpace(output)
-	var prefix string
+func staticBuildFailure(runErr, ctxErr error, timeout time.Duration) error {
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		prefix = fmt.Sprintf("static build timed out after %s: %v", timeout, runErr)
-	} else {
-		prefix = fmt.Sprintf("static build failed: %v", runErr)
+		return fmt.Errorf("static build timed out after %s: %w", timeout, runErr)
 	}
-	if output == "" {
-		return errors.New(prefix)
-	}
-	return fmt.Errorf("%s\n%s", prefix, output)
+	return fmt.Errorf("static build failed: %w", runErr)
 }
 
 func pruneStaticBuilds(buildsDir string, keep int) error {
@@ -275,26 +274,4 @@ func staticEnvWith(base []string, values map[string]string) []string {
 		out = append(out, key+"="+values[key])
 	}
 	return out
-}
-
-type staticTailBuffer struct {
-	limit int
-	mu    sync.Mutex
-	data  []byte
-}
-
-func (b *staticTailBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.data = append(b.data, p...)
-	if len(b.data) > b.limit {
-		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
-	}
-	return len(p), nil
-}
-
-func (b *staticTailBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return string(b.data)
 }
