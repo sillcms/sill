@@ -99,7 +99,8 @@ The report fields are:
 
 - `posts`, `pages`, `categories`, `tags`, `authors`, `media`, `menus` and `comments`: source counts used later for verification.
 - `unsupported_post_types`: custom post type names and counts. They have no destination in the proof-of-concept importer.
-- `unsupported_content`, `unsupported` and `page_builders`: objects whose markup uses Elementor, Divi or WPBakery. `unsupported` lists at most the first 100 objects; `unsupported_content` counts all of them.
+- `unsupported_content` and `unsupported`: objects whose markup uses Elementor, Divi or WPBakery. `unsupported` lists at most the first 100 objects; `unsupported_content` counts all of them.
+- `page_builders`: the builder names detected anywhere in the export.
 - `permalinks.kept` and `permalinks.need_redirect`: how many published posts and pages already use the exact Sill path versus how many need a 301. It treats posts as `/blog/<slug>/`, pages as `/<slug>/` and a page whose slug is `home` as `/` in the default language; date-based addresses, plain `?p=` addresses and slugs Sill cannot use unchanged need redirects. The current scan reports the partition counts, not a per-object list, so apply the same rule to the export's `<link>` values when you need to know which individual addresses fall in each partition.
 
 Use the report to decide whether the site is inside the proof-of-concept importer's scope. A site that depends on unsupported page-builder layouts, custom post types or comments is not fully migrated by the importer even when its posts and pages import.
@@ -116,11 +117,10 @@ done
 
 If #469 is still open, stop here and report that execution of the WXR import has not merged. If #470, #471 or #472 is open, its part of the migration is unavailable: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping. Use only behavior documented by the merged slices, and treat the migration as incomplete until every part the site needs has landed.
 
-For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` and [docs/reference/api.md](../../docs/reference/api.md); do not guess a route from the scan route's shape. Before writing, record the entry, term, media and menu counts in [Verify the migration](#7-verify-the-migration) as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
+For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` and [docs/reference/api.md](../../docs/reference/api.md); do not guess a route from the scan route's shape. Before writing, record the adjusted entry, term, media and menu counts that [Verify the migration](#7-verify-the-migration) uses as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
 
 ```sh
-cd api
-go run ./cmd/sill users import "$WP_USERS_FILE"
+(cd api && go run ./cmd/sill users import "$WP_USERS_FILE")
 ```
 
 `WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
@@ -149,7 +149,7 @@ Load `wordpress-plugin-port` for each behavior that matters to the migrated site
 
 ## 7. Verify the migration
 
-Use the scan report and the destination counts from before the import as the baseline. If the destination site was empty, the baseline is zero; otherwise subtract the baseline you recorded. Equality means baseline plus the scan count, after accounting for objects the importer explicitly reported as skipped or failed. An unexplained difference is a failed migration.
+Use the scan report and the adjusted destination counts from before the import as the baseline. Compare each after-import adjusted total with baseline plus the scan count; equivalently, subtract the baseline from the after-import adjusted total and compare the difference with the scan count. Account for objects the importer explicitly reported as skipped or failed. An unexplained difference is a failed migration.
 
 Read these admin API totals with the same administrator token:
 
@@ -175,7 +175,7 @@ Compare:
 - the media `total` field with `media`;
 - the number of objects in the menus response's `data` array with `menus`.
 
-Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, including at least one permalink the scan counts as kept and one it counts as needing a redirect; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path exactly, including its trailing slash:
+Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, covering both the kept and redirect partitions when both are nonzero; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path and query exactly, including the path's trailing slash:
 
 ```sh
 OLD_PATH='/2024/05/example-post/'
@@ -194,7 +194,7 @@ curl -sS "$SITE_ORIGIN/sitemap-$LANG_CODE.xml"
 curl -sS "$SITE_ORIGIN/rss-$LANG_CODE.xml"
 ```
 
-The sitemap index must list each language sitemap, the language sitemap must contain the imported public entry addresses that search engines may index, and the RSS feed must contain the imported published posts for that language. Check these paths again on the public host after DNS or proxy cutover.
+The sitemap index must list each language sitemap, and the language sitemap must contain the imported public entry addresses that search engines may index. The RSS feed contains at most the 20 newest indexable published posts for its language, so check the imported posts that fall in that window rather than expecting every post. Check these paths again on the public host after DNS or proxy cutover.
 
 ## What does not carry over
 
