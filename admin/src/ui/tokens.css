@@ -40,6 +40,8 @@
   --rev-bd: light-dark(#ddd6fe, #45404a);
   --rev-dot: light-dark(#7c3aed, #8f7a95);
   --rev-fg: light-dark(#4c1d95, #d9cfdc);
+  /* A comment mark's underline: at least 3:1 on the page, the mark and the active mark. */
+  --rev-mark: light-dark(#7c3aed, #a98fb0);
   --pub-bg: light-dark(#ecfdf5, #2a332d);
   --pub-bd: light-dark(#a7f3d0, #304534);
   --pub-dot: light-dark(#059669, #42824c);
