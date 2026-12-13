@@ -24,8 +24,8 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitFor(check: () => boolean, message: string) {
-  const deadline = Date.now() + 3000;
+async function waitFor(check: () => boolean, message: string, timeout = 3000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (check()) return;
     await sleep(10);
@@ -33,7 +33,16 @@ async function waitFor(check: () => boolean, message: string) {
   throw new Error(message);
 }
 
-function makeRestoreFixture(options: { heartbeats?: string; blockRestore?: boolean } = {}) {
+function processExists(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function makeRestoreFixture(options: { heartbeats?: string; blockRestore?: boolean; stallAfterRestore?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "restore-script-test-"));
   dirs.push(dir);
   const bin = join(dir, "bin");
@@ -73,13 +82,25 @@ cleanup() {
 }
 trap cleanup EXIT
 while IFS= read -r line; do
+  if [[ "${options.stallAfterRestore === true}" == true && -f "$state/pg-restore-started" && ! -f "$state/holder-stalled" ]]; then
+    printf 'stalled\\n' > "$state/holder-stalled"
+    while true; do sleep 1; done
+  fi
   case "$line" in
     *"pg_locks"*)
-      if [[ -d "$lockdir" ]]; then printf '1\\n'; else printf '0\\n'; fi
+      if [[ "$line" =~ restore-lock-probe-[0-9]+ ]]; then
+        if [[ -d "$lockdir" ]]; then printf '%s:1\\n' "\${BASH_REMATCH[0]}"; else printf '%s:0\\n' "\${BASH_REMATCH[0]}"; fi
+      elif [[ -d "$lockdir" ]]; then printf '1\\n'; else printf '0\\n'; fi
       ;;
     *"pg_advisory_lock(${membershipLockKey})"*)
       while ! mkdir "$lockdir" 2>/dev/null; do sleep 0.01; done
       held=true
+      holder_pid=$$
+      printf '%s\\n' "$holder_pid" > "$state/lock-holder-pid"
+      (
+        while kill -0 "$holder_pid" 2>/dev/null; do sleep 0.01; done
+        rmdir "$lockdir" 2>/dev/null || true
+      ) &
       ;;
   esac
 done
@@ -109,6 +130,7 @@ for a in "$@"; do
   esac
 done
 printf 'started\\n' > "$state/pg-restore-started"
+printf '%s\\n' "$$" > "$state/pg-restore-pid"
 if [[ "${options.blockRestore === true}" == true ]]; then
   while [[ ! -f "$state/allow-restore" ]]; do sleep 0.01; done
 fi
@@ -194,3 +216,66 @@ test("holds the API membership lock while pg_restore runs", async () => {
     if (registration?.exitCode === null) registration.kill();
   }
 });
+
+test("fails when the API membership lock holder dies during pg_restore", async () => {
+  const fixture = makeRestoreFixture({ blockRestore: true });
+  const restore = spawn("bash", [script, "--force", fixture.dump], { env: fixture.env });
+  let output = "";
+  restore.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  restore.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+
+  try {
+    await waitFor(() => existsSync(join(fixture.state, "pg-restore-started")), "pg_restore did not start");
+    await waitFor(() => existsSync(join(fixture.state, "lock-holder-pid")), "the lock holder did not report its pid");
+    await waitFor(() => existsSync(join(fixture.state, "pg-restore-pid")), "pg_restore did not report its pid");
+    const holderPid = Number(readFileSync(join(fixture.state, "lock-holder-pid"), "utf8"));
+    const restorePid = Number(readFileSync(join(fixture.state, "pg-restore-pid"), "utf8"));
+
+    process.kill(holderPid, "SIGKILL");
+
+    await waitFor(() => restore.exitCode !== null, "restore did not exit after the lock holder died");
+    expect(restore.exitCode).not.toBe(0);
+    expect(output).toContain("API membership lock");
+    expect(output).toContain("writes made during the restore may be missing");
+    await waitFor(() => !processExists(restorePid), "pg_restore is still running after the lock holder died");
+    expect(existsSync(join(fixture.state, "allow-restore"))).toBe(false);
+  } finally {
+    writeFileSync(join(fixture.state, "allow-restore"), "");
+    if (restore.exitCode === null) restore.kill();
+  }
+});
+
+test("exits when the API membership lock holder stops answering during pg_restore", async () => {
+  const fixture = makeRestoreFixture({ blockRestore: true, stallAfterRestore: true });
+  const restore = spawn("bash", [script, "--force", fixture.dump], { env: fixture.env });
+  let output = "";
+  restore.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  restore.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+
+  try {
+    await waitFor(() => existsSync(join(fixture.state, "pg-restore-started")), "pg_restore did not start");
+    await waitFor(() => existsSync(join(fixture.state, "lock-holder-pid")), "the lock holder did not report its pid");
+    await waitFor(() => existsSync(join(fixture.state, "pg-restore-pid")), "pg_restore did not report its pid");
+    const holderPid = Number(readFileSync(join(fixture.state, "lock-holder-pid"), "utf8"));
+    const restorePid = Number(readFileSync(join(fixture.state, "pg-restore-pid"), "utf8"));
+
+    await waitFor(() => restore.exitCode !== null, "restore did not exit after the lock holder stopped answering", 6000);
+    expect(restore.exitCode).not.toBe(0);
+    expect(output).toContain("could not confirm the API membership lock");
+    expect(output).toContain("writes made during the restore may be missing");
+    await waitFor(() => !processExists(holderPid), "the lock holder is still running after the restore exited");
+    await waitFor(() => !processExists(restorePid), "pg_restore is still running after the lock holder stopped answering");
+    expect(existsSync(join(fixture.state, "allow-restore"))).toBe(false);
+  } finally {
+    writeFileSync(join(fixture.state, "allow-restore"), "");
+    if (restore.exitCode === null) restore.kill();
+  }
+}, 10000);
