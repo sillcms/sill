@@ -8,7 +8,6 @@ export type Entry = components['schemas']['Entry'] & { version?: number; terms_v
 export type EntryInput = components['schemas']['EntryInput'];
 export type EntryStatus = Entry['status'];
 export type Revision = components['schemas']['Revision'];
-export type SiteSettings = components['schemas']['SiteSettings'];
 
 export const PAGE_SIZES = [25, 50, 100] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
@@ -96,15 +95,6 @@ export const revisionQuery = (id: string, rev: string) =>
     queryFn: async ({ signal }) => (await api<{ data: Revision }>(`/entries/${id}/revisions/${rev}`, { signal })).data,
     staleTime: Infinity,
   });
-
-export const settingsQuery = queryOptions({
-  queryKey: ['settings'],
-  queryFn: async ({ signal }) => (await api<{ data: SiteSettings }>('/settings', { signal })).data,
-  staleTime: 5 * 60_000,
-  // Only roles with settings.manage may read it; the others fall back to the
-  // languages seen on entries.
-  retry: false,
-});
 
 export function setStatus(id: string, status: EntryStatus, publishAt?: string) {
   return api<{ data: Entry }>(`/entries/${id}/status`, {

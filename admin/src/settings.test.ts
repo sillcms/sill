@@ -1,0 +1,132 @@
+/// <reference types="bun" />
+import { describe, expect, test } from 'bun:test';
+import { createFormControl } from 'react-hook-form';
+import { type SettingsFormValues, type SiteSettings, settingsFormValues, settingsInput } from './settings';
+
+function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
+  return {
+    seo_templates: {},
+    default_language: 'en',
+    google_site_verification: '',
+    bing_site_verification: '',
+    timezone: 'UTC',
+    site_url: '',
+    maintenance_mode: false,
+    robots_txt: '',
+    scheduled_publishing: true,
+    require_approval: false,
+    render_mode: null,
+    effective_render_mode: 'live',
+    language_fallback: { post: 'hide', page: 'hide' },
+    languages: {},
+    ...extra,
+  };
+}
+
+describe('settingsFormValues', () => {
+  test('opens active languages with empty values and keeps stored inactive languages', () => {
+    const form = settingsFormValues(
+      settings({
+        render_mode: 'static',
+        languages: {
+          en: { site_name: 'English site', tagline: 'News', description: 'English description', home_entry_id: null },
+          fr: { site_name: 'Site français', tagline: '', description: '', home_entry_id: '11111111-1111-1111-1111-111111111111' },
+        },
+      }),
+      ['en', 'ar'],
+    );
+
+    expect(form.languages.en?.site_name).toBe('English site');
+    expect(form.languages.ar).toEqual({ site_name: '', tagline: '', description: '', home_entry_id: '' });
+    expect(form.languages.fr?.site_name).toBe('Site français');
+    expect(form.languages.fr?.home_entry_id).toBe('11111111-1111-1111-1111-111111111111');
+    expect(form.render_mode).toBe('static');
+  });
+
+  test('keeps inactive language values in a submit when only active languages are rendered', async () => {
+    const form = settingsFormValues(
+      settings({
+        languages: {
+          en: { site_name: 'English site', tagline: '', description: '', home_entry_id: null },
+          fr: { site_name: 'Site français', tagline: 'Archives', description: '', home_entry_id: null },
+        },
+      }),
+      ['en'],
+    );
+    const formControl = createFormControl<SettingsFormValues>({ defaultValues: form });
+    formControl.register('languages.en.site_name');
+    let submitted: SettingsFormValues | undefined;
+    await formControl.handleSubmit((values) => {
+      submitted = values;
+    })();
+    if (!submitted) throw new Error('the form did not submit');
+
+    expect(settingsInput(submitted, undefined).languages?.fr).toEqual({
+      site_name: 'Site français',
+      tagline: 'Archives',
+      description: '',
+      home_entry_id: null,
+    });
+  });
+
+  test('fills missing SEO template values without inventing text', () => {
+    const form = settingsFormValues(settings({ seo_templates: { post: { title: '%title% | %site%' } } }), []);
+    expect(form.seo_templates.post).toEqual({ title: '%title% | %site%', description: '', noindex: false });
+    expect(form.seo_templates.page).toEqual({ title: '', description: '', noindex: false });
+  });
+});
+
+describe('settingsInput', () => {
+  test('sends the whole replace body with the read updated_at', () => {
+    const form = settingsFormValues(
+      settings({
+        site_url: 'https://example.org',
+        google_site_verification: 'google-token-1234567890',
+        bing_site_verification: '0123456789abcdef0123456789ABCDEF',
+        timezone: 'Europe/Berlin',
+        robots_txt: 'User-agent: *\nDisallow:',
+        scheduled_publishing: false,
+        require_approval: true,
+        maintenance_mode: true,
+        render_mode: 'live',
+        language_fallback: { post: 'default', page: 'hide' },
+        languages: { en: { site_name: 'Example', tagline: 'Tag', description: 'Desc', home_entry_id: null } },
+        seo_templates: { title: '%title%', description: '%description%', post: { noindex: true } },
+      }),
+      ['en'],
+    );
+    const input = settingsInput(form, '2026-01-02T03:04:05Z');
+
+    expect(input).toEqual({
+      updated_at: '2026-01-02T03:04:05Z',
+      default_share_image_id: null,
+      google_site_verification: 'google-token-1234567890',
+      bing_site_verification: '0123456789abcdef0123456789ABCDEF',
+      timezone: 'Europe/Berlin',
+      site_url: 'https://example.org',
+      maintenance_mode: true,
+      robots_txt: 'User-agent: *\nDisallow:',
+      scheduled_publishing: false,
+      require_approval: true,
+      render_mode: 'live',
+      language_fallback: { post: 'default', page: 'hide' },
+      languages: { en: { site_name: 'Example', tagline: 'Tag', description: 'Desc', home_entry_id: null } },
+      seo_templates: {
+        title: '%title%',
+        description: '%description%',
+        category: { title: '', description: '', noindex: false },
+        tag: { title: '', description: '', noindex: false },
+        post: { title: '', description: '', noindex: true },
+        page: { title: '', description: '', noindex: false },
+      },
+    });
+  });
+
+  test('maps the follow-server render choice and empty ids to null', () => {
+    const form = settingsFormValues(settings(), []);
+    const input = settingsInput(form, undefined);
+    expect(input.updated_at).toBeNull();
+    expect(input.render_mode).toBeNull();
+    expect(input.default_share_image_id).toBeNull();
+  });
+});

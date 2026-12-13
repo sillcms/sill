@@ -25,6 +25,7 @@ import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
@@ -109,6 +110,11 @@ const AppMenusIdRoute = AppMenusIdRouteImport.update({
   path: '/menus/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsLanguagesRoute = AppSettingsLanguagesRouteImport.update({
   id: '/settings/languages',
   path: '/settings/languages',
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
+  '/settings/': typeof AppSettingsIndexRoute
   '/terms/': typeof AppTermsIndexRoute
   '/translations/': typeof AppTranslationsIndexRoute
 }
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
+  '/settings': typeof AppSettingsIndexRoute
   '/terms': typeof AppTermsIndexRoute
   '/translations': typeof AppTranslationsIndexRoute
 }
@@ -192,6 +200,7 @@ export interface FileRoutesById {
   '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
+  '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/terms/': typeof AppTermsIndexRoute
   '/_app/translations/': typeof AppTranslationsIndexRoute
 }
@@ -215,6 +224,7 @@ export interface FileRouteTypes {
     | '/translations/$id'
     | '/entries/'
     | '/menus/'
+    | '/settings/'
     | '/terms/'
     | '/translations/'
   fileRoutesByTo: FileRoutesByTo
@@ -236,6 +246,7 @@ export interface FileRouteTypes {
     | '/translations/$id'
     | '/entries'
     | '/menus'
+    | '/settings'
     | '/terms'
     | '/translations'
   id:
@@ -258,6 +269,7 @@ export interface FileRouteTypes {
     | '/_app/translations/$id'
     | '/_app/entries/'
     | '/_app/menus/'
+    | '/_app/settings/'
     | '/_app/terms/'
     | '/_app/translations/'
   fileRoutesById: FileRoutesById
@@ -384,6 +396,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMenusIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/': {
+      id: '/_app/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/languages': {
       id: '/_app/settings/languages'
       path: '/settings/languages'
@@ -429,6 +448,7 @@ interface AppRouteChildren {
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
+  AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTermsIndexRoute: typeof AppTermsIndexRoute
   AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
 }
@@ -447,6 +467,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,
+  AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTermsIndexRoute: AppTermsIndexRoute,
   AppTranslationsIndexRoute: AppTranslationsIndexRoute,
 }

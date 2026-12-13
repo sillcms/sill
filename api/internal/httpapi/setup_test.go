@@ -85,7 +85,7 @@ func TestSetupChecklist(t *testing.T) {
 	}
 	// Only steps with an admin screen today carry a link; the rest stay null
 	// until that screen lands.
-	if want := []string{"null", "/settings/languages", "null", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
+	if want := []string{"/settings", "/settings/languages", "null", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
 		t.Fatalf("links = %v, want %v", links, want)
 	}
 	if _, raw := do(http.MethodGet, "/api/v1/admin/setup", adminToken); !strings.Contains(string(raw), `"link":null`) {

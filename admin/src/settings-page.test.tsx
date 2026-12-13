@@ -1,0 +1,100 @@
+/// <reference types="bun" />
+import { expect, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { type Profile, sessionQuery } from './api';
+import { siteQuery } from './nav';
+import { type SiteSettings, settingsQuery } from './settings';
+import { Route as SettingsRoute } from './routes/_app/settings/index';
+
+function profile(role: Profile['role']): Profile {
+  return {
+    id: 'u1',
+    email: 'a@example.com',
+    name: 'Admin',
+    role,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    display_name: '',
+    time_zone: '',
+    theme: 'system',
+    avatar_media_id: null,
+    avatar_url: null,
+    email_managed_by: null,
+    password_change_due: false,
+    password_age_days: null,
+  };
+}
+
+function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
+  return {
+    seo_templates: {},
+    default_language: 'en',
+    google_site_verification: '',
+    bing_site_verification: '',
+    timezone: 'UTC',
+    site_url: 'https://example.org',
+    maintenance_mode: false,
+    robots_txt: '',
+    scheduled_publishing: true,
+    require_approval: false,
+    render_mode: null,
+    effective_render_mode: 'live',
+    language_fallback: { post: 'hide', page: 'hide' },
+    languages: {
+      en: { site_name: 'Example site', tagline: 'News', description: 'The example site', home_entry_id: null },
+      fr: { site_name: 'Site français', tagline: '', description: '', home_entry_id: null },
+    },
+    ...extra,
+  };
+}
+
+async function renderPage(role: Profile['role']): Promise<string> {
+  const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile(role));
+  client.setQueryData(settingsQuery.queryKey, settings());
+  client.setQueryData(siteQuery.queryKey, {
+    name: 'Example site',
+    site_url: 'https://example.org',
+    languages: [
+      { code: 'en', name: 'English', direction: 'ltr' },
+      { code: 'ar', name: 'العربية', direction: 'rtl' },
+    ],
+  });
+  const component = SettingsRoute.options.component;
+  if (!component) throw new Error('the settings route has no component');
+  const root = createRootRoute();
+  const page = createRoute({ getParentRoute: () => root, path: '/settings', component });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/settings'] }),
+    isServer: true,
+    origin: 'http://admin.test',
+  });
+  await router.load();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+test('the administrator sees the stored settings and a section for each active language', async () => {
+  const html = await renderPage('administrator');
+  expect(html).toContain('name="site_url"');
+  expect(html).toContain('name="languages.en.site_name"');
+  expect(html).toContain('dir="auto"');
+  expect(html).toContain('English (en)');
+  expect(html).toContain('العربية (ar)');
+  expect(html).not.toContain('name="languages.fr.site_name"');
+  expect(html).toContain('Manage languages');
+  expect(html).toContain('Require approval before publishing');
+  expect(html).toContain('Currently effective: live');
+});
+
+test('an editor sees the no-access state rather than the form', async () => {
+  const html = await renderPage('editor');
+  expect(html).toContain('Only administrators can manage settings.');
+  expect(html).not.toContain('aria-label="Site settings"');
+});
