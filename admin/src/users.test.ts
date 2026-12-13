@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import { mustAt } from './test-utils';
 import {
   acceptInvite,
-  clearInviteToken,
+  clearTokenFragment,
   fetchPendingInvites,
   inviteDeadEnd,
   inviteLookupQuery,
@@ -216,7 +216,7 @@ describe('inviteLookupQuery', () => {
   });
 });
 
-describe('clearInviteToken', () => {
+describe('clearTokenFragment', () => {
   function fakeWindow(href: string) {
     const url = new URL(href);
     const replaced: { state: unknown; url: string | URL | null | undefined }[] = [];
@@ -235,12 +235,12 @@ describe('clearInviteToken', () => {
   }
   test('removes the token fragment from the address bar and keeps the history state', () => {
     const { win, replaced } = fakeWindow('https://admin.example/accept-invite?x=1#token=secret');
-    clearInviteToken(win);
+    clearTokenFragment(win);
     expect(replaced).toEqual([{ state: { key: 'k1' }, url: '/accept-invite?x=1' }]);
   });
   test('leaves an address with no fragment alone', () => {
     const { win, replaced } = fakeWindow('https://admin.example/accept-invite');
-    clearInviteToken(win);
+    clearTokenFragment(win);
     expect(replaced).toEqual([]);
   });
 });

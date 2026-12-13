@@ -11,7 +11,7 @@ import { formatDateTime } from '../format';
 import { showToast } from '../toast';
 import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
-import { acceptInvite, clearInviteToken, type InviteDetails, inviteDeadEnd, inviteLookupQuery, ROLES } from '../users';
+import { acceptInvite, clearTokenFragment, type InviteDetails, inviteDeadEnd, inviteLookupQuery, ROLES } from '../users';
 import '../screens.css';
 
 export const Route = createFileRoute('/accept-invite')({
@@ -77,7 +77,7 @@ function DeadEnd({ title, body }: { title: string; body: string }) {
 
 function AcceptInvitePage() {
   const [token] = useState(tokenFromHash);
-  useEffect(() => clearInviteToken(window), []);
+  useEffect(() => clearTokenFragment(window), []);
   const invite = useQuery({ ...inviteLookupQuery(token), enabled: token !== '' });
   const requirements = useQuery(passwordRequirementsQuery);
 

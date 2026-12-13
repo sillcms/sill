@@ -184,9 +184,9 @@ export const inviteLookupQuery = (token: string) =>
     gcTime: 0,
   });
 
-// The token arrives in the URL fragment (#token=...). Once read, it comes out
-// of the address bar so the live token stays out of history and history sync.
-export function clearInviteToken(win: {
+// A one-time token arrives in the URL fragment (#token=...). Once read, it comes
+// out of the address bar so the live token stays out of history and history sync.
+export function clearTokenFragment(win: {
   location: { pathname: string; search: string; hash: string };
   history: { state: unknown; replaceState: (state: unknown, unused: string, url?: string | URL | null) => void };
 }) {
