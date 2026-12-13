@@ -89,11 +89,21 @@ func (s *Store) Merge(ctx context.Context, id, intoID uuid.UUID, manageRedirects
 			return MergeResult{}, err
 		}
 		var moved int64
+		// Working drafts' term sets move too, or deleting the merged term
+		// would drop it from them by cascade.
 		if err := tx.QueryRow(ctx, `WITH moved AS (
 				DELETE FROM entry_terms WHERE term_id = $1 RETURNING entry_id
 			), added AS (
 				INSERT INTO entry_terms (entry_id, term_id)
 				SELECT entry_id, $2 FROM moved ON CONFLICT DO NOTHING
+			), draft_moved AS (
+				DELETE FROM entry_draft_terms WHERE term_id = $1 RETURNING entry_id
+			), draft_added AS (
+				INSERT INTO entry_draft_terms (entry_id, term_id)
+				SELECT entry_id, $2 FROM draft_moved ON CONFLICT DO NOTHING
+			), bumped AS (
+				UPDATE entries SET terms_version = terms_version + 1
+				WHERE id IN (SELECT entry_id FROM moved UNION SELECT entry_id FROM draft_moved)
 			) SELECT count(*) FROM moved`, id, intoID).Scan(&moved); err != nil {
 			return MergeResult{}, err
 		}

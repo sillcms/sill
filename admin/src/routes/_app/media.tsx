@@ -1,11 +1,19 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Check, FileText, ImageOff, Plus, Search, TriangleAlert, Upload, UploadCloud } from 'lucide-react';
+import { Check, FileText, ImageOff, LayoutGrid, List, Plus, Search, TriangleAlert, Upload, UploadCloud } from 'lucide-react';
 import { type DragEvent, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApiError } from '../../api';
 import { runLimited } from '../../bulk';
-import { type Media, MEDIA_ACCEPT, MEDIA_PAGE_SIZE, type MediaFilters, mediaKeys, mediaListQuery, uploadMedia } from '../../media';
+import {
+  MEDIA_ACCEPT,
+  MEDIA_PAGE_SIZE,
+  type MediaFilters,
+  type MediaListItem,
+  mediaKeys,
+  mediaListQuery,
+  uploadMedia,
+} from '../../media';
 import { MediaDetails } from '../../media-details';
 import {
   isImage,
@@ -15,6 +23,7 @@ import {
   type UploadState,
   typeLabel,
   uploadProgress,
+  usedInLabel,
 } from '../../media-library';
 import '../../media-library.css';
 import { PageAction, useContentLanguage } from '../../shell/Shell';
@@ -22,13 +31,16 @@ import { FilterPill } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { cx } from '../../ui/cx';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../../ui/Menu';
-import { Pagination } from '../../ui/Table';
+import { Pagination, Table } from '../../ui/Table';
 
 const MediaSearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
   q: z.string().min(1).optional().catch(undefined),
   type: z.enum(['image', 'document']).optional().catch(undefined),
   alt: z.literal('missing').optional().catch(undefined),
+  used: z.literal('no').optional().catch(undefined),
+  sort: z.enum(['oldest', 'name', 'size']).optional().catch(undefined),
+  view: z.literal('list').optional().catch(undefined),
   file: z.string().uuid().optional().catch(undefined),
 });
 type Search = z.infer<typeof MediaSearch>;
@@ -40,13 +52,22 @@ export const Route = createFileRoute('/_app/media')({
 
 const UPLOAD_LIMIT = 3;
 const TYPE_WORDS = { image: 'Images', document: 'Documents' } as const;
+const SORT_WORDS = { newest: 'Newest first', oldest: 'Oldest first', name: 'File name', size: 'Largest first' } as const;
 
 function hasFiles(e: DragEvent) {
   return e.dataTransfer.types.includes('Files');
 }
 
 function listFilters(search: Search, lang: string | undefined): MediaFilters {
-  return { page: search.page, q: search.q, type: search.type, missingAlt: search.alt === 'missing', lang };
+  return {
+    page: search.page,
+    q: search.q,
+    type: search.type,
+    missingAlt: search.alt === 'missing',
+    unused: search.used === 'no',
+    sort: search.sort,
+    lang,
+  };
 }
 
 function MediaPage() {
@@ -59,7 +80,7 @@ function MediaPage() {
   const [dragging, setDragging] = useState(false);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const filtered = Boolean(search.q || search.type || search.alt);
+  const filtered = Boolean(search.q || search.type || search.alt || search.used);
 
   const setSearch = (next: Partial<Search>) =>
     void navigate({ search: (prev) => ({ ...prev, page: 1, ...next }), replace: next.file !== undefined });
@@ -184,8 +205,60 @@ function MediaPage() {
               )}
               Missing alt text
             </button>
+            <button
+              type="button"
+              className={cx('ui-fpill', search.used === 'no' && 'ui-fpill-on')}
+              aria-pressed={search.used === 'no'}
+              onClick={() => setSearch({ used: search.used === 'no' ? undefined : 'no' })}
+            >
+              {search.used === 'no' ? (
+                <Check size={13} className="ui-icon" aria-hidden />
+              ) : (
+                <Plus size={13} className="ui-icon" aria-hidden />
+              )}
+              Unused
+            </button>
+            <Menu
+              label="Sort"
+              trigger={<FilterPill label="Sort" {...(search.sort && { value: SORT_WORDS[search.sort] })} />}
+            >
+              <MenuRadioGroup
+                label="Sort by"
+                value={search.sort ?? 'newest'}
+                onValueChange={(v) => setSearch({ sort: v === 'oldest' || v === 'name' || v === 'size' ? v : undefined })}
+              >
+                {Object.entries(SORT_WORDS).map(([value, words]) => (
+                  <MenuRadioItem key={value} value={value}>
+                    {words}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </Menu>
+          </div>
+          <div className="ml-views" role="group" aria-label="View">
+            <button
+              type="button"
+              className={cx('ui-fpill', !search.view && 'ui-fpill-on')}
+              aria-pressed={!search.view}
+              aria-label="Grid"
+              onClick={() => void navigate({ search: (prev) => ({ ...prev, view: undefined }), replace: true })}
+            >
+              <LayoutGrid size={14} className="ui-icon" aria-hidden />
+            </button>
+            <button
+              type="button"
+              className={cx('ui-fpill', search.view === 'list' && 'ui-fpill-on')}
+              aria-pressed={search.view === 'list'}
+              aria-label="List"
+              onClick={() => void navigate({ search: (prev) => ({ ...prev, view: 'list' }), replace: true })}
+            >
+              <List size={14} className="ui-icon" aria-hidden />
+            </button>
           </div>
         </div>
+        <p className="ui-sr" role="status">
+          {page ? `Sorted by ${SORT_WORDS[search.sort ?? 'newest'].toLowerCase()}, ${page.total} ${page.total === 1 ? 'file' : 'files'}` : ''}
+        </p>
 
         {uploads.length > 0 && <UploadPanel uploads={uploads} onClose={() => setUploads([])} />}
 
@@ -211,7 +284,7 @@ function MediaPage() {
               <Search size={20} className="ui-icon" aria-hidden />
               <h2>No files match</h2>
               <p>Search looks at file names, and at alt text and captions in the content language.</p>
-              <Button onClick={() => setSearch({ q: undefined, type: undefined, alt: undefined })}>Clear filters</Button>
+              <Button onClick={() => setSearch({ q: undefined, type: undefined, alt: undefined, used: undefined })}>Clear filters</Button>
             </div>
           ) : (
             <button type="button" className="ml-drop" onClick={pickFiles}>
@@ -220,6 +293,8 @@ function MediaPage() {
               <span>Drop images or PDFs here, or choose files to upload.</span>
             </button>
           )
+        ) : search.view === 'list' ? (
+          <FileList items={items} busy={list.isPlaceholderData} selected={search.file} onOpen={(id) => setSearch({ file: id, page: search.page })} />
         ) : (
           <ul className="ml-grid" aria-label="Files" aria-busy={list.isPlaceholderData}>
             {items.map((m) => (
@@ -257,7 +332,56 @@ function MediaPage() {
   );
 }
 
-function Tile({ item, selected, onOpen }: { item: Media; selected: boolean; onOpen: () => void }) {
+function FileList({
+  items,
+  busy,
+  selected,
+  onOpen,
+}: {
+  items: MediaListItem[];
+  busy: boolean;
+  selected: string | undefined;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <div className="ml-list" aria-busy={busy}>
+      <Table label="Files">
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Used in</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((m) => (
+            <tr key={m.id} {...(m.id === selected && { 'aria-selected': true })}>
+              <th scope="row">
+                <button type="button" className="ml-list-file" onClick={() => onOpen(m.id)} aria-label={`${m.filename}, show details`}>
+                  <span className="ml-list-thumb">
+                    {isImage(m) ? (
+                      <img src={m.url} alt="" loading="lazy" style={{ objectPosition: objectPosition(m) }} />
+                    ) : (
+                      <FileText size={16} className="ui-icon" aria-hidden />
+                    )}
+                  </span>
+                  <span className="ml-list-text">
+                    <span className="ml-name" title={m.filename}>
+                      {m.filename}
+                    </span>
+                    <span className="ml-meta ui-num">{tileMeta(m)}</span>
+                  </span>
+                </button>
+              </th>
+              <td className={cx('ml-list-use', m.use_count === 0 && 'ml-list-unused')}>{usedInLabel(m.use_count)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+
+function Tile({ item, selected, onOpen }: { item: MediaListItem; selected: boolean; onOpen: () => void }) {
   return (
     <li className={cx('ml-tile', selected && 'ml-tile-on')}>
       <button type="button" className="ml-thumb" onClick={onOpen} aria-label={`${item.filename}, show details`} aria-pressed={selected}>

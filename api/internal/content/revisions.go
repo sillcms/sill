@@ -24,6 +24,26 @@ type Revision struct {
 	SEO       json.RawMessage `json:"seo,omitempty"`
 	AuthorID  *uuid.UUID      `json:"author_id,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
+	// AuthorName, Note and ActorType describe the save that replaced this
+	// version: who made it, what they said it changed, and whether they
+	// worked through an API token or OAuth app ("agent") or not ("person").
+	AuthorName string `json:"author_name"`
+	Note       string `json:"note"`
+	ActorType  string `json:"actor_type"`
+}
+
+// Actor types a revision records.
+const (
+	ActorPerson = "person"
+	ActorAgent  = "agent"
+)
+
+// revisionCols reads a revision joined with its author as users u.
+const revisionCols = `r.id, r.entry_id, r.title, r.slug, r.status, r.author_id, r.created_at,
+	coalesce(nullif(u.display_name, ''), u.name, ''), r.note, r.actor_type`
+
+func scanRevisionFields(r *Revision) []any {
+	return []any{&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt, &r.AuthorName, &r.Note, &r.ActorType}
 }
 
 func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in Input, editor *auth.User) error {
@@ -31,17 +51,21 @@ func (s *Store) saveRevisionTx(ctx context.Context, tx pgx.Tx, before Entry, in 
 		return nil
 	}
 	var authorID *uuid.UUID
+	actorType := ActorPerson
 	if editor != nil {
 		authorID = &editor.ID
+		if editor.Agent != "" {
+			actorType = ActorAgent
+		}
 	}
 	id, err := db.NewID()
 	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions
-		(id, entry_id, title, slug, status, body, seo, author_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, before.ID, before.Title,
-		before.Slug, before.Status, before.Body, before.SEO, authorID); err != nil {
+		(id, entry_id, title, slug, status, body, seo, author_id, note, actor_type)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, before.ID, before.Title,
+		before.Slug, before.Status, before.Body, before.SEO, authorID, *in.revisionNote(false), actorType); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM entry_revisions WHERE id IN (
@@ -57,8 +81,9 @@ func jsonEqual(a, b json.RawMessage) bool {
 }
 
 func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revision, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, entry_id, title, slug, status, author_id, created_at
-		FROM entry_revisions WHERE entry_id = $1 ORDER BY created_at DESC, id DESC`, entryID)
+	rows, err := s.pool.Query(ctx, `SELECT `+revisionCols+`
+		FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
+		WHERE r.entry_id = $1 ORDER BY r.created_at DESC, r.id DESC`, entryID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +91,7 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 	out := []Revision{}
 	for rows.Next() {
 		var r Revision
-		if err := rows.Scan(&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.AuthorID, &r.CreatedAt); err != nil {
+		if err := rows.Scan(scanRevisionFields(&r)...); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -76,9 +101,10 @@ func (s *Store) ListRevisions(ctx context.Context, entryID uuid.UUID) ([]Revisio
 
 func (s *Store) GetRevision(ctx context.Context, entryID, revisionID uuid.UUID) (Revision, error) {
 	var r Revision
-	err := s.pool.QueryRow(ctx, `SELECT id, entry_id, title, slug, status, body, seo, author_id, created_at
-		FROM entry_revisions WHERE entry_id = $1 AND id = $2`, entryID, revisionID).Scan(
-		&r.ID, &r.EntryID, &r.Title, &r.Slug, &r.Status, &r.Body, &r.SEO, &r.AuthorID, &r.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT `+revisionCols+`, r.body, r.seo
+		FROM entry_revisions r LEFT JOIN users u ON u.id = r.author_id
+		WHERE r.entry_id = $1 AND r.id = $2`, entryID, revisionID).Scan(
+		append(scanRevisionFields(&r), &r.Body, &r.SEO)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}

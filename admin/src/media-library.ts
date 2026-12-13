@@ -92,6 +92,11 @@ export function usageSummary(count: number): string {
   return `Used in ${count} ${count === 1 ? 'place' : 'places'}`;
 }
 
+// A list row's usage from its use count: "Used in 2 places" / "Not used".
+export function usedInLabel(count: number): string {
+  return count === 0 ? 'Not used' : usageSummary(count);
+}
+
 // The usage the panel may trust: none while a fetch is in flight or after one
 // failed, because the cached answer may predate an entry that now uses the file.
 export function knownUsage(q: { data: MediaUsage | undefined; isFetching: boolean; isError: boolean }): MediaUsage | undefined {

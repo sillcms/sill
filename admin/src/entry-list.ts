@@ -33,6 +33,24 @@ export function relativeTime(iso: string, now: Date): string {
   return date();
 }
 
+// What the trash purge does to a trashed entry, said when it is trashed.
+export const TRASH_NOTICE = 'Moved to trash. It will be deleted for good in 30 days.';
+
+// Whether trashing ids moves any entry into the trash. An entry already there
+// keeps its first trashed_at, so trashing it again starts no new 30 days and
+// TRASH_NOTICE would overstate the time it has left.
+export function entersTrash(ids: readonly string[], statusOf: Readonly<Record<string, string>>): boolean {
+  return ids.some((id) => statusOf[id] !== 'trash');
+}
+
+// "Deleted in 12 days" for a trashed entry purged at purgeAt, counting a part
+// day as a whole one, so a just-trashed entry reads 30 days.
+export function purgeLabel(purgeAt: string, now: Date): string {
+  const days = Math.ceil((new Date(purgeAt).getTime() - now.getTime()) / (24 * HOUR));
+  if (days <= 0) return 'Deleted today';
+  return days === 1 ? 'Deleted in 1 day' : `Deleted in ${days} days`;
+}
+
 export function entryLanguages(contentLanguage: string | undefined, filter: string | undefined) {
   return { list: filter ?? contentLanguage, create: contentLanguage };
 }
@@ -70,11 +88,12 @@ export function joinSort(field: SortField, descending: boolean): EntrySort {
   }
 }
 
-export const COLUMN_IDS = ['stage', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
+export const COLUMN_IDS = ['stage', 'author', 'note', 'by', 'updated', 'tags', 'lang', 'published'] as const;
 export type ColumnId = (typeof COLUMN_IDS)[number];
 
 export const COLUMN_LABELS: Record<ColumnId, string> = {
   stage: 'Stage',
+  author: 'Author',
   note: 'Revision note',
   by: 'Updated by',
   updated: 'Updated',
@@ -89,7 +108,7 @@ export type Column = z.infer<typeof ColumnSchema>;
 
 export const DEFAULT_COLUMNS: Column[] = COLUMN_IDS.map((id) => ({
   id,
-  shown: id === 'stage' || id === 'note' || id === 'by' || id === 'updated',
+  shown: id === 'stage' || id === 'author' || id === 'note' || id === 'by' || id === 'updated',
 }));
 
 // Stored column choices, kept only when they still name every column once;

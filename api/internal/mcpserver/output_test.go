@@ -220,6 +220,11 @@ func TestEveryToolResultValidatesAgainstItsOutputSchema(t *testing.T) {
 	args["title"] = "Structured draft"
 	args["expected_version"] = entry.Version
 	call("update_entry", args)
+	var review content.Review
+	decode(call("submit_entry_for_review", map[string]any{"id": id}), &review)
+	if review.State != content.ReviewInReview {
+		t.Fatalf("submit_entry_for_review state = %q, want in_review", review.State)
+	}
 	call("publish_entry_draft", map[string]any{"id": id})
 	var revisions []content.Revision
 	decode(call("list_revisions", map[string]any{"entry_id": id}), &revisions)

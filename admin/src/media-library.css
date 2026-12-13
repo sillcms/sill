@@ -192,6 +192,88 @@
   white-space: nowrap;
 }
 
+/* Grid or list: two icon pills pushed to the end of the filter bar. */
+.ml-views {
+  display: flex;
+  gap: var(--sp-4);
+  margin-inline-start: auto;
+}
+
+/* The list view: two columns at every width, with the file's details under
+   its name, so a phone needs no other layout. */
+.ml-list[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.ml-list .ui-tbl tbody th {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line2);
+  border-bottom: 0;
+  background: none;
+  font-weight: 400;
+  inline-size: 100%;
+}
+
+.ml-list .ui-tbl tbody tr:first-child th {
+  border-top: 0;
+}
+
+.ml-list-file {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ml-list-file:focus-visible {
+  outline: none;
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.ml-list-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.ml-list-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--mut);
+}
+
+.ml-list-thumb img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  filter: var(--thumb-filter, none);
+}
+
+.ml-list-use {
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.ml-list-unused {
+  color: var(--mut);
+}
+
 .ml-skel .ml-thumb,
 .ml-skel-line,
 .ml-preview.ml-skel {

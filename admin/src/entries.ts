@@ -3,7 +3,8 @@ import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 
 // version arrives with the autosave API (#22); until then it is absent.
-export type Entry = components['schemas']['Entry'] & { version?: number };
+// terms_version arrives with Require approval (#364).
+export type Entry = components['schemas']['Entry'] & { version?: number; terms_version?: number };
 export type EntryInput = components['schemas']['EntryInput'];
 export type EntryStatus = Entry['status'];
 export type Revision = components['schemas']['Revision'];
@@ -48,6 +49,7 @@ export const entryKeys = {
   revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
   revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
   group: (group: string) => [...entryKeys.all, 'group', group] as const,
+  threads: (id: string) => [...entryKeys.detail(id), 'threads'] as const,
 };
 
 export function entryListParams(f: EntryListFilters): URLSearchParams {
@@ -119,17 +121,19 @@ export function restoreRevision(id: string, rev: string) {
   return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
 }
 
-// A copy is a new draft in the same language with "-copy" on the slug; the
-// server answers 409 if that slug is taken and the editor can rename first.
-export function duplicateEntry(entry: Entry) {
-  return createEntry({
-    type: entry.type,
-    lang: entry.lang,
-    slug: `${entry.slug}-copy`,
-    title: `${entry.title} (copy)`,
-    body: entry.body,
-    seo: entry.seo,
-  });
+// The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live
+// entry's working draft, and makes the caller its author.
+export function duplicateEntry(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/duplicate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export type BulkInput = paths['/api/v1/admin/entries/bulk']['post']['requestBody']['content']['application/json'];
+export type BulkResult = paths['/api/v1/admin/entries/bulk']['post']['responses'][200]['content']['application/json']['results'][number];
+
+// Runs one action on up to 100 entries in one request. Each entry is checked
+// and written on its own, so the results say which ones failed.
+export function bulkEntries(input: BulkInput) {
+  return api<{ results: BulkResult[] }>('/entries/bulk', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.results);
 }
 
 // Copies a published entry's working draft into the live entry. The API

@@ -140,12 +140,13 @@ func TestCacheClearAPI(t *testing.T) {
 	if len(published) != 1 || !slices.Equal(published[0].Tags, []string{"site"}) {
 		t.Fatalf("published events = %+v, want one event with [site]", published)
 	}
-	recentDeploys, err := deploy.Recent(ctx, pool)
+	runs, err := deploy.ListRuns(ctx, pool, 10, 0)
 	if err != nil {
-		t.Fatalf("deploy.Recent: %v", err)
+		t.Fatalf("deploy.ListRuns: %v", err)
 	}
-	if len(recentDeploys) != 1 || recentDeploys[0].Status != "succeeded" {
-		t.Fatalf("deploys = %+v, want 1 succeeded deploy", recentDeploys)
+	if len(runs) != 2 || runs[0].Kind != deploy.KindPublish || runs[0].Status != "succeeded" ||
+		runs[1].Kind != deploy.KindCacheClear || runs[1].Status != "succeeded" {
+		t.Fatalf("deploy runs = %+v, want a succeeded publish after a succeeded cache_clear", runs)
 	}
 
 	// A second clear within the minute is rate-limited with 429 and Retry-After.

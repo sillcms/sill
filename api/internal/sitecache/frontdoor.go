@@ -560,8 +560,9 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
-		// Static files carry no page tags; in static mode every publish purges site.
-		d.setCDNTags(c, []string{"site"})
+		// Static files have no content tags; their address tags let an address
+		// purge reach them, while every content publish still purges site.
+		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
 	}
 	if otherImagePath(string(c.Request().URI().PathOriginal())) {
@@ -672,6 +673,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -680,6 +682,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -788,6 +791,19 @@ const (
 )
 
 var errImageRendersBusy = errors.New("image renders busy")
+
+// ImagePaths returns the /_image/ path of every resized copy the site can link
+// for the media file at href, a /media/ path or a public media object URL,
+// written as web/src/lib/image-service.ts writes them: Astro orders the query
+// href, w, q, f, and a CDN caches each spelling separately.
+func ImagePaths(href string) []string {
+	href = url.QueryEscape(href)
+	paths := make([]string, len(imageWidths))
+	for i, w := range imageWidths {
+		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	}
+	return paths
+}
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.

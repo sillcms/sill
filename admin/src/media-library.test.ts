@@ -12,6 +12,7 @@ import {
   tileMeta,
   uploadProgress,
   usageSummary,
+  usedInLabel,
   deleteWarning,
   knownUsage,
 } from './media-library';
@@ -66,6 +67,9 @@ test('summaries count in words', () => {
   expect(usageSummary(0)).toBe('Not used in any entry');
   expect(usageSummary(1)).toBe('Used in 1 place');
   expect(usageSummary(3)).toBe('Used in 3 places');
+  expect(usedInLabel(0)).toBe('Not used');
+  expect(usedInLabel(1)).toBe('Used in 1 place');
+  expect(usedInLabel(2)).toBe('Used in 2 places');
   expect(libraryTotals(1, 2048)).toBe('1 file · 2 KB');
   expect(libraryTotals(48, 212 * 1024 * 1024)).toBe('48 files · 212 MB');
 });

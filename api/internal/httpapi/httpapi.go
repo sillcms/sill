@@ -18,6 +18,7 @@ import (
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
 	"gocms/api/internal/health"
+	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
@@ -50,6 +51,10 @@ type Deps struct {
 	Integrations  *integrations.Store
 	Backups       *backups.Store
 	Exports       *exports.Store
+	Imports       *importer.Store
+	// ImportMaxBytes caps one WXR upload; zero uses importer.MaxWXRBytes. It
+	// exists so tests can exercise the oversize rejection without a large file.
+	ImportMaxBytes int64
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
 	// SettingsCache is the in-memory settings snapshot the purge listener
@@ -67,6 +72,12 @@ type Deps struct {
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
 	Notifications   *notifications.Store
+	// CachePing reaches the shared page cache server for the admin health
+	// check; nil when the page cache is in memory or off.
+	CachePing health.Check
+	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
+	// cache instead of an in-memory one.
+	CacheOff bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -81,6 +92,11 @@ func New(d Deps) *fiber.App {
 	bodyLimit := 4 << 20
 	if d.MediaMaxBytes > 0 {
 		bodyLimit = int(d.MediaMaxBytes + 64<<10)
+	}
+	if wxrLimit := int(importMaxBytes(d) + 64<<10); wxrLimit > bodyLimit {
+		// WXR uploads share the one body limit with media, so the larger
+		// of the two caps it.
+		bodyLimit = wxrLimit
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true, // fasthttp reuses buffers; keep strings valid after the handler
@@ -125,6 +141,7 @@ func New(d Deps) *fiber.App {
 	registerPublicAPIRoutes(app, d)
 
 	registerLoginRoutes(app, d)
+	registerInviteAcceptRoutes(app, d)
 	registerEmailChangeConfirmRoute(app, d)
 	if d.TwoFactorEnabled {
 		registerTwoFactorRoutes(app, d)
@@ -151,13 +168,20 @@ func New(d Deps) *fiber.App {
 	registerIntegrationRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
+	registerImportRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
+	registerHomeRoutes(adm, d)
 	registerEntryRoutes(adm, d)
+	registerReviewRoutes(adm, d)
+	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
 	registerUserRoutes(adm, d)
+	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)
 	registerShellRoutes(adm, d)
 	registerSiteRoutes(adm, d)
+	registerHealthRoutes(adm, d)
+	registerSetupRoutes(adm, d)
 
 	return app
 }

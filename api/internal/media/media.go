@@ -125,6 +125,12 @@ var allowed = map[string]string{
 	"image/webp": ".webp", "image/avif": ".avif", "application/pdf": ".pdf",
 }
 
+// FileTagPrefix starts the "media-file:<storage key>" tag Delete publishes
+// beside media:<id>. No response carries it. The publish runs after the row,
+// and with it the key, is gone, so a CDN that purges by URL learns the deleted
+// file's URLs from this tag; a CDN that purges by tag is never sent it.
+const FileTagPrefix = "media-file:"
+
 func storageKey(id uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s%s", at.Year(), at.Month(), id, ext)
 }
@@ -370,7 +376,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 		if !canManage(user, owner) {
 			return "", ErrForbidden
 		}
-		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
 	})
 	if err != nil {
 		return err
@@ -382,7 +388,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	// between can cache a resized copy for a year. Purging again once the object
 	// is gone drops that copy.
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
+		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
 	})
 }
 

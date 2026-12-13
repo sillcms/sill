@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
@@ -32,6 +34,9 @@ type backupEnv struct {
 	pool     *pgxpool.Pool
 	store    *backups.Store
 	notifier *testdb.Notifier
+	// session is an administrator's browser session cookie: only a session
+	// may restore.
+	session string
 }
 
 func newBackupApp(t *testing.T, configure ...func(*backups.Config)) backupEnv {
@@ -51,9 +56,11 @@ func newBackupApp(t *testing.T, configure ...func(*backups.Config)) backupEnv {
 		if err != nil {
 			t.Fatalf("river client: %v", err)
 		}
+		site := settings.NewStore(d.Pool, env.notifier)
+		d.Settings, d.SiteSettings = site, site
 		cfg := backups.Config{
 			Dir: dir, Retention: 24 * 60 * 60 * 1e9, Media: media,
-			Maintenance: settings.NewStore(d.Pool, env.notifier),
+			Maintenance: site,
 		}
 		for _, apply := range configure {
 			apply(&cfg)
@@ -61,7 +68,37 @@ func newBackupApp(t *testing.T, configure ...func(*backups.Config)) backupEnv {
 		env.store = backups.NewStore(d.Pool, jobs, driver, cfg)
 		d.Backups = env.store
 	})
+	_, _, env.session = passwordUser(t, env.app, env.pool, auth.RoleAdministrator)
 	return env
+}
+
+// restore posts body to path from the administrator's browser session, as
+// the admin would.
+func (env backupEnv) restore(t *testing.T, path, body string) (int, []byte) {
+	t.Helper()
+	return env.restoreWith(t, path, body, nil)
+}
+
+// restoreWith is restore with extra request headers.
+func (env backupEnv) restoreWith(t *testing.T, path, body string, header http.Header) (int, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: env.session})
+	resp, err := env.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, out
 }
 
 // needTools skips when this machine cannot run pg_dump against the test
@@ -127,6 +164,31 @@ func TestBackupRoutesNeedTheBackupsCapability(t *testing.T) {
 	}
 }
 
+func TestEditorBrowserSessionCannotRestoreBackup(t *testing.T) {
+	env := newBackupApp(t)
+	_, _, editorSession := passwordUser(t, env.app, env.pool, auth.RoleEditor)
+
+	path := "/api/v1/admin/backups/" + uuid.NewString() + "/restore"
+	code, out := cookieCall(t, env.app, http.MethodPost, path, editorSession, `{"confirm":"anything"}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("editor session restore = %d %s, want 403", code, out)
+	}
+	var problem struct {
+		Detail             string `json:"detail"`
+		Code               string `json:"code"`
+		RequiredCapability string `json:"required_capability"`
+	}
+	if err := json.Unmarshal(out, &problem); err != nil {
+		t.Fatalf("decode restore problem %s: %v", out, err)
+	}
+	if problem.Detail != "forbidden" || problem.Code != "forbidden" || problem.RequiredCapability != string(auth.CapBackupsManage) {
+		t.Errorf("editor session restore problem = %+v, want forbidden with required_capability %s", problem, auth.CapBackupsManage)
+	}
+	if n := restoreRuns(t, env.pool); n != 0 {
+		t.Fatalf("restores queued = %d, want 0", n)
+	}
+}
+
 func TestWritesAreRefusedWhileARestoreIsFenced(t *testing.T) {
 	env := newBackupApp(t)
 	if _, err := env.pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, fenced) VALUES ($1, 'restore', 'running', true)`, uuid.New()); err != nil {
@@ -169,7 +231,7 @@ func TestRestoreRefusesABackupFromADifferentMigrationSet(t *testing.T) {
 		t.Fatalf("preview after a late migration = %s", out)
 	}
 	confirm, _ := json.Marshal(map[string]string{"confirm": backups.ConfirmPhrase(b)})
-	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm)); code != http.StatusConflict {
+	if code, out := env.restore(t, "/api/v1/admin/backups/"+b.ID.String()+"/restore", string(confirm)); code != http.StatusConflict {
 		t.Fatalf("restore after a late migration = %d %s, want 409", code, out)
 	}
 }
@@ -234,8 +296,9 @@ func TestRestoreDrillReportsUnreadableMediaFiles(t *testing.T) {
 	if run.Status != "succeeded" || run.Result != "problems" || run.TablesChecked == 0 || run.FilesChecked != 1 || !slices.Equal(run.Problems, want) {
 		t.Fatalf("drill = %s", out)
 	}
+	scratch := "cms_drill_" + hex.EncodeToString(run.ID[:8])
 	var leftover int
-	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname LIKE 'cms_drill_%'`).Scan(&leftover); err != nil || leftover != 0 {
+	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname = $1`, scratch).Scan(&leftover); err != nil || leftover != 0 {
 		t.Fatalf("scratch databases left = %d, err %v", leftover, err)
 	}
 }
@@ -258,16 +321,16 @@ func TestRestoreNeedsTypedConfirmationAndRestoresTheBackup(t *testing.T) {
 	}
 
 	path := "/api/v1/admin/backups/" + b.ID.String() + "/restore"
-	if code, out := request(t, env.app, http.MethodPost, path, adminToken, `{"confirm":"RESTORE"}`); code != http.StatusUnprocessableEntity {
+	if code, out := env.restore(t, path, `{"confirm":"RESTORE"}`); code != http.StatusUnprocessableEntity {
 		t.Fatalf("restore with a wrong confirmation = %d %s", code, out)
 	}
 	confirm, _ := json.Marshal(map[string]string{"confirm": p.ConfirmPhrase})
-	code, out = request(t, env.app, http.MethodPost, path, adminToken, string(confirm))
+	code, out = env.restore(t, path, string(confirm))
 	if code != http.StatusAccepted {
 		t.Fatalf("restore = %d %s", code, out)
 	}
 	run := dataOf[backups.Run](t, out)
-	if code, out := request(t, env.app, http.MethodPost, path, adminToken, string(confirm)); code != http.StatusConflict {
+	if code, out := env.restore(t, path, string(confirm)); code != http.StatusConflict {
 		t.Fatalf("second restore while one is queued = %d %s", code, out)
 	}
 	if err := runRestoreJob(t, env.store, run.ID); err != nil {
@@ -350,12 +413,12 @@ func TestRestoreRefusesWhileAnotherServerIsRunningUnlessForced(t *testing.T) {
 	}
 	path := "/api/v1/admin/backups/" + b.ID.String() + "/restore"
 	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
-	if code, out := request(t, env.app, http.MethodPost, path, adminToken, string(confirm)); code != http.StatusConflict ||
+	if code, out := env.restore(t, path, string(confirm)); code != http.StatusConflict ||
 		!strings.Contains(string(out), "API server is running") {
 		t.Fatalf("restore with another server running = %d %s, want 409", code, out)
 	}
 	forced, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b), "force": true})
-	code, out := request(t, env.app, http.MethodPost, path, adminToken, string(forced))
+	code, out := env.restore(t, path, string(forced))
 	if code != http.StatusAccepted {
 		t.Fatalf("forced restore = %d %s", code, out)
 	}
@@ -394,7 +457,7 @@ func TestRestoreRechecksPeersAfterRaisingFence(t *testing.T) {
 	needTools(t, pool)
 	b := takeBackup(t, env)
 	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
-	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm))
+	code, out := env.restore(t, "/api/v1/admin/backups/"+b.ID.String()+"/restore", string(confirm))
 	if code != http.StatusAccepted {
 		t.Fatalf("restore = %d %s", code, out)
 	}
@@ -420,7 +483,7 @@ func TestRestoreJobRefusesWhenAnotherServerStartedAfterItWasQueued(t *testing.T)
 	needTools(t, env.pool)
 	b := takeBackup(t, env)
 	confirm, _ := json.Marshal(map[string]any{"confirm": backups.ConfirmPhrase(b)})
-	code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm))
+	code, out := env.restore(t, "/api/v1/admin/backups/"+b.ID.String()+"/restore", string(confirm))
 	if code != http.StatusAccepted {
 		t.Fatalf("restore = %d %s", code, out)
 	}
@@ -432,5 +495,78 @@ func TestRestoreJobRefusesWhenAnotherServerStartedAfterItWasQueued(t *testing.T)
 	run, err := env.store.GetRun(t.Context(), run.ID)
 	if err != nil || run.Status != "failed" || !strings.Contains(run.Error, "API server is running") || run.PreRestoreBackupID != nil {
 		t.Fatalf("restore run = %+v, err %v; want refused before backing up the site", run, err)
+	}
+}
+
+// restoreRuns counts the restores ever queued.
+func restoreRuns(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM restore_drills WHERE kind = 'restore'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Acceptance checks 1 and 3 of https://github.com/sillcms/sill/issues/433:
+// a token, or a session that also sends an Authorization header, gets 403
+// before the backup is looked up.
+func TestRestoreNeedsABrowserSession(t *testing.T) {
+	env := newBackupApp(t)
+	path := "/api/v1/admin/backups/" + uuid.NewString() + "/restore"
+	body := `{"confirm":"anything"}`
+	refused := func(t *testing.T, who string, code int, out []byte) {
+		t.Helper()
+		if code != http.StatusForbidden || !strings.Contains(string(out), "a browser session cookie is required") {
+			t.Fatalf("%s restore = %d %s, want 403", who, code, out)
+		}
+	}
+	code, out := request(t, env.app, http.MethodPost, path, adminToken, body)
+	refused(t, "token", code, out)
+	for _, value := range []string{"Bearer " + adminToken, "Basic Zm9vOmJhcg==", "Other x"} {
+		code, out = env.restoreWith(t, path, body, http.Header{"Authorization": {value}})
+		refused(t, "session with "+strings.Fields(value)[0], code, out)
+	}
+	// The session alone gets past the check to the backup lookup.
+	if code, out := env.restore(t, path, body); code != http.StatusNotFound {
+		t.Fatalf("session restore of a missing backup = %d %s, want 404", code, out)
+	}
+	if n := restoreRuns(t, env.pool); n != 0 {
+		t.Fatalf("restores queued = %d, want 0", n)
+	}
+}
+
+// Acceptance check 4 of https://github.com/sillcms/sill/issues/433: a token
+// can't bring back a backup taken while Require approval was off.
+func TestTokenCannotRestoreRequireApprovalOff(t *testing.T) {
+	env := newBackupApp(t)
+	needTools(t, env.pool)
+	setApproval := func(on bool) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]bool{"require_approval": on})
+		if code, out := cookieCall(t, env.app, http.MethodPut, "/api/v1/admin/settings", env.session, string(body)); code != http.StatusOK {
+			t.Fatalf("set require_approval %v = %d %s", on, code, out)
+		}
+	}
+	t.Cleanup(func() {
+		if _, err := env.pool.Exec(context.Background(), `UPDATE site_settings SET require_approval = false`); err != nil {
+			t.Error(err)
+		}
+	})
+	setApproval(true)
+	setApproval(false)
+	b := takeBackup(t, env)
+	setApproval(true)
+
+	confirm, _ := json.Marshal(map[string]string{"confirm": backups.ConfirmPhrase(b)})
+	if code, out := request(t, env.app, http.MethodPost, "/api/v1/admin/backups/"+b.ID.String()+"/restore", adminToken, string(confirm)); code != http.StatusForbidden {
+		t.Fatalf("token restore = %d %s, want 403", code, out)
+	}
+	if n := restoreRuns(t, env.pool); n != 0 {
+		t.Fatalf("restores queued = %d, want 0", n)
+	}
+	_, out := request(t, env.app, http.MethodGet, "/api/v1/admin/settings", adminToken, "")
+	if !strings.Contains(string(out), `"require_approval":true`) {
+		t.Fatalf("settings after the refused restore = %s", out)
 	}
 }

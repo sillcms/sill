@@ -105,6 +105,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.ImportedHTML = &imported
 		}
+		f.ReviewState = c.Query("review_state")
 		if raw := c.Query("assignee"); raw != "" {
 			assignee, err := uuid.Parse(raw)
 			if err != nil {
@@ -145,6 +146,18 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.PublishMonth = &month
 		}
+		for _, at := range []struct {
+			name string
+			dst  **time.Time
+		}{{"publish_from", &f.PublishFrom}, {"publish_to", &f.PublishTo}} {
+			if raw := c.Query(at.name); raw != "" {
+				t, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					return content.ValidationError{Msg: at.name + " must be an RFC 3339 time", Field: at.name}
+				}
+				*at.dst = &t
+			}
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}
@@ -168,6 +181,15 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
 		e, err = d.Store.WithDetails(c.Context(), e)
+		if err != nil {
+			return err
+		}
+		e, err = d.Store.WithAudit(c.Context(), e)
+		if err != nil {
+			return err
+		}
+		_, noSession := sessionCookieUser(c)
+		e, err = d.Store.WithReview(c.Context(), e, u, noSession == nil)
 		if err != nil {
 			return err
 		}
@@ -199,6 +221,31 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		e, err := d.Store.Create(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, e)
+	})
+	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
+		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
+		in, err := bindBody[content.BulkInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		results, err := d.Store.Bulk(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"results": results})
+	})
+	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.Duplicate(c.Context(), id, u)
 		if err != nil {
 			return err
 		}
@@ -238,8 +285,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type statusInput struct {
-			Status    string     `json:"status"`
-			PublishAt *time.Time `json:"publish_at"`
+			Status           string     `json:"status"`
+			PublishAt        *time.Time `json:"publish_at"`
+			OverrideApproval bool       `json:"override_approval"`
 		}
 		body, err := bindBody[statusInput](c)
 		if err != nil {
@@ -253,7 +301,21 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
+		var e content.Entry
+		switch {
+		case !body.OverrideApproval:
+			e, err = d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
+		case body.Status != "published":
+			// The scheduler checks the approval again, so a scheduled override would not hold.
+			return content.ValidationError{Msg: "override_approval applies only to status published", Field: "override_approval"}
+		default:
+			// The override is a person's way out at the admin, never a token's:
+			// an agent must not skip review (https://github.com/sillcms/sill/issues/364).
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
+			e, err = d.Store.PublishOverridingApproval(c.Context(), id, u)
+		}
 		if err != nil {
 			return err
 		}

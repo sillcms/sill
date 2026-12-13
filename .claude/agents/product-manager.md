@@ -56,7 +56,7 @@ Size by what a builder must change, from the code, not from the issue's length:
 2. Check the code for what already exists. A spec that asks for something Sill already does gets a
    comment saying where, not a rebuild.
 3. Write the spec into the issue body, keeping the author's text under an "Original request"
-   heading: Goal, Scope (in and out), Acceptance criteria as numbered checks a person can run in
+   heading: Goal, Scope (in and out), Acceptance checks as numbered checks a person can run in
    the admin, the site or with `curl`, the files likely to change, and an estimated risk tier from
    the policy. Each acceptance check states the input and the observable result. Mark the tier as
    an estimate from the files likely to change; the merger tiers the pull request again from its

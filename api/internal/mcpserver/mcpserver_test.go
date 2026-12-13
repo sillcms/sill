@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"gocms/api/internal/auth"
@@ -46,7 +47,7 @@ func TestToolsListAnnotations(t *testing.T) {
 		"get_menu": true, "list_redirects": true, "list_media": true, "list_revisions": true,
 		"search_entries": true,
 	}
-	additive := map[string]bool{"create_entry": true, "create_redirect": true}
+	additive := map[string]bool{"create_entry": true, "create_redirect": true, "submit_entry_for_review": true}
 	destructive := map[string]bool{
 		"update_entry": true, "publish_entry": true, "unpublish_entry": true,
 		"set_entry_terms": true, "restore_revision": true, "publish_entry_draft": true,
@@ -102,6 +103,7 @@ type mcpTestServer struct {
 	auth     *auth.Store
 	entries  *content.Store
 	notifier *testdb.Notifier
+	pool     *pgxpool.Pool
 }
 
 func newMCPTestServer(t *testing.T) mcpTestServer {
@@ -125,7 +127,7 @@ func newMCPTestServer(t *testing.T) mcpTestServer {
 	})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return mcpTestServer{url: server.URL, auth: authStore, entries: entryStore, notifier: notifier}
+	return mcpTestServer{url: server.URL, auth: authStore, entries: entryStore, notifier: notifier, pool: pool}
 }
 
 func (s mcpTestServer) connect(t *testing.T, token string) *mcp.ClientSession {

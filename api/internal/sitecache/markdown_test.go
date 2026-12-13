@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"gocms/api/internal/deploy"
 )
 
 func markdownOrigin(paths *[]string, mu *sync.Mutex) http.Handler {
@@ -269,5 +271,34 @@ func TestUntaggedPlainTextPassesThrough(t *testing.T) {
 	defer mu.Unlock()
 	if renders != 2 {
 		t.Fatalf("/robots.txt rendered %d times, want 2 because untagged plain text is not cached", renders)
+	}
+}
+
+// A markdown mirror entry is shared by its own address and the page negotiated
+// to markdown; purging either address drops it, whichever request filled it.
+func TestMarkdownMirrorEntryPurgedByEitherAddress(t *testing.T) {
+	for _, test := range []struct {
+		name, fill, fillAccept, purge string
+	}{
+		{"direct fill, page purge", "/blog/hello.md", "", "/blog/hello"},
+		{"negotiated fill, mirror purge", "/blog/hello/", "text/markdown", "/blog/hello.md"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var mu sync.Mutex
+			paths := []string{}
+			cache := NewMemoryStore(1 << 20)
+			app, _ := newTestDoor(t, markdownOrigin(&paths, &mu), cache, nil)
+			var header map[string]string
+			if test.fillAccept != "" {
+				header = map[string]string{"Accept": test.fillAccept}
+			}
+			_, _, _ = request(t, app, http.MethodGet, test.fill, header)
+			if err := cache.PurgeTags(context.Background(), []string{deploy.PathTag(test.purge)}); err != nil {
+				t.Fatal(err)
+			}
+			if entry, ok, err := cache.Get(context.Background(), "/blog/hello.md"); err != nil || !ok || !entry.Purged {
+				t.Fatalf("mirror entry after purging %s = %+v, %v, %v; want purged", test.purge, entry, ok, err)
+			}
+		})
 	}
 }

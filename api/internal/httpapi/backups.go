@@ -164,6 +164,13 @@ func registerBackupRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		// A restore brings back the backup's site settings, Require approval
+		// included, so like turning that setting off it is a person's act at
+		// the admin: a token or an agent gets 403
+		// (https://github.com/sillcms/sill/issues/433).
+		if _, err := sessionCookieUser(c); err != nil {
+			return err
+		}
 		type restoreInput struct {
 			Confirm string `json:"confirm"`
 			Force   bool   `json:"force"`

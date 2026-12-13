@@ -78,11 +78,17 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
 			return err
 		}
+		// While the site requires approval, a due entry without an approval
+		// of its current version and terms stays scheduled until it has one.
 		rows, err := tx.Query(ctx, `WITH due AS (
 			SELECT id FROM entries WHERE status = 'scheduled' AND publish_at <= now()
+				AND (NOT coalesce((SELECT require_approval FROM site_settings), false)
+					OR EXISTS (SELECT 1 FROM entry_reviews r WHERE r.entry_id = entries.id AND r.state = 'approved'
+						AND r.approved_version = entries.version
+						AND r.approved_terms_version IS NOT DISTINCT FROM entries.terms_version))
 			ORDER BY publish_at FOR UPDATE SKIP LOCKED
 		)
-		UPDATE entries e SET status = 'published', published_at = e.publish_at, version = e.version + 1, updated_at = now()
+		UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
 		FROM due WHERE e.id = due.id
 		RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
 			EXISTS (SELECT 1 FROM menu_items m WHERE m.entry_id = e.id),
@@ -93,6 +99,7 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		defer rows.Close()
 		var tags []string
 		var published []content.Entry
+		var ids []uuid.UUID
 		for rows.Next() {
 			before := content.Entry{Status: "scheduled"}
 			var inMenu bool
@@ -104,12 +111,17 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			after := before
 			after.Status = "published"
 			published = append(published, after)
+			ids = append(ids, before.ID)
 			tags = append(tags, content.PublicChangeTags(before, after, false, inMenu, false, termTags)...)
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
 		rows.Close()
+		// Publishing ends any review round, as content's publish paths do.
+		if err := content.EndReviewsTx(ctx, tx, ids); err != nil {
+			return err
+		}
 		if len(tags) > 0 {
 			if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 				return fmt.Errorf("queue publish: %w", err)

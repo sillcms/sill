@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -19,8 +21,8 @@ func TestFrontDoorSendsPageTagsToCDN(t *testing.T) {
 	cases := []struct {
 		header, want string
 	}{
-		{"Cache-Tag", "entry:1,lang:en,site"},
-		{"Surrogate-Key", "entry:1 lang:en site"},
+		{"Cache-Tag", "entry:1,lang:en,site,path:/about,path:/about.md"},
+		{"Surrogate-Key", "entry:1 lang:en site path:/about path:/about.md"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.header, func(t *testing.T) {
@@ -110,15 +112,34 @@ func TestEveryCDNCacheableResponseCarriesPurgeTags(t *testing.T) {
 	}
 }
 
-func TestStaticFilesCarrySiteTagForCDN(t *testing.T) {
-	outputDir, _ := staticSite(t, staticFixtureFiles())
+func TestStaticFilesCarrySiteAndAddressTagsForCDN(t *testing.T) {
+	files := staticFixtureFiles()
+	files["blog/hello/index.html"] = "<h1>hello</h1>"
+	outputDir, _ := staticSite(t, files)
 	app, err := NewApp(Config{Origin: "http://renderer.invalid", StaticDir: outputDir, Timeout: 100 * time.Millisecond, CDNTagHeader: "Cache-Tag"})
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	status, header, _ := request(t, app, http.MethodGet, "/", nil)
-	if status != http.StatusOK || header.Get("Cache-Tag") != "site" {
-		t.Fatalf("GET / = %d, Cache-Tag %q, want 200 with site", status, header.Get("Cache-Tag"))
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/blog/hello/", []string{"site", deploy.PathTag("/blog/hello"), deploy.PathTag("/blog/hello.md")}},
+		{"/blog/hello.md", []string{"site", deploy.PathTag("/blog/hello.md"), deploy.PathTag("/blog/hello")}},
+	} {
+		status, header, _ := request(t, app, http.MethodGet, tc.path, nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", tc.path, status)
+		}
+		got := parseTags(header.Get("Cache-Tag"))
+		if len(got) != len(tc.want) {
+			t.Fatalf("GET %s Cache-Tag = %q, want tags %v", tc.path, header.Get("Cache-Tag"), tc.want)
+		}
+		for _, tag := range tc.want {
+			if !slices.Contains(got, tag) {
+				t.Errorf("GET %s Cache-Tag = %q, missing %s", tc.path, header.Get("Cache-Tag"), tag)
+			}
+		}
 	}
 }
 

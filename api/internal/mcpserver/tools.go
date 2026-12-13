@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,12 @@ type updateEntryInput struct {
 type publishDraftInput struct {
 	ID              string `json:"id"`
 	ExpectedVersion int    `json:"expected_version,omitempty"`
+}
+
+type submitReviewInput struct {
+	ID         string `json:"id"`
+	ReviewerID string `json:"reviewer_id,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 type setEntryTermsInput struct {
@@ -253,7 +260,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			return d.Store.Save(ctx, id, input, u, content.SaveOptions{IfVersion: in.ExpectedVersion})
 		})
 
-	addTool(server, &tools, "publish_entry_draft", "Make a published entry's working draft live, purging affected pages. Pass expected_version to refuse if the entry changed since you read it.", publishDraftSchema, destructive,
+	addTool(server, &tools, "publish_entry_draft", "Make a published entry's working draft live, purging affected pages. Pass expected_version to refuse if the entry changed since you read it."+pendingReviewNote, publishDraftSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in publishDraftInput) (content.Entry, error) {
 			u, err := requireCapability(req, auth.CapEntriesPublishOwn)
 			if err != nil {
@@ -274,10 +281,33 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if version == 0 {
 				version = current.Version
 			}
-			return d.Store.PublishDraft(ctx, id, version, u)
+			return publishOrSubmit(ctx, d, id, u, func() (content.Entry, error) {
+				return d.Store.PublishDraft(ctx, id, version, u)
+			})
 		})
 
-	addTool(server, &tools, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages.", idSchema, destructive,
+	addTool(server, &tools, "submit_entry_for_review", "Send an entry, or a published entry's working draft, for editorial review, optionally naming the reviewer. Does not change the public site.", submitReviewSchema, additive,
+		func(ctx context.Context, req *mcp.CallToolRequest, in submitReviewInput) (content.Review, error) {
+			u, err := requireCapability(req, auth.CapEntriesEditOwn)
+			if err != nil {
+				return content.Review{}, err
+			}
+			id, err := parseUUID(in.ID)
+			if err != nil {
+				return content.Review{}, err
+			}
+			review := content.ReviewInput{Note: in.Note}
+			if in.ReviewerID != "" {
+				reviewer, err := parseUUID(in.ReviewerID)
+				if err != nil {
+					return content.Review{}, err
+				}
+				review.ReviewerID = &reviewer
+			}
+			return d.Store.SubmitForReview(ctx, id, review, u)
+		})
+
+	addTool(server, &tools, "publish_entry", "Publish an entry now, making it visible on the public site and purging affected pages."+pendingReviewNote, idSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in idInput) (content.Entry, error) {
 			return setEntryStatus(ctx, req, d, in.ID, "published")
 		})
@@ -287,7 +317,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			return setEntryStatus(ctx, req, d, in.ID, "draft")
 		})
 
-	addTool(server, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge.", setEntryTermsSchema, destructive,
+	addTool(server, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge; while the site requires approval, a published entry's change waits in its working draft until the draft is published.", setEntryTermsSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in setEntryTermsInput) ([]terms.Term, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {
@@ -307,7 +337,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			if in.TermIDs == nil {
 				return nil, safeError("term_ids is required")
 			}
-			if err := d.Terms.SetEntryTerms(ctx, id, in.TermIDs); err != nil {
+			if err := d.Terms.SetEntryTermsBy(ctx, id, in.TermIDs, "", u.ID); err != nil {
 				return nil, err
 			}
 			return d.Terms.EntryTerms(ctx, id)
@@ -406,6 +436,7 @@ func addTool[In, Out any](server *mcp.Server, tools *[]toolMetadata, name, descr
 		if err != nil {
 			return nil, toolOutput[Out]{}, safeToolError(ctx, name, err)
 		}
+		withoutReviewFields(&out)
 		return nil, toolOutput[Out]{Data: out}, nil
 	})
 }
@@ -426,7 +457,39 @@ func setEntryStatus(ctx context.Context, req *mcp.CallToolRequest, d Deps, rawID
 	if !auth.CanPublishEntry(u, current.AuthorID) {
 		return content.Entry{}, errForbidden
 	}
-	return d.Store.SetStatusAs(ctx, id, status, nil, u)
+	if status != "published" {
+		return d.Store.SetStatusAs(ctx, id, status, nil, u)
+	}
+	return publishOrSubmit(ctx, d, id, u, func() (content.Entry, error) {
+		return d.Store.SetStatusAs(ctx, id, status, nil, u)
+	})
+}
+
+const pendingReviewNote = " When the site requires approval and the entry has none of its current version, it is sent for review instead and the result's status is pending_review."
+
+// publishOrSubmit runs publish. When the site requires an approval the entry
+// lacks, it sends the entry for review instead, unless a round is already in
+// review, and returns it with status pending_review, so an agent's change
+// never goes live on its own.
+func publishOrSubmit(ctx context.Context, d Deps, id uuid.UUID, u *auth.User, publish func() (content.Entry, error)) (content.Entry, error) {
+	e, err := publish()
+	if !errors.Is(err, content.ErrApprovalRequired) {
+		return e, err
+	}
+	inReview, err := d.Store.IsReviewInProgress(ctx, id)
+	if err != nil {
+		return content.Entry{}, err
+	}
+	if !inReview {
+		if _, err := d.Store.SubmitForReview(ctx, id, content.ReviewInput{}, u); err != nil {
+			return content.Entry{}, err
+		}
+	}
+	if e, err = d.Store.Get(ctx, id); err != nil {
+		return content.Entry{}, err
+	}
+	e.Status = "pending_review"
+	return e, nil
 }
 
 func revisionEntry(ctx context.Context, d Deps, rawID string) (content.Entry, error) {
@@ -550,6 +613,12 @@ var publishDraftSchema = schema(map[string]any{
 	"expected_version": map[string]any{"type": "integer", "minimum": 1, "description": "optional version read from get_entry; a stale one fails"},
 }, "id")
 
+var submitReviewSchema = schema(map[string]any{
+	"id":          idStringSchema("entry id"),
+	"reviewer_id": idStringSchema("optional user id of the reviewer; they must be able to edit the entry"),
+	"note":        stringSchema("optional note for the reviewer"),
+}, "id")
+
 var setEntryTermsSchema = schema(map[string]any{
 	"id":       idStringSchema("entry id"),
 	"term_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "complete replacement term id set"},
@@ -569,3 +638,17 @@ var restoreRevisionSchema = schema(map[string]any{
 	"entry_id":    idStringSchema("entry id"),
 	"revision_id": idStringSchema("revision id"),
 }, "entry_id", "revision_id")
+
+// withoutReviewFields clears the review state and note the store's admin
+// reads set on entries: MCP tools report review rounds only through
+// submit_entry_for_review.
+func withoutReviewFields(out any) {
+	switch v := out.(type) {
+	case *content.Entry:
+		v.ReviewState, v.ReviewNote = "", ""
+	case *[]content.Entry:
+		for i := range *v {
+			(*v)[i].ReviewState, (*v)[i].ReviewNote = "", ""
+		}
+	}
+}

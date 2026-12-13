@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
-import { type Media, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
+import { type Media, mediaFoldersQuery, mediaListQuery, saveMediaText, setFocalPoint, uploadMedia } from './media';
 import { mustAt } from './test-utils';
 
 type Call = { url: string; method: string | undefined; headers: Headers; body: BodyInit | null | undefined };
@@ -96,7 +96,7 @@ describe('uploadMedia', () => {
 });
 
 test('the list asks the server for the page and the search text', async () => {
-  const page = { data: [item], total: 51, total_bytes: 3 };
+  const page = { data: [{ ...item, use_count: 2 }], total: 51, total_bytes: 3 };
   const { calls, fetcher } = fakeFetch({
     'GET /api/v1/admin/media?limit=50&offset=50&q=boat': json(200, page),
   });
@@ -110,6 +110,14 @@ test('the list sends the type, missing alt text and content language filters', a
     'GET /api/v1/admin/media?limit=50&offset=0&type=image&missing_alt=true&lang=fr': json(200, { data: [], total: 0, total_bytes: 0 }),
   });
   await new QueryClient().fetchQuery(mediaListQuery({ page: 1, type: 'image', missingAlt: true, lang: 'fr' }, fetcher));
+  expect(calls).toHaveLength(1);
+});
+
+test('the list sends the unused filter and the sort order', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=0&unused=true&sort=size': json(200, { data: [], total: 0, total_bytes: 0 }),
+  });
+  await new QueryClient().fetchQuery(mediaListQuery({ page: 1, unused: true, sort: 'size' }, fetcher));
   expect(calls).toHaveLength(1);
 });
 
@@ -129,4 +137,36 @@ test('saveMediaText puts alt text and caption in the content language', async ()
   });
   expect((await saveMediaText('m1', 'fr', { alt: 'Un bateau', caption: '' }, fetcher)).alt).toBe('Un bateau');
   expect(JSON.parse(String(mustAt(calls, 0).body))).toEqual({ alt: 'Un bateau', caption: '' });
+});
+
+test('the list sends the open folder with the search', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media?limit=50&offset=0&q=team&folder_id=f1': json(200, { data: [], total: 0, total_bytes: 0 }),
+  });
+  await new QueryClient().fetchQuery(mediaListQuery({ page: 1, q: 'team', folderId: 'f1' }, fetcher));
+  expect(calls).toHaveLength(1);
+});
+
+test('folders list the top level as root and a folder by its id', async () => {
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root': json(200, { data: [], total: 0 }),
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=f1': json(200, { data: [], total: 0 }),
+  });
+  const client = new QueryClient();
+  await client.fetchQuery(mediaFoldersQuery(null, fetcher));
+  await client.fetchQuery(mediaFoldersQuery('f1', fetcher));
+  expect(calls).toHaveLength(2);
+});
+
+test('folders read every page, so the 101st subfolder is listed', async () => {
+  const folder = (i: number) => ({ id: `f${i}`, name: `Folder ${i}`, parent_id: null, file_count: 0, folder_count: 0, created_at: '', updated_at: '' });
+  const first = Array.from({ length: 100 }, (_, i) => folder(i));
+  const { calls, fetcher } = fakeFetch({
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root': json(200, { data: first, total: 101 }),
+    'GET /api/v1/admin/media/folders?limit=100&parent_id=root&offset=100': json(200, { data: [folder(100)], total: 101 }),
+  });
+  const page = await new QueryClient().fetchQuery(mediaFoldersQuery(null, fetcher));
+  expect(calls).toHaveLength(2);
+  expect(page.data).toHaveLength(101);
+  expect(page.data.at(-1)?.name).toBe('Folder 100');
 });

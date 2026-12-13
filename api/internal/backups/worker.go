@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
@@ -150,7 +151,8 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64,
 			return err
 		}
 		_, err = runTool(ctx, pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "pg_dump",
-			"--format=custom", "--compress=6", "--no-password", "--snapshot="+snapshot, "--file="+tmp.Name())
+			"--format=custom", "--compress=6", "--no-password", "--snapshot="+snapshot,
+			"--exclude-table="+content.RestoreMarkerTable, "--file="+tmp.Name())
 		if err != nil {
 			return stageError{"pg_dump could not back up the database", err}
 		}
@@ -173,11 +175,11 @@ func (s *Store) dump(ctx context.Context, id uuid.UUID) (string, int64, []int64,
 	return key, info.Size(), versions, counts, nil
 }
 
-// countRows counts the rows of every table outside the system schemas. The
-// table names come from the catalog and are quoted, never from input.
+// countRows counts the rows of every table outside the system schemas except
+// the trash restore marker, which backups leave out. The table names come from the catalog and are quoted, never from input.
 func countRows(ctx context.Context, q querier) (map[string]int64, error) {
 	rows, err := q.Query(ctx, `SELECT schemaname, tablename FROM pg_tables
-		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2`)
+		WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tablename <> $1 ORDER BY 1, 2`, content.RestoreMarkerTable)
 	if err != nil {
 		return nil, err
 	}
@@ -403,10 +405,28 @@ func (s *Store) readable(ctx context.Context, key string) error {
 	return f.Close()
 }
 
+func writeRestoreList(toc string) (string, error) {
+	file, err := os.CreateTemp("", "restore-*.list")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	if _, err := file.WriteString(restoreList(toc)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
 // restore replaces the site's database with the backup. Writes are fenced
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
-// transaction: when it fails the site is unchanged.
+// transaction; a nonzero exit does not prove the transaction rolled back.
 func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) error {
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
 		return err
@@ -427,8 +447,8 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	if err != nil {
 		return stageError{"the backup file could not be read", err}
 	}
-	listPath := path + ".list"
-	if err := os.WriteFile(listPath, []byte(restoreList(toc)), 0o600); err != nil {
+	listPath, err := writeRestoreList(toc)
+	if err != nil {
 		return stageError{"could not prepare the restore", err}
 	}
 	defer func() { _ = os.Remove(listPath) }()
@@ -498,11 +518,24 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	if err := s.stage(ctx, id, "restoring", 60); err != nil {
 		return err
 	}
+	// The marker keeps the trash purge from deleting restored trash on the
+	// backup's clock until FinishRestore below, or the purge itself, resets it.
+	if err := content.MarkRestore(ctx, s.pool); err != nil {
+		return stageError{"could not prepare the restore; nothing was restored", err}
+	}
 	env := append(pgEnv(s.pool, s.pool.Config().ConnConfig.Database), "PGOPTIONS=-c lock_timeout=60s")
 	if _, err := runTool(ctx, env, "pg_restore", "--no-password", "--dbname="+s.pool.Config().ConnConfig.Database,
 		"--clean", "--if-exists", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
 		"--use-list="+listPath, path); err != nil {
-		return stageError{"the restore failed; the site is unchanged", err}
+		// The marker stays: a nonzero exit does not prove the restore rolled
+		// back (the COMMIT acknowledgment can be lost), and the marker may
+		// predate this restore. The next purge resets the clock and clears
+		// it, which at worst gives the current trash fresh days.
+		return stageError{"the restore failed", err}
+	}
+	if _, err := content.FinishRestore(ctx, s.pool, true); err != nil {
+		// The marker stays, so the next trash purge resets the clock first.
+		slog.WarnContext(ctx, "restored trash keeps the backup's clock until the next purge", "event", "backups.restore_trash_reset_failed", "err", err)
 	}
 
 	if err := s.stage(ctx, id, "signing everyone out", 95); err != nil {

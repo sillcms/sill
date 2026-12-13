@@ -87,8 +87,9 @@ deleted.
 - **No TypeScript suppressions.** Fix the type instead of silencing it. `scripts/ts-suppressions.sh`
   (part of `scripts/check.sh`) fails on `@ts-ignore` anywhere in `web/`, `admin/` and `scripts/`, on
   `@ts-expect-error` outside `*.test.ts` and `*.test.tsx` files, and on `@ts-nocheck` outside
-  `*.gen.ts` files. Use `@ts-expect-error` only in a test that proves a call must not type-check. A `!` or `as` cast that hides an error is banned too; review catches those,
-  the script does not.
+  `*.gen.ts` files. Use `@ts-expect-error` only in a test that proves a call must not type-check. A `!` or
+  `as` cast that hides an error is banned too; `scripts/ts-casts.sh` (also part of `scripts/check.sh`)
+  fails on an assertion outside its baseline, with `as const` allowed.
 
 ## After merging
 

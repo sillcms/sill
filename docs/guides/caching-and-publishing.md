@@ -178,6 +178,19 @@ debounced publish job in one transaction, so every configured publisher runs and
 `Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
 cleared and by whom.
 
+An editor can clear single addresses instead, with `POST /api/v1/admin/cache/purge` and
+`{"paths": ["/about", "/blog/hello"]}` (up to 50). The front door files every cached page under a
+`path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
+instance and the CDN the same way an edit does. A trailing slash is ignored, so `/about` also clears
+`/about/`, and a page's markdown copy is filed under both its addresses, so purging `/blog/hello` or
+`/blog/hello.md` clears it. A batch of only address tags does not purge the public API or, in
+static mode, the whole CDN, and it runs no static build or deploy hook. When the CDN purges by tag,
+the batch also drops the `every-publish` fallback tag: a response whose full tag list did not fit
+the tag header cannot be purged by address. Editors can
+also republish the site with `POST /api/v1/admin/deploys`; clearing everything stays with
+administrators. Both editor actions allow 10 calls a minute per user, counted on each API instance
+separately. A token scoped to `deploys:manage` can still publish: that scope includes `deploys:run`.
+
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
@@ -203,7 +216,7 @@ CDN on publish instead of waiting for that lifetime to run out. It works in two 
 | Public API (`/api/public/...`) | `public-api`, which every publish purges |
 | Redirects served by the front door | `redirects` |
 | `robots.txt` from the site settings | `site` |
-| Static mode files | `site`, which every publish purges while the site is in static mode |
+| Static mode files | `site` and the file's address tags; every publish purges `site` while the site is in static mode |
 
 A response whose tag list would pass 4 KiB, such as a page that references hundreds of terms or
 images, is tagged `every-publish` instead. CDNs drop tags past 16 KiB without an error, so a long
@@ -250,20 +263,25 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 
 | Tag | URLs purged |
 |---|---|
+| `path:<address>` | the address, its trailing-slash page, and its markdown mirror or inverse page |
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
 | `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
 | `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
 | `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
+| `media:<id>`, `media-file:<key>` | the file's `/media/` URL and its `/_image/` copy at each of the eight widths, written as the site links them; with `MEDIA_PUBLIC_URL`, also the copies linked by the public object URL, and that URL itself when it is on the site's host |
 
-Media, public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+A `media:<id>` tag finds the file only while the media item exists, so deleting one also publishes
+`media-file:<key>` with the file's storage key. No response carries that tag, and a CDN that purges by
+tag is never sent it. A deploy webhook receives it with the other tags. A `MEDIA_PUBLIC_URL` on
+another host is outside the CDN that purges the site, so its objects are not purged.
+
+Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
 responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
 of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
 URLs are worked out after the term is gone; a term's old archive address after a slug change is not
-purged either. Media files and `/_image/` variants carry `max-age=31536000` and no `s-maxage`, so
-they may stay in the CDN for up to a year unless `CDN_PURGE_ALL_URL` is set and a publish sends a
-full purge.
+purged either.
 
 A publish can expand to many URLs: every page shows the language's navigation, so publishing or
 unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands

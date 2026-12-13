@@ -4,11 +4,13 @@ import { entryListParams } from './entries';
 import {
   clampPage,
   DEFAULT_COLUMNS,
+  entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
   moveColumn,
   parseColumns,
+  purgeLabel,
   relativeTime,
   splitSort,
   untitledSlug,
@@ -72,7 +74,7 @@ describe('columns', () => {
   test('keeps a stored order and visibility', () => {
     const stored = moveColumn(DEFAULT_COLUMNS, 'tags', -1).map((c) => (c.id === 'note' ? { ...c, shown: false } : c));
     const parsed = parseColumns(JSON.stringify(stored));
-    expect(parsed.map((c) => c.id)).toEqual(['stage', 'note', 'by', 'tags', 'updated', 'lang', 'published']);
+    expect(parsed.map((c) => c.id)).toEqual(['stage', 'author', 'note', 'by', 'tags', 'updated', 'lang', 'published']);
     expect(parsed.find((c) => c.id === 'note')?.shown).toBe(false);
   });
 
@@ -113,4 +115,28 @@ test('entryCount', () => {
 test('untitledSlug is a valid slug', () => {
   expect(untitledSlug(() => 0)).toBe('untitled-000000');
   expect(untitledSlug(() => 0.999999)).toMatch(/^untitled-[0-9a-z]{6}$/);
+});
+
+describe('purgeLabel', () => {
+  const now = new Date(2026, 11, 10, 15, 0, 0);
+  const inDays = (d: number) => new Date(now.getTime() + d * 24 * 3600_000).toISOString();
+
+  test('counts whole days left, a part day as one', () => {
+    expect(purgeLabel(inDays(30), now)).toBe('Deleted in 30 days');
+    expect(purgeLabel(inDays(29.99), now)).toBe('Deleted in 30 days');
+    expect(purgeLabel(inDays(0.5), now)).toBe('Deleted in 1 day');
+    expect(purgeLabel(inDays(-0.1), now)).toBe('Deleted today');
+  });
+});
+
+describe('entersTrash', () => {
+  test('is false when every entry is already in the trash', () => {
+    expect(entersTrash(['a', 'b'], { a: 'trash', b: 'trash' })).toBe(false);
+  });
+  test('is true when one entry is not in the trash yet', () => {
+    expect(entersTrash(['a', 'b'], { a: 'trash', b: 'draft' })).toBe(true);
+  });
+  test('is true for an entry whose status is unknown', () => {
+    expect(entersTrash(['a'], {})).toBe(true);
+  });
 });

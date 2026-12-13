@@ -1,6 +1,7 @@
-import { mutationOptions, queryOptions } from '@tanstack/react-query';
+import { mutationOptions, type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api, type Fetcher } from './api';
+import { entryKeys } from './entries';
 import { slugify } from './slug';
 
 export type AdminTerm = components['schemas']['AdminTerm'];
@@ -242,6 +243,14 @@ export const entryTermsWrite = (entryId: string, fetcher?: Fetcher) =>
           ? removeEntryTerm(entryId, change.remove, fetcher)
           : createEntryTerm(entryId, change.create, fetcher),
   });
+
+// Stores the terms a write left and refetches the entry: on a published entry
+// the write may have started a working draft, which the editor's draft actions
+// and review state read from the entry.
+export function entryTermsWritten(client: QueryClient, entryId: string, next: Term[]) {
+  client.setQueryData(entryTermsKey(entryId), next);
+  return client.invalidateQueries({ queryKey: entryKeys.detail(entryId), exact: true });
+}
 
 // The one language every selected entry is in, or undefined when the
 // selection spans languages or holds an entry whose language is not known.

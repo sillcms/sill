@@ -43,6 +43,22 @@ func MarkdownMirrorPath(path string) string {
 	return strings.TrimSuffix(path, "/") + ".md"
 }
 
+// MarkdownMirrorPage returns the page a markdown mirror path belongs to, the
+// inverse of MarkdownMirrorPath, or "" for any other path.
+func MarkdownMirrorPage(path string) string {
+	if path == "/index.md" {
+		return "/"
+	}
+	if !strings.HasSuffix(path, ".md") {
+		return ""
+	}
+	base := strings.TrimSuffix(path, ".md")
+	if base == "" || strings.HasSuffix(base, "/") {
+		return ""
+	}
+	return base + "/"
+}
+
 // withMirror moves an entry or home address together with its markdown mirror.
 func withMirror(m addressMove) []addressMove {
 	from, to := MarkdownMirrorPath(m.from), MarkdownMirrorPath(m.to)
