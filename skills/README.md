@@ -11,6 +11,7 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [verify-sill](verify-sill/SKILL.md) | Start an isolated stack for one checkout, drive mapped admin features with exact recipes, and keep the evidence. |
 | [ux-acceptance-coordinator](ux-acceptance-coordinator/SKILL.md) | Run a black-box editor journey from `acceptance/journeys/` with an isolated tester agent. |
 | [building-cms-site](building-cms-site/SKILL.md) | Add public Astro pages while preserving the CMS content, URL, cache-tag, theme and static-export contracts. |
+| [migrating-wordpress-site](migrating-wordpress-site/SKILL.md) | Move a whole WordPress site to Sill, from WXR and users through scan, import, theme and plugin mapping, to URL verification. |
 | [wordpress-theme-port](wordpress-theme-port/SKILL.md) | Port a WordPress theme's design and templates to the CMS's Astro site. |
 | [writing-comments](writing-comments/SKILL.md) | Write or edit Go doc comments and inline comments. |
 | [triaging-bugs](triaging-bugs/SKILL.md) | Reproduce, diagnose and fix a reported bug with a regression test. |
