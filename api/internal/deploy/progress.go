@@ -232,7 +232,10 @@ func isClock(b []byte) bool {
 			return false
 		}
 	}
-	return true
+	hour := int(b[0]-'0')*10 + int(b[1]-'0')
+	minute := int(b[3]-'0')*10 + int(b[4]-'0')
+	second := int(b[6]-'0')*10 + int(b[7]-'0')
+	return hour < 24 && minute < 60 && second < 60
 }
 
 // failedPage returns the page the build stopped on, when it is certain and

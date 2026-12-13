@@ -27,6 +27,7 @@ func TestBuildProgressTakesThePageOnlyFromAstrosRouteLog(t *testing.T) {
 		{"one-digit minute", []string{routesBanner, "17:4:05   ├─ /home/site/web/index.html"}, ""},
 		{"dotted clock", []string{routesBanner, "17.04.05   ├─ /home/site/web/index.html"}, ""},
 		{"non-ascii digits", []string{routesBanner, "١٢:٠٠:٠٠   ├─ /home/site/web/index.html"}, ""},
+		{"impossible clock", []string{routesBanner, "99:99:99   ├─ /srv/app/x.html"}, ""},
 		{"wrong spacing", []string{routesBanner, "12:00:00 ├─ /srv/app/x.html"}, ""},
 		{"before the routes", []string{"12:00:00   ├─ /home/site/web/index.html"}, ""},
 	} {
