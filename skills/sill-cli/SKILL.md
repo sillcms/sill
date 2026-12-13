@@ -19,7 +19,7 @@ cd api
 go run ./cmd/sill users list
 ```
 
-Check the installed version before relying on memory:
+Check the installed commands before relying on memory:
 
 ```sh
 sill --help
@@ -32,7 +32,11 @@ Help is printed on stderr. Bare `sill --help` prints the command list but is tre
 
 The CLI talks to PostgreSQL directly. It does not call a running API server, so the API can be stopped while these commands run. Apart from help output and `entries import --dry-run`, every command connects to the database to do its work, and that connection applies pending migrations first; even a list or export can therefore write migration state.
 
+Run the CLI from the same commit as the server that uses the database. If the checkout is newer, stop: any connecting command, a list included, would migrate the database while the old server keeps running against it, and migrations are forward-only. That is an upgrade: take the backup and follow the upgrade procedure first.
+
 `DATABASE_URL` selects the database. Before reading it, the executable tries to load `../.env` and then `.env`, both relative to the process working directory. Missing files are ignored. Variables already present in the process environment are not replaced, and because `../.env` is loaded first, a variable it sets wins over the same variable in `.env`. Running from `api/` therefore picks up the repository-root `.env`; an `api/.env` fills only variables not already set by the shell or the root file. When the binary runs from another directory, those two relative paths are resolved from that directory instead.
+
+The `entries` commands other than `import --dry-run` also load the full server configuration, so an invalid value such as `PUBLISHERS`, `MEDIA_DRIVER` or `SITE_URL` in that environment fails them with `sill: config: ...`. `SITE_URL` from the same environment goes into the webhooks queued for a published import.
 
 Never print `DATABASE_URL` in chat or copy it into a commit, issue or pull request: it commonly contains a password. Before any command that connects, and especially before a write, confirm the target host and database name without exposing credentials, using the same environment the command will receive. If the target is not the database named or implied by the task, stop.
 
@@ -96,7 +100,7 @@ Use this read command to check what the target database contains. It has no sear
 
 ### `sill entries export [--lang <code>]`
 
-Writes entries to standard output as JSON Lines: one JSON object per entry, in entry-id order. `--lang` limits the export to one configured language; without it, every language is exported. No status is excluded. Redirect standard output to a file to create an import file:
+Writes entries to standard output as JSON Lines: one JSON object per entry, in entry-id order. `--lang` limits the export to one configured language; without it, every language is exported. No status is excluded, trash included. Redirect standard output to a file to create an import file:
 
 ```sh
 sill entries export --lang en > entries-en.jsonl
@@ -110,6 +114,6 @@ Imports the JSON Lines format written by `entries export`; each line must contai
 
 `--dry-run` validates the file and prints `validated <n> entries` without opening the database. It catches malformed JSON, unknown top-level entry fields, invalid values that do not depend on the target database, and the first invalid line's line number. It does not catch database-dependent problems.
 
-Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. An existing entry with the same type, language and slug conflicts and fails the import.
+Without `--dry-run`, the command creates every entry in one transaction. If any line fails, no entries are written. Imported entries receive new ids and no author. Their type, language, slug, translation group, title, body, SEO fields, excerpt, cover reference, status, `published_at` and `publish_at` are preserved where valid. A cover reference whose media id is absent from the target library is dropped, with the affected entries listed on stderr. An existing entry with the same type, language and slug conflicts and fails the import. A line without `status` imports as a draft, and a `scheduled` line needs a `publish_at` in the future, so an older export whose schedules have passed fails the dry run.
 
 A published import has site effects: the publish notification and outgoing `entry.published` webhooks are queued in the database for the server to process. If the site requires editorial approval, published entries cannot be imported; import them as drafts or turn `require_approval` off for the import.
