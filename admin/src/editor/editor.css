@@ -701,6 +701,7 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
+  height: auto;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
