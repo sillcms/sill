@@ -13,7 +13,7 @@ func TestNewPublishersStaticMemoryKeepsRedirectCacheInvalidationFirst(t *testing
 		SiteRenderMode: "static",
 		PageCache:      "memory",
 		Publishers:     []string{"static"},
-	}, nil, deploy.Settings{})
+	}, nil, deploy.Settings{}, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus static", len(publishers))
@@ -31,7 +31,7 @@ func TestNewPublishersStaticMemoryDoesNotDuplicateConfiguredCache(t *testing.T) 
 		SiteRenderMode: "static",
 		PageCache:      "memory",
 		Publishers:     []string{"cache", "static"},
-	}, nil, deploy.Settings{})
+	}, nil, deploy.Settings{}, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want one cache publisher and one static publisher", len(publishers))
@@ -43,7 +43,7 @@ func TestNewPublishersStaticWithoutMemoryCacheStillReloadsRedirects(t *testing.T
 		SiteRenderMode: "static",
 		PageCache:      "off",
 		Publishers:     []string{"static"},
-	}, nil, deploy.Settings{})
+	}, nil, deploy.Settings{}, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus static", len(publishers))
@@ -61,7 +61,7 @@ func TestNewPublishersLiveWebhookWithoutPageCacheStillReloadsRedirects(t *testin
 		SiteRenderMode: "live",
 		PageCache:      "off",
 		Publishers:     []string{"webhook"},
-	}, nil, deploy.Settings{})
+	}, nil, deploy.Settings{}, nil)
 
 	if len(publishers) != 2 {
 		t.Fatalf("publishers len = %d, want cache plus webhook", len(publishers))

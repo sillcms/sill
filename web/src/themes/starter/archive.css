@@ -1,0 +1,8 @@
+.blog-index .pagination {
+  display: flex;
+  gap: var(--space-4);
+  margin-block-start: var(--space-6);
+}
+.blog-index .pagination a[rel="next"] {
+  margin-inline-start: auto;
+}

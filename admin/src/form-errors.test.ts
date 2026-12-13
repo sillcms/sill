@@ -5,7 +5,7 @@ import { ApiError } from './api';
 import { applyServerErrors } from './form-errors';
 
 type Form = { title: string; slug: string; body: string };
-type Call = { name: string; message?: string; shouldFocus?: boolean };
+type Call = { name: string; message?: string | undefined; shouldFocus?: boolean | undefined };
 
 function recorder() {
   const calls: Call[] = [];

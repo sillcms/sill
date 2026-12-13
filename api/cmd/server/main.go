@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -17,20 +18,29 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/exports"
+	"gocms/api/internal/health"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
+	"gocms/api/internal/importer"
+	"gocms/api/internal/integrations"
+	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/notifications"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/scheduler"
 	sitesettings "gocms/api/internal/settings"
 	"gocms/api/internal/sitecache"
+	"gocms/api/internal/storage"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/webhooks"
 )
@@ -47,6 +57,12 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		fatal("config", err)
+	}
+	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
+	}
+	if err := cfg.CheckExportDir(importer.KeyPrefix); err != nil {
+		fatal("export directory", err)
 	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
 	if err != nil {
@@ -99,28 +115,95 @@ func main() {
 		}
 	}
 	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
-	publishers := newPublishers(cfg, pool, settings)
+	// The deploy worker starts with jobs.Start, after settingsStore is set.
+	var settingsStore *sitesettings.Store
+	publishers := newPublishers(cfg, pool, settings, func(ctx context.Context) (bool, error) {
+		mode, err := settingsStore.RenderMode(ctx)
+		return mode == sitesettings.RenderStatic, err
+	})
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
-	river.AddWorker(workers, webhooks.NewWorker(pool, signer))
+	river.AddWorker(workers, webhooks.NewWorker(pool, signer, cfg.WebhookAllowPrivate))
+	exportDriver, err := storage.NewLocal(cfg.ExportDir)
+	if err != nil {
+		fatal("export storage", err)
+	}
+	river.AddWorker(workers, exports.NewCleanupWorker(pool, exportDriver))
+	mailer := newMailer(cfg)
+	notificationStore := notifications.NewStore(pool, cfg.AdminURL)
+	river.AddWorker(workers, notifications.NewTokenExpiryWorker(notificationStore))
+	if mailer != nil {
+		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
+	}
+	backupDriver, err := storage.NewLocal(cfg.BackupDir)
+	if err != nil {
+		fatal("backup storage", err)
+	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
-			"deploy":        {MaxWorkers: 1},
-			scheduler.Queue: {MaxWorkers: 1},
-			"webhooks":      {MaxWorkers: 4},
+			// Email jobs use the default queue.
+			river.QueueDefault: {MaxWorkers: 2},
+			"deploy":           {MaxWorkers: 1},
+			scheduler.Queue:    {MaxWorkers: 1},
+			"webhooks":         {MaxWorkers: 4},
+			exports.Queue:      {MaxWorkers: 1},
+			importer.Queue:     {MaxWorkers: 1},
+			backups.Queue:      {MaxWorkers: 1},
 		},
 		Workers: workers,
 	})
 	if err != nil {
 		fatal("river", err)
 	}
+	if mailer != nil {
+		notificationStore.SetEmailJobs(jobs)
+	}
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
+	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
+	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
+	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
+	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
+	settingsStore = sitesettings.NewStore(pool, notifier)
+	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
+	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
+	settingsStore.CDNTest = cdnConnectionTest(cfg)
+	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
+		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
+		Media: mediaDriver, Maintenance: settingsStore,
+	})
+	river.AddWorker(workers, backups.NewBackupWorker(backupStore))
+	river.AddWorker(workers, backups.NewRunWorker(backupStore))
+	river.AddWorker(workers, backups.NewMaintenanceWorker(backupStore))
+	if err := backupStore.Recover(ctx); err != nil {
+		slog.Warn("backup recovery", "event", "backups.recover_failed", "err", err)
+	}
+	// The heartbeat has its own context: it must keep running while shutdown
+	// waits for writers, and its row must survive a failed shutdown.
+	heartbeat, cancelHeartbeat := context.WithCancel(context.Background())
+	heartbeatDone := make(chan struct{})
+	if err := registerHeartbeat(ctx, backupStore.RegisterHeartbeat, 5*time.Second, 10*time.Minute); err != nil {
+		fatal("server heartbeat registration", err)
+	}
+	go func() {
+		defer close(heartbeatDone)
+		if err := backupStore.Heartbeat(heartbeat, heartbeatFailed); err != nil {
+			slog.Warn("server heartbeat cleanup", "event", "backups.heartbeat_cleanup_failed", "err", err)
+		}
+	}()
+	stopHeartbeat := func() {
+		cancelHeartbeat()
+		<-heartbeatDone
+	}
 	if err := jobs.Start(ctx); err != nil {
 		fatal("river start", err)
 	}
@@ -134,25 +217,38 @@ func main() {
 	go redirectCache.Run(ctx, func(err error) {
 		slog.Warn("redirect cache reload", "event", "cache.redirect_reload_failed", "err", err)
 	})
+	redirectHits := redirects.NewHitCounter(pool)
+	go redirectHits.Run(ctx, 30*time.Second, func(err error) {
+		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
+	})
 
-	settingsStore := sitesettings.NewStore(pool, notifier)
 	var publicSettings sitesettings.PublicSource = settingsStore
-	var settingsCache *sitesettings.Cache
-	if cfg.PageCache == "memory" {
-		settingsCache, err = sitesettings.NewCache(ctx, settingsStore)
-		if err != nil {
-			fatal("settings cache", err)
-		}
+	// The front door reads maintenance mode and robots.txt from this cache on
+	// every request, so it exists even when the page cache is off.
+	settingsCache, err := sitesettings.NewCache(ctx, settingsStore)
+	if err != nil {
+		fatal("settings cache", err)
+	}
+	go settingsCache.Run(ctx, func(err error) {
+		slog.Warn("settings cache reload", "event", "cache.redirect_reload_failed", "err", err)
+	})
+	if cfg.PageCache != "off" {
 		publicSettings = settingsCache
 	}
 
-	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB)
+	cacheStore, err := sitecache.OpenStore(cfg.PageCache, cfg.PageCacheMaxMB, string(cfg.PageCacheRedisURL))
 	if err != nil {
 		fatal("page cache", err)
 	}
 	defer func() { _ = cacheStore.Close() }()
+	var purgeGate *sitecache.PurgeGate
+	var cachePing health.Check
+	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
+		purgeGate = redisStore.PurgeGate()
+		cachePing = redisStore.Ping
+	}
 	listener := &sitecache.NotifyListener{
-		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache,
+		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
 		OnError: func(err error) {
 			slog.Warn("cache reload after purge", "event", "cache.redirect_reload_failed", "err", err)
 		},
@@ -171,9 +267,12 @@ func main() {
 		SiteURL:        cfg.SiteURL,
 		MCPPublicURL:   cfg.MCPPublicURL,
 		Cache:          cacheStore,
+		PurgeGate:      purgeGate,
 		Redirects:      redirectLookup,
+		RedirectHits:   redirectHits,
 		NotFound:       redirectStore,
 		CacheTTL:       cfg.PageCacheTTL,
+		CDNTagHeader:   cdnTagHeader(cfg),
 		Media:          mediaDriver,
 		PublicAPIRate:  cfg.PublicAPIRate,
 		PublicAPIOff:   cfg.PublicAPIRate == 0,
@@ -182,8 +281,15 @@ func main() {
 		ReadyCheck:     pool.Ping,
 		MeterProvider:  logging.MeterProvider(),
 		BotAuthKey:     signingKey,
+		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
+			p, err := settingsCache.Public(ctx)
+			return sitecache.SiteBehavior{
+				MaintenanceMode: p.MaintenanceMode, RobotsTxt: p.RobotsTxt,
+				Static: p.RenderMode == sitesettings.RenderStatic,
+			}, err
+		},
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		siteConfig.StaticDir = cfg.StaticOutputDir
 	}
 	trustedProxies, err := sitecache.ParseTrustedProxies(cfg.TrustedProxies)
@@ -192,6 +298,10 @@ func main() {
 	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
+	authStore.AdminURL = cfg.AdminURL
+	if mailer != nil {
+		authStore.SetEmailJobs(jobs)
+	}
 	if err := authStore.EnableSessionRotation(sessionSecret); err != nil {
 		fatal("session encryption key", err)
 	}
@@ -199,13 +309,42 @@ func main() {
 		if err := authStore.ConfigureTwoFactor(twoFactorSecret, cfg.TOTPIssuer); err != nil {
 			fatal("two-factor encryption key", err)
 		}
+		// Sign-in opens only the labelled key, so secrets sealed before #340
+		// must move before the first request.
+		// https://github.com/sillcms/sill/issues/347
+		resealed, unreadable, err := authStore.ResealLegacyTwoFactorSecrets(ctx)
+		if err != nil {
+			fatal("two-factor secret re-seal", err)
+		}
+		if resealed > 0 || unreadable > 0 {
+			slog.Info("two-factor secrets re-sealed", "event", "auth.two_factor_resealed", "resealed", resealed, "unreadable", unreadable)
+		}
+	}
+	if cfg.PasskeysEnabled {
+		if err := authStore.ConfigurePasskeys(cfg.WebAuthnRPID, cfg.WebAuthnOrigins); err != nil {
+			fatal("passkey configuration", err)
+		}
+	}
+	if cfg.OIDC.IssuerURL != "" {
+		if err := authStore.ConfigureOIDC(auth.OIDCConfig{
+			Name:          cfg.OIDC.ProviderName,
+			IssuerURL:     cfg.OIDC.IssuerURL,
+			ClientID:      cfg.OIDC.ClientID,
+			ClientSecret:  string(cfg.OIDC.ClientSecret),
+			CallbackURL:   cfg.OIDC.CallbackURL,
+			AdminURL:      cfg.AdminURL,
+			ReturnOrigins: cfg.OIDC.ReturnOrigins,
+		}); err != nil {
+			fatal("single sign-on configuration", err)
+		}
 	}
 	app := httpapi.New(httpapi.Deps{
 		Pool:             pool,
-		Store:            content.NewStore(pool, notifier).WithEntryEvents(entryEvents),
+		Store:            contentStore,
 		Redirects:        redirectStore,
 		Auth:             authStore,
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
+		PasskeysEnabled:  cfg.PasskeysEnabled,
 		Deploys:          notifier,
 		SiteURL:          cfg.SiteURL,
 		Media:            mediaStore,
@@ -213,18 +352,31 @@ func main() {
 		LogRequests:      cfg.LogRequests,
 		Menus:            menuStore,
 		Terms:            terms.NewStore(pool, notifier),
-		Webhooks:         webhooks.NewStore(pool),
+		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
+		Previews:         previews.NewStore(pool),
 		TrustedProxies:   trustedProxies,
 		Settings:         settingsStore,
+		Languages:        languages.NewStore(pool, notifier),
+		Integrations:     integrations.NewStore(pool),
+		Backups:          backupStore,
+		Exports:          exports.NewStore(pool, jobs, exportDriver),
+		Imports:          importer.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
+		SettingsCache:    settingsCache,
+		Notifications:    notificationStore,
+		CachePing:        cachePing,
+		CacheOff:         cfg.PageCache == "off",
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)
 	if err != nil {
 		fatal("site front door", err)
 	}
-	if cfg.SiteRenderMode == "static" {
+	if settingsStore.StaticBuilds {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
+			if p, err := settingsCache.Public(ctx); err != nil || p.RenderMode != sitesettings.RenderStatic {
+				return nil
+			}
 			if _, err := os.Stat(filepath.Join(cfg.StaticOutputDir, "current")); err != nil {
 				if err := notifier.Trigger(ctx); err != nil {
 					slog.Error("queue initial static build", "event", "deploy.queue_failed", "err", err)
@@ -234,13 +386,17 @@ func main() {
 		})
 	}
 
+	shutdownDone := make(chan struct{})
+	defer func() {
+		stop()
+		<-shutdownDone
+	}()
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = app.ShutdownWithContext(shutdown)
-		_ = siteApp.ShutdownWithContext(shutdown)
-		_ = jobs.Stop(shutdown)
+		stopThenForget(shutdown, stopHeartbeat, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
 	}()
 
 	go func() {

@@ -1,6 +1,11 @@
 ---
 name: triaging-bugs
-description: Triage a bug report in this CMS end to end. Reproduce it, find the root cause, decide whether the behavior is intended, and fix it with a regression test. Use when asked to triage a GitHub issue, a failing journey in acceptance/ or a bug a reviewer found.
+description: >-
+  Triage a bug report in this CMS end to end. Reproduce it, find the root cause, decide whether the
+  behavior is intended, and fix it with a regression test. Use when asked to triage a GitHub issue, a
+  failing journey in acceptance/ or a bug a reviewer found. Do NOT use for general Go implementation
+  questions (go-expert), pre-landing review (reviewing-changes), or optimization of working code
+  (go-performance).
 ---
 
 # Triage a bug

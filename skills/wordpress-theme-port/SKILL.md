@@ -1,6 +1,9 @@
 ---
 name: wordpress-theme-port
-description: Port a WordPress theme's design and templates to this CMS's Astro public site while preserving evidence, behavior and licensing requirements.
+description: >-
+  Port a WordPress theme's design and templates to this CMS's Astro public site while preserving
+  evidence, behavior and licensing requirements. Do NOT use for ordinary public-site feature work
+  (building-cms-site) or WordPress plugin behavior mapping (wordpress-plugin-port).
 ---
 
 # Port a WordPress theme

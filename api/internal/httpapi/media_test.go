@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/idempotency"
 	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
 	"gocms/api/internal/testdb"
@@ -59,8 +61,18 @@ func upload(t *testing.T, app *fiber.App, token, filename string, data []byte) (
 
 func uploadWithText(t *testing.T, app *fiber.App, token, filename string, data []byte, alt, caption string) (int, []byte) {
 	t.Helper()
+	return uploadWithMultipart(t, app, token, filename, data, alt, caption, "", "")
+}
+
+func uploadWithMultipart(t *testing.T, app *fiber.App, token, filename string, data []byte, alt, caption, boundary, key string) (int, []byte) {
+	t.Helper()
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
+	if boundary != "" {
+		if err := w.SetBoundary(boundary); err != nil {
+			t.Fatal(err)
+		}
+	}
 	part, err := w.CreateFormFile("file", filename)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +84,9 @@ func uploadWithText(t *testing.T, app *fiber.App, token, filename string, data [
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/media", &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+token)
+	if key != "" {
+		req.Header.Set(idempotency.Header, key)
+	}
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +103,31 @@ func pngBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestMediaIdempotentRetryIgnoresMultipartBoundary(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	author := roleToken(t, pool, "author")
+	data := pngBytes(t)
+
+	status, first := uploadWithMultipart(t, app, author, "retry.png", data, "retry alt", "retry caption", "first-upload-boundary", "media-retry")
+	if status != http.StatusCreated {
+		t.Fatalf("first upload = %d %s, want 201", status, first)
+	}
+	status, second := uploadWithMultipart(t, app, author, "retry.png", data, "retry alt", "retry caption", "second-upload-boundary", "media-retry")
+	if status != http.StatusCreated {
+		t.Fatalf("retried upload = %d %s, want the stored 201 response", status, second)
+	}
+	if string(second) != string(first) {
+		t.Fatalf("retried upload body = %s, want stored response %s", second, first)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media`).Scan(&rows); err != nil {
+		t.Fatalf("count media: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("media rows = %d, want 1", rows)
+	}
 }
 
 func TestMediaAPI(t *testing.T) {
@@ -204,6 +244,81 @@ func TestMediaAPI(t *testing.T) {
 	}
 	if _, err := driver.Open(t.Context(), key); err == nil {
 		t.Fatal("file should be deleted with its row")
+	}
+}
+
+func TestMediaListSearch(t *testing.T) {
+	app, pool, _ := mediaApp(t)
+	author := roleToken(t, pool, "author")
+	ids := map[string]string{}
+	for _, u := range []struct{ name, alt, caption string }{
+		{"harbour.png", "boats at dawn", ""},
+		{"forest.png", "tall pines", "taken in autumn"},
+		{"done.png", "100%_done", ""},
+	} {
+		code, raw := uploadWithText(t, app, author, u.name, pngBytes(t), u.alt, u.caption)
+		if code != http.StatusCreated {
+			t.Fatalf("upload %s = %d %s", u.name, code, raw)
+		}
+		var created struct {
+			Data media.Item `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &created); err != nil {
+			t.Fatal(err)
+		}
+		ids[u.name] = created.Data.ID.String()
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code,url_prefix,is_default) VALUES ('de','de',false) ON CONFLICT (code) DO NOTHING`); err != nil {
+		t.Fatalf("insert de language: %v", err)
+	}
+	if code, raw := request(t, app, http.MethodPut, "/api/v1/admin/media/"+ids["harbour.png"]+"/translations/de", author,
+		`{"alt":"Boote im Morgengrauen","caption":""}`); code != http.StatusOK {
+		t.Fatalf("translation put = %d %s", code, raw)
+	}
+	tests := []struct {
+		query string
+		code  int
+		want  []string
+	}{
+		{"", http.StatusOK, []string{"done.png", "forest.png", "harbour.png"}},
+		{"?q=HARBOUR", http.StatusOK, []string{"harbour.png"}},
+		{"?q=pines", http.StatusOK, []string{"forest.png"}},
+		{"?q=autumn", http.StatusOK, []string{"forest.png"}},
+		{"?q=%25_", http.StatusOK, []string{"done.png"}},
+		{"?q=%20%20", http.StatusOK, []string{"done.png", "forest.png", "harbour.png"}},
+		{"?q=nothing", http.StatusOK, []string{}},
+		{"?q=morgengrauen&lang=de", http.StatusOK, []string{"harbour.png"}},
+		{"?q=morgengrauen", http.StatusOK, []string{}},
+		{"?q=pines&lang=de", http.StatusOK, []string{"forest.png"}},
+		{"?q=%00", http.StatusUnprocessableEntity, nil},
+		{"?q=%ff", http.StatusUnprocessableEntity, nil},
+		{"?q=" + strings.Repeat("a", content.MaxListQuery+1), http.StatusUnprocessableEntity, nil},
+		{"?q=" + strings.Repeat("a", content.MaxListQuery), http.StatusOK, []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			code, raw := request(t, app, http.MethodGet, "/api/v1/admin/media"+tt.query, author, "")
+			if code != tt.code {
+				t.Fatalf("list = %d %s, want %d", code, raw, tt.code)
+			}
+			if tt.code != http.StatusOK {
+				return
+			}
+			var out struct {
+				Data []media.Item `json:"data"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, m := range out.Data {
+				got = append(got, m.Filename)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("filenames = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

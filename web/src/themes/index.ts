@@ -3,6 +3,7 @@ import type { LanguageLink } from "../lib/language-links";
 import type { ThemeTokens } from "../lib/theme";
 import * as businessTheme from "./business";
 import * as starterTheme from "./starter";
+import * as twentyTwentyFiveTheme from "./twentytwentyfive";
 
 export type ThemeMeta = { key: string; name: string; description: string };
 export type ThemeComponent<Props> = (props: Props) => unknown;
@@ -22,10 +23,10 @@ export type ListProps = {
   title?: string;
   description?: string;
   empty?: string;
-  prev?: string;
-  next?: string;
+  prev?: string | undefined;
+  next?: string | undefined;
 };
-export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult };
+export type SearchProps = { lang: string; langs: Language[]; settings: SiteSettings; query: string; result?: SearchResult | undefined };
 export type NotFoundProps = { langs: Language[]; settings: SiteSettings };
 
 export interface Theme {
@@ -40,10 +41,12 @@ export interface Theme {
 
 const starter: Theme = starterTheme;
 const business: Theme = businessTheme;
+const twentytwentyfive: Theme = twentyTwentyFiveTheme;
 
-export const themes: Record<string, Theme> = {
+export const themes: Record<string, Theme> & { starter: Theme; business: Theme; twentytwentyfive: Theme } = {
   starter,
   business,
+  twentytwentyfive,
 };
 
 export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.env?.SITE_THEME): string {
@@ -51,5 +54,6 @@ export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.e
 }
 
 export function getTheme(key = getThemeKey()): Theme {
-  return Object.hasOwn(themes, key) ? themes[key] : starter;
+  if (!Object.hasOwn(themes, key)) return starter;
+  return themes[key] ?? starter;
 }

@@ -18,5 +18,6 @@ export function themeTemplate(themeKey: string, context: TemplateContext): { nam
   const name = resolveTemplate(themeTemplateNames(themeKey), context);
   if (!name) return undefined;
   const component = modules[`./${themeKey}/${name}.astro`];
+  if (!component) return undefined;
   return { name, component };
 }

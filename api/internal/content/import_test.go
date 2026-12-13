@@ -1,8 +1,14 @@
 package content_test
 
 import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
@@ -18,7 +24,7 @@ func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	first := validInput("imported-first", "en")
 	first.PublishAt = &publishAt
 	second := validInput("imported-second", "en")
-	err := store.ImportEntries(t.Context(), []content.ImportEntry{
+	_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
 		{Input: first, Status: "published", PublishedAt: &publishedAt},
 		{Input: second, Status: "published"},
 	})
@@ -51,5 +57,62 @@ func TestImportEntriesPreservesDatesAndNotifiesOnce(t *testing.T) {
 	}
 	if len(notifier.Calls()) != 1 {
 		t.Errorf("import called notifier %d times, want 1", len(notifier.Calls()))
+	}
+}
+
+type recordedEvents struct{ got []string }
+
+func (r *recordedEvents) EntryEventTx(_ context.Context, _ pgx.Tx, event string, e content.Entry) error {
+	r.got = append(r.got, event+" "+e.Slug)
+	return nil
+}
+
+func TestImportEntriesAnnouncesEachPublishedEntry(t *testing.T) {
+	pool := testdb.Open(t)
+	events := &recordedEvents{}
+	store := content.NewStore(pool, &testdb.Notifier{}).WithEntryEvents(events)
+
+	_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
+		{Input: validInput("imported-live", "en"), Status: "published"},
+		{Input: validInput("imported-draft", "en"), Status: "draft"},
+		{Input: validInput("imported-also-live", "en"), Status: "published"},
+	})
+	if err != nil {
+		t.Fatalf("import entries: %v", err)
+	}
+	want := []string{content.EventPublished + " imported-live", content.EventPublished + " imported-also-live"}
+	if !slices.Equal(events.got, want) {
+		t.Errorf("events = %q, want %q", events.got, want)
+	}
+}
+
+// While the site requires approval an import cannot publish: a published row
+// is refused by name, and nothing is imported. Other statuses still import.
+func TestImportEntriesRefusesPublishedWhileApprovalRequired(t *testing.T) {
+	pool := testdb.Open(t)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.ImportEntries(t.Context(), []content.ImportEntry{
+		{Input: validInput("gated-draft", "en"), Status: "draft"},
+		{Input: validInput("gated-live", "en"), Status: "published"},
+	})
+	var invalid content.ValidationError
+	if !errors.As(err, &invalid) || invalid.Field != "status" || !strings.Contains(err.Error(), "entry 2 (post/en/gated-live)") {
+		t.Fatalf("import published while approval is required: %v, want a status ValidationError naming entry 2", err)
+	}
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM entries`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%d entries imported, want none", n)
+	}
+	if _, err := store.ImportEntries(t.Context(), []content.ImportEntry{
+		{Input: validInput("gated-draft", "en"), Status: "draft"},
+		{Input: validInput("gated-private", "en"), Status: "private"},
+	}); err != nil {
+		t.Fatalf("import draft and private while approval is required: %v", err)
 	}
 }

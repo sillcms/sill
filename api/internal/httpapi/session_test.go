@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base32"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
@@ -281,6 +284,75 @@ func TestLoginRateLimitUsesForwardedClientBehindTrustedProxy(t *testing.T) {
 	}
 }
 
+// loginFrom signs in through a trusted proxy that forwards client.
+func loginFrom(t *testing.T, app *fiber.App, client, email, password string) int {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"email": email, "password": password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/session", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.Header.Set("X-Forwarded-For", client)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode
+}
+
+func newProxiedApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
+	t.Helper()
+	trusted, err := sitecache.ParseTrustedProxies([]string{"0.0.0.0/32"}) // app.Test connects from 0.0.0.0
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newApp(t, func(d *httpapi.Deps) { d.TrustedProxies = trusted })
+}
+
+// A stranger who keeps the per-email limit full from their own address must
+// not keep the owner, signing in from elsewhere with the right password, out.
+func TestLoginEmailLimitCountsEachClientSeparately(t *testing.T) {
+	app, pool := newProxiedApp(t)
+	personWithPassword(t, pool, "owner@example.test")
+	for i := range 10 {
+		if got := loginFrom(t, app, "203.0.113.1", "owner@example.test", "wrong password!!"); got != http.StatusUnauthorized {
+			t.Fatalf("stranger attempt %d = %d, want 401", i+1, got)
+		}
+	}
+	if got := loginFrom(t, app, "203.0.113.1", "owner@example.test", sessionPassword); got != http.StatusTooManyRequests {
+		t.Fatalf("stranger's 11th attempt = %d, want 429", got)
+	}
+	if got := loginFrom(t, app, "198.51.100.7", "owner@example.test", sessionPassword); got != http.StatusOK {
+		t.Fatalf("owner from another address = %d, want 200", got)
+	}
+}
+
+// An IPv6 client can pick a fresh address in its /64 for every guess; the
+// password lockout counts the /64, as the rate limiter does.
+func TestPasswordLockoutFoldsIPv6ToItsPrefix(t *testing.T) {
+	app, pool := newProxiedApp(t)
+	personWithPassword(t, pool, "v6@example.test")
+	if _, err := pool.Exec(context.Background(), `UPDATE password_policy SET lockout_attempts = 3, lockout_minutes = 15 WHERE id`); err != nil {
+		t.Fatal(err)
+	}
+	for i, client := range []string{"2001:db8:1:1::1", "2001:db8:1:1::2", "2001:db8:1:1::3"} {
+		if got := loginFrom(t, app, client, "v6@example.test", "wrong password!!"); got != http.StatusUnauthorized {
+			t.Fatalf("guess %d from %s = %d, want 401", i+1, client, got)
+		}
+	}
+	if got := loginFrom(t, app, "2001:db8:1:1::4", "v6@example.test", sessionPassword); got != http.StatusTooManyRequests {
+		t.Fatalf("fresh address in the same /64 = %d, want 429 (locked)", got)
+	}
+	if got := loginFrom(t, app, "2001:db8:1:2::1", "v6@example.test", sessionPassword); got != http.StatusOK {
+		t.Fatalf("address in another /64 = %d, want 200", got)
+	}
+}
+
 func TestSessionCookieSecureBehindTLSProxy(t *testing.T) {
 	app, pool := newApp(t, func(d *httpapi.Deps) { d.SiteURL = "https://cms.example.test" })
 	personWithPassword(t, pool, "proxied@example.test")
@@ -488,6 +560,46 @@ func TestDeleteOtherSessionsKeepsCurrent(t *testing.T) {
 	}
 	if status, _ := request(t, app, http.MethodDelete, "/api/v1/admin/sessions", adminToken, ""); status != http.StatusBadRequest {
 		t.Fatalf("delete others with an API token = %d, want 400", status)
+	}
+}
+
+func TestOAuthTokenCannotUseOwnAccountSessionRoutes(t *testing.T) {
+	app, pool := newApp(t)
+	personWithPassword(t, pool, "scoped@example.test")
+	cookie := sessionCookie(t, login(t, app, "scoped@example.test", sessionPassword))
+	var userID uuid.UUID
+	var sessionID string
+	if err := pool.QueryRow(t.Context(), `SELECT u.id, s.id FROM users u JOIN admin_sessions s ON s.user_id = u.id WHERE u.email = $1`, "scoped@example.test").Scan(&userID, &sessionID); err != nil {
+		t.Fatalf("find user and session: %v", err)
+	}
+	token := createOAuthAccessToken(t, pool, userID, []string{string(auth.CapEntriesRead)})
+
+	routes := []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/admin/sessions"},
+		{http.MethodDelete, "/api/v1/admin/sessions"},
+		{http.MethodDelete, "/api/v1/admin/sessions/" + sessionID},
+		{http.MethodGet, "/api/v1/admin/login-history"},
+		{http.MethodDelete, "/api/v1/admin/session"},
+	}
+	for _, r := range routes {
+		if status, body := request(t, app, r.method, r.path, token, ""); status != http.StatusForbidden {
+			t.Errorf("OAuth token %s %s = %d %s, want 403", r.method, r.path, status, body)
+		}
+	}
+	if status, _ := request(t, app, http.MethodGet, "/api/v1/admin/session", token, ""); status != http.StatusOK {
+		t.Errorf("OAuth token GET session = %d, want 200", status)
+	}
+
+	if r := cookieRequest(t, app, http.MethodGet, "/api/v1/admin/session", cookie.Value, false, ""); r.StatusCode != http.StatusOK {
+		t.Fatalf("session after OAuth requests = %d, want 200", r.StatusCode)
+	}
+	for _, path := range []string{"/api/v1/admin/sessions", "/api/v1/admin/login-history"} {
+		if resp := cookieRequest(t, app, http.MethodGet, path, cookie.Value, false, ""); resp.StatusCode != http.StatusOK {
+			t.Errorf("cookie GET %s = %d, want 200", path, resp.StatusCode)
+		}
+	}
+	if resp := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/sessions/"+sessionID, cookie.Value, true, ""); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("cookie DELETE own session = %d, want 204", resp.StatusCode)
 	}
 }
 
@@ -728,6 +840,56 @@ func TestTwoFactorEnrollmentAndSignInFlow(t *testing.T) {
 	if r := cookieRequest(t, app, http.MethodDelete, "/api/v1/admin/security/two-factor", verified.Value, true,
 		`{"password":"`+sessionPassword+`"}`); r.StatusCode != http.StatusNoContent {
 		t.Fatalf("disable two-factor = %d, want 204", r.StatusCode)
+	}
+}
+
+func TestTwoFactorKeyChangeIsAConflict(t *testing.T) {
+	var authStore *auth.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatalf("configure two-factor: %v", err)
+		}
+		authStore = d.Auth
+	})
+	personWithPassword(t, pool, "key-change@example.test")
+	cookie := sessionCookie(t, login(t, app, "key-change@example.test", sessionPassword))
+
+	resp := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor", cookie.Value, true,
+		`{"password":"`+sessionPassword+`"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start enrollment = %d, want 200", resp.StatusCode)
+	}
+	var enrollment struct {
+		Data struct {
+			URI string `json:"uri"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&enrollment); err != nil {
+		t.Fatalf("decode enrollment: %v", err)
+	}
+	secret := enrollmentSecretFromURI(t, enrollment.Data.URI)
+	if r := cookieRequest(t, app, http.MethodPost, "/api/v1/admin/security/two-factor/verify", cookie.Value, true,
+		`{"code":"`+testTOTPCode(t, secret)+`"}`); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("complete enrollment = %d, want 204", r.StatusCode)
+	}
+
+	resp = login(t, app, "key-change@example.test", sessionPassword)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("first login step = %d, want 202", resp.StatusCode)
+	}
+	pending := sessionCookie(t, resp)
+	if err := authStore.ConfigureTwoFactor("another test-only two-factor key", "Test CMS"); err != nil {
+		t.Fatalf("replace two-factor key: %v", err)
+	}
+	resp = cookieRequest(t, app, http.MethodPost, "/api/v1/admin/session/two-factor", pending.Value, true,
+		`{"code":"`+testTOTPCodeAt(t, secret, time.Now().Add(30*time.Second))+`"}`)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read key-change response: %v", err)
+	}
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), "key changed") {
+		t.Fatalf("complete sign-in with a changed key = %d %s, want 409 naming the changed key", resp.StatusCode, body)
 	}
 }
 

@@ -9,6 +9,9 @@ export const onRequest = defineMiddleware(async (_, next) => {
   if (contentType.includes("text/html") || contentType.includes("text/markdown")) {
     headers.set("Content-Signal", contentSignal(aiPolicy));
   }
+  if (contentType.includes("text/html")) {
+    headers.set("Speculation-Rules", '"/speculationrules.json"');
+  }
   if (process.env.SITE_NOINDEX === "1" || import.meta.env?.SITE_NOINDEX === "1") {
     headers.set("X-Robots-Tag", "noindex, nofollow");
   }

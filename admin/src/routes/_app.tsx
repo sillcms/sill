@@ -1,50 +1,34 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, Link, Outlet, redirect, useNavigate } from '@tanstack/react-router';
-import { ApiError, logout, sessionQuery } from '../api';
+import { useSuspenseQuery } from '@tanstack/react-query';
+import { createFileRoute, Outlet } from '@tanstack/react-router';
+import { useEffect } from 'react';
+import { sessionQuery } from '../api';
+import { requireSession } from '../auth';
+import { mountPasswordReminder, passwordReminderId } from '../password-reminder';
+import { Shell } from '../shell/Shell';
+import { closeToast, showToast } from '../toast';
 
 export const Route = createFileRoute('/_app')({
-  beforeLoad: async ({ context }) => {
-    try {
-      await context.queryClient.ensureQueryData(sessionQuery);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login' });
-      throw err;
-    }
-  },
+  beforeLoad: ({ context, location }) => requireSession(context.queryClient, location.href),
   component: AppShell,
 });
 
 function AppShell() {
   const { data: user } = useSuspenseQuery(sessionQuery);
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const signOut = useMutation({
-    mutationFn: logout,
-    onSettled: () => {
-      queryClient.clear();
-      void navigate({ to: '/login' });
-    },
-  });
-
+  // A reminder only: closing the toast or choosing Later hides it until the
+  // browser session ends; signing out closes it without that. There is no change-password or profile screen yet,
+  // so the toast offers no Change action.
+  useEffect(
+    () =>
+      mountPasswordReminder(user, sessionStorage, {
+        show: (message, onLater, onClose) =>
+          showToast(message, { label: 'Later', onClick: onLater }, { id: passwordReminderId, onClose }),
+        close: closeToast,
+      }),
+    [user],
+  );
   return (
-    <div className="shell">
-      <header className="shell-header">
-        <span className="brand">CMS</span>
-        <nav aria-label="Main" className="shell-nav">
-          <Link to="/entries">Entries</Link>
-        </nav>
-        <div className="shell-user">
-          <span>
-            {user.name} <span className="role">({user.role})</span>
-          </span>
-          <button type="button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-            Log out
-          </button>
-        </div>
-      </header>
-      <main className="shell-main">
-        <Outlet />
-      </main>
-    </div>
+    <Shell user={user}>
+      <Outlet />
+    </Shell>
   );
 }

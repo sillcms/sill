@@ -1,6 +1,10 @@
 ---
 name: writing-prs
-description: Write the title and description of a pull request for this repository, so a reviewer can see what changed, how, and how it is tested in under a minute. Use whenever you open a pull request, update its title or body, or write a delegate's landing summary.
+description: >-
+  Write the title and description of a pull request for this repository, so a reviewer can see what
+  changed, how, and how it is tested in under a minute. Use whenever you open a pull request, update
+  its title or body, or write a delegate's landing summary. Do NOT use for repository documentation
+  (writing-cms-docs) or code comments (writing-comments).
 ---
 
 # Write a pull request

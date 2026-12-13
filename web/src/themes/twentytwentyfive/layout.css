@@ -1,0 +1,436 @@
+/* Font faces cannot nest under the theme selector; a face downloads only when a page uses it. */
+@font-face {
+  font-family: "TT5 Manrope";
+  src: url("./fonts/Manrope-VariableFont_wght.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "TT5 Fira Code";
+  src: url("./fonts/FiraCode-VariableFont_wght.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* A build bundles every theme's CSS, so these rules apply only to pages this theme renders. */
+:where(html[data-theme="twentytwentyfive"]) {
+  --tt5-font: "TT5 Manrope", ui-sans-serif, system-ui, sans-serif;
+  --tt5-mono: "TT5 Fira Code", ui-monospace, monospace;
+  --tt5-small: 0.875rem;
+  --tt5-medium: clamp(1rem, 0.95rem + 0.2vw, 1.125rem);
+  --tt5-large: clamp(1.125rem, 1.05rem + 0.35vw, 1.375rem);
+  --tt5-x-large: clamp(1.75rem, 1.65rem + 0.4vw, 2rem);
+  --tt5-xx-large: clamp(2.15rem, 1.85rem + 1.3vw, 3rem);
+  --tt5-gap: 1.2rem;
+  --tt5-space-30: 20px;
+  --tt5-space-40: 30px;
+  --tt5-space-50: clamp(30px, 5vw, 50px);
+  --tt5-space-60: clamp(30px, 7vw, 70px);
+  --tt5-space-70: clamp(50px, 7vw, 90px);
+  --tt5-space-80: clamp(70px, 10vw, 140px);
+  --tt5-content: 645px;
+  --tt5-wide-size: 1340px;
+
+  &:root {
+    color-scheme: light;
+    accent-color: var(--color-accent);
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  &, *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    min-block-size: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--tt5-font);
+    font-size: var(--tt5-large);
+    font-weight: 300;
+    letter-spacing: -0.1px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main {
+    flex: 1;
+    margin-block-start: var(--tt5-space-60);
+  }
+
+  main:focus {
+    outline: none;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    margin-block: 0 var(--tt5-gap);
+    font-weight: 400;
+    letter-spacing: -0.1px;
+    line-height: 1.125;
+    text-wrap: pretty;
+    overflow-wrap: break-word;
+  }
+
+  h1 { font-size: var(--tt5-xx-large); }
+  h2 { font-size: var(--tt5-x-large); }
+  h3 { font-size: var(--tt5-large); }
+  h4 { font-size: var(--tt5-medium); }
+  h5 { font-size: var(--tt5-small); letter-spacing: 0.5px; }
+  h6 { font-size: var(--tt5-small); font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; }
+
+  p, ul, ol, blockquote, pre, figure {
+    margin-block: 0 var(--tt5-gap);
+  }
+
+  a {
+    color: currentColor;
+    text-underline-offset: 0.12em;
+  }
+
+  a:hover {
+    text-decoration: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-muted);
+    outline-offset: 2px;
+  }
+
+  img {
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .skip-link {
+    position: absolute;
+    inset-block-start: 0.5rem;
+    inset-inline-start: 0.5rem;
+    z-index: 30;
+    background: var(--color-text);
+    color: var(--color-bg);
+    padding: 0.5rem 1rem;
+    transform: translateY(-200%);
+  }
+
+  .skip-link:focus-visible {
+    transform: none;
+  }
+
+  /* Two layout widths, as in the source theme: a narrow reading column and a wide frame. */
+  .tt5-content,
+  .tt5-wide {
+    inline-size: min(100% - 2 * var(--tt5-space-50), var(--tt5-content));
+    margin-inline: auto;
+  }
+
+  .tt5-wide {
+    inline-size: min(100% - 2 * var(--tt5-space-50), var(--tt5-wide-size));
+  }
+
+  .tt5-header-inner {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tt5-space-30);
+    padding-block: var(--tt5-space-30);
+  }
+
+  .tt5-site-title,
+  .tt5-footer-title {
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    text-decoration: none;
+  }
+
+  .tt5-site-title:hover,
+  .tt5-footer-title:hover {
+    text-decoration: underline;
+  }
+
+  .tt5-nav ul,
+  .tt5-nav-panel ul,
+  .tt5-footer-nav ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .tt5-nav > ul {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem 2rem;
+  }
+
+  .tt5-nav,
+  .tt5-nav-panel,
+  .tt5-footer-nav {
+    font-size: var(--tt5-medium);
+  }
+
+  .tt5-nav a,
+  .tt5-nav-panel a,
+  .tt5-footer-nav a {
+    text-decoration: none;
+  }
+
+  .tt5-nav a:hover,
+  .tt5-nav-panel a:hover,
+  .tt5-footer-nav a:hover {
+    text-decoration: underline;
+  }
+
+  .tt5-nav li {
+    position: relative;
+  }
+
+  .tt5-nav li > ul {
+    display: none;
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-start: -1rem;
+    z-index: 10;
+    min-inline-size: 12rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+    padding: 0.5rem 1rem;
+  }
+
+  .tt5-nav li > ul li {
+    padding-block: 0.25rem;
+  }
+
+  .tt5-nav li:hover > ul,
+  .tt5-nav li:focus-within > ul {
+    display: block;
+  }
+
+  .tt5-nav-overlay {
+    display: none;
+  }
+
+  .tt5-nav-overlay summary {
+    position: relative;
+    z-index: 21;
+    display: grid;
+    place-items: center;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .tt5-nav-overlay summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .tt5-icon-close,
+  .tt5-nav-overlay[open] .tt5-icon-open {
+    display: none;
+  }
+
+  .tt5-nav-overlay[open] .tt5-icon-close {
+    display: block;
+  }
+
+  .tt5-nav-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    overflow-y: auto;
+    background: var(--color-bg);
+    padding: calc(var(--tt5-space-30) + 4rem) var(--tt5-space-50) var(--tt5-space-50);
+  }
+
+  .tt5-nav-panel ul {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .tt5-nav-panel li ul {
+    padding-inline-start: 1rem;
+    padding-block-start: 1rem;
+  }
+
+  /* The source theme's navigation block collapses to an overlay below 600px. */
+  @media (max-width: 599px) {
+    .tt5-nav {
+      display: none;
+    }
+
+    .tt5-nav-overlay {
+      display: block;
+    }
+  }
+
+  .tt5-footer {
+    padding-block: var(--tt5-space-60) var(--tt5-space-50);
+  }
+
+  .tt5-footer-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--tt5-space-40);
+    margin-block-end: var(--tt5-space-70);
+  }
+
+  .tt5-footer-title {
+    display: inline-block;
+    margin-block-end: 0.5rem;
+    font-size: var(--tt5-x-large);
+    line-height: 1.125;
+  }
+
+  .tt5-footer-brand p {
+    margin: 0;
+  }
+
+  .tt5-footer-nav ul {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .tt5-footer-nav ul ul {
+    margin-block-start: 0.5rem;
+  }
+
+  .tt5-footer-bottom {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: var(--tt5-small);
+  }
+
+  .tt5-footer-bottom p {
+    margin: 0;
+  }
+
+  .menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .menu-trigger:hover {
+    text-decoration: underline;
+  }
+
+  .menu-caret {
+    font-size: 0.8em;
+  }
+
+  .language-menu {
+    position: relative;
+  }
+
+  .menu-popover {
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+    color: var(--color-text);
+    padding: 0.5rem;
+    min-inline-size: 8rem;
+    inset: auto;
+    position-area: block-start span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .menu-popover::backdrop {
+    background: transparent;
+  }
+
+  .menu-popover.manual-popover {
+    display: none;
+    position: absolute;
+    inset-block-end: calc(100% + 0.5rem);
+    inset-inline-end: 0;
+    z-index: 15;
+  }
+
+  .menu-popover.manual-popover.manual-open {
+    display: block;
+  }
+
+  @supports not selector(:popover-open) {
+    .menu-popover:not(.manual-open) {
+      display: none;
+    }
+  }
+
+  .menu-items {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .menu-items a {
+    display: block;
+    padding: 0.25rem 0.5rem;
+    text-decoration: none;
+  }
+
+  .menu-items a:hover,
+  .menu-items a:focus-visible,
+  .menu-items a[aria-current="page"] {
+    text-decoration: underline;
+  }
+
+  /* Shared by the list, search and not-found templates. */
+  .tt5-search {
+    display: flex;
+    gap: 1.125rem;
+    margin-block-end: var(--tt5-gap);
+    font-size: var(--tt5-medium);
+    line-height: 1.6;
+  }
+
+  .tt5-search input {
+    flex: 1;
+    min-inline-size: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 3.125rem;
+    background: var(--color-bg);
+    color: inherit;
+    font: inherit;
+    padding: 0.8rem 1.5625rem;
+  }
+
+  .tt5-button {
+    border: 0;
+    border-radius: 3.125rem;
+    background: var(--color-text);
+    color: var(--color-bg);
+    font: inherit;
+    padding: 0.8rem 2.25rem;
+    cursor: pointer;
+  }
+
+  .tt5-button:hover {
+    background: color-mix(in srgb, var(--color-text) 85%, transparent);
+  }
+}

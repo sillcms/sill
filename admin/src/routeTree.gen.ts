@@ -10,14 +10,38 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as KitRouteImport } from './routes/[_]kit'
+import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppCacheRouteImport } from './routes/_app/cache'
+import { Route as AppMediaRouteImport } from './routes/_app/media'
+import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
+import { Route as AppSecurityRouteImport } from './routes/_app/security'
+import { Route as AppTokensRouteImport } from './routes/_app/tokens'
+import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
+import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
+import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
+import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
+import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
+import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KitRoute = KitRouteImport.update({
+  id: '/_kit',
+  path: '/_kit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AcceptInviteRoute = AcceptInviteRouteImport.update({
+  id: '/accept-invite',
+  path: '/accept-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -35,6 +59,36 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCacheRoute = AppCacheRouteImport.update({
+  id: '/cache',
+  path: '/cache',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMediaRoute = AppMediaRouteImport.update({
+  id: '/media',
+  path: '/media',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppRedirectsRoute = AppRedirectsRouteImport.update({
+  id: '/redirects',
+  path: '/redirects',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSecurityRoute = AppSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTokensRoute = AppTokensRouteImport.update({
+  id: '/tokens',
+  path: '/tokens',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppUsersRoute = AppUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppEntriesIndexRoute = AppEntriesIndexRouteImport.update({
   id: '/entries/',
   path: '/entries/',
@@ -45,47 +99,173 @@ const AppEntriesIdRoute = AppEntriesIdRouteImport.update({
   path: '/entries/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMenusIndexRoute = AppMenusIndexRouteImport.update({
+  id: '/menus/',
+  path: '/menus/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMenusIdRoute = AppMenusIdRouteImport.update({
+  id: '/menus/$id',
+  path: '/menus/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsLanguagesRoute = AppSettingsLanguagesRouteImport.update({
+  id: '/settings/languages',
+  path: '/settings/languages',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
+  id: '/terms/',
+  path: '/terms/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranslationsIndexRoute = AppTranslationsIndexRouteImport.update({
+  id: '/translations/',
+  path: '/translations/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
+  id: '/translations/$id',
+  path: '/translations/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cache': typeof AppCacheRoute
+  '/media': typeof AppMediaRoute
+  '/redirects': typeof AppRedirectsRoute
+  '/security': typeof AppSecurityRoute
+  '/tokens': typeof AppTokensRoute
+  '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
+  '/menus/': typeof AppMenusIndexRoute
+  '/terms/': typeof AppTermsIndexRoute
+  '/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cache': typeof AppCacheRoute
+  '/media': typeof AppMediaRoute
+  '/redirects': typeof AppRedirectsRoute
+  '/security': typeof AppSecurityRoute
+  '/tokens': typeof AppTokensRoute
+  '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
+  '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
+  '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
+  '/menus': typeof AppMenusIndexRoute
+  '/terms': typeof AppTermsIndexRoute
+  '/translations': typeof AppTranslationsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_app/cache': typeof AppCacheRoute
+  '/_app/media': typeof AppMediaRoute
+  '/_app/redirects': typeof AppRedirectsRoute
+  '/_app/security': typeof AppSecurityRoute
+  '/_app/tokens': typeof AppTokensRoute
+  '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
+  '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/settings/languages': typeof AppSettingsLanguagesRoute
+  '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
+  '/_app/menus/': typeof AppMenusIndexRoute
+  '/_app/terms/': typeof AppTermsIndexRoute
+  '/_app/translations/': typeof AppTranslationsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/reset-password' | '/entries/$id' | '/entries/'
+  fullPaths:
+    | '/'
+    | '/_kit'
+    | '/accept-invite'
+    | '/login'
+    | '/reset-password'
+    | '/cache'
+    | '/media'
+    | '/redirects'
+    | '/security'
+    | '/tokens'
+    | '/users'
+    | '/entries/$id'
+    | '/menus/$id'
+    | '/settings/languages'
+    | '/translations/$id'
+    | '/entries/'
+    | '/menus/'
+    | '/terms/'
+    | '/translations/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/reset-password' | '/' | '/entries/$id' | '/entries'
+  to:
+    | '/_kit'
+    | '/accept-invite'
+    | '/login'
+    | '/reset-password'
+    | '/cache'
+    | '/media'
+    | '/redirects'
+    | '/security'
+    | '/tokens'
+    | '/users'
+    | '/'
+    | '/entries/$id'
+    | '/menus/$id'
+    | '/settings/languages'
+    | '/translations/$id'
+    | '/entries'
+    | '/menus'
+    | '/terms'
+    | '/translations'
   id:
     | '__root__'
     | '/_app'
+    | '/_kit'
+    | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/_app/cache'
+    | '/_app/media'
+    | '/_app/redirects'
+    | '/_app/security'
+    | '/_app/tokens'
+    | '/_app/users'
     | '/_app/'
     | '/_app/entries/$id'
+    | '/_app/menus/$id'
+    | '/_app/settings/languages'
+    | '/_app/translations/$id'
     | '/_app/entries/'
+    | '/_app/menus/'
+    | '/_app/terms/'
+    | '/_app/translations/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  KitRoute: typeof KitRoute
+  AcceptInviteRoute: typeof AcceptInviteRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
 }
@@ -97,6 +277,20 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_kit': {
+      id: '/_kit'
+      path: '/_kit'
+      fullPath: '/_kit'
+      preLoaderRoute: typeof KitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accept-invite': {
+      id: '/accept-invite'
+      path: '/accept-invite'
+      fullPath: '/accept-invite'
+      preLoaderRoute: typeof AcceptInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -120,6 +314,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/cache': {
+      id: '/_app/cache'
+      path: '/cache'
+      fullPath: '/cache'
+      preLoaderRoute: typeof AppCacheRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/media': {
+      id: '/_app/media'
+      path: '/media'
+      fullPath: '/media'
+      preLoaderRoute: typeof AppMediaRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/redirects': {
+      id: '/_app/redirects'
+      path: '/redirects'
+      fullPath: '/redirects'
+      preLoaderRoute: typeof AppRedirectsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/security': {
+      id: '/_app/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof AppSecurityRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tokens': {
+      id: '/_app/tokens'
+      path: '/tokens'
+      fullPath: '/tokens'
+      preLoaderRoute: typeof AppTokensRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/users': {
+      id: '/_app/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof AppUsersRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/entries/': {
       id: '/_app/entries/'
       path: '/entries'
@@ -134,25 +370,93 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEntriesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/menus/': {
+      id: '/_app/menus/'
+      path: '/menus'
+      fullPath: '/menus/'
+      preLoaderRoute: typeof AppMenusIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/menus/$id': {
+      id: '/_app/menus/$id'
+      path: '/menus/$id'
+      fullPath: '/menus/$id'
+      preLoaderRoute: typeof AppMenusIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/languages': {
+      id: '/_app/settings/languages'
+      path: '/settings/languages'
+      fullPath: '/settings/languages'
+      preLoaderRoute: typeof AppSettingsLanguagesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/terms/': {
+      id: '/_app/terms/'
+      path: '/terms'
+      fullPath: '/terms/'
+      preLoaderRoute: typeof AppTermsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/translations/': {
+      id: '/_app/translations/'
+      path: '/translations'
+      fullPath: '/translations/'
+      preLoaderRoute: typeof AppTranslationsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/translations/$id': {
+      id: '/_app/translations/$id'
+      path: '/translations/$id'
+      fullPath: '/translations/$id'
+      preLoaderRoute: typeof AppTranslationsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
+  AppCacheRoute: typeof AppCacheRoute
+  AppMediaRoute: typeof AppMediaRoute
+  AppRedirectsRoute: typeof AppRedirectsRoute
+  AppSecurityRoute: typeof AppSecurityRoute
+  AppTokensRoute: typeof AppTokensRoute
+  AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
+  AppMenusIdRoute: typeof AppMenusIdRoute
+  AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
+  AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
+  AppMenusIndexRoute: typeof AppMenusIndexRoute
+  AppTermsIndexRoute: typeof AppTermsIndexRoute
+  AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppCacheRoute: AppCacheRoute,
+  AppMediaRoute: AppMediaRoute,
+  AppRedirectsRoute: AppRedirectsRoute,
+  AppSecurityRoute: AppSecurityRoute,
+  AppTokensRoute: AppTokensRoute,
+  AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
+  AppMenusIdRoute: AppMenusIdRoute,
+  AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
+  AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
+  AppMenusIndexRoute: AppMenusIndexRoute,
+  AppTermsIndexRoute: AppTermsIndexRoute,
+  AppTranslationsIndexRoute: AppTranslationsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  KitRoute: KitRoute,
+  AcceptInviteRoute: AcceptInviteRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
 }

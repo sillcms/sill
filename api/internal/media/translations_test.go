@@ -82,6 +82,59 @@ func TestMediaTextTranslationsAndFallback(t *testing.T) {
 	}
 }
 
+func TestDefaultLanguageIgnoresStaleTranslationRow(t *testing.T) {
+	pool := testdb.Open(t)
+	key := "2026/12/" + uuid.NewString() + ".png"
+	id := insertTextMedia(t, pool, key, "default alt", "default caption")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id,lang,alt,caption) VALUES ($1,'en','stale alt','stale caption')`, id); err != nil {
+		t.Fatalf("insert stale default-language translation: %v", err)
+	}
+	store := textStore(pool)
+
+	text, err := store.GetText(t.Context(), id, "en")
+	if err != nil {
+		t.Fatalf("GetText default: %v", err)
+	}
+	if text.Alt != "default alt" || text.Caption != "default caption" {
+		t.Fatalf("GetText default = %+v, want media row values", text)
+	}
+	items, err := store.ListLocalized(t.Context(), 10, 0, "en")
+	if err != nil {
+		t.Fatalf("ListLocalized default: %v", err)
+	}
+	if len(items) != 1 || items[0].Alt != "default alt" || items[0].Caption != "default caption" {
+		t.Fatalf("ListLocalized default = %+v, want media row values", items)
+	}
+	texts, err := store.TextsForStorageKeys(t.Context(), []string{key}, "en", true)
+	if err != nil {
+		t.Fatalf("TextsForStorageKeys default: %v", err)
+	}
+	if texts[key].Alt != "default alt" || texts[key].Caption != "default caption" {
+		t.Fatalf("TextsForStorageKeys default = %+v, want media row values", texts[key])
+	}
+}
+
+func TestUpdateTextValidatesOnlyChangedText(t *testing.T) {
+	pool := testdb.Open(t)
+	insertMediaLanguage(t, pool, "de")
+	longAlt := strings.Repeat("a", maxAltRunes+1)
+	id := insertTextMedia(t, pool, "2026/12/"+uuid.NewString()+".png", longAlt, "default caption")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO media_translations (media_id,lang,alt,caption) VALUES ($1,'de',$2,'translation caption')`, id, longAlt); err != nil {
+		t.Fatalf("insert translation: %v", err)
+	}
+	store := textStore(pool)
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+
+	for _, lang := range []string{"", "de"} {
+		if _, err := store.UpdateText(t.Context(), id, lang, Text{Alt: longAlt, Caption: "edited caption " + lang}, editor); err != nil {
+			t.Fatalf("UpdateText lang %q with unchanged long alt: %v", lang, err)
+		}
+	}
+	if _, err := store.UpdateText(t.Context(), id, "", Text{Alt: longAlt + "b", Caption: "edited caption"}, editor); err == nil {
+		t.Fatal("UpdateText accepted a changed over-limit alt")
+	}
+}
+
 type mediaQueryTracer struct {
 	queries int
 }
@@ -122,7 +175,7 @@ func TestTextsForStorageKeysLoadsManyMediaInOneQuery(t *testing.T) {
 	t.Cleanup(traced.Close)
 	store := textStore(traced)
 
-	texts, err := store.TextsForStorageKeys(t.Context(), keys, "de")
+	texts, err := store.TextsForStorageKeys(t.Context(), keys, "de", false)
 	if err != nil {
 		t.Fatalf("TextsForStorageKeys: %v", err)
 	}

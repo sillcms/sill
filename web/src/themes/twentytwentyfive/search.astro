@@ -1,0 +1,49 @@
+---
+import type { Language, SearchResult, SiteSettings } from "../../lib/cms";
+import { entryPath, searchPath } from "../../lib/paths";
+import SearchForm from "./SearchForm.astro";
+import "./archive.css";
+
+interface Props {
+  lang: string;
+  langs: Language[];
+  settings: SiteSettings;
+  query: string;
+  result?: SearchResult | undefined;
+}
+const { lang, langs, settings, query, result } = Astro.props;
+const dateFormat = new Intl.DateTimeFormat(lang, { dateStyle: "long" });
+const hits = result?.ok ? result.hits : [];
+---
+<section class="tt5-list">
+  <header class="tt5-content tt5-list-heading">
+    <h1>{query ? `Matches for “${query}”` : "Look something up"}</h1>
+    <SearchForm action={searchPath(lang, langs)} query={query} />
+  </header>
+  {!query ? (
+    <p class="tt5-content tt5-empty">Type a word or two to look through every published page and post.</p>
+  ) : !result ? null : !result.ok ? (
+    <p class="tt5-content tt5-empty" role="alert">
+      {result.reason === "invalid"
+        ? "Search is limited to 12 words and 200 characters. Shorten the query and try again."
+        : "Search is busy right now. Wait a moment and try again."}
+    </p>
+  ) : hits.length === 0 ? (
+    <p class="tt5-content tt5-empty">Nothing on the site matches those words. Other or fewer words may turn something up.</p>
+  ) : (
+    <ol class="tt5-posts">
+      {hits.map((hit) => {
+        const href = entryPath({ type: hit.type, slug: hit.slug, lang }, langs, settings);
+        return (
+          <li class="tt5-post">
+            <h2 class="tt5-content tt5-post-title"><a href={href}>{hit.title}</a></h2>
+            {hit.excerpt && <p class="tt5-content tt5-post-excerpt">{hit.excerpt}</p>}
+            {hit.published_at && (
+              <p class="tt5-content tt5-post-date"><a href={href}><time datetime={hit.published_at}>{dateFormat.format(new Date(hit.published_at))}</time></a></p>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  )}
+</section>

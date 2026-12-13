@@ -1,0 +1,18 @@
+{
+  "skill": "verify-sill",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Start a stack for this worktree and show me the media library upload still works after my change." },
+    { "kind": "should-trigger", "prompt": "Walk the acceptance checks of the redirects pull request in the admin and keep screenshots as evidence." },
+    { "kind": "should-trigger", "prompt": "Which admin features does this branch touch, and drive their recipes before I open the pull request." },
+    { "kind": "should-trigger", "prompt": "I need a dev database for this worktree so go run ./cmd/server stops writing to the shared cms database." },
+    { "kind": "should-trigger", "prompt": "The Menus screen changed its button labels; update the feature map so the recipe matches the admin again." },
+    { "kind": "should-trigger", "prompt": "Prove that clearing the page cache in the admin makes the next front-door request render again." },
+    { "kind": "should-ignore", "prompt": "Run the 'publish first update' editor journey with the isolated tester agent.", "instead": "ux-acceptance-coordinator" },
+    { "kind": "should-ignore", "prompt": "Add a column sort toggle to the posts table in the admin app.", "instead": "tanstack-admin" },
+    { "kind": "should-ignore", "prompt": "Write the pull request description for the menus copy-to-language branch.", "instead": "writing-prs" },
+    { "kind": "should-ignore", "prompt": "Add an /archive page to the Astro public site that lists posts by month.", "instead": "building-cms-site" },
+    { "kind": "edge", "trigger": false, "prompt": "Check that the public site's new footer renders correctly in Safari-sized mobile and dark mode.", "instead": "browser-verification", "why": "an exploratory rendering check of the public theme has no recipe in the admin feature map" },
+    { "kind": "edge", "trigger": true, "prompt": "A user reports that deleting a menu in Arabic deletes the English one too. Reproduce it on a clean stack.", "why": "reproducing an admin bug on a known baseline is what the stack and the menus recipe are for" },
+    { "kind": "edge", "trigger": false, "prompt": "The api Dockerfile changed; check the compose images still start and serve the admin.", "why": "image changes need the compose images, which verify-sill does not build; scripts/acceptance-stack.sh covers them, and no skill does" }
+  ]
+}

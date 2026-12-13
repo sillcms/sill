@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,24 +45,42 @@ const (
 	bodyLimit    = 1 << 20
 )
 const imageCacheControl = "public, max-age=31536000"
-const imageCacheTTL = 24 * time.Hour
 
-func cacheControlValue(ttl time.Duration) string {
+// imageCacheTTL matches the browser's year. It holds because the bytes at a
+// media storage key never change: an upload always gets a new key.
+const imageCacheTTL = 365 * 24 * time.Hour
+
+// stale-if-error lets a CDN in front keep serving its copy while the front
+// door answers with errors or not at all; without it the CDN goes down with Sill.
+const (
+	pageStaleIfError  = 24 * time.Hour
+	entryStaleIfError = 7 * 24 * time.Hour
+)
+
+func cacheControlValue(ttl, staleIfError time.Duration) string {
 	seconds := int64(ttl / time.Second)
 	if seconds < 1 {
 		seconds = 1
 	}
-	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600", seconds)
+	return fmt.Sprintf("public, s-maxage=%d, stale-while-revalidate=600, stale-if-error=%d", seconds, int64(staleIfError/time.Second))
 }
+
+func isEntryTag(tag string) bool { return strings.HasPrefix(tag, "entry:") }
 
 // RedirectLookup is implemented by redirects.Store.
 type RedirectLookup interface {
 	GetBySourcePath(ctx context.Context, path string) (redirects.Redirect, error)
 }
 
+// RedirectHitRecorder is implemented by redirects.HitCounter. RecordHit must
+// not block, because it runs while the visitor waits.
+type RedirectHitRecorder interface {
+	RecordHit(id uuid.UUID)
+}
+
 // NotFoundRecorder is implemented by redirects.Store.
 type NotFoundRecorder interface {
-	RecordNotFound(ctx context.Context, path string) (redirects.NotFound, error)
+	RecordNotFound(ctx context.Context, hit redirects.NotFoundHit) (redirects.NotFound, error)
 }
 
 type Config struct {
@@ -70,6 +90,7 @@ type Config struct {
 	MCPPublicURL string
 	Cache        Store
 	Redirects    RedirectLookup
+	RedirectHits RedirectHitRecorder
 	NotFound     NotFoundRecorder
 	HTTPClient   *http.Client
 	// OAuthAPITransport, when set, carries OAuth API requests inside this process.
@@ -87,6 +108,25 @@ type Config struct {
 	BotAuthKey        *botauth.Key
 	BotVerifier       *botauth.Verifier
 	MeterProvider     metric.MeterProvider
+	// SiteBehavior is read on every page request, so it must not query the
+	// database.
+	SiteBehavior func(context.Context) (SiteBehavior, error)
+	// CDNTagHeader, when set, repeats a cached page's tags in this response
+	// header so a CDN in front can purge them by tag.
+	CDNTagHeader string
+	// PurgeGate is the purge listener's in-memory barrier for a shared cache.
+	// It must be the gate belonging to Cache; nil leaves the memory driver path unchanged.
+	PurgeGate *PurgeGate
+}
+
+// SiteBehavior is the part of the site settings the front door applies itself.
+type SiteBehavior struct {
+	MaintenanceMode bool
+	// RobotsTxt replaces the renderer's /robots.txt when not empty.
+	RobotsTxt string
+	// Static serves the build in StaticDir instead of the renderer. Without
+	// SiteBehavior, a configured StaticDir is always served.
+	Static bool
 }
 
 type frontDoor struct {
@@ -94,6 +134,7 @@ type frontDoor struct {
 	apiOrigin        *url.URL
 	cache            Store
 	redirects        RedirectLookup
+	redirectHits     RedirectHitRecorder
 	notFound         NotFoundRecorder
 	client           *http.Client
 	oauthClient      *http.Client
@@ -101,18 +142,26 @@ type frontDoor struct {
 	timeout          time.Duration
 	cacheTTL         time.Duration
 	cacheControl     string
+	entryControl     string // cacheControl for entries and their markdown mirrors
+	cdnTagHeader     string
+	cdnTagSep        string
 	now              func() time.Time
 	media            storage.Driver
+	imagePublicBase  string
+	imageRenders     chan struct{}
 	static           *staticFiles
 	group            renderGroup
 	publicAPIRate    int
 	publicAPIOff     bool
 	publicAPILimiter *publicAPIRateLimiter
 	searchLimiter    *publicAPIRateLimiter
+	imageLimiter     *publicAPIRateLimiter
+	beaconLimiter    *publicAPIRateLimiter
 	trustedProxies   []*net.IPNet
 	botAuthKey       *botauth.Key
 	botVerifier      *botauth.Verifier
 	metrics          *frontDoorMetrics
+	siteBehavior     func(context.Context) (SiteBehavior, error)
 }
 
 // NewApp builds the public Fiber front door. It deliberately has no admin or
@@ -154,6 +203,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	cache := cfg.Cache
 	if cache == nil {
 		cache = OffStore{}
+	}
+	if cfg.PurgeGate != nil {
+		cache = &generationGuardStore{Store: cache, gate: cfg.PurgeGate}
 	}
 	client := &http.Client{}
 	if cfg.HTTPClient != nil {
@@ -201,15 +253,20 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		return nil, err
 	}
 	door := &frontDoor{
-		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, notFound: notFound,
+		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil,
-		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL),
-		now: now, media: cfg.Media, static: static,
+		timeout: timeout, cacheTTL: cacheTTL, cacheControl: cacheControlValue(cacheTTL, pageStaleIfError),
+		entryControl: cacheControlValue(cacheTTL, entryStaleIfError),
+		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader),
+		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
+		imageRenders: make(chan struct{}, imageRenderConcurrency), static: static,
 		publicAPIRate: publicAPIRate, publicAPIOff: cfg.PublicAPIOff,
 		publicAPILimiter: newPublicAPIRateLimiter(publicAPIRate, now), trustedProxies: trustedProxies,
 		searchLimiter: newPublicAPIRateLimiter(publicAPISearchRate, now),
+		imageLimiter:  newPublicAPIRateLimiter(imageRenderRate, now),
+		beaconLimiter: newPublicAPIRateLimiter(notFoundBeaconRate, now),
 		botAuthKey:    cfg.BotAuthKey, botVerifier: botVerifier,
-		metrics: metrics,
+		metrics: metrics, siteBehavior: cfg.SiteBehavior,
 	}
 	app := fiber.New(fiber.Config{
 		Immutable:    true,
@@ -219,6 +276,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		IdleTimeout:  idleTimeout,
 		BodyLimit:    bodyLimit,
 	})
+	server := app.Server()
+	server.Handler = privateBoundary(server.Handler, cfg.CDNTagHeader)
+	server.ErrorHandler = privateErrorBoundary(server.ErrorHandler, cfg.CDNTagHeader)
+	app.Use(markPreview)
 	app.Use(recoverMiddleware())
 	if cfg.LogRequests {
 		app.Use(logging.RequestLogger())
@@ -230,10 +291,10 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		door.verifyBot(c)
 		return c.Next()
 	})
-	if door.apiDiscoveryEnabled() {
+	if !door.publicAPIOff {
 		app.Use(func(c fiber.Ctx) error {
 			err := c.Next()
-			if c.Path() == "/" && (c.Method() == http.MethodGet || c.Method() == http.MethodHead) {
+			if c.Path() == "/" && (c.Method() == http.MethodGet || c.Method() == http.MethodHead) && door.apiDiscoveryEnabled(c) {
 				addAPICatalogLink(c)
 			}
 			return err
@@ -241,7 +302,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.All(apiCatalogPath, door.serveAPICatalog)
 		app.All(openAPIDiscoveryPath, door.serveOpenAPI)
 	}
-	ard := adaptor.HTTPHandler(mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	ard := door.byAPIDiscovery(func(on bool) http.Handler {
+		return mcpserver.NewARDHandler(cfg.MCPPublicURL, cfg.SiteURL, on)
+	})
 	app.Get("/.well-known/ard.json", ard)
 	app.Head("/.well-known/ard.json", ard)
 	if cfg.MCPPublicURL != "" {
@@ -251,7 +314,9 @@ func NewApp(cfg Config) (*fiber.App, error) {
 			app.Head(path, mcpDiscovery)
 		}
 	}
-	agentCatalog := adaptor.HTTPHandler(mcpserver.NewAgentCatalogHandler(cfg.MCPPublicURL, cfg.SiteURL, door.apiDiscoveryEnabled()))
+	agentCatalog := door.byAPIDiscovery(func(on bool) http.Handler {
+		return mcpserver.NewAgentCatalogHandler(cfg.MCPPublicURL, cfg.SiteURL, on)
+	})
 	for _, path := range []string{"/.well-known/agent.json", "/.well-known/agent-skills/index.json", "/.well-known/agent-skills/gocms-content/SKILL.md"} {
 		app.Get(path, agentCatalog)
 		app.Head(path, agentCatalog)
@@ -259,6 +324,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/oauth/authorize", "/oauth/token"} {
 		app.All(path, door.handleOAuthAPI)
 	}
+	app.Post(notFoundBeaconPath, door.handleNotFoundBeacon)
 	app.All(publicAPIPrefix, door.handlePublicAPI)
 	app.All(publicAPIPrefix+"/*", door.handlePublicAPI)
 	if cfg.Media != nil {
@@ -266,6 +332,8 @@ func NewApp(cfg Config) (*fiber.App, error) {
 		app.Head("/media/*", door.serveMedia)
 	}
 	app.Get("/readyz", health.Ready(cfg.ReadyCheck))
+	app.Get("/preview/:token", door.servePreview)
+	app.Head("/preview/:token", door.servePreview)
 	app.Use(func(c fiber.Ctx) error {
 		// Fiber replays Use handlers for a request the server refused while
 		// reading it, with the error status already set; that request must not
@@ -307,12 +375,39 @@ func (d *frontDoor) serveBotDirectory(c fiber.Ctx, head bool) error {
 	return c.Send(body)
 }
 
+func (d *frontDoor) serveRobots(c fiber.Ctx, body string, head bool) error {
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	// Saving the site settings publishes the site tag.
+	d.setCDNTags(c, []string{"site"})
+	if head {
+		return c.Status(fiber.StatusOK).Send(nil)
+	}
+	return c.SendString(body)
+}
+
+// serveMaintenance answers 503 with Retry-After so crawlers keep the pages
+// indexed, and no-store so no cache in front keeps the notice after it ends.
+func serveMaintenance(c fiber.Ctx, head bool) error {
+	c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderRetryAfter, "3600")
+	c.Status(fiber.StatusServiceUnavailable)
+	if head {
+		return c.Send(nil)
+	}
+	return c.SendString("This site is down for maintenance. Please try again later.\n")
+}
+
 func (d *frontDoor) serveMedia(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	key := c.Params("*")
 	// Browser uploads land under pending/ before they are checked.
-	if strings.HasPrefix(key, "pending/") {
+	if hasPendingSegment(key) {
 		return c.SendStatus(fiber.StatusNotFound)
+	}
+	if tag := mediaTag("/media/" + key); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	if public, ok := d.media.(mediaPublicURLer); ok {
 		if target := public.PublicURL(key); target != "" {
@@ -375,6 +470,17 @@ type mediaPublicURLer interface {
 	PublicURL(key string) string
 }
 
+// publicMediaBase is the URL every public media object URL starts with, or ""
+// when media has no public origin.
+func publicMediaBase(driver storage.Driver) string {
+	public, ok := driver.(mediaPublicURLer)
+	if !ok {
+		return ""
+	}
+	const probe = "probe"
+	return strings.TrimSuffix(public.PublicURL(probe), probe)
+}
+
 type mediaStream struct {
 	reader *bufio.Reader
 	closer io.Closer
@@ -394,25 +500,74 @@ func mediaNotModified(c fiber.Ctx, etag string, lastModified time.Time) bool {
 	return err == nil && !lastModified.Truncate(time.Second).After(since)
 }
 
+// staticMode reports whether the site is in static mode, built or not. The
+// public API, API discovery and previews are off in static mode.
+func (d *frontDoor) staticMode(c fiber.Ctx) bool {
+	if d.static == nil {
+		return false
+	}
+	if d.siteBehavior == nil {
+		return true
+	}
+	b, err := d.siteBehavior(requestContext(c))
+	return err != nil || b.Static
+}
+
+// servesStatic reports whether the static build answers a page request rather
+// than the renderer. Until the first build exists the renderer keeps serving
+// pages, so switching a running site to static does not take it down.
+func (d *frontDoor) servesStatic(c fiber.Ctx) bool {
+	return d.staticMode(c) && d.static.built()
+}
+
+// staticOff answers a request for a feature that is off in static mode, as
+// the static build would; before the first build it is a plain 404, so the
+// request never reaches the renderer.
+func (d *frontDoor) staticOff(c fiber.Ctx) error {
+	if d.static.built() {
+		return d.handle(c)
+	}
+	return c.SendStatus(fiber.StatusNotFound)
+}
+
 func (d *frontDoor) handle(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
 	method := c.Method()
 	if (method == http.MethodGet || method == http.MethodHead) && c.Path() == botauth.DirectoryPath {
 		return d.serveBotDirectory(c, method == http.MethodHead)
 	}
-	if d.static != nil {
+	if d.siteBehavior != nil {
+		// A failed read serves the site as usual rather than taking it down.
+		if b, err := d.siteBehavior(requestContext(c)); err == nil {
+			isRobots := c.Path() == "/robots.txt"
+			if isRobots && b.RobotsTxt != "" && (method == http.MethodGet || method == http.MethodHead) {
+				return d.serveRobots(c, b.RobotsTxt, method == http.MethodHead)
+			}
+			if b.MaintenanceMode && !isRobots {
+				return serveMaintenance(c, method == http.MethodHead)
+			}
+		}
+	}
+	if d.servesStatic(c) {
 		path := c.Path()
 		if d.redirects != nil {
 			redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
 			if err == nil {
-				return writeRedirect(c, redirect)
+				return d.serveRedirect(c, redirect)
 			}
 		}
 		if method != http.MethodGet && method != http.MethodHead {
 			c.Set(fiber.HeaderAllow, "GET, HEAD")
 			return c.SendStatus(fiber.StatusMethodNotAllowed)
 		}
+		// Static files have no content tags; their address tags let an address
+		// purge reach them, while every content publish still purges site.
+		d.setCDNTags(c, append([]string{"site"}, addressTags(path, path)...))
 		return d.static.serve(c, path, method == http.MethodHead, d.notFound)
+	}
+	if otherImagePath(string(c.Request().URI().PathOriginal())) {
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusNotFound).SendString("Not found\n")
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		resp, err := d.fetch(c, method)
@@ -431,7 +586,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if d.redirects != nil {
 		redirect, err := d.redirects.GetBySourcePath(requestContext(c), path)
 		if err == nil {
-			return writeRedirect(c, redirect)
+			return d.serveRedirect(c, redirect)
 		}
 	}
 	if isSearchPagePath(path) && len(c.Request().URI().QueryString()) > 0 {
@@ -466,6 +621,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 		if err != nil || resp == nil {
 			return badGateway(c)
 		}
+		d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 		return writeOriginResponse(c, resp, method == http.MethodHead)
 	}
 
@@ -511,13 +667,14 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	}
 	if resp.status == http.StatusNotFound && d.notFound != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_, _ = d.notFound.RecordNotFound(ctx, path)
+		_, _ = d.notFound.RecordNotFound(ctx, notFoundHit(c, path))
 		cancel()
 	}
 
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
+		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
 	// A tagged permanent redirect (a configured home's own address) is cached and
@@ -525,14 +682,35 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		entry.Tags = append(entry.Tags, addressTags(path, cacheKey)...)
+		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
+	d.setCDNTags(c, parseTags(resp.header.Get("X-Cache-Tags")))
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
+// otherImagePath reports a raw path the renderer could route to its image
+// endpoint although the front door does not see /_image/: Astro decodes a
+// path until it stops changing, so an escaped percent sign can hide the name.
+// Site paths never need one.
+func otherImagePath(raw string) bool {
+	if strings.Contains(raw, "%25") {
+		return true
+	}
+	decoded := raw
+	for range 10 {
+		next, err := url.PathUnescape(decoded)
+		if err != nil || next == decoded {
+			break
+		}
+		decoded = next
+	}
+	return strings.HasPrefix(decoded, "/_image") && decoded != "/_image/"
+}
+
 func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
-	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()))
+	query, ok := canonicalImageQuery(string(c.Request().URI().QueryString()), d.imagePublicBase)
 	if !ok {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		return c.Status(fiber.StatusBadRequest).SendString("Bad request\n")
@@ -544,14 +722,36 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		logging.SetCacheStatus(c, "hit")
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
 	}
+	if decision := d.imageLimiter.allow(ClientKey(c, d.trustedProxies)); !decision.allowed {
+		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(max(int(math.Ceil(decision.retryAfter.Seconds())), 1)))
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusTooManyRequests).SendString("Too many requests\n")
+	}
 	logging.SetCacheStatus(c, "miss")
 	upstreamMethod := method
 	if method == http.MethodHead {
 		upstreamMethod = http.MethodGet
 	}
 	resp, err := d.group.Do(http.MethodGet+" "+key, func() (*originResponse, error) {
+		// Waiting for a slot takes at most half the timeout, so a request that
+		// gets one still has time for the render itself.
+		wait := time.NewTimer(d.timeout / 2)
+		defer wait.Stop()
+		select {
+		case d.imageRenders <- struct{}{}:
+		case <-wait.C:
+			return nil, errImageRendersBusy
+		case <-requestContext(c).Done():
+			return nil, requestContext(c).Err()
+		}
+		defer func() { <-d.imageRenders }()
 		return d.fetch(c, upstreamMethod)
 	})
+	if errors.Is(err, errImageRendersBusy) {
+		c.Set(fiber.HeaderRetryAfter, "1")
+		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
+		return c.Status(fiber.StatusServiceUnavailable).SendString("Busy\n")
+	}
 	if err != nil || resp == nil {
 		return badGateway(c)
 	}
@@ -564,59 +764,105 @@ func (d *frontDoor) handleImage(c fiber.Ctx, method string) error {
 		if tag := mediaTag(c.Query("href")); tag != "" {
 			entry.Tags = append(entry.Tags, tag)
 		}
-		_ = d.cache.Set(requestContext(c), key, entry)
+		d.store(c, key, entry)
 		return d.writeImageEntry(c, entry, method == http.MethodHead)
+	}
+	if tag := mediaTag(c.Query("href")); tag != "" {
+		d.setCDNTags(c, []string{tag})
 	}
 	return writeOriginResponse(c, resp, method == http.MethodHead)
 }
 
-// Each transform costs the renderer a decode and resize, so only the
-// parameters Astro's <Image> and <Picture> emit are passed on, with bounded
-// values. Widths are a range, not a fixed list: the constrained layout adds an
-// image's own width and twice it to the srcset, and media uploads may be
-// 12000 px on a side.
-const maxImageDimension = 24000
+// Each transform costs the renderer a full decode of the original, so only
+// the exact URLs the site's images use are passed on: one of the srcset
+// widths in web/src/lib/media.ts, as WebP at quality 85. That leaves a fixed
+// set of copies per image for the cache to hold.
+var imageWidths = []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"}
 
-var imageFormats = map[string]bool{"avif": true, "webp": true, "png": true, "jpeg": true}
-var imageQualities = map[string]bool{"low": true, "mid": true, "high": true, "max": true}
+const (
+	imageFormat  = "webp"
+	imageQuality = "85"
+	// imageRenderRate is the per-client budget, per minute, for image copies
+	// the cache does not hold yet.
+	imageRenderRate = 120
+	// imageRenderConcurrency caps the copies the renderer makes at once, since
+	// each decodes a whole original.
+	imageRenderConcurrency = 4
+)
+
+var errImageRendersBusy = errors.New("image renders busy")
+
+// ImagePaths returns the /_image/ path of every resized copy the site can link
+// for the media file at href, a /media/ path or a public media object URL,
+// written as web/src/lib/image-service.ts writes them: Astro orders the query
+// href, w, q, f, and a CDN caches each spelling separately.
+func ImagePaths(href string) []string {
+	href = url.QueryEscape(href)
+	paths := make([]string, len(imageWidths))
+	for i, w := range imageWidths {
+		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	}
+	return paths
+}
 
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
 // sorted order, so the same transform always has one cache key.
-func canonicalImageQuery(raw string) (string, bool) {
+func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values.Get("href")) == 0 {
+	if err != nil || len(values) != 4 {
 		return "", false
 	}
-	for name, list := range values {
+	for _, list := range values {
 		if len(list) != 1 {
 			return "", false
 		}
-		value := list[0]
-		switch name {
-		case "href":
-		case "w", "h":
-			if !imageNumber(value, maxImageDimension) {
-				return "", false
-			}
-		case "q":
-			if !imageQualities[value] && !imageNumber(value, 100) {
-				return "", false
-			}
-		case "f":
-			if !imageFormats[value] {
-				return "", false
-			}
-		default:
-			return "", false
-		}
+	}
+	if !imageHref(values.Get("href"), publicBase) || !slices.Contains(imageWidths, values.Get("w")) ||
+		values.Get("f") != imageFormat || values.Get("q") != imageQuality {
+		return "", false
 	}
 	return values.Encode(), true
 }
 
-// imageNumber accepts a decimal 1..max written without leading zeros.
-func imageNumber(value string, max int) bool {
-	n, err := strconv.Atoi(value)
-	return err == nil && n >= 1 && n <= max && strconv.Itoa(n) == value
+// imageHref accepts only an uploaded media file, written the one way the
+// site writes it: a /media/.../<uuid>.<ext> path, which the renderer reads
+// from its own media origin, or a URL under the public media origin. Any other
+// spelling of the same file is refused, so each copy has one cache key and
+// the renderer is never asked to fetch from anywhere else.
+func imageHref(href, publicBase string) bool {
+	u, err := url.Parse(href)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		u.RawPath != "" || u.String() != href || strings.ContainsAny(href, "\\\x00") {
+		return false
+	}
+	// The file name must be the id exactly as storage writes it: uuid.Parse
+	// also takes upper case and other uuid forms.
+	name := pathpkg.Base(u.Path)
+	ext := pathpkg.Ext(name)
+	if pathpkg.Clean(u.Path) != u.Path || ext != strings.ToLower(ext) || mediaTag(href) != "media:"+strings.TrimSuffix(name, ext) {
+		return false
+	}
+	if u.Scheme == "" && u.Host == "" {
+		return strings.HasPrefix(u.Path, "/media/") && !hasPendingSegment(u.Path)
+	}
+	defaultPort := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	// Pending uploads can still be rewritten through their signed URL, so their
+	// bytes must never be cached for an image's year.
+	return publicBase != "" && strings.HasPrefix(href, publicBase) && defaultPort != "" &&
+		u.Host == strings.ToLower(u.Host) && u.Port() != defaultPort &&
+		!hasPendingSegment(strings.TrimPrefix(href, publicBase))
+}
+
+// hasPendingSegment reports whether any segment of path is "pending" in any
+// case, as the site's mediaHref checks: a store or gateway that folds case
+// would otherwise serve a pending upload under another spelling.
+func hasPendingSegment(path string) bool {
+	for segment := range strings.SplitSeq(path, "/") {
+		if strings.EqualFold(segment, "pending") {
+			return true
+		}
+	}
+	return false
 }
 
 // mediaTag returns media:<id> for an href whose file name is <id>.<ext>, as
@@ -646,6 +892,14 @@ func requestContext(c fiber.Ctx) context.Context {
 
 func fresh(entry Entry, now time.Time) bool {
 	return !entry.Purged && now.Before(entry.ExpiresAt)
+}
+
+func (d *frontDoor) serveRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
+	if d.redirectHits != nil {
+		d.redirectHits.RecordHit(redirect.ID)
+	}
+	d.setCDNTags(c, []string{"redirects"})
+	return writeRedirect(c, redirect)
 }
 
 func writeRedirect(c fiber.Ctx, redirect redirects.Redirect) error {
@@ -679,7 +933,12 @@ func (d *frontDoor) entryFromResponse(resp *originResponse) Entry {
 
 func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
-	c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	if slices.ContainsFunc(entry.Tags, isEntryTag) {
+		c.Set(fiber.HeaderCacheControl, d.entryControl)
+	} else {
+		c.Set(fiber.HeaderCacheControl, d.cacheControl)
+	}
+	d.setCDNTags(c, entry.Tags)
 	if entry.Status != 0 {
 		return c.SendStatus(entry.Status)
 	}
@@ -697,6 +956,7 @@ func (d *frontDoor) writeEntry(c fiber.Ctx, entry Entry, head bool) error {
 func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 	copyHeaders(c, entry.Header)
 	c.Set(fiber.HeaderCacheControl, imageCacheControl)
+	d.setCDNTags(c, entry.Tags)
 	c.Set(fiber.HeaderETag, entry.ETag)
 	if matchesETag(c.Get(fiber.HeaderIfNoneMatch), entry.ETag) {
 		c.Response().Header.Del(fiber.HeaderContentLength)
@@ -706,6 +966,36 @@ func (d *frontDoor) writeImageEntry(c fiber.Ctx, entry Entry, head bool) error {
 		return c.Status(fiber.StatusOK).Send(nil)
 	}
 	return c.Status(fiber.StatusOK).Send(entry.Body)
+}
+
+// cdnTagBudget keeps the tag header well under the 16 KiB that Cloudflare and
+// Fastly index; past it they drop the remaining tags without an error.
+const cdnTagBudget = 4096
+
+// CDNFallbackTag stands in for a tag list over cdnTagBudget. The cdn publisher
+// purges it on every publish, so such a page is purged too often, never too little.
+const CDNFallbackTag = "every-publish"
+
+// setCDNTags lets a CDN in front file the response under the tags a publish
+// purges, so it never keeps a copy the CMS cannot purge.
+func (d *frontDoor) setCDNTags(c fiber.Ctx, tags []string) {
+	if d.cdnTagHeader == "" || len(tags) == 0 {
+		return
+	}
+	value := strings.Join(tags, d.cdnTagSep)
+	if len(value) > cdnTagBudget {
+		value = CDNFallbackTag
+	}
+	c.Set(d.cdnTagHeader, value)
+}
+
+// cdnTagSeparator joins tags the way the named header expects: Fastly's
+// Surrogate-Key is space-separated, Cache-Tag and Edge-Cache-Tag use commas.
+func cdnTagSeparator(header string) string {
+	if strings.EqualFold(header, "Surrogate-Key") {
+		return " "
+	}
+	return ","
 }
 
 func writeOriginResponse(c fiber.Ctx, resp *originResponse, head bool) error {

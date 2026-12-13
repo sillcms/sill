@@ -12,11 +12,14 @@ export type Entry = {
   title: string;
   body: PTBlock[];
   seo: Seo;
+  excerpt?: string;
+  cover?: Cover | null;
   published_at?: string;
   updated_at: string;
   translations?: TranslationRef[];
   terms?: EntryTerm[];
 };
+export type Cover = { id: string; url: string; mime: string; width?: number; height?: number; alt: string; blurhash?: string; dominant_color?: string; focal_x?: number; focal_y?: number };
 export type SearchHit = {
   type: "post" | "page";
   slug: string;
@@ -29,7 +32,7 @@ export type SearchHit = {
 export type SearchResult = { ok: true; hits: SearchHit[] } | { ok: false; reason: "invalid" | "busy" };
 export type TranslationRef = { lang: string; slug: string; url?: string };
 export type Taxonomy = "category" | "tag";
-export type TermSeo = { title?: string; description?: string };
+export type TermSeo = { title?: string; description?: string; robots?: string };
 export type Term = {
   id: string;
   taxonomy: Taxonomy;
@@ -41,7 +44,7 @@ export type Term = {
   translation_group: string;
   count?: number;
 };
-export type TermTranslation = { id: string; lang: string; slug: string; count?: number };
+export type TermTranslation = { id: string; lang: string; slug: string; count?: number; robots?: string };
 export type EntryTerm = Pick<Term, "id" | "taxonomy" | "slug" | "name">;
 // The archive's term carries its own published-entry count, as each translation does.
 export type TermArchive = { term: Term; entries: Entry[]; translations: TermTranslation[] };
@@ -61,9 +64,12 @@ export type PTBlock = {
   _key?: string;
   src?: string;
   alt?: string;
+  decorative?: boolean;
   caption?: string;
   width?: number;
   height?: number;
+  blurhash?: string;
+  dominant_color?: string;
   style?: string;
   listItem?: "bullet" | "number";
   level?: number;
@@ -104,21 +110,21 @@ export const languages = async () => (await get<{ data: Language[] }>("/language
 
 type EntriesPage = { data: Entry[]; next_cursor: string | null; counts: Record<string, number> };
 
-const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string) =>
+const entriesPageRaw = async (lang: string, type: string, limit: number, cursor?: string, resolveMedia = false) =>
   await get<EntriesPage>(
-    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}`,
+    `/entries?lang=${esc(lang)}&type=${esc(type)}&limit=${limit}${cursor ? `&cursor=${esc(cursor)}` : ""}${resolveMedia ? "&resolve_media=true" : ""}`,
   );
 
 // The public API is keyset-paged. The site's numbered pages keep their offsets
 // by reading forward only as far as the page they render.
 const keysetLimit = (needed: number, fetched: number) => Math.min(100, needed - fetched);
 
-async function entriesThrough(lang: string, type: string, needed: number): Promise<EntriesPage> {
+async function entriesThrough(lang: string, type: string, needed: number, resolveMedia = false): Promise<EntriesPage> {
   const data: Entry[] = [];
   let counts: Record<string, number> = {};
   let cursor: string | undefined;
   do {
-    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor);
+    const page = await entriesPageRaw(lang, type, keysetLimit(needed, data.length), cursor, resolveMedia);
     data.push(...page.data);
     counts = page.counts;
     cursor = page.next_cursor ?? undefined;
@@ -128,11 +134,14 @@ async function entriesThrough(lang: string, type: string, needed: number): Promi
 
 const newestFirst = (a: Entry, b: Entry) => (b.published_at ?? "").localeCompare(a.published_at ?? "") || b.id.localeCompare(a.id);
 
-export const entries = async (lang = "", type = "") => {
-  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY)).data;
+// With resolveMedia, body images carry the media library's text and
+// placeholders, as on the single-entry route; static entry pages need them.
+export const entries = async (lang = "", type = "", { resolveMedia = false } = {}) => {
+  if (lang) return (await entriesThrough(lang, type, Number.POSITIVE_INFINITY, resolveMedia)).data;
   const langs = await languages();
-  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY)));
-  return lists.flatMap((list) => list.data).sort(newestFirst);
+  const lists = await Promise.all(langs.map((language) => entriesThrough(language.code, type, Number.POSITIVE_INFINITY, resolveMedia)));
+  // A language's list can borrow default-language entries; each entry counts once, under its own language.
+  return lists.flatMap((list, index) => list.data.filter((entry) => entry.lang === langs[index]?.code)).sort(newestFirst);
 };
 
 // One numbered page of published entries plus the published count per language.
@@ -214,18 +223,44 @@ export async function publishedEntry(
   return result ? { entry: result.data, translations: result.data.translations ?? [], terms: result.data.terms ?? [] } : null;
 }
 
+export type PreviewResult =
+  | { state: "ok"; entry: Entry; translations: TranslationRef[]; terms: EntryTerm[] }
+  | { state: "expired" }
+  | { state: "not-found" };
+
+// Resolves a share link's token into the entry's working copy. The API counts
+// each call as one open. The token goes in the body so request logs never hold it.
+export async function previewEntry(token: string, fetcher: typeof fetch = fetch): Promise<PreviewResult> {
+  const res = await fetcher(`${publicAPIBase}/preview`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  if (res.status === 410) return { state: "expired" };
+  if (res.status === 404) return { state: "not-found" };
+  if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
+  const { data } = (await res.json()) as { data: Entry };
+  return { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] };
+}
+
 export type HomeRef = { type: "post" | "page"; slug: string };
-export type LanguageSettings = { site_name?: string; tagline?: string; home?: HomeRef };
+export type LanguageSettings = { site_name?: string; tagline?: string; description?: string; home?: HomeRef };
+export type SeoTypeDefaults = { title?: string; description?: string; noindex?: boolean };
 export type TermSeoTemplates = {
   title?: string;
   description?: string;
-  category?: { title?: string; description?: string };
-  tag?: { title?: string; description?: string };
+  category?: SeoTypeDefaults;
+  tag?: SeoTypeDefaults;
+  post?: SeoTypeDefaults;
+  page?: SeoTypeDefaults;
 };
+export type LanguageFallback = { post: "hide" | "default"; page: "hide" | "default" };
 export type SiteSettings = {
   google_site_verification?: string;
   bing_site_verification?: string;
   seo_templates?: TermSeoTemplates;
+  default_share_image?: string;
+  language_fallback?: LanguageFallback;
   languages: Record<string, LanguageSettings>;
 };
 

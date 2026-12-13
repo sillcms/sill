@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +29,10 @@ type StaticPublisher struct {
 	BuildCmd  string
 	Timeout   time.Duration
 	APIURL    string
+	// Active reports whether the site is in static mode; when it is set and
+	// reports false, a publish builds nothing, so live mode never waits for a
+	// build.
+	Active func(context.Context) (bool, error)
 }
 
 func (p *StaticPublisher) buildTimeout() time.Duration {
@@ -38,7 +42,25 @@ func (p *StaticPublisher) buildTimeout() time.Duration {
 	return p.Timeout
 }
 
-func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
+func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	if event.PathsOnly() {
+		return nil
+	}
+	if p.Active != nil {
+		var active bool
+		var err error
+		if event.static != nil {
+			active, err = event.static.active, event.static.err
+		} else {
+			active, err = p.Active(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("static build: read render mode: %w", err)
+		}
+		if !active {
+			return nil
+		}
+	}
 	if p.Pool == nil {
 		return errors.New("static build: database pool is not configured")
 	}
@@ -73,6 +95,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	name := time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + id
 	buildDir := filepath.Join(buildsDir, name)
 
+	imageCache := filepath.Join(outputDir, "astro-cache")
 	buildCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(buildCtx, "sh", "-c", buildCmd)
@@ -81,6 +104,9 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 		"OUTPUT":        "static",
 		"CMS_API_URL":   apiURL,
 		"ASTRO_OUT_DIR": buildDir,
+		// Outside builds/, so the images Astro converted for one build are
+		// reused by the next instead of encoded again.
+		"ASTRO_CACHE_DIR": imageCache,
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -96,23 +122,30 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	output := &staticTailBuffer{limit: 64 << 10}
-	cmd.Stdout = output
-	cmd.Stderr = output
+	progress := &buildProgress{}
+	// One writer for both streams, so exec writes from one goroutine.
+	cmd.Stdout = progress
+	cmd.Stderr = progress
 
 	runErr := cmd.Run()
+	progress.finish()
 	if runErr == nil {
 		runErr = checkStaticBuildOutput(buildDir)
 	}
 	if runErr != nil {
 		removeErr := os.RemoveAll(buildDir)
-		buildOutput := output.String()
-		base := staticBuildFailure(runErr, buildCtx.Err(), timeout, buildOutput)
+		base := staticBuildFailure(runErr, buildCtx.Err(), timeout)
 		if removeErr != nil {
-			return errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
+			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))
 		}
-		return base
+		event.report.setPages(nil, &progress.done)
+		return &BuildError{
+			TimedOut: errors.Is(buildCtx.Err(), context.DeadlineExceeded),
+			Page:     progress.failedPage(),
+			err:      base,
+		}
 	}
+	event.report.setPages(&progress.done, &progress.done)
 
 	current := filepath.Join(outputDir, "current")
 	tmpLink := filepath.Join(outputDir, ".current-"+id)
@@ -130,7 +163,33 @@ func (p *StaticPublisher) Publish(ctx context.Context, _ PublishEvent) error {
 	if err := pruneStaticBuilds(buildsDir, 3); err != nil {
 		slog.Warn("prune static builds", "err", err)
 	}
+	if err := pruneImageCache(filepath.Join(imageCache, "assets"), filepath.Join(buildDir, "_astro")); err != nil {
+		slog.Warn("prune static image cache", "err", err)
+	}
 	return nil
+}
+
+// pruneImageCache removes converted images the latest build no longer uses,
+// such as copies of deleted media. Astro names a cached copy, and its .json
+// metadata, after the file it writes to _astro/.
+func pruneImageCache(cacheDir, assetsDir string) error {
+	entries, err := os.ReadDir(cacheDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".json")
+		if _, err := os.Stat(filepath.Join(assetsDir, name)); errors.Is(err, fs.ErrNotExist) {
+			if err := os.RemoveAll(filepath.Join(cacheDir, entry.Name())); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // The build runs third-party npm code, so it gets an allow-list of exact names
@@ -140,7 +199,7 @@ var buildEnvNames = map[string]bool{
 	"PATH": true, "HOME": true, "TMPDIR": true, "LANG": true, "TZ": true,
 	"NODE_ENV": true, "NODE_EXTRA_CA_CERTS": true, "BUN_INSTALL": true, "ASTRO_TELEMETRY_DISABLED": true,
 	"CMS_API_URL": true, "ASTRO_OUT_DIR": true,
-	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true,
+	"CMS_MEDIA_URL": true, "MEDIA_PUBLIC_URL": true, "MEDIA_S3_PREFIX": true,
 	"SITE_URL": true, "SITE_NAME": true, "SITE_DESCRIPTION": true, "SITE_LOGO_URL": true,
 	"SITE_NOINDEX": true, "SITE_THEME": true, "SITE_TWITTER": true,
 	"SITE_AI_SEARCH": true, "SITE_AI_INPUT": true, "SITE_AI_TRAIN": true,
@@ -175,18 +234,11 @@ func checkStaticBuildOutput(dir string) error {
 	return nil
 }
 
-func staticBuildFailure(runErr, ctxErr error, timeout time.Duration, output string) error {
-	output = strings.TrimSpace(output)
-	var prefix string
+func staticBuildFailure(runErr, ctxErr error, timeout time.Duration) error {
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
-		prefix = fmt.Sprintf("static build timed out after %s: %v", timeout, runErr)
-	} else {
-		prefix = fmt.Sprintf("static build failed: %v", runErr)
+		return fmt.Errorf("static build timed out after %s: %w", timeout, runErr)
 	}
-	if output == "" {
-		return errors.New(prefix)
-	}
-	return fmt.Errorf("%s\n%s", prefix, output)
+	return fmt.Errorf("static build failed: %w", runErr)
 }
 
 func pruneStaticBuilds(buildsDir string, keep int) error {
@@ -221,30 +273,8 @@ func staticEnvWith(base []string, values map[string]string) []string {
 			out = append(out, item)
 		}
 	}
-	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR"} {
+	for _, key := range []string{"OUTPUT", "CMS_API_URL", "ASTRO_OUT_DIR", "ASTRO_CACHE_DIR"} {
 		out = append(out, key+"="+values[key])
 	}
 	return out
-}
-
-type staticTailBuffer struct {
-	limit int
-	mu    sync.Mutex
-	data  []byte
-}
-
-func (b *staticTailBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.data = append(b.data, p...)
-	if len(b.data) > b.limit {
-		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
-	}
-	return len(p), nil
-}
-
-func (b *staticTailBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return string(b.data)
 }

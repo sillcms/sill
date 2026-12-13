@@ -1,6 +1,10 @@
 ---
 name: browser-verification
-description: Exercise the CMS's public site or admin app in a real browser, inspect rendered and accessible state, verify interactions and capture screenshots. Use for rendered, user-facing verification and evidence. Do not use as a substitute for an automated test when a regression test is the requested deliverable.
+description: >-
+  Exercise the CMS's public site or admin app in a real browser, inspect rendered and accessible
+  state, verify interactions and capture screenshots. Use for rendered, user-facing verification and
+  evidence. Do NOT use for black-box editor journeys run by a separate tester
+  (ux-acceptance-coordinator) or as a substitute for a deterministic regression test (triaging-bugs).
 ---
 
 # Verify in a browser

@@ -8,9 +8,10 @@ COPY . .
 # Image resizing is allowed only for media hosts fixed at build time.
 ARG CMS_MEDIA_URL
 ARG MEDIA_PUBLIC_URL
+ARG MEDIA_S3_PREFIX
 # astro.config.mjs reads SITE_URL at build time for the canonical site address.
 ARG SITE_URL
-ENV OUTPUT=server CMS_MEDIA_URL=$CMS_MEDIA_URL MEDIA_PUBLIC_URL=$MEDIA_PUBLIC_URL SITE_URL=$SITE_URL
+ENV OUTPUT=server CMS_MEDIA_URL=$CMS_MEDIA_URL MEDIA_PUBLIC_URL=$MEDIA_PUBLIC_URL MEDIA_S3_PREFIX=$MEDIA_S3_PREFIX SITE_URL=$SITE_URL
 RUN bun run build
 
 FROM oven/bun:1.4@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS deps

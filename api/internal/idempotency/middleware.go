@@ -1,7 +1,6 @@
 package idempotency
 
 import (
-	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"strings"
@@ -31,7 +30,7 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		if !ok {
 			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
-		bodyHash := sha256.Sum256(c.Body())
+		bodyHash := requestBodyHash(c.Body(), c.Get(fiber.HeaderContentType))
 		claim, err := store.Begin(c.Context(), u.ID, c.Method(), c.Path(), key, bodyHash[:])
 		if errors.Is(err, ErrBodyMismatch) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "Idempotency-Key was already used with a different request body")
@@ -48,6 +47,9 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		if !claim.Owned {
 			if claim.Stored.ContentType != "" {
 				c.Set(fiber.HeaderContentType, claim.Stored.ContentType)
+			}
+			if claim.Stored.Location != "" {
+				c.Set(fiber.HeaderLocation, claim.Stored.Location)
 			}
 			return c.Status(claim.Stored.Status).Send(claim.Stored.Body)
 		}
@@ -92,6 +94,7 @@ func Middleware(store *Store, noReplay func(method, path string) bool) fiber.Han
 		stored := StoredResponse{
 			Status:      c.Response().StatusCode(),
 			ContentType: string(c.Response().Header.ContentType()),
+			Location:    string(c.Response().Header.Peek(fiber.HeaderLocation)),
 			Body:        append([]byte(nil), c.Response().Body()...),
 		}
 		held, err := store.Complete(c.Context(), u.ID, c.Method(), c.Path(), key, claim.LeaseToken, stored, replayable)

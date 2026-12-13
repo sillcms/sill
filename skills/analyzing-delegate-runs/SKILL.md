@@ -1,6 +1,11 @@
 ---
 name: analyzing-delegate-runs
-description: Analyze recent Outsourcerer delegate runs (Devin, Codex, Claude reviewers) to find wasted time, repeated mistakes and gaps in specs or skills, and recommend concrete changes. Use when asked why delegates keep failing or stalling, after a wave finishes, or before writing the next wave's specs. Report only; do not edit specs or skills.
+description: >-
+  Analyze recent Outsourcerer delegate runs (Devin, Codex, Claude reviewers) to find wasted time,
+  repeated mistakes and gaps in specs or skills, and recommend concrete changes. Use when asked why
+  delegates keep failing or stalling, after a wave finishes, or before writing the next wave's specs.
+  Report only; do not edit specs or skills. Do NOT use for reviewing one branch or pull request
+  (reviewing-changes) or comparing alternative implementations (judging-alternatives).
 ---
 
 # Analyze delegate runs

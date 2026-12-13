@@ -1,6 +1,10 @@
 ---
 name: adversarial-reviewer
-description: Stress-test a code change for concrete correctness defects, unsafe assumptions, and failure modes. Use when the user explicitly asks for an adversarial review, a deep bug hunt, or to tear a change apart, or to check your own change before submitting it. Do not use for ordinary review, style feedback, or general improvement suggestions.
+description: >-
+  Stress-test a code change for concrete correctness defects, unsafe assumptions, and failure modes.
+  Use when the user explicitly asks for an adversarial review, a deep bug hunt, or to tear a change
+  apart, or to check your own change before submitting it. Do NOT use for ordinary pre-landing or pull
+  request review (reviewing-changes) or for style feedback.
 ---
 
 # Adversarial code review

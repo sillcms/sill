@@ -6,12 +6,12 @@ The endpoint is private. Do not expose the admin API port on the public internet
 
 ## Get a token
 
-Create a user with `cms user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
+Create a user with `sill user create` as shown in the [README](../../README.md), or create a token for an existing user with `POST /api/v1/admin/tokens`. The plaintext `cms_...` token is shown once.
 
 Set it in the shell that starts the MCP client:
 
 ```sh
-export GOCMS_TOKEN='cms_replace_with_the_printed_token'
+export SILL_TOKEN='cms_replace_with_the_printed_token'
 ```
 
 ## Connect Claude Code
@@ -19,8 +19,8 @@ export GOCMS_TOKEN='cms_replace_with_the_printed_token'
 Register the server with an authorization header:
 
 ```sh
-claude mcp add --transport http gocms http://localhost:8795/mcp \
-  --header "Authorization: Bearer $GOCMS_TOKEN"
+claude mcp add --transport http sill http://localhost:8795/mcp \
+  --header "Authorization: Bearer $SILL_TOKEN"
 ```
 
 Check the registration with `claude mcp list`. Inside Claude Code, use `/mcp` to inspect the connection and available tools.
@@ -30,9 +30,9 @@ Check the registration with `claude mcp list`. Inside Claude Code, use `/mcp` to
 Codex reads the token value from the environment variable whose name is stored in its configuration:
 
 ```sh
-codex mcp add gocms \
+codex mcp add sill \
   --url http://localhost:8795/mcp \
-  --bearer-token-env-var GOCMS_TOKEN
+  --bearer-token-env-var SILL_TOKEN
 ```
 
 Check the registration with `codex mcp list`. Inside Codex, use `/mcp` to inspect the connection and available tools.
@@ -44,6 +44,7 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | Tool | Capability | Effect |
 | --- | --- | --- |
 | `list_entries` | `entries:read` | Lists entries; optional `type`, `lang`, `status` and `limit` filters |
+| `search_entries` | `entries:read` | Full-text search over titles and bodies, best match first, in any status but trash. `query` is required; optional `lang`, `mode` (only `keyword` for now) and `limit` (default 20, max 100). Each result has `id`, `title`, `lang`, `status`, a short `snippet` and `rank` |
 | `get_entry` | `entries:read` | Reads one entry |
 | `list_terms` | `terms:manage` | Lists categories and tags |
 | `list_menus` | `menus:manage` | Lists menus |
@@ -53,8 +54,9 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `list_revisions` | `entries:read` | Lists revision metadata for one entry |
 | `create_entry` | `entries:create` | Creates a draft; the public site changes after the entry is published |
 | `update_entry` | `entries:edit_own` | Replaces entry fields; on a published entry the change goes to its working draft and the public site is unchanged. Optional `expected_version` (from `get_entry`) refuses the save if the entry changed since |
-| `publish_entry_draft` | `entries:publish_own` | Makes a published entry's working draft live and purges its pages. Optional `expected_version` |
-| `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages |
+| `publish_entry_draft` | `entries:publish_own` | Makes a published entry's working draft live and purges its pages. Optional `expected_version`. While the site's `require_approval` setting is on and the entry has no approval of its current version, it is sent for review instead and the result's `status` is `pending_review` |
+| `submit_entry_for_review` | `entries:edit_own` | Sends an entry, or a published entry's working draft, for editorial review. Optional `reviewer_id` (a user who may edit the entry) and `note`. Approving stays in the admin |
+| `publish_entry` | `entries:publish_own` | Publishes an entry and purges its affected pages. While the site's `require_approval` setting is on and the entry has no approval of its current version, it is sent for review instead and the result's `status` is `pending_review` |
 | `unpublish_entry` | `entries:publish_own` | Returns an entry to draft and removes it from public pages |
 | `set_entry_terms` | `entries:edit_own` | Replaces an entry's categories and tags; published term archives refresh |
 | `create_redirect` | `redirects:manage` | Creates a redirect used by the public front door |
@@ -63,3 +65,49 @@ Every tool applies the same capability check and entry ownership rule as its adm
 | `delete_redirect` | `redirects:manage` | Deletes a redirect rule |
 
 Read-only tools carry the MCP `ReadOnlyHint` annotation. `delete_entry` and `delete_redirect` carry `DestructiveHint`. Tool errors use the same safe messages as the admin API; internal errors are logged on the server and returned only as `internal error`.
+
+## Structured output
+
+Every tool declares an `outputSchema` in `tools/list` and returns its result as `structuredContent`. The result is always an object with one `data` field: the entry, menu, redirect or list the tool read or changed, or `{"deleted": true}` from a delete. Ids are UUID strings; entries carry `id`, `slug`, `status`, `version` and `translation_group`. A list with no results is `null`. The same JSON is also sent as a text block, so clients that predate structured output read the same shape.
+
+The schemas are what a code-mode client turns into typed function declarations, so an agent can write one script that chains calls instead of calling tools one turn at a time. This script, using the [TypeScript MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk), removes a `Draft: ` prefix from English post titles. It reads each entry's `version` and passes it back as `expected_version`, so an entry someone else edited in the meantime is refused instead of overwritten:
+
+```ts
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const client = new Client({ name: "retitle-drafts", version: "1.0.0" });
+await client.connect(
+  new StreamableHTTPClientTransport(new URL("http://localhost:8795/mcp"), {
+    requestInit: { headers: { Authorization: `Bearer ${process.env.SILL_TOKEN}` } },
+  }),
+);
+
+async function call(name: string, args: Record<string, unknown>) {
+  const result = await client.callTool({ name, arguments: args });
+  if (result.isError) throw new Error(JSON.stringify(result.content));
+  return (result.structuredContent as { data: any }).data;
+}
+
+const prefix = "Draft: ";
+const posts = (await call("list_entries", { type: "post", lang: "en", q: prefix, limit: 100 })) ?? [];
+for (const { id } of posts) {
+  const entry = await call("get_entry", { id });
+  if (!entry.title.startsWith(prefix)) continue;
+  const saved = await call("update_entry", {
+    id,
+    type: entry.type,
+    slug: entry.slug,
+    lang: entry.lang,
+    title: entry.title.slice(prefix.length),
+    body: entry.body,
+    seo: entry.seo,
+    publish_at: entry.publish_at,
+    expected_version: entry.version,
+  });
+  console.log(saved.slug, saved.status, saved.version);
+}
+await client.close();
+```
+
+On a published entry `update_entry` saves to the working draft; chain `publish_entry_draft` with the returned `version` to make it live.

@@ -17,7 +17,7 @@ import (
 
 func listPublished(t *testing.T, store *content.Store, lang, typ string) []content.Entry {
 	t.Helper()
-	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil)
+	entries, _, err := store.ListPublishedKeyset(t.Context(), lang, typ, 100, nil, content.Fallback{})
 	if err != nil {
 		t.Fatalf("ListPublishedKeyset: %v", err)
 	}
@@ -142,6 +142,8 @@ func TestImageBlockValidation(t *testing.T) {
 
 	srcErr := "body[2]: image src must be a /media/ path"
 	altErr := "body[2]: image alt must be a string"
+	decorativeErr := "body[2]: image decorative must be a boolean"
+	decorativeAltErr := "body[2]: decorative image alt must be empty"
 	widthErr := "body[2]: image width must be a positive integer"
 	heightErr := "body[2]: image height must be a positive integer"
 	tests := []struct {
@@ -163,6 +165,9 @@ func TestImageBlockValidation(t *testing.T) {
 		{"negative height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":-1`, heightErr},
 		{"non-number height", `"src":"/media/diagram.png","alt":"Diagram","width":640,"height":"480"`, heightErr},
 		{"valid media path", `"src":"/media/diagram.png","alt":"","width":640,"height":480`, ""},
+		{"valid decorative image", `"src":"/media/diagram.png","alt":"","decorative":true,"width":640,"height":480`, ""},
+		{"non-boolean decorative", `"src":"/media/diagram.png","alt":"","decorative":"yes","width":640,"height":480`, decorativeErr},
+		{"decorative with alt", `"src":"/media/diagram.png","alt":"Diagram","decorative":true,"width":640,"height":480`, decorativeAltErr},
 		{"absolute URL", `"src":"https://cdn.example.test/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
 		{"parent segment", `"src":"/media/../admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
 		{"encoded parent segment", `"src":"/media/%2e%2e/admin/diagram.png","alt":"Diagram","width":640,"height":480`, srcErr},
@@ -239,7 +244,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
 		t.Fatalf("draft published list len = %d, want 0", len(list))
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("draft GetPublished error = %v, want ErrNotFound", err)
 	}
 
@@ -250,7 +255,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if len(list) != 1 || list[0].ID != entry.ID {
 		t.Fatalf("published list = %#v, want the entry", list)
 	}
-	if got, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); err != nil || got.ID != entry.ID {
+	if got, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); err != nil || got.ID != entry.ID {
 		t.Fatalf("published GetPublished id/error = %v/%v", got.ID, err)
 	}
 
@@ -260,7 +265,7 @@ func TestPublishedOnlyReads(t *testing.T) {
 	if list := listPublished(t, store, "en", "post"); len(list) != 0 {
 		t.Fatalf("private published list len = %d, want 0", len(list))
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me"); !errors.Is(err, content.ErrNotFound) {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "publish-me", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("private GetPublished error = %v, want ErrNotFound", err)
 	}
 }
@@ -269,7 +274,8 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 	pool := testdb.Open(t)
 	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
-	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr')
+		ON CONFLICT (code) DO UPDATE SET url_prefix = EXCLUDED.url_prefix, active = true`); err != nil {
 		t.Fatalf("add languages: %v", err)
 	}
 
@@ -297,7 +303,7 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 		}
 	}
 
-	_, translations, _, err := store.GetPublished(ctx, "post", "en", "hello")
+	_, translations, _, err := store.GetPublished(ctx, "post", "en", "hello", content.Fallback{})
 	if err != nil {
 		t.Fatalf("GetPublished: %v", err)
 	}

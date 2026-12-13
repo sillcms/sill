@@ -4,11 +4,16 @@ package terms
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +23,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/redirects"
 )
 
 var (
@@ -25,6 +31,10 @@ var (
 	ErrConflict = db.Conflict("a term with this taxonomy, language and slug already exists")
 
 	errGroupConflict = conflictError("the translation group already has a term in this language")
+
+	// ErrStaleTerms refuses a write to an entry's terms based on a version
+	// that is no longer current.
+	ErrStaleTerms = conflictError("the entry's terms changed since they were read; reload them and try again")
 )
 
 // conflictError is an ErrConflict with its own message for API callers.
@@ -58,6 +68,43 @@ type Term struct {
 	ParentID         *uuid.UUID      `json:"parent_id,omitempty"`
 	CreatedAt        time.Time       `json:"created_at"`
 	UpdatedAt        time.Time       `json:"updated_at"`
+}
+
+// SearchAppearance says which search fields a term sets itself; a title or
+// description it leaves blank falls back to the site's archive templates.
+// Noindex is true when the term's own seo.robots contains "noindex" in any
+// case; the taxonomy's default is not included.
+type SearchAppearance struct {
+	OwnTitle       bool `json:"own_title"`
+	OwnDescription bool `json:"own_description"`
+	Noindex        bool `json:"noindex"`
+}
+
+// TermDetail is the term shape of the admin get, create and update responses.
+type TermDetail struct {
+	Term
+	SearchAppearance SearchAppearance `json:"search_appearance"`
+}
+
+// ForAdmin adds the term's search appearance.
+func ForAdmin(t Term) TermDetail {
+	return TermDetail{Term: t, SearchAppearance: searchAppearance(t.SEO)}
+}
+
+// searchAppearance treats a field that is not a string, such as a robots value
+// saved before robots was validated, as unset.
+func searchAppearance(raw json.RawMessage) SearchAppearance {
+	var seo map[string]any
+	_ = json.Unmarshal(raw, &seo)
+	text := func(key string) string {
+		s, _ := seo[key].(string)
+		return s
+	}
+	return SearchAppearance{
+		OwnTitle:       strings.TrimSpace(text("title")) != "",
+		OwnDescription: strings.TrimSpace(text("description")) != "",
+		Noindex:        strings.Contains(strings.ToLower(text("robots")), "noindex"),
+	}
 }
 
 // Summary is the term shape embedded in a public entry response.
@@ -135,11 +182,17 @@ func (s *Store) GetPublic(ctx context.Context, taxonomy, lang, slug string) (Ter
 		WHERE taxonomy = $1 AND lang = $2 AND slug = $3`, taxonomy, lang, slug))
 }
 
-// EntryTerms returns the full terms assigned to an entry for the admin API.
+// EntryTerms returns the full terms assigned to an entry for the admin API:
+// its working draft's term set when the draft holds one.
 func (s *Store) EntryTerms(ctx context.Context, entryID uuid.UUID) ([]Term, error) {
-	return collect(s.pool.Query(ctx, `SELECT `+tcols+`
-		FROM terms t JOIN entry_terms et ON et.term_id = t.id
-		WHERE et.entry_id = $1 ORDER BY t.taxonomy, t.name`, entryID))
+	return collect(s.pool.Query(ctx, `WITH src AS (
+			SELECT EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $1 AND has_terms) AS draft
+		)
+		SELECT `+tcols+` FROM terms t WHERE t.id IN (
+			SELECT dt.term_id FROM entry_draft_terms dt, src WHERE dt.entry_id = $1 AND src.draft
+			UNION ALL
+			SELECT et.term_id FROM entry_terms et, src WHERE et.entry_id = $1 AND NOT src.draft)
+		ORDER BY t.taxonomy, t.name`, entryID))
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
@@ -147,7 +200,13 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		return Term{}, err
 	}
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
-		group := uuid.New()
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Term{}, err
+		}
+		group, err := db.NewID()
+		if err != nil {
+			return Term{}, err
+		}
 		if in.TranslationGroup != nil {
 			if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
 				return Term{}, err
@@ -157,10 +216,14 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 		if err := validateParentTx(ctx, tx, nil, in); err != nil {
 			return Term{}, err
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return Term{}, err
+		}
 		term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
 			(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
-			uuid.New(), in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
+			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
 		if err != nil {
 			return Term{}, mapErr(err)
 		}
@@ -179,11 +242,18 @@ func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
 	})
 }
 
-func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error) {
+// Update replaces a term. When its archive address changes it records a
+// redirect from the old address and returns it; manageRedirects lets the
+// change replace redirects the term did not create (see RecordTermMoveTx).
+func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedirects bool) (Term, *Redirect, error) {
 	if err := in.validate(); err != nil {
-		return Term{}, err
+		return Term{}, nil, err
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+	var moved *Redirect
+	term, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return Term{}, err
+		}
 		before, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return Term{}, err
@@ -191,6 +261,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 		if before.Taxonomy != in.Taxonomy || before.Lang != in.Lang {
 			var linked bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM entry_terms WHERE term_id = $1)
+				OR EXISTS (SELECT 1 FROM entry_draft_terms WHERE term_id = $1)
 				OR EXISTS (SELECT 1 FROM terms WHERE parent_id = $1)`, id).Scan(&linked); err != nil {
 				return Term{}, err
 			}
@@ -228,6 +299,12 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 			return Term{}, mapErr(err)
 		}
 		tags := tagsForUpdate(before, after)
+		if before.Taxonomy != after.Taxonomy || before.Lang != after.Lang || before.Slug != after.Slug {
+			if moved, err = recordMoveTx(ctx, tx, id, before, after, manageRedirects); err != nil {
+				return Term{}, err
+			}
+			tags = append(tags, "redirects")
+		}
 		if before.TranslationGroup != after.TranslationGroup {
 			// Archives in both groups list this term among their translations.
 			siblings, err := termTagsTx(ctx, tx, `SELECT id FROM terms
@@ -245,35 +322,69 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Term, error
 		}
 		return after, nil
 	})
+	if err != nil {
+		return Term{}, nil, err
+	}
+	return term, moved, nil
 }
 
-func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
+// Delete deletes a term and redirects its archive address, its page/1/ alias
+// and each later page it has to the blog index of its language;
+// manageRedirects is as for Update.
+func (s *Store) Delete(ctx context.Context, id uuid.UUID, manageRedirects bool) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		term, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM terms WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
 		}
-		// Children lose their parent through ON DELETE SET NULL.
-		children, err := termTagsTx(ctx, tx, `SELECT id FROM terms WHERE parent_id = $1 ORDER BY id`, id)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = $1`, id); err != nil {
-			return err
-		}
-		tags := append([]string{"term:" + id.String(), "list:post:" + term.Lang}, children...)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return fmt.Errorf("queue publish: %w", err)
-		}
-		return nil
+		return s.deleteTx(ctx, tx, []Term{term}, manageRedirects)
 	})
 }
 
-// SetEntryTerms replaces an entry's term set. Every term must use the entry's
-// language. Published entries invalidate their own page and only the term
-// archives whose membership changed.
+// TermsVersion names an entry's term set: the same ids give the same version
+// in any order. Two writes based on one version cannot both apply, and a set
+// that changed and changed back is the same set, so replacing it loses nothing.
+func TermsVersion(ids []uuid.UUID) string {
+	sorted := slices.Clone(ids)
+	sortUUIDs(sorted)
+	h := sha256.New()
+	for _, id := range sorted {
+		h.Write(id[:])
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// SetEntryTerms replaces an entry's term set without checking a version.
 func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID) error {
+	return s.SetEntryTermsFrom(ctx, entryID, termIDs, "")
+}
+
+// SetEntryTermsBy is SetEntryTermsFrom for a change made by the user editorID,
+// who is then counted out of deciding the entry's review.
+func (s *Store) SetEntryTermsBy(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID uuid.UUID) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, &editorID)
+}
+
+// SetEntryTermsFrom replaces an entry's term set. Every term must use the
+// entry's language, or its working draft's when the change goes to the draft. A non-empty base is the TermsVersion the caller read; the
+// write fails with ErrStaleTerms when the terms changed since. Published
+// entries invalidate their own page and only the term archives whose
+// membership changed, unless content.TermsInDraftTx sends the change to the
+// working draft, which leaves the public site alone until the draft is
+// published. A change to the set raises entries.terms_version, which puts an
+// earlier approval of the entry out of date.
+func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string) error {
+	return s.setEntryTerms(ctx, entryID, termIDs, base, nil)
+}
+
+func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
+		}
 		var entryLang, entryStatus string
 		err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -281,6 +392,16 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 		}
 		if err != nil {
 			return err
+		}
+
+		inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)
+		if err != nil {
+			return err
+		}
+		if inDraft {
+			if entryLang, err = content.EditedLangTx(ctx, tx, entryID, entryLang); err != nil {
+				return err
+			}
 		}
 
 		wanted := uniqueUUIDs(termIDs)
@@ -299,22 +420,18 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 			return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
 		}
 
-		rows, err := tx.Query(ctx, `SELECT term_id FROM entry_terms WHERE entry_id = $1`, entryID)
+		current, err := content.EditedTermIDsTx(ctx, tx, entryID, inDraft)
 		if err != nil {
 			return err
 		}
-		existing := map[uuid.UUID]bool{}
-		for rows.Next() {
-			var id uuid.UUID
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
+		existing := make(map[uuid.UUID]bool, len(current))
+		for _, id := range current {
 			existing[id] = true
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
+		// The entry row is locked above, so a second write based on the same
+		// read waits here and then sees the first one's terms.
+		if base != "" && base != TermsVersion(slices.Collect(maps.Keys(existing))) {
+			return ErrStaleTerms
 		}
 
 		wantedSet := make(map[uuid.UUID]bool, len(wanted))
@@ -332,6 +449,15 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 				removed = append(removed, id)
 			}
 		}
+		if len(added)+len(removed) == 0 {
+			return nil
+		}
+		if inDraft {
+			if err := content.SaveDraftTermsTx(ctx, tx, entryID, wanted, editorID); err != nil {
+				return err
+			}
+			return countTermChangeTx(ctx, tx, entryID, editorID)
+		}
 		for _, id := range removed {
 			if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1 AND term_id = $2`, entryID, id); err != nil {
 				return err
@@ -343,7 +469,10 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 			}
 		}
 
-		if entryStatus == "published" && len(added)+len(removed) > 0 {
+		if err := countTermChangeTx(ctx, tx, entryID, editorID); err != nil {
+			return err
+		}
+		if entryStatus == "published" {
 			sortUUIDs(added)
 			sortUUIDs(removed)
 			tags := []string{"entry:" + entryID.String()}
@@ -359,6 +488,20 @@ func (s *Store) SetEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []
 		}
 		return nil
 	})
+}
+
+// countTermChangeTx raises the entry's terms_version and counts editorID, when
+// set, out of deciding its review.
+func countTermChangeTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, editorID *uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, entryID); err != nil {
+		return err
+	}
+	if editorID == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO entry_review_editors (entry_id, user_id) VALUES ($1, $2)
+		ON CONFLICT DO NOTHING`, entryID, *editorID)
+	return err
 }
 
 func tagsForUpdate(before, after Term) []string {
@@ -487,7 +630,7 @@ func (in *Input) validate() error {
 	if err := json.Unmarshal(in.SEO, &seo); err != nil {
 		return ValidationError{Msg: "seo must be an object", Field: "seo"}
 	}
-	for _, key := range []string{"title", "description"} {
+	for _, key := range []string{"title", "description", "robots"} {
 		if v, present := seo[key]; present {
 			if _, ok := v.(string); !ok {
 				return ValidationError{Msg: "seo." + key + " must be a string", Field: "seo"}

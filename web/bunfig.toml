@@ -1,0 +1,4 @@
+[install]
+# Supply-chain defence: refuse package versions younger than 3 days (see "Dependencies" in CONTRIBUTING.md).
+# Only new resolutions are affected; versions already in bun.lock stay as they are.
+minimumReleaseAge = 259200

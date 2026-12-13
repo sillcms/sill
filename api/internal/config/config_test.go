@@ -35,8 +35,45 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.TwoFactorEnabled {
 		t.Fatal("TwoFactorEnabled default = true, want false")
 	}
+	if cfg.PasskeysEnabled || cfg.WebAuthnRPID != "" || len(cfg.WebAuthnOrigins) != 0 {
+		t.Fatalf("passkey defaults = %v %q %#v", cfg.PasskeysEnabled, cfg.WebAuthnRPID, cfg.WebAuthnOrigins)
+	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
+	}
+}
+
+func TestLoadReadsBackupSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.BackupDir != "./data/backups" || cfg.BackupInterval != 0 || cfg.BackupRetention != 30*24*time.Hour {
+		t.Fatalf("backup defaults = %q %s %s", cfg.BackupDir, cfg.BackupInterval, cfg.BackupRetention)
+	}
+	t.Setenv("BACKUP_INTERVAL", "24h")
+	t.Setenv("BACKUP_RETENTION", "168h")
+	if cfg, err = Load(); err != nil || cfg.BackupInterval != 24*time.Hour || cfg.BackupRetention != 168*time.Hour {
+		t.Fatalf("backup settings = %s %s, err %v", cfg.BackupInterval, cfg.BackupRetention, err)
+	}
+	t.Setenv("BACKUP_INTERVAL", "5m")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted a BACKUP_INTERVAL under an hour")
+	}
+}
+
+func TestLoadRefusesBackupDirInsideAServedDirectory(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	for _, dir := range []string{"./data/media", "./data/media/backups", "./data/site/x"} {
+		t.Setenv("BACKUP_DIR", dir)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted BACKUP_DIR=%s", dir)
+		}
+	}
+	t.Setenv("BACKUP_DIR", "./data/media-backups")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load refused a sibling of MEDIA_DIR: %v", err)
 	}
 }
 
@@ -53,6 +90,79 @@ func TestLoadReadsTwoFactorEnabled(t *testing.T) {
 	t.Setenv("TWO_FACTOR_ENABLED", "perhaps")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with an invalid TWO_FACTOR_ENABLED")
+	}
+}
+
+func TestLoadReadsWebhookAllowPrivate(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.WebhookAllowPrivate {
+		t.Fatal("WebhookAllowPrivate default = true, want false")
+	}
+	t.Setenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES", "true")
+	t.Setenv("APP_ENV", "development")
+	if cfg, err = Load(); err != nil || !cfg.WebhookAllowPrivate {
+		t.Fatalf("WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true loaded %v, %v", cfg.WebhookAllowPrivate, err)
+	}
+	t.Setenv("APP_ENV", "production")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load accepted WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true with APP_ENV=production")
+	}
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES", "perhaps")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with an invalid WEBHOOK_ALLOW_PRIVATE_ADDRESSES")
+	}
+}
+
+func TestLoadReadsPasskeySettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PASSKEYS_ENABLED", "true")
+	t.Setenv("WEBAUTHN_RP_ID", " cms.example.test ")
+	t.Setenv("WEBAUTHN_ORIGINS", "https://cms.example.test/, ,http://localhost:8795")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.PasskeysEnabled || cfg.WebAuthnRPID != "cms.example.test" {
+		t.Fatalf("passkey settings = %v %q", cfg.PasskeysEnabled, cfg.WebAuthnRPID)
+	}
+	if len(cfg.WebAuthnOrigins) != 2 || cfg.WebAuthnOrigins[0] != "https://cms.example.test" || cfg.WebAuthnOrigins[1] != "http://localhost:8795" {
+		t.Fatalf("WebAuthnOrigins = %#v", cfg.WebAuthnOrigins)
+	}
+}
+
+func TestLoadRequiresPasskeyRelyingPartySettingsWhenEnabled(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"missing rp id":   {"WEBAUTHN_ORIGINS": "https://cms.example.test"},
+		"missing origins": {"WEBAUTHN_RP_ID": "cms.example.test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PASSKEYS_ENABLED", "true")
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with only %#v", env)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidWebAuthnOrigin(t *testing.T) {
+	for _, origin := range []string{"not-a-url", "https://cms.example.test/admin", "https://user@cms.example.test", "ftp://cms.example.test"} {
+		t.Run(origin, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("WEBAUTHN_ORIGINS", origin)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with WEBAUTHN_ORIGINS=%q", origin)
+			}
+		})
 	}
 }
 
@@ -73,6 +183,22 @@ func TestLoadParsesPublishersAndCacheSettings(t *testing.T) {
 	}
 	if len(cfg.Publishers) != 2 || cfg.Publishers[0] != "cache" || cfg.Publishers[1] != "webhook" {
 		t.Fatalf("publishers = %#v", cfg.Publishers)
+	}
+}
+
+func TestLoadRedisPageCacheNeedsURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PAGE_CACHE", "redis")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with PAGE_CACHE=redis and no PAGE_CACHE_REDIS_URL")
+	}
+	t.Setenv("PAGE_CACHE_REDIS_URL", "redis://cache:6379/0")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.PageCache != "redis" || cfg.PageCacheRedisURL != "redis://cache:6379/0" {
+		t.Fatalf("cache settings = %q %q", cfg.PageCache, cfg.PageCacheRedisURL)
 	}
 }
 
@@ -370,5 +496,102 @@ func TestLoadSessionRetention(t *testing.T) {
 		if _, err := Load(); err == nil {
 			t.Fatalf("SESSION_RETENTION=%q: want an error", bad)
 		}
+	}
+}
+
+func TestLoadCDNPurgeSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.fastly.com/service/abc/purge")
+	t.Setenv("CDN_PURGE_METHOD", "put")
+	t.Setenv("CDN_PURGE_AUTH_HEADER", "Fastly-Key")
+	t.Setenv("CDN_PURGE_AUTH", "purge-token")
+	t.Setenv("CDN_PURGE_FIELD", "surrogate_keys")
+	t.Setenv("CDN_TAG_HEADER", "Surrogate-Key")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeURL != "https://api.fastly.com/service/abc/purge" || cfg.CDNPurgeMethod != "PUT" ||
+		cfg.CDNPurgeAuthHeader != "Fastly-Key" || cfg.CDNPurgeAuth != "purge-token" ||
+		cfg.CDNPurgeField != "surrogate_keys" || cfg.CDNTagHeader != "Surrogate-Key" {
+		t.Fatalf("CDN settings: method %q, auth header %q, field %q, tag header %q", cfg.CDNPurgeMethod, cfg.CDNPurgeAuthHeader, cfg.CDNPurgeField, cfg.CDNTagHeader)
+	}
+}
+
+func TestLoadCDNPurgeDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeMethod != "POST" || cfg.CDNPurgeAuthHeader != "Authorization" || cfg.CDNPurgeField != "tags" || cfg.CDNTagHeader != "Cache-Tag" {
+		t.Fatalf("CDN defaults = %q %q %q %q", cfg.CDNPurgeMethod, cfg.CDNPurgeAuthHeader, cfg.CDNPurgeField, cfg.CDNTagHeader)
+	}
+}
+
+func TestLoadRejectsCacheControlAsCDNTagHeader(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_TAG_HEADER", "cache-control")
+	if _, err := Load(); err == nil || err.Error() != "CDN_TAG_HEADER must not be Cache-Control" {
+		t.Fatalf("CDN_TAG_HEADER=cache-control: err = %v, want a CDN_TAG_HEADER error", err)
+	}
+}
+
+func TestLoadCDNPurgeURLMode(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cache,cdn")
+	t.Setenv("SITE_URL", "https://www.example.com")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_PURGE_MODE", "urls")
+	t.Setenv("CDN_PURGE_ALL_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_PURGE_ALL_BODY", `{"purge_everything":true}`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CDNPurgeMode != "urls" || cfg.CDNPurgeField != "files" || cfg.CDNPurgeBatch != 30 || cfg.CDNPurgeMaxURLs != 1000 ||
+		cfg.CDNPurgeAllURL == "" || cfg.CDNPurgeAllBody != `{"purge_everything":true}` {
+		t.Fatalf("URL mode settings: mode %q field %q batch %d max %d body %q", cfg.CDNPurgeMode, cfg.CDNPurgeField, cfg.CDNPurgeBatch, cfg.CDNPurgeMaxURLs, cfg.CDNPurgeAllBody)
+	}
+	t.Setenv("CDN_PURGE_FIELD", "urls")
+	t.Setenv("CDN_PURGE_BATCH", "100")
+	t.Setenv("CDN_PURGE_MAX_URLS", "50")
+	if cfg, err = Load(); err != nil || cfg.CDNPurgeField != "urls" || cfg.CDNPurgeBatch != 100 || cfg.CDNPurgeMaxURLs != 50 {
+		t.Fatalf("overrides: field %q batch %d max %d err %v", cfg.CDNPurgeField, cfg.CDNPurgeBatch, cfg.CDNPurgeMaxURLs, err)
+	}
+}
+
+func TestLoadRejectsInvalidCDNPurgeSettings(t *testing.T) {
+	cases := map[string]map[string]string{
+		"missing URL":              {},
+		"relative URL":             {"CDN_PURGE_URL": "/purge"},
+		"GET method":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_METHOD": "GET"},
+		"bad auth header":          {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH_HEADER": "Bad Header"},
+		"bad tag header":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_TAG_HEADER": "Cache:Tag"},
+		"auth with CRLF":           {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_AUTH": "Bearer x\r\nX-Evil: 1"},
+		"unknown mode":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "paths"},
+		"urls without SITE_URL":    {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls"},
+		"urls with SITE_URL query": {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MODE": "urls", "SITE_URL": "https://example.com/?x=1"},
+		"zero batch":               {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_BATCH": "0"},
+		"bad max URLs":             {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_MAX_URLS": "many"},
+		"relative purge-all":       {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_URL": "/all"},
+		"purge-all body not JSON":  {"CDN_PURGE_URL": "https://cdn.example/purge", "CDN_PURGE_ALL_BODY": "purge_everything"},
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("PUBLISHERS", "cdn")
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with %v", env)
+			}
+		})
 	}
 }

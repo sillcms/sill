@@ -1,10 +1,13 @@
 ---
 name: go-expert
-description: |
-  The general Go skill for this repository. Load it whenever you write, change, review, debug, test or name Go code under `api/`.
-  Signals: a `.go` file or `api/go.mod` in the diff, a goose migration, a River worker, or a question about Go idioms, gofmt, go vet, govulncheck or pprof.
-  Topics: errors, interfaces, goroutines and context, tests, runtime pitfalls, security, and the stack used here:
-  Fiber v3 handlers, pgx/v5 with hand-written SQL, goose migrations, River jobs, log/slog and `config.Load`.
+description: >-
+  The general Go skill for this repository. Load it whenever you write, change, review, debug, test or
+  name Go code under `api/`. Signals: a `.go` file or `api/go.mod` in the diff, a goose migration, a
+  River worker, or a question about Go idioms, gofmt, go vet, govulncheck or pprof. Topics: errors,
+  interfaces, goroutines and context, tests, runtime pitfalls, security, and the stack used here:
+  Fiber v3 handlers, pgx/v5 with hand-written SQL, goose migrations, River jobs, log/slog and
+  `config.Load`. Do NOT use for benchmark-led optimization (go-performance), end-to-end triage of a
+  reported bug (triaging-bugs), or Go version capability and modernization questions (modern-go).
 ---
 
 # Go expert
@@ -32,7 +35,7 @@ The module's `go` line in `api/go.mod` sets which language features and standard
 
 ## Repository layout
 
-The Go module is `gocms/api` in `api/`. Binaries live in `api/cmd/*` (`server`, `cms`). Packages live in `api/internal/*`, one package per domain (`content`, `terms`, `menus`, `media`, `redirects`, `auth`) plus infrastructure (`db`, `config`, `logging`, `httpapi`, `sitecache`, `deploy`, `scheduler`, `storage`). There is no `pkg/` directory and no top-level source directory. Follow the existing layering: domain stores own their SQL, `httpapi` owns routes and the error mapping.
+The Go module is `gocms/api` in `api/`. Binaries live in `api/cmd/*` (`server`, `sill`; `cms` is its old name, kept for one release). Packages live in `api/internal/*`, one package per domain (`content`, `terms`, `menus`, `media`, `redirects`, `auth`) plus infrastructure (`db`, `config`, `logging`, `httpapi`, `sitecache`, `deploy`, `scheduler`, `storage`). There is no `pkg/` directory and no top-level source directory. Follow the existing layering: domain stores own their SQL, `httpapi` owns routes and the error mapping.
 
 ## Code style
 
@@ -188,7 +191,7 @@ slog.Info(fmt.Sprintf("published %d entries for %s", n, lang))
 ### Configuration
 
 - `config.Load()` in `api/internal/config` reads the environment once at startup. Each `main` first loads `.env` with `godotenv`. `Load` returns `(Config, error)` and `main` exits on the error.
-- Add a new server setting as a `Config` field read in `Load`, with its default there and its documentation in README and `.env.example`. The exceptions read the environment themselves: the `cms` CLI (`DATABASE_URL`), the OpenTelemetry settings in `internal/logging`, and `TEST_DATABASE_URL` in `internal/testdb`; don't add more without a reason.
+- Add a new server setting as a `Config` field read in `Load`, with its default there and its documentation in README and `.env.example`. The exceptions read the environment themselves: the `sill` CLI (`DATABASE_URL`), the OpenTelemetry settings in `internal/logging`, and `TEST_DATABASE_URL` in `internal/testdb`; don't add more without a reason.
 - Hand constructors the fields they need. `Config` holds secrets, so it is never logged or put in a response as a whole.
 
 ### Tests
@@ -234,6 +237,8 @@ slog.Info(fmt.Sprintf("published %d entries for %s", n, lang))
 | Unstructured log message, or `fmt.Sprintf` in the message | `slog` key-value attributes |
 | `t.Fatal`/`t.FailNow` called from a goroutine the test started | Report the error back to the test goroutine and fail there |
 | Database test that fails instead of skipping without `TEST_DATABASE_URL` | Use `testdb.Open(t)` |
+| `tls.Config.CurvePreferences` set, or `GODEBUG=tlsmlkem=0` or `tlssecpmlkem=0` | Leave them unset; the default offers the hybrid post-quantum key exchanges (Go 1.24+, more in 1.26) |
+| New RSA encryption, ECDH key agreement, ECDSA or JWT signing, or a custom key combiner | Stop and ask for a security review before building it |
 
 ## Quality checklist
 

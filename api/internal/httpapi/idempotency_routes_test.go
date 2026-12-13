@@ -7,7 +7,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"gocms/api/internal/idempotency"
 	"gocms/api/openapi"
 )
 
@@ -22,7 +21,8 @@ var secretResponseFields = map[string]bool{
 
 // The OpenAPI response is the contract that tells whether a create returns a
 // one-time secret; noReplayCreateRoutes is the runtime marker that keeps
-// that body out of idempotent storage.
+// that body out of idempotent storage. Every registered admin POST is scanned
+// so a missing Idempotency-Key parameter cannot hide a secret response.
 func TestSecretReturningIdempotentRoutesAreMarkedNoReplay(t *testing.T) {
 	var spec map[string]any
 	if err := json.Unmarshal(openapi.Admin, &spec); err != nil {
@@ -35,7 +35,7 @@ func TestSecretReturningIdempotentRoutesAreMarkedNoReplay(t *testing.T) {
 			continue
 		}
 		operation := openAPIOperation(spec, route.Path)
-		if operation == nil || !operationHasIdempotencyKey(spec, operation) {
+		if operation == nil {
 			continue
 		}
 		returnsSecret := operationReturnsSecret(spec, operation)
@@ -69,18 +69,6 @@ func openAPIPath(routePath string) string {
 		}
 	}
 	return strings.Join(parts, "/")
-}
-
-func operationHasIdempotencyKey(spec map[string]any, operation map[string]any) bool {
-	parameters, _ := operation["parameters"].([]any)
-	for _, value := range parameters {
-		parameter, _ := value.(map[string]any)
-		parameter = resolveOpenAPIRef(spec, parameter, map[string]bool{})
-		if parameter["name"] == idempotency.Header && parameter["in"] == "header" {
-			return true
-		}
-	}
-	return false
 }
 
 func operationReturnsSecret(spec map[string]any, operation map[string]any) bool {

@@ -1,9 +1,14 @@
 ---
 name: go-performance
-description: |
-  Use when Go code in `api/` already works and has to get faster or use less memory: writing, running and comparing benchmarks (b.Loop, -benchmem, benchstat), reading CPU and heap profiles, removing allocations (preallocation, strings.Builder, sync.Pool, escape analysis), GOGC/GOMEMLIMIT and PGO, lock contention, buffered I/O, outbound HTTP client reuse, pgx query and pool cost, compiled regexps and request collapsing (singleflight).
-  Trigger on latency, throughput, allocations, GC pressure, ns/op or allocs/op, pprof or benchstat output, the front door or page cache hot path, or a request to optimize Go code.
-  Do NOT use for crashes, hangs or leaks (triaging-bugs), general Go rules (go-expert), or performance work in the Astro site.
+description: >-
+  Use when Go code in `api/` already works and has to get faster or use less memory: writing, running
+  and comparing benchmarks (b.Loop, -benchmem, benchstat), reading CPU and heap profiles, removing
+  allocations (preallocation, strings.Builder, sync.Pool, escape analysis), GOGC/GOMEMLIMIT and PGO,
+  lock contention, buffered I/O, outbound HTTP client reuse, pgx query and pool cost, compiled regexps
+  and request collapsing (singleflight). Trigger on latency, throughput, allocations, GC pressure,
+  ns/op or allocs/op, pprof or benchstat output, the front door or page cache hot path, or a request
+  to optimize Go code. Do NOT use for crashes, hangs or leaks (triaging-bugs), general Go rules
+  (go-expert), Go version capability questions (modern-go), or performance work in the Astro site.
 ---
 
 # Go performance
@@ -37,10 +42,10 @@ Guessing where time goes is usually wrong. Every change follows one loop:
 
 1. Name the number you want to move: p99 latency of a cache hit, allocs per request, heap size, CPU.
 2. Write a benchmark that exercises exactly that path, one function per benchmark.
-3. Record a baseline: `go test -p 1 -run '^$' -bench BenchmarkX -benchmem -count 10 ./internal/sitecache | tee /tmp/old.txt`.
+3. Record a baseline: `scripts/bench.sh ./internal/sitecache BenchmarkX baseline`.
 4. Profile the benchmark to find the cause (see [benchmarking.md](references/benchmarking.md)).
 5. Make one change.
-6. Run the same command into `/tmp/new.txt` and compare: `benchstat /tmp/old.txt /tmp/new.txt`.
+6. Compare it: `scripts/bench.sh ./internal/sitecache BenchmarkX compare`. The script reruns the benchmark with `-count 10` and prints only the significant benchstat rows.
 7. Put the relevant benchstat rows in the PR description. A change with no significant delta is reverted.
 
 In review, raise performance only for code that runs per request, per job or per row. A slower admin

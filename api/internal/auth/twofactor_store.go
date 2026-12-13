@@ -26,6 +26,7 @@ var (
 	ErrInvalidTwoFactorCode   = errors.New("invalid two-step verification code")
 	ErrTwoFactorNotEnabled    = db.NotFound("two-step verification is not enabled")
 	ErrTwoFactorAlreadyOn     = db.Conflict("two-step verification is already enabled")
+	ErrTwoFactorKeyChanged    = db.Conflict("two-step verification key changed")
 	errTwoFactorUnavailable   = errors.New("two-step verification is unavailable")
 	ErrTwoFactorRequired      = errors.New("two-step verification is required")
 	ErrTwoFactorSetupRequired = errors.New("two-step verification setup is required")
@@ -62,7 +63,7 @@ func (s *Store) ConfigureTwoFactor(secret, issuer string) error {
 	}
 	issuer = strings.TrimSpace(issuer)
 	if issuer == "" {
-		issuer = "Go CMS"
+		issuer = "Sill"
 	}
 	s.totpCipher = cipher
 	s.totpIssuer = issuer
@@ -180,19 +181,65 @@ func consumeRecoveryCode(stored, code string) (remaining string, ok bool, err er
 	return "", false, nil
 }
 
+// checkTOTPCode returns the time step of a valid code.
 func (s *Store) checkTOTPCode(rec *totpRecord, code string) (int64, error) {
 	if err := s.twoFactorReady(); err != nil {
 		return 0, err
 	}
 	secret, err := s.totpCipher.decrypt(rec.secretCiphertext)
 	if err != nil {
-		return 0, fmt.Errorf("decrypt two-factor secret: %w", err)
+		return 0, ErrTwoFactorKeyChanged
 	}
 	step, ok := validTOTPCode(secret, strings.TrimSpace(code), time.Now())
 	if !ok {
 		return 0, ErrInvalidTwoFactorCode
 	}
 	return step, nil
+}
+
+// ResealLegacyTwoFactorSecrets moves every secret only the legacy unlabelled
+// key opens to the current key, without needing a code. It reports how many
+// rows it re-sealed and how many neither key opens; those keep failing with
+// ErrTwoFactorKeyChanged until the user enrolls again. Rows changed
+// concurrently are skipped by the compare-and-set, so it is safe to run on
+// every replica at startup.
+func (s *Store) ResealLegacyTwoFactorSecrets(ctx context.Context) (resealed, unreadable int, err error) {
+	if err := s.twoFactorReady(); err != nil {
+		return 0, 0, err
+	}
+	type row struct {
+		userID     uuid.UUID
+		ciphertext string
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id, secret_ciphertext FROM user_totp`)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list two-factor secrets: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var out row
+		err := r.Scan(&out.userID, &out.ciphertext)
+		return out, err
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list two-factor secrets: %w", err)
+	}
+	for _, r := range all {
+		sealed, ok, err := s.totpCipher.reseal(r.ciphertext)
+		if err != nil {
+			unreadable++
+			continue
+		}
+		if !ok {
+			continue
+		}
+		tag, err := s.pool.Exec(ctx, `UPDATE user_totp SET secret_ciphertext = $3
+			WHERE user_id = $1 AND secret_ciphertext = $2`, r.userID, r.ciphertext, sealed)
+		if err != nil {
+			return resealed, unreadable, fmt.Errorf("re-seal two-factor secret: %w", err)
+		}
+		resealed += int(tag.RowsAffected())
+	}
+	return resealed, unreadable, nil
 }
 
 // CompleteTwoFactorEnrollment enables a started enrollment after the user
@@ -335,7 +382,7 @@ func (s *Store) RegenerateRecoveryCodes(ctx context.Context, userID uuid.UUID) (
 func (s *Store) CountFailedTwoFactorAttempts(ctx context.Context, userID uuid.UUID, window time.Duration) (int, error) {
 	var count int
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM login_history
-		WHERE user_id = $1 AND NOT success AND method IN ('totp', 'recovery_code', 'reauth_password', 'reauth_totp')
+		WHERE user_id = $1 AND NOT success AND method IN ('totp', 'recovery_code', 'reauth_password', 'reauth_totp', 'passkey')
 		AND created_at > now() - make_interval(secs => $2)`, userID, window.Seconds()).Scan(&count)
 	return count, err
 }

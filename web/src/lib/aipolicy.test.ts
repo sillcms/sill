@@ -58,3 +58,9 @@ test("SITE_NOINDEX blocks the whole site without bot-specific directives", () =>
   expect(robotsText(readAIPolicy({}), sitemap, true)).toBe("User-agent: *\nDisallow: /\n");
   expect(staticHeaders(readAIPolicy({}), true)).toContain("X-Robots-Tag: noindex, nofollow");
 });
+
+test("static headers announce and type the external speculation rules", () => {
+  const headers = staticHeaders(readAIPolicy({}));
+  expect(headers).toContain(`  Speculation-Rules: "/speculationrules.json"`);
+  expect(headers).toContain("/speculationrules.json\n  Content-Type: application/speculationrules+json\n");
+});

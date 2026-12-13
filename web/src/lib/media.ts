@@ -9,6 +9,65 @@ export const mediaOrigin: string =
   typeof __CMS_MEDIA_ORIGIN__ === "string" ? __CMS_MEDIA_ORIGIN__ : "http://localhost:4321";
 export const mediaPublicOrigin: string =
   typeof __CMS_MEDIA_PUBLIC_ORIGIN__ === "string" ? __CMS_MEDIA_PUBLIC_ORIGIN__ : "";
+// MEDIA_PUBLIC_URL with MEDIA_S3_PREFIX, ending in "/": a storage key appended
+// to it is that object's public URL, as the API builds it.
+declare const __CMS_MEDIA_PUBLIC_BASE__: string | undefined;
+export const mediaPublicBase: string =
+  typeof __CMS_MEDIA_PUBLIC_BASE__ === "string" ? __CMS_MEDIA_PUBLIC_BASE__ : "";
+
+// The only widths the front door lets the image endpoint make, so each image
+// has a fixed set of copies.
+export const imageWidths = [640, 750, 828, 960, 1080, 1280, 1600, 1920];
+export const imageQuality = 85;
+
+export type ImageBox = { width: number; height: number };
+
+// The point an editor marked to keep in view when an image is cropped, from 0
+// to 1 across and down; the API leaves both out for the centre.
+export type Focal = { focal_x?: number | null | undefined; focal_y?: number | null | undefined };
+
+// The focal point as two classes on a 5% grid, which cms-image.css turns into
+// object-position: the site ships no style attributes, so the position cannot
+// be written on the element. Undefined for the centre, which is the default.
+export function focalClass(focal?: Focal | null): string | undefined {
+  const x = focal?.focal_x;
+  const y = focal?.focal_y;
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+  const step = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 20) * 5;
+  const [px, py] = [step(x), step(y)];
+  return px === 50 && py === 50 ? undefined : `cms-focal-x-${px} cms-focal-y-${py}`;
+}
+// width and height are the size the image is shown at; src is the fallback copy.
+export type ResponsiveImage = ImageBox & { src: ImageBox; widths: number[]; sizes: string };
+
+// The size of an image whose dimensions may be missing, such as a cover.
+export function knownBox(image?: { width?: number; height?: number } | null): ImageBox | undefined {
+  return image?.width && image.height ? { width: image.width, height: image.height } : undefined;
+}
+
+// Image props for a picture shown at most display.width CSS pixels wide: the
+// listed widths up to twice that, stopping at the first one that holds the
+// whole original, and a fallback at the first listed width that covers the
+// display. The element keeps the display size, which the themes' CSS stretches
+// it to anyway, so a copy is only ever larger than its box. Heights keep the
+// original's shape.
+export function responsiveImage(display: ImageBox, original?: ImageBox): ResponsiveImage {
+  const shape = original ?? display;
+  const shown = display.width;
+  const candidates = imageWidths.filter((width) => width <= display.width * 2);
+  const listed = candidates.length ? candidates : imageWidths.slice(0, 1);
+  const whole = original ? listed.findIndex((width) => width >= original.width) : -1;
+  const widths = whole === -1 ? listed : listed.slice(0, whole + 1);
+  const fallback = widths.find((width) => width >= shown) ?? widths.at(-1) ?? shown;
+  const height = (width: number) => Math.round((width * shape.height) / shape.width);
+  return {
+    width: shown,
+    height: height(shown),
+    src: { width: fallback, height: height(fallback) },
+    widths,
+    sizes: `(min-width: ${shown}px) ${shown}px, 100vw`,
+  };
+}
 
 // Returns "" for anything Astro cannot render as an image: only http(s) URLs
 // and site paths work. The API marks CMS media with a /media/ path but uses its

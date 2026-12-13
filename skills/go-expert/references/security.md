@@ -70,7 +70,7 @@ Each call that waits on something outside the process needs an upper bound. Othe
 
 ## Secrets and logs
 
-- Secrets reach the program only through the environment. The server reads them in `config.Load` into `logging.Secret` fields, which print as `[redacted]`; the `cms` CLI reads `DATABASE_URL` itself. Never put a secret in code, test data or a command-line flag, where it ends up in git history or `ps` output.
+- Secrets reach the program only through the environment. The server reads them in `config.Load` into `logging.Secret` fields, which print as `[redacted]`; the `sill` CLI reads `DATABASE_URL` itself. Never put a secret in code, test data or a command-line flag, where it ends up in git history or `ps` output.
 - Never commit `.env`, tokens or deploy hook URLs.
 - Logs record what happened, not credentials or people. Leave out tokens, `Authorization` and `Cookie` headers, request and response bodies, and the `Config` struct. Identify things by id (entry id, deploy id); add an email, name or IP only when the log line is useless without it.
 - A `logging.Secret` prints `[redacted]` through `slog`. Converting it with `string(s)` to use it is fine; logging that string is not.
@@ -94,6 +94,6 @@ Each call that waits on something outside the process needs an upper bound. Othe
 ## Dependencies and tooling
 
 - `govulncheck ./...`, run in `api/`, lists known vulnerabilities in dependencies, filtered to the functions this module actually reaches. Run it after changing dependencies and before a release.
-- `go vet -p 1 ./...` runs in `scripts/check.sh`. There is no golangci-lint configuration in this repository.
+- `go vet -p 1 ./...` runs in `scripts/check.sh`. CI also runs golangci-lint v2.15.0 with `api/.golangci.yml` (the standard linters plus `errorlint`) on the lines a pull request changes, so an unchecked error fails the pull request even when `scripts/check.sh` passes. Run it locally in `api/` with `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-merge-base=origin/main ./...`.
 - Add dependencies deliberately. Prefer the standard library. `AGENTS.md` requires a one-line reason in your report for any new dependency. Commit `go.sum`.
 - Pin developer tools to a version. Since Go 1.24 a `tool` line in `go.mod` (added with `go get -tool`) records the tool and its version with the module's other requirements, and `go tool <name>` runs it; `go install ...@latest` gives everyone a different version.

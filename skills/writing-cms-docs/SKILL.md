@@ -1,6 +1,11 @@
 ---
 name: writing-cms-docs
-description: Write, revise and review this CMS's documentation (README, AGENTS.md, ADRs, task specs, skills, API reference, deploy guides, release notes) for technical accuracy, useful structure and natural prose. Use when writing or editing documentation in this repository, and when asked to improve, audit, de-slop or humanize it.
+description: >-
+  Write, revise and review this CMS's documentation (README, AGENTS.md, ADRs, task specs, skills, API
+  reference, deploy guides, release notes) for technical accuracy, useful structure and natural prose.
+  Use when writing or editing documentation in this repository, and when asked to improve, audit,
+  de-slop or humanize it. Do NOT use for code comments (writing-comments) or pull request titles and
+  descriptions (writing-prs).
 ---
 
 # Writing docs for the CMS

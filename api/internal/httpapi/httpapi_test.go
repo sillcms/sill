@@ -18,7 +18,9 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/integrations"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -40,20 +42,23 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	deploys := deploy.NewNotifier(jobs, deploy.Settings{HookURL: "http://example.invalid/deploy-hook"})
 	store := content.NewStore(pool, &testdb.Notifier{})
 	authStore := auth.NewStore(pool)
+	authStore.SetEmailJobs(jobs)
 	plaintext, _, err := authStore.CreateToken(t.Context(), testdb.User(t, pool, "administrator"), "test", nil)
 	if err != nil {
 		t.Fatalf("create admin token: %v", err)
 	}
 	adminToken = plaintext
 	deps := httpapi.Deps{
-		Pool:      pool,
-		Store:     store,
-		Deploys:   deploys,
-		Auth:      authStore,
-		Redirects: redirects.NewStore(pool, &testdb.Notifier{}),
-		Menus:     menus.NewStore(pool, &testdb.Notifier{}),
-		Terms:     terms.NewStore(pool, &testdb.Notifier{}),
-		Webhooks:  webhooks.NewStore(pool),
+		Pool:         pool,
+		Store:        store,
+		Deploys:      deploys,
+		Auth:         authStore,
+		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),
+		Menus:        menus.NewStore(pool, &testdb.Notifier{}),
+		Terms:        terms.NewStore(pool, &testdb.Notifier{}),
+		Webhooks:     webhooks.NewStore(pool, false),
+		Previews:     previews.NewStore(pool),
+		Integrations: integrations.NewStore(pool),
 	}
 	for _, opt := range opts {
 		opt(&deps)

@@ -1,6 +1,9 @@
 ---
 name: wordpress-plugin-port
-description: Place WordPress plugin behavior in this CMS's content model, Go API, River jobs, Astro components, or a future sandboxed plugin.
+description: >-
+  Place WordPress plugin behavior in this CMS's content model, Go API, River jobs, Astro components,
+  or a future sandboxed plugin. Do NOT use for porting a WordPress theme (wordpress-theme-port) or
+  ordinary public-site feature work unrelated to plugin behavior (building-cms-site).
 ---
 
 # Port a WordPress plugin

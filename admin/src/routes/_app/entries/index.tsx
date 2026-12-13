@@ -1,57 +1,149 @@
-import { keepPreviousData, noop, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { runLimited } from '../../../bulk';
+import { sessionQuery } from '../../../api';
+import { can } from '../../../capabilities';
+import { canPickTags } from '../../../editor/view';
 import {
+  bulkEntries,
+  type BulkInput,
+  createEntry,
   duplicateEntry,
+  type Entry,
   entryKeys,
   entryListQuery,
+  type EntryPage,
   type EntryStatus,
-  PAGE_SIZE,
+  PAGE_SIZES,
+  type PageSize,
   setStatus,
-  settingsQuery,
+  SORTS,
   STATUSES,
   TYPES,
 } from '../../../entries';
+import {
+  clampPage,
+  COLUMN_LABELS,
+  type Column,
+  type ColumnId,
+  entersTrash,
+  entryCount,
+  entryLanguages,
+  joinSort,
+  moveColumn,
+  parseColumns,
+  purgeLabel,
+  relativeTime,
+  SORT_FIELDS,
+  type SortField,
+  splitSort,
+  STAGES,
+  TRASH_NOTICE,
+  untitledSlug,
+} from '../../../entry-list';
+import { formatDateTime } from '../../../format';
+import { PageAction, useContentLanguage } from '../../../shell/Shell';
+import { invalidateEntryWrites } from '../../../nav';
+import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
 import { showToast } from '../../../toast';
+import { peopleQuery, type Person } from '../../../users';
+import { AgentName, Avatar } from '../../../ui/Avatar';
+import { FilterPill } from '../../../ui/Badge';
+import { Button, IconButton } from '../../../ui/Button';
+import { Checkbox, Segmented, Switch } from '../../../ui/Choice';
+import { cx } from '../../../ui/cx';
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../../ui/Menu';
+import { Popover } from '../../../ui/Overlay';
+import { Select } from '../../../ui/Select';
+import { Pagination, SortHeader, Table } from '../../../ui/Table';
+import '../../../entry-list.css';
 
 const EntrySearch = z.object({
   page: z.number().int().positive().default(1).catch(1),
   type: z.enum(TYPES).optional().catch(undefined),
   lang: z.string().min(1).optional().catch(undefined),
   status: z.enum(STATUSES).optional().catch(undefined),
+  author: z.uuid().optional().catch(undefined),
+  tag: z.uuid().optional().catch(undefined),
   q: z.string().min(1).optional().catch(undefined),
+  sort: z.enum(SORTS).optional().catch(undefined),
 });
+
+type Search = z.infer<typeof EntrySearch>;
 
 export const Route = createFileRoute('/_app/entries/')({
   validateSearch: EntrySearch,
-  loaderDeps: ({ search }) => search,
-  loader: ({ context, deps }) => {
-    void context.queryClient.query(entryListQuery(deps)).catch(noop);
-  },
   component: EntriesPage,
 });
 
-const BULK_LIMIT = 5;
+// The most ids POST /entries/bulk takes in one request.
+const BULK_MAX = 100;
+const PHONE = '(max-width: 767px)';
+const NO_FILTERS = { status: undefined, author: undefined, tag: undefined, q: undefined };
+
+function subscribePhone(onChange: () => void) {
+  const query = window.matchMedia(PHONE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+function usePhone(): boolean {
+  return useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches);
+}
+
+function useStored<T>(key: string, parse: (raw: string | null) => T): [T, (next: T) => void] {
+  const [value, setValue] = useState(() => parse(localStorage.getItem(key)));
+  return [
+    value,
+    (next) => {
+      localStorage.setItem(key, JSON.stringify(next));
+      setValue(next);
+    },
+  ];
+}
+
+function parsePerPage(raw: string | null): PageSize {
+  return PAGE_SIZES.find((n) => String(n) === raw) ?? 50;
+}
 
 function EntriesPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
-  const { data, isPending, isError, isPlaceholderData } = useQuery({
-    ...entryListQuery(search),
+  const phone = usePhone();
+  const contentLanguage = useContentLanguage();
+  const languages = entryLanguages(contentLanguage, search.lang);
+  const [columns, setColumns] = useStored('sill.entries.columns', parseColumns);
+  const [perPage, setPerPage] = useStored('sill.entries.perPage', parsePerPage);
+  const [compact, setCompact] = useStored('sill.entries.compact', (raw) => raw === 'true');
+  const list = useQuery({
+    ...entryListQuery({ ...search, lang: languages.list, perPage }),
     placeholderData: keepPreviousData,
+    enabled: languages.list !== undefined,
   });
-  const settings = useQuery(settingsQuery);
   const [selected, setSelected] = useState<string[]>([]);
+  // The language of every entry ever selected, so the bulk bar knows the
+  // selection's language even for entries on another page.
+  const [langOf, setLangOf] = useState<Record<string, string>>({});
+  // The status each entry had when selected, for entries no longer on the page.
+  const statusOf = useRef<Record<string, EntryStatus>>({});
+  const session = useQuery(sessionQuery);
+  const canTag = session.data ? canPickTags(session.data.role) : false;
+  const canReassign = session.data ? can(session.data.role, 'entries:edit_any') : false;
+  useEffect(() => {
+    if (!list.data || list.isPlaceholderData) return;
+    const clamped = clampPage(search.page, list.data.total, perPage);
+    if (clamped === search.page) return;
+    setSelected([]);
+    void navigate({ search: (prev) => ({ ...prev, page: clamped }), replace: true });
+  }, [list.data, list.isPlaceholderData, perPage, search.page, navigate]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const now = new Date();
 
-  const languages = settings.data
-    ? Object.keys(settings.data.languages).sort()
-    : [...new Set((data?.data ?? []).map((e) => e.lang).concat(search.lang ?? []))].sort();
-
-  function setFilter(patch: Partial<typeof search>) {
+  function setFilter(patch: Partial<Search>) {
+    setSelected([]);
     void navigate({ search: (prev) => ({ ...prev, ...patch, page: 1 }) });
   }
 
@@ -59,208 +151,839 @@ function EntriesPage() {
     mutationFn: ({ id, status }: { id: string; status: EntryStatus }) => setStatus(id, status),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
+      if (entry.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
   const duplicate = useMutation({
     mutationFn: duplicateEntry,
     onSuccess: (copy) => {
       showToast(`Created “${copy.title}” as a draft.`);
-      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      invalidateEntryWrites(queryClient);
     },
   });
 
-  async function bulk(status: EntryStatus, verb: string) {
+  // Runs a bulk action over the selection, 100 ids per request, and keeps the
+  // entries the server refused selected. Returns whether every entry went
+  // through.
+  async function runBulk(action: Omit<BulkInput, 'ids'>, verb: string): Promise<boolean> {
     setBulkBusy(true);
-    const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
-    setSelected(failed);
-    setBulkBusy(false);
-    void queryClient.invalidateQueries({ queryKey: entryKeys.all });
-    if (failed.length > 0) {
-      showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
+    const failed: string[] = [];
+    try {
+      for (let i = 0; i < selected.length; i += BULK_MAX) {
+        const ids = selected.slice(i, i + BULK_MAX);
+        try {
+          const results = await bulkEntries({ ...action, ids });
+          failed.push(...results.filter((r) => !r.ok).map((r) => r.id));
+        } catch {
+          failed.push(...ids);
+        }
+      }
+      setSelected(failed);
+      if (failed.length > 0) {
+        showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
+      }
+      return failed.length === 0;
+    } finally {
+      setBulkBusy(false);
+      invalidateEntryWrites(queryClient, entryKeys.all);
     }
   }
 
-  const rows = data?.data ?? [];
-  const allSelected = rows.length > 0 && rows.every((e) => selected.includes(e.id));
-  const filtered = Boolean(search.type || search.lang || search.status || search.q);
+  async function bulk(status: EntryStatus, verb: string) {
+    const statuses = { ...statusOf.current, ...Object.fromEntries(rows.map((e) => [e.id, e.status])) };
+    const notice = status === 'trash' && entersTrash(selected, statuses);
+    if ((await runBulk({ action: 'status', status }, verb)) && notice) showToast(TRASH_NOTICE);
+  }
+
+  function select(entries: readonly Pick<Entry, 'id' | 'lang' | 'status'>[], on: boolean) {
+    const ids = new Set(entries.map((e) => e.id));
+    setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
+    if (!on) return;
+    setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
+    statusOf.current = { ...statusOf.current, ...Object.fromEntries(entries.map((e) => [e.id, e.status])) };
+  }
+
+  async function bulkTag(tag: AdminTerm) {
+    const count = selected.length;
+    if (await runBulk({ action: 'add_tag', term_id: tag.id }, `add “${tag.name}” to`)) {
+      showToast(`Added “${tag.name}” to ${count === 1 ? '1 entry' : `${count} entries`}.`);
+    }
+  }
+
+  async function bulkAuthor(person: Person) {
+    const count = selected.length;
+    if (await runBulk({ action: 'set_author', author_id: person.id }, 'change the author of')) {
+      showToast(`Gave ${count === 1 ? '1 entry' : `${count} entries`} to ${person.name}.`);
+    }
+  }
+
+  const page = list.data;
+  const rows = page?.data ?? [];
+  const title = search.type === 'page' ? 'Pages' : search.type === 'post' ? 'Posts' : 'Entries';
+  const filtered = Boolean(search.status || search.author || search.tag || search.q);
+  const shown = columns.filter((c) => c.shown);
+  const empty = <Empty filtered={filtered} onClear={() => setFilter(NO_FILTERS)} />;
+  const allOnPage = rows.length > 0 && rows.every((e) => selected.includes(e.id));
+  const someOnPage = rows.some((e) => selected.includes(e.id));
 
   return (
-    <section className="entries">
-      <h1>Entries</h1>
-      <form className="filters" role="search" aria-label="Filter entries" onSubmit={(e) => e.preventDefault()}>
-        <label>
-          Type
-          <select value={search.type ?? ''} onChange={(e) => setFilter({ type: EntrySearch.shape.type.parse(e.target.value || undefined) })}>
-            <option value="">All types</option>
-            {TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Language
-          <select value={search.lang ?? ''} onChange={(e) => setFilter({ lang: e.target.value || undefined })}>
-            <option value="">All languages</option>
-            {languages.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Status
-          <select
-            value={search.status ?? ''}
-            onChange={(e) => setFilter({ status: EntrySearch.shape.status.parse(e.target.value || undefined) })}
-          >
-            <option value="">Any status</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Search
-          <input
-            type="search"
-            defaultValue={search.q ?? ''}
-            key={search.q ?? ''}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setFilter({ q: e.currentTarget.value.trim() || undefined });
-            }}
-            onBlur={(e) => {
-              const q = e.currentTarget.value.trim() || undefined;
-              if (q !== search.q) setFilter({ q });
-            }}
-          />
-        </label>
-      </form>
-      {filtered && (
-        <p className="hint">Filters narrow the entries on this page; the server does not filter the list yet.</p>
-      )}
-
-      <div className="bulk" role="toolbar" aria-label="Bulk actions">
-        <span>{selected.length} selected</span>
-        <button type="button" disabled={bulkBusy || selected.length === 0} onClick={() => void bulk('published', 'publish')}>
-          Publish
-        </button>
-        <button type="button" disabled={bulkBusy || selected.length === 0} onClick={() => void bulk('trash', 'trash')}>
-          Move to trash
-        </button>
-        {bulkBusy && <span aria-live="polite">Working…</span>}
+    <section className="el" aria-labelledby="el-title">
+      <NewEntryAction type={search.type ?? 'post'} lang={languages.create} />
+      <div className="el-ph">
+        <h1 id="el-title">{title}</h1>
+        <p className="ui-num">{page ? entryCount(page.total) : ' '}</p>
       </div>
 
-      {isPending ? (
-        <p>Loading…</p>
-      ) : isError ? (
-        <p role="alert">Could not load entries.</p>
-      ) : (
-        <table aria-busy={isPlaceholderData}>
-          <thead>
-            <tr>
-              <th scope="col">
-                <input
-                  type="checkbox"
-                  aria-label="Select all entries on this page"
-                  checked={allSelected}
-                  onChange={(e) =>
-                    setSelected(
-                      e.target.checked
-                        ? [...new Set([...selected, ...rows.map((r) => r.id)])]
-                        : selected.filter((id) => !rows.some((r) => r.id === id)),
-                    )
-                  }
-                />
-              </th>
-              <th scope="col">Title</th>
-              <th scope="col">Type</th>
-              <th scope="col">Language</th>
-              <th scope="col">Status</th>
-              <th scope="col">Updated</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={7}>No entries match.</td>
-              </tr>
-            )}
-            {rows.map((entry) => (
-              <tr key={entry.id}>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${entry.title}`}
-                    checked={selected.includes(entry.id)}
-                    onChange={(e) =>
-                      setSelected(e.target.checked ? [...selected, entry.id] : selected.filter((id) => id !== entry.id))
-                    }
-                  />
-                </td>
-                <td>
-                  <Link to="/entries/$id" params={{ id: entry.id }}>
-                    {entry.title}
-                  </Link>
-                  <div className="hint">/{entry.slug}</div>
-                </td>
-                <td>{entry.type}</td>
-                <td>{entry.lang}</td>
-                <td>{entry.status}</td>
-                <td>{new Date(entry.updated_at).toLocaleString()}</td>
-                <td className="row-actions">
-                  {entry.status === 'trash' ? (
-                    <button
-                      type="button"
-                      disabled={statusChange.isPending}
-                      onClick={() => statusChange.mutate({ id: entry.id, status: 'draft' })}
-                    >
-                      Restore
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={statusChange.isPending}
-                      onClick={() => statusChange.mutate({ id: entry.id, status: 'trash' })}
-                    >
-                      Trash
-                    </button>
-                  )}
-                  <button type="button" disabled={duplicate.isPending} onClick={() => duplicate.mutate(entry)}>
-                    Duplicate
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="el-bar">
+        <SearchBox
+          key={search.q ?? ''}
+          value={search.q}
+          label={`Search ${title.toLowerCase()}`}
+          placeholder={phone ? `Search ${title.toLowerCase()}` : 'Search title or slug'}
+          onSearch={(q) => setFilter({ q })}
+        />
+        <div className="el-pills">
+          <StageFilter page={page} value={search.status} onChange={(status) => setFilter({ status })} />
+          <AuthorFilter page={page} value={search.author} onChange={(author) => setFilter({ author })} />
+          <TagFilter page={page} value={search.tag} onChange={(tag) => setFilter({ tag })} />
+        </div>
+        <span className="el-grow" />
+        {!phone && (
+          <ViewMenu
+            sort={search.sort}
+            onSort={(sort) => setFilter({ sort })}
+            columns={columns}
+            onColumns={setColumns}
+            perPage={perPage}
+            onPerPage={(n) => {
+              setPerPage(n);
+              setFilter({});
+            }}
+            compact={compact}
+            onCompact={setCompact}
+          />
+        )}
+      </div>
+
+      {selected.length > 0 && (
+        <div className="el-selbar" role="toolbar" aria-label="Bulk actions">
+          <span className="ui-num">{selected.length} selected</span>
+          <span className="el-grow" />
+          {bulkBusy && <span aria-live="polite">Working…</span>}
+          <Button size="sm" disabled={bulkBusy} onClick={() => void bulk('published', 'publish')}>
+            Publish
+          </Button>
+          {canTag && <BulkAddTag lang={selectionLanguage(selected, langOf)} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
+          {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
+          <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulk('trash', 'trash')}>
+            Move to trash
+          </Button>
+          <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])}>
+            Clear
+          </Button>
+        </div>
       )}
 
-      <nav className="pager" aria-label="Pages">
-        <Link
-          from={Route.fullPath}
-          to="."
-          search={(prev) => ({ ...prev, page: prev.page - 1 })}
-          disabled={search.page === 1}
-        >
-          Previous
-        </Link>
-        <span>Page {search.page}</span>
-        <Link
-          from={Route.fullPath}
-          to="."
-          search={(prev) => ({ ...prev, page: prev.page + 1 })}
-          disabled={isPlaceholderData || !data || data.raw < PAGE_SIZE}
-        >
-          Next
-        </Link>
-      </nav>
+      {list.isError ? (
+        <div className="el-state" role="alert">
+          <p>Could not load {title.toLowerCase()}.</p>
+          <Button size="sm" onClick={() => void list.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : phone ? (
+        <EntryCards rows={rows} loading={!page} stale={list.isPlaceholderData} now={now} empty={empty} />
+      ) : (
+        <div className={cx('el-tbl', compact && 'el-compact')} aria-busy={list.isPlaceholderData}>
+          <Table label={title}>
+            <thead>
+              <tr>
+                <th className="el-ck">
+                  <Checkbox
+                    checked={allOnPage}
+                    indeterminate={someOnPage && !allOnPage}
+                    disabled={rows.length === 0}
+                    onCheckedChange={(on) => select(rows, on)}
+                  >
+                    <span className="ui-sr">Select all on this page</span>
+                  </Checkbox>
+                </th>
+                <SortableHeader field="title" sort={search.sort} onSort={(sort) => setFilter({ sort })}>
+                  Name
+                </SortableHeader>
+                {shown.map((c) =>
+                  c.id === 'updated' || c.id === 'published' ? (
+                    <SortableHeader
+                      key={c.id}
+                      field={c.id === 'updated' ? 'updated_at' : 'publish_date'}
+                      sort={search.sort}
+                      onSort={(sort) => setFilter({ sort })}
+                      end
+                    >
+                      {COLUMN_LABELS[c.id]}
+                    </SortableHeader>
+                  ) : (
+                    <th key={c.id}>{COLUMN_LABELS[c.id]}</th>
+                  ),
+                )}
+                <th className="el-act">
+                  <span className="ui-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {!page &&
+                Array.from({ length: 8 }, (_, i) => (
+                  <tr key={i} className="el-skel" aria-hidden>
+                    <td className="el-ck">
+                      <span className="el-bone el-bone-ck" />
+                    </td>
+                    <td>
+                      <span className="el-bone el-bone-title" />
+                      <span className="el-bone el-bone-slug" />
+                    </td>
+                    {shown.map((c) => (
+                      <td key={c.id}>
+                        <span className="el-bone" />
+                      </td>
+                    ))}
+                    <td className="el-act" />
+                  </tr>
+                ))}
+              {page && rows.length === 0 && (
+                <tr>
+                  <td colSpan={shown.length + 3}>{empty}</td>
+                </tr>
+              )}
+              {rows.map((entry) => (
+                <tr key={entry.id} aria-selected={selected.includes(entry.id)}>
+                  <td className="el-ck">
+                    <Checkbox checked={selected.includes(entry.id)} onCheckedChange={(on) => select([entry], on)}>
+                      <span className="ui-sr">Select {entry.title}</span>
+                    </Checkbox>
+                  </td>
+                  <td className="el-name">
+                    <Link to="/entries/$id" params={{ id: entry.id }} className="el-name-link">
+                      <span className="el-title">{entry.title}</span>
+                      <span className="el-slug">/{entry.slug}</span>
+                    </Link>
+                  </td>
+                  {shown.map((c) => (
+                    <Cell key={c.id} column={c.id} entry={entry} now={now} />
+                  ))}
+                  <td className="el-act">
+                    <RowMenu
+                      entry={entry}
+                      busy={statusChange.isPending || duplicate.isPending}
+                      onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
+                      onDuplicate={() => duplicate.mutate(entry.id)}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+
+      {page && page.total > 0 && (
+        <Pagination
+          page={clampPage(search.page, page.total, perPage)}
+          perPage={perPage}
+          total={page.total}
+          compact
+          disabled={list.isPlaceholderData}
+          onPageChange={(n) => {
+            setSelected([]);
+            void navigate({ search: (prev) => ({ ...prev, page: n }) });
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+// "Add tag…" in the bulk bar. Tags belong to one language, so the action is
+// off while the selection spans languages.
+function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disabled: boolean; onPick: (tag: AdminTerm) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const tags = useQuery({ ...everyTermQuery('tag', lang ?? ''), enabled: open && lang !== undefined });
+
+  if (lang === undefined) {
+    return (
+      <span className="el-bulk-note">
+        <Button size="sm" disabled aria-describedby="el-bulk-tag-note">
+          Add tag…
+        </Button>
+        <span id="el-bulk-tag-note">Select entries in one language to add a tag.</span>
+      </span>
+    );
+  }
+  const needle = q.trim().toLowerCase();
+  const options = (tags.data ?? []).filter((t) => t.name.toLowerCase().includes(needle)).slice(0, 8);
+
+  return (
+    <Popover
+      label="Add a tag to the selected entries"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <Button size="sm" disabled={disabled}>
+          Add tag…
+        </Button>
+      }
+    >
+      <div className="el-tag-pop">
+        <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
+        {tags.isPending ? (
+          <p>Loading…</p>
+        ) : tags.isError ? (
+          <p>Could not load tags.</p>
+        ) : options.length === 0 ? (
+          <p>{(tags.data ?? []).length === 0 ? 'No tags in this language yet.' : 'No matches.'}</p>
+        ) : (
+          <ul>
+            {options.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  className="ui-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ('');
+                    onPick(t);
+                  }}
+                >
+                  {t.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
+// "Change author…" in the bulk bar, for roles that may edit anyone's entries.
+function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open, placeholderData: keepPreviousData });
+  const options = people.data ?? [];
+
+  return (
+    <Popover
+      label="Change the author of the selected entries"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <Button size="sm" disabled={disabled}>
+          Change author…
+        </Button>
+      }
+    >
+      <div className="el-tag-pop">
+        <input className="ui-inp" aria-label="Find a person" placeholder="Find a person" value={q} onChange={(e) => setQ(e.target.value)} />
+        {people.isPending ? (
+          <p>Loading…</p>
+        ) : people.isError ? (
+          <p>Could not load people.</p>
+        ) : options.length === 0 ? (
+          <p>No matches.</p>
+        ) : (
+          <ul>
+            {options.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className="ui-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ('');
+                    onPick(p);
+                  }}
+                >
+                  <span className="el-person">
+                    <Avatar name={p.name} />
+                    {p.name}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
+function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | undefined }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const create = useMutation({
+    mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
+    onSuccess: (entry) => {
+      queryClient.setQueryData(entryKeys.detail(entry.id), entry);
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      void navigate({ to: '/entries/$id', params: { id: entry.id } });
+    },
+  });
+  const label = `New ${type}`;
+  const start = () => {
+    if (lang) create.mutate(lang);
+  };
+  return (
+    <PageAction>
+      <Button variant="primary" className="el-new-full" disabled={!lang || create.isPending} onClick={start}>
+        <Plus size={16} className="ui-icon" aria-hidden />
+        {label}
+      </Button>
+      <IconButton label={label} bordered className="el-new-icon" disabled={!lang || create.isPending} onClick={start}>
+        <Plus size={16} className="ui-icon" aria-hidden />
+      </IconButton>
+    </PageAction>
+  );
+}
+
+function SearchBox({
+  value,
+  label,
+  placeholder,
+  onSearch,
+}: {
+  value: string | undefined;
+  label: string;
+  placeholder: string;
+  onSearch: (q: string | undefined) => void;
+}) {
+  function commit(raw: string) {
+    const q = raw.trim() || undefined;
+    if (q !== value) onSearch(q);
+  }
+  return (
+    <label className="el-search">
+      <Search size={16} className="ui-icon" aria-hidden />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        defaultValue={value ?? ''}
+        maxLength={200}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(e.currentTarget.value);
+        }}
+        onBlur={(e) => commit(e.currentTarget.value)}
+      />
+    </label>
+  );
+}
+
+const ANY = '';
+
+function StageFilter({
+  page,
+  value,
+  onChange,
+}: {
+  page: EntryPage | undefined;
+  value: EntryStatus | undefined;
+  onChange: (status: EntryStatus | undefined) => void;
+}) {
+  return (
+    <Menu label="Stage" trigger={<FilterPill label="Stage" {...(value && { value: STAGES[value].label })} />}>
+      <MenuRadioGroup label="Stage" value={value ?? ANY} onValueChange={(next) => onChange(STATUSES.find((s) => s === next))}>
+        <MenuRadioItem value={ANY}>Any stage</MenuRadioItem>
+        {STATUSES.map((s) => (
+          <MenuRadioItem key={s} value={s} meta={page?.status_counts[s]}>
+            <StageBadge status={s} />
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </Menu>
+  );
+}
+
+function AuthorFilter({
+  page,
+  value,
+  onChange,
+}: {
+  page: EntryPage | undefined;
+  value: string | undefined;
+  onChange: (author: string | undefined) => void;
+}) {
+  // Entries whose author was deleted are counted but cannot be filtered by.
+  const authors = (page?.author_counts ?? []).flatMap((a) => (a.id ? [{ id: a.id, name: a.name, count: a.count }] : []));
+  const chosen = authors.find((a) => a.id === value);
+  return (
+    <Menu label="Author" trigger={<FilterPill label="Author" {...(value && { value: chosen?.name ?? 'Someone' })} />}>
+      <MenuRadioGroup label="Author" value={value ?? ANY} onValueChange={(next) => onChange(next || undefined)}>
+        <MenuRadioItem value={ANY}>Anyone</MenuRadioItem>
+        {authors.map((a) => (
+          <MenuRadioItem key={a.id} value={a.id} meta={a.count}>
+            <span className="el-person">
+              <Avatar name={a.name} />
+              {a.name}
+            </span>
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+    </Menu>
+  );
+}
+
+function TagFilter({
+  page,
+  value,
+  onChange,
+}: {
+  page: EntryPage | undefined;
+  value: string | undefined;
+  onChange: (tag: string | undefined) => void;
+}) {
+  const tags = page?.tag_counts ?? [];
+  const chosen = tags.find((t) => t.id === value);
+  return (
+    <Menu label="Tag" trigger={<FilterPill label="Tag" {...(value && { value: chosen?.name ?? 'Tag' })} />}>
+      <MenuRadioGroup label="Tag" value={value ?? ANY} onValueChange={(next) => onChange(next || undefined)}>
+        <MenuRadioItem value={ANY}>Any tag</MenuRadioItem>
+        {tags.map((t) => (
+          <MenuRadioItem key={t.id} value={t.id} meta={t.count}>
+            {t.name}
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      {tags.length === 0 && <p className="el-menu-note">No tags on these entries.</p>}
+    </Menu>
+  );
+}
+
+function ViewMenu({
+  sort,
+  onSort,
+  columns,
+  onColumns,
+  perPage,
+  onPerPage,
+  compact,
+  onCompact,
+}: {
+  sort: Search['sort'];
+  onSort: (sort: Search['sort']) => void;
+  columns: Column[];
+  onColumns: (columns: Column[]) => void;
+  perPage: PageSize;
+  onPerPage: (perPage: PageSize) => void;
+  compact: boolean;
+  onCompact: (compact: boolean) => void;
+}) {
+  const { field, descending } = splitSort(sort);
+  const words = field === 'title' ? ['Z–A', 'A–Z'] : ['Newest', 'Oldest'];
+  return (
+    <Popover
+      label="View options"
+      align="end"
+      className="el-view"
+      trigger={
+        <Button size="sm" className="el-view-btn">
+          <Columns3 size={14} className="ui-icon" aria-hidden />
+          View
+        </Button>
+      }
+    >
+      <div className="el-view-sort">
+        <Select
+          label="Sort by"
+          options={SORT_FIELDS}
+          value={field}
+          onValueChange={(next) => {
+            const f = SORT_FIELDS.find((s) => s.value === next)?.value;
+            if (f) onSort(joinSort(f, descending));
+          }}
+        />
+        <Segmented
+          label="Sort direction"
+          value={descending ? 'desc' : 'asc'}
+          onValueChange={(next) => onSort(joinSort(field, next === 'desc'))}
+          options={[
+            { value: 'desc', label: words[0] },
+            { value: 'asc', label: words[1] },
+          ]}
+        />
+      </div>
+      <div className="ui-msep" />
+      <div className="ui-mh">Columns</div>
+      <ul className="el-cols">
+        <li className="el-col">
+          <GripVertical size={14} className="ui-icon" aria-hidden />
+          <span className="el-grow">Name</span>
+          <span className="el-col-fixed">Always shown</span>
+        </li>
+        {columns.map((c, i) => (
+          <li key={c.id} className="el-col">
+            <GripVertical size={14} className="ui-icon" aria-hidden />
+            <span className="el-grow">{COLUMN_LABELS[c.id]}</span>
+            <Switch checked={c.shown} onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}>
+              <span className="ui-sr">Show {COLUMN_LABELS[c.id]}</span>
+            </Switch>
+            <ColumnMover
+              id={c.id}
+              first={i === 0}
+              last={i === columns.length - 1}
+              onMove={(by) => onColumns(moveColumn(columns, c.id, by))}
+            />
+          </li>
+        ))}
+      </ul>
+      <div className="ui-msep" />
+      <div className="el-view-row">
+        <span>Rows per page</span>
+        <Segmented
+          label="Rows per page"
+          value={String(perPage)}
+          onValueChange={(next) => onPerPage(PAGE_SIZES.find((n) => String(n) === next) ?? 50)}
+          options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+        />
+      </div>
+      <div className="el-view-row">
+        <span>Compact rows</span>
+        <Switch checked={compact} onCheckedChange={onCompact}>
+          <span className="ui-sr">Compact rows</span>
+        </Switch>
+      </div>
+      <p className="ui-help el-view-help">Use the arrows to reorder columns.</p>
+    </Popover>
+  );
+}
+
+function ColumnMover({ id, first, last, onMove }: { id: ColumnId; first: boolean; last: boolean; onMove: (by: -1 | 1) => void }) {
+  const name = COLUMN_LABELS[id];
+  return (
+    <span className="el-move">
+      <IconButton label={`Move ${name} up`} disabled={first} onClick={() => onMove(-1)}>
+        <ChevronUp size={13} className="ui-icon" aria-hidden />
+      </IconButton>
+      <IconButton label={`Move ${name} down`} disabled={last} onClick={() => onMove(1)}>
+        <ChevronDown size={13} className="ui-icon" aria-hidden />
+      </IconButton>
+    </span>
+  );
+}
+
+function SortableHeader({
+  field,
+  sort,
+  onSort,
+  end = false,
+  children,
+}: {
+  field: SortField;
+  sort: Search['sort'];
+  onSort: (sort: Search['sort']) => void;
+  end?: boolean;
+  children: ReactNode;
+}) {
+  const current = splitSort(sort);
+  const on = current.field === field;
+  // Names start A–Z; dates start newest first.
+  const firstDescending = field !== 'title';
+  const sorted = on ? (current.descending ? 'descending' : 'ascending') : undefined;
+  return (
+    <SortHeader
+      {...(sorted && { sorted })}
+      {...(end && { className: 'el-end' })}
+      onSort={() => onSort(joinSort(field, on ? !current.descending : firstDescending))}
+    >
+      {children}
+    </SortHeader>
+  );
+}
+
+function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Date }) {
+  switch (column) {
+    case 'stage':
+      return (
+        <td>
+          <StageBadge status={entry.status} />
+          <PurgeNote entry={entry} now={now} className="el-time" />
+        </td>
+      );
+    case 'note':
+      return <td className="el-note">{entry.revision_note ?? ''}</td>;
+    case 'author':
+      return (
+        <td>
+          {entry.author && (
+            <span className="el-person">
+              <Avatar name={entry.author.name} {...(entry.author.avatar_url && { src: entry.author.avatar_url })} />
+              {entry.author.name}
+            </span>
+          )}
+        </td>
+      );
+    case 'by':
+      return (
+        <td>
+          <UpdatedBy entry={entry} />
+        </td>
+      );
+    case 'updated':
+      return (
+        <td className="ui-num el-time">
+          <time dateTime={entry.updated_at} title={formatDateTime(entry.updated_at)}>
+            {relativeTime(entry.updated_at, now)}
+          </time>
+        </td>
+      );
+    case 'tags':
+      return <td className="el-note">{(entry.tags ?? []).map((t) => t.name).join(', ')}</td>;
+    case 'lang':
+      return <td className="el-lang">{entry.lang.toUpperCase()}</td>;
+    case 'published': {
+      const at = entry.published_at ?? entry.publish_at;
+      return <td className="ui-num el-time">{at ? relativeTime(at, now) : ''}</td>;
+    }
+  }
+}
+
+function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; className: string }) {
+  if (!entry.purge_at) return null;
+  return <span className={className}> {purgeLabel(entry.purge_at, now)}</span>;
+}
+
+function StageBadge({ status }: { status: EntryStatus }) {
+  const stage = STAGES[status];
+  return <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
+}
+
+function UpdatedBy({ entry }: { entry: Entry }) {
+  const by = entry.updated_by;
+  if (!by) return null;
+  if (by.agent) {
+    return (
+      <span className="el-person" title={`${by.agent} for ${by.name}`}>
+        <AgentName name={by.agent} />
+      </span>
+    );
+  }
+  return (
+    <span className="el-person">
+      <Avatar name={by.name} {...(by.avatar_url && { src: by.avatar_url })} />
+      {by.name}
+    </span>
+  );
+}
+
+function RowMenu({
+  entry,
+  busy,
+  onStatus,
+  onDuplicate,
+}: {
+  entry: Entry;
+  busy: boolean;
+  onStatus: (status: EntryStatus) => void;
+  onDuplicate: () => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <Menu
+      label={`Actions for ${entry.title}`}
+      trigger={
+        <IconButton label={`Actions for ${entry.title}`}>
+          <Ellipsis size={16} className="ui-icon" aria-hidden />
+        </IconButton>
+      }
+    >
+      <MenuItem onClick={() => void navigate({ to: '/entries/$id', params: { id: entry.id } })}>Edit</MenuItem>
+      <MenuItem disabled={busy} onClick={onDuplicate}>
+        Duplicate
+      </MenuItem>
+      <MenuSeparator />
+      {entry.status === 'trash' ? (
+        <MenuItem disabled={busy} onClick={() => onStatus('draft')}>
+          Restore as draft
+        </MenuItem>
+      ) : (
+        <MenuItem danger disabled={busy} onClick={() => onStatus('trash')}>
+          Move to trash
+        </MenuItem>
+      )}
+    </Menu>
+  );
+}
+
+function EntryCards({
+  rows,
+  loading,
+  stale,
+  now,
+  empty,
+}: {
+  rows: Entry[];
+  loading: boolean;
+  stale: boolean;
+  now: Date;
+  empty: ReactNode;
+}) {
+  if (loading) {
+    return (
+      <ul className="el-cards" aria-hidden>
+        {Array.from({ length: 6 }, (_, i) => (
+          <li key={i} className="el-card el-skel">
+            <span className="el-bone el-bone-title" />
+            <span className="el-bone el-bone-slug" />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (rows.length === 0) return <div className="el-cards-empty">{empty}</div>;
+  return (
+    <ul className="el-cards" aria-busy={stale}>
+      {rows.map((entry) => (
+        <li key={entry.id}>
+          <Link to="/entries/$id" params={{ id: entry.id }} className="el-card">
+            <span className="el-card-top">
+              <span className="el-title">{entry.title}</span>
+              <time className="el-card-time" dateTime={entry.updated_at}>
+                {relativeTime(entry.updated_at, now)}
+              </time>
+            </span>
+            <span className="el-card-meta">
+              <StageBadge status={entry.status} />
+              <PurgeNote entry={entry} now={now} className="el-card-time" />
+              <span className="el-slug">/{entry.slug}</span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Empty({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
+  return (
+    <div className="el-state">
+      {filtered ? (
+        <>
+          <p>No entries match these filters.</p>
+          <Button size="sm" onClick={onClear}>
+            Clear filters
+          </Button>
+        </>
+      ) : (
+        <p>Nothing here yet. Use “New” to write the first one.</p>
+      )}
+    </div>
   );
 }

@@ -1,0 +1,66 @@
+package content
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"github.com/google/uuid"
+)
+
+// ExportPage returns up to limit entries (clamped to 1..100, default 50) in
+// one language, or all languages when lang is "", ordered by id and starting
+// after the id given; pass uuid.Nil for the first page. Paging by the
+// immutable id keeps an export from skipping or repeating entries that are
+// edited while it runs.
+func (s *Store) ExportPage(ctx context.Context, lang string, after uuid.UUID, limit int) ([]Entry, error) {
+	if err := s.checkListFilter(ctx, ListFilter{Lang: lang}); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	limit = min(limit, 100)
+	list, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
+		WHERE ($1 = '' OR lang = $1) AND id > $2
+		ORDER BY id LIMIT $3`, lang, after, limit))
+	if err != nil {
+		return nil, err
+	}
+	return s.draftFlags(ctx, list)
+}
+
+// ExportJSONL writes entries in lang, or all languages when lang is "", to w
+// as one JSON object per line in id order: the format `sill entries import`
+// reads. keep, when not nil, skips the entries it returns false for.
+// progress, when not nil, runs after each page with the number written so
+// far. It returns the number of entries written.
+func (s *Store) ExportJSONL(ctx context.Context, lang string, w io.Writer, keep func(Entry) bool, progress func(written int) error) (int, error) {
+	encoder := json.NewEncoder(w)
+	written := 0
+	for after := uuid.Nil; ; {
+		batch, err := s.ExportPage(ctx, lang, after, 100)
+		if err != nil {
+			return written, fmt.Errorf("export entries: %w", err)
+		}
+		for _, e := range batch {
+			if keep != nil && !keep(e) {
+				continue
+			}
+			if err := encoder.Encode(e); err != nil {
+				return written, fmt.Errorf("write export: %w", err)
+			}
+			written++
+		}
+		if progress != nil {
+			if err := progress(written); err != nil {
+				return written, err
+			}
+		}
+		if len(batch) < 100 {
+			return written, nil
+		}
+		after = batch[len(batch)-1].ID
+	}
+}

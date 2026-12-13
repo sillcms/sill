@@ -24,7 +24,7 @@ export function pageSlice<T>(items: T[], page: number): T[] {
   return items.slice(pageOffset(page), pageOffset(page) + PAGE_SIZE);
 }
 
-export function pageNeighbours(basePath: string, page: number, total: number): { prev?: string; next?: string } {
+export function pageNeighbours(basePath: string, page: number, total: number): { prev?: string | undefined; next?: string | undefined } {
   return {
     prev: page > 1 ? pagedPath(basePath, page - 1) : undefined,
     next: page < pageCount(total) ? pagedPath(basePath, page + 1) : undefined,

@@ -32,9 +32,19 @@ prefixes. Add a body when the why is not obvious.
   both: `... (#99) (#115)`.
 - **Body:** the Changes, Testing and Docs sections and one `Closes #N` line per issue it finishes, as the
   [writing-prs skill](skills/writing-prs/SKILL.md) describes; the pull request template starts it.
-- **Checks:** the `check` job (`scripts/check.sh`) must pass, and the branch must be up to date with
-  `main`. The `linked-issue` job fails unless the pull request closes an issue and its title ends with
-  that issue's number. The `link-check` job (`scripts/link-check.sh`) seeds content in two
+- **Screenshots:** a change to `admin/` or `web/` shows each affected screen at desktop and mobile
+  size: before and after for a changed screen, after only for a new one, with alt text and extra
+  states in a collapsed `<details>`, as the [tanstack-admin](skills/tanstack-admin/SKILL.md) and
+  [building-cms-site](skills/building-cms-site/SKILL.md) skills describe. When a screen has a Claude
+  design, show the design on the left and the built screen on the right, light and dark where the
+  design has both. `scripts/pr-screenshots.sh` captures them (`--color-scheme dark` for dark mode,
+  a `design=` file or URL per row for the design column), publishes them to the public `pr-screenshots` branch and prints the tables; from a
+  fork, run it with `--dry-run` and drag the images into the pull request.
+- **Checks:** the `check` job (`scripts/check.sh`) must pass. The branch need not be up to date
+  with `main`: the merge queue runs `check` and `link-check` again on top of the latest `main`
+  before it merges. A branch that conflicts with `main` needs `main` merged in first. The
+  `linked-issue` job fails unless the pull request closes an issue and its title ends with
+  that issue's number; it skips Dependabot's version-bump pull requests. The `link-check` job (`scripts/link-check.sh`) seeds content in two
   languages, builds the site with `OUTPUT=static` and fails on internal links that 404, redirect or
   miss the trailing slash, wrong canonicals or hreflang, and sitemap or `robots.txt` gaps. Run it
   locally with `scripts/link-check.sh` (it creates and wipes its own database in the compose
@@ -42,8 +52,9 @@ prefixes. Add a body when the why is not obvious.
 - **Lint:** the `check` job also runs golangci-lint (config in `api/.golangci.yml`) and fails only
   on issues in lines the pull request changes. Run the same check locally from `api/`:
   `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
-- **Review:** a model or person other than the author reviews the change, and the review is posted
-  on the pull request. Fix each finding, or answer it with the reason it is not a bug.
+- **Review:** a reviewer from a model family other than the builder's reviews the change (Fable for
+  process text), and the review is posted on the pull request and names the commit it reviewed. Fix
+  each finding, or answer it with the reason it is not a bug.
 
 ## Merging
 
@@ -53,7 +64,32 @@ deleted.
 | Change | Who merges |
 | --- | --- |
 | Docs, tests, site pages and other low-risk changes | the author's agent, once the check passes and the review passes |
-| A database migration, login or tokens, deploy or the front door (Dockerfiles, compose, `sitecache`), or a new dependency | the owner |
+| A database migration, a dependency change, or process docs (skills, other agents, `AGENTS.md`, this file), except those in the next row | the `cto` subagent |
+| Login, sessions, tokens and passwords, capability checks and the route guard tests, route wiring, migrations on credential tables; previews, backups and secrets; the front door (`sitecache`), the public API, what visitors can read, and redirects; deploy (Dockerfiles, compose) | the `cto` subagent, with a review that checked security, and it tells the owner after each merge |
+| Rule sources (workflows and the scripts and configuration they run, everything under `.claude/` but skills, any `CLAUDE.md`, `.mcp.json`, the decision policy, and the parts of `AGENTS.md` and this file that say who decides, reviews or merges); held dependency bumps; `LICENSE` and `SECURITY.md`; any pull request from a fork | the owner |
+
+[docs/decision-policy.md](docs/decision-policy.md) lists the exact paths for each tier.
+
+## Dependencies
+
+- **Wait for two releases.** Take a version only after two newer releases have followed it: when
+  TypeScript 7.0.2 is the newest release, it waits. `scripts/dep-settled.sh <pr>` checks a
+  Dependabot pull request and prints the newest settled version of each package it bumps; merge it
+  only when the script exits 0. When it holds, bump to the settled version it prints instead, or wait.
+- **Security fixes skip the wait.** An update that moves a package from below to at or past the
+  patched version of an open Dependabot alert (a CVE or GitHub advisory) for the same manifest lands
+  once the check passes; the script lets it through. An alert with no patched release yet exempts
+  nothing.
+- **Cooldowns stay on.** Dependabot waits 7 days after a release (14 for a major version), and bun
+  refuses package versions younger than 3 days when it resolves a version range (`minimumReleaseAge`
+  in `web/bunfig.toml` and `admin/bunfig.toml`); an exact version pin skips that gate, so pin only
+  versions that pass `scripts/dep-settled.sh`.
+- **No TypeScript suppressions.** Fix the type instead of silencing it. `scripts/ts-suppressions.sh`
+  (part of `scripts/check.sh`) fails on `@ts-ignore` anywhere in `web/`, `admin/` and `scripts/`, on
+  `@ts-expect-error` outside `*.test.ts` and `*.test.tsx` files, and on `@ts-nocheck` outside
+  `*.gen.ts` files. Use `@ts-expect-error` only in a test that proves a call must not type-check. A `!` or
+  `as` cast that hides an error is banned too; `scripts/ts-casts.sh` (also part of `scripts/check.sh`)
+  fails on an assertion outside its baseline, with `as const` allowed.
 
 ## After merging
 
