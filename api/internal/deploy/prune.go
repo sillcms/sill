@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/db"
 )
 
 // PurgeGenerationsKept is how many of the newest purge generation rows a prune
@@ -59,16 +62,49 @@ func PrunePurgeGenerations(ctx context.Context, pool *pgxpool.Pool, keep, batch 
 // upserted after the select gets a new ctid and stays, so deleted can be less
 // than selected.
 func prunePurgeGenerationsBatch(ctx context.Context, pool *pgxpool.Pool, keep, batch int) (selected, deleted int64, err error) {
-	err = pool.QueryRow(ctx, `WITH candidates AS (
-			SELECT ctid FROM purge_generations ORDER BY generation DESC, tag DESC OFFSET $1 LIMIT $2
-		), deleted AS (
-			DELETE FROM purge_generations WHERE ctid = ANY(ARRAY(SELECT ctid FROM candidates)) RETURNING 1
-		)
-		SELECT (SELECT count(*) FROM candidates), (SELECT count(*) FROM deleted)`, keep, batch).Scan(&selected, &deleted)
+	type batchResult struct {
+		selected int64
+		deleted  int64
+	}
+	result, err := db.InTx(ctx, pool, func(tx pgx.Tx) (batchResult, error) {
+		rows, err := tx.Query(ctx, `SELECT ctid::text FROM purge_generations
+			ORDER BY generation DESC, tag DESC OFFSET $1 LIMIT $2`, keep, batch)
+		if err != nil {
+			return batchResult{}, err
+		}
+		ctids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return batchResult{}, err
+		}
+		if len(ctids) == 0 {
+			return batchResult{}, nil
+		}
+
+		// Lock candidates in tag order before deleting: RecordTagsTx upserts
+		// tags in that order, so writers cannot wait on each other in opposite
+		// orders. https://github.com/sillcms/sill/issues/399
+		rows, err = tx.Query(ctx, `SELECT ctid::text FROM purge_generations
+			WHERE ctid = ANY($1::tid[]) ORDER BY tag FOR UPDATE`, ctids)
+		if err != nil {
+			return batchResult{}, err
+		}
+		locked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return batchResult{}, err
+		}
+		if len(locked) == 0 {
+			return batchResult{selected: int64(len(ctids))}, nil
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM purge_generations WHERE ctid = ANY($1::tid[])`, locked)
+		if err != nil {
+			return batchResult{}, err
+		}
+		return batchResult{selected: int64(len(ctids)), deleted: tag.RowsAffected()}, nil
+	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("prune purge generations: %w", err)
 	}
-	return selected, deleted, nil
+	return result.selected, result.deleted, nil
 }
 
 type PruneArgs struct{}
