@@ -49,8 +49,9 @@ func TestCachePurgeAPI(t *testing.T) {
 	}
 	editorTok, authorTok := token(auth.RoleEditor), token(auth.RoleAuthor)
 
+	multibyteBoundary := "/" + strings.Repeat("é", 2047)
 	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/cache/purge", editorTok,
-		map[string]any{"paths": []string{"/about", "/blog/hello/"}})
+		map[string]any{"paths": []string{"/about", "/blog/hello/", multibyteBoundary}})
 	if status != fiber.StatusAccepted {
 		t.Fatalf("editor purge = %d %s, want 202", status, raw)
 	}

@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -145,7 +146,7 @@ func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string)
 	}
 	tags := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || len(p) > MaxPurgePathLen {
+		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || utf8.RuneCountInString(p) > MaxPurgePathLen {
 			return ValidationError{
 				Msg:   fmt.Sprintf("path %q must start with a single / and be at most %d characters", p, MaxPurgePathLen),
 				Field: "paths",
