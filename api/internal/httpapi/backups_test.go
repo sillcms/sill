@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -295,8 +296,9 @@ func TestRestoreDrillReportsUnreadableMediaFiles(t *testing.T) {
 	if run.Status != "succeeded" || run.Result != "problems" || run.TablesChecked == 0 || run.FilesChecked != 1 || !slices.Equal(run.Problems, want) {
 		t.Fatalf("drill = %s", out)
 	}
+	scratch := "cms_drill_" + hex.EncodeToString(run.ID[:8])
 	var leftover int
-	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname LIKE 'cms_drill_%'`).Scan(&leftover); err != nil || leftover != 0 {
+	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname = $1`, scratch).Scan(&leftover); err != nil || leftover != 0 {
 		t.Fatalf("scratch databases left = %d, err %v", leftover, err)
 	}
 }
