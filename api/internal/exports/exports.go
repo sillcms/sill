@@ -183,8 +183,12 @@ func (s *Store) Create(ctx context.Context, userID uuid.UUID, in Input) (Run, er
 		if userID != uuid.Nil {
 			createdBy = &userID
 		}
+		id, err := db.NewID()
+		if err != nil {
+			return Run{}, err
+		}
 		r, err := scan(tx.QueryRow(ctx, `INSERT INTO export_runs (id, format, filters, total, counts, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+cols, uuid.New(), in.Format, in.Filters, total, counts, createdBy))
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+cols, id, in.Format, in.Filters, total, counts, createdBy))
 		if err != nil {
 			return Run{}, err
 		}

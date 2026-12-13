@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/content"
 )
 
 // pgEnv passes the connection to pg_dump and pg_restore through libpq's
@@ -109,10 +111,11 @@ func ToolsProblem(ctx context.Context, pool *pgxpool.Pool) string {
 
 // skippedOnRestore names the objects a restore leaves alone: the backup
 // history, the server heartbeats and River's job tables, so the running
-// restore job and its record survive it.
+// restore job and its record survive it, and the trash restore marker, which
+// backups leave out but a hand-made dump may hold.
 func skippedOnRestore(name string) bool {
 	name = strings.TrimSuffix(strings.Trim(name, `"`), "()")
-	for _, table := range []string{"backups", "restore_drills", "server_heartbeats"} {
+	for _, table := range []string{"backups", "restore_drills", "server_heartbeats", content.RestoreMarkerTable} {
 		if name == table || strings.HasPrefix(name, table+"_") {
 			return true
 		}

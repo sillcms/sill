@@ -532,6 +532,16 @@ func TestLoadCDNPurgeDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsCacheControlAsCDNTagHeader(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "cdn")
+	t.Setenv("CDN_PURGE_URL", "https://api.cloudflare.com/client/v4/zones/z/purge_cache")
+	t.Setenv("CDN_TAG_HEADER", "cache-control")
+	if _, err := Load(); err == nil || err.Error() != "CDN_TAG_HEADER must not be Cache-Control" {
+		t.Fatalf("CDN_TAG_HEADER=cache-control: err = %v, want a CDN_TAG_HEADER error", err)
+	}
+}
+
 func TestLoadCDNPurgeURLMode(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLISHERS", "cache,cdn")

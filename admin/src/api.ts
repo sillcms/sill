@@ -27,6 +27,12 @@ export class ApiError extends Error {
   }
 }
 
+// What to tell the editor about a failed request: the Problem detail, or that
+// the request never got an answer.
+export function errorText(err: unknown): string {
+  return err instanceof ApiError ? err.message : 'Could not reach the server.';
+}
+
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;

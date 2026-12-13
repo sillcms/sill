@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -424,7 +425,7 @@ func TestDrainPendingTagsConcurrentlyReturnsEachTagOnce(t *testing.T) {
 	results := make(chan result, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			tags, _, err := drainPendingTags(ctx, pool)
+			tags, _, _, err := drainPendingTags(ctx, pool)
 			results <- result{tags: tags, err: err}
 		}()
 	}
@@ -471,6 +472,82 @@ func TestWorkerRestoresDrainedTagsWhenJobContextEnds(t *testing.T) {
 	}
 	if pending != 1 {
 		t.Fatalf("drained tag after a cancelled job = %d rows, want it restored", pending)
+	}
+}
+
+// A failed deploy puts its tags back with their first pending time, and a
+// second write to a pending tag does not move it: the health check dates the
+// oldest unpublished change from it.
+func TestPendingSinceSurvivesRewritesAndFailedDeploys(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM pending_publish_tags`); err != nil {
+		t.Fatalf("clear pending tags: %v", err)
+	}
+	tag := "entry:since-" + uuid.NewString()[:8]
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_publish_tags (tag, changed_at, pending_since)
+		VALUES ($1, now() - interval '40 minutes', now() - interval '40 minutes')`, tag); err != nil {
+		t.Fatal(err)
+	}
+	seedTags(t, pool, tag)
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, PublisherFunc(func(context.Context, PublishEvent) error {
+		return errors.New("deploy hook returned 502")
+	}))
+	if err := worker.Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "content_changed"}}); err == nil {
+		t.Fatal("work succeeded, want publisher error")
+	}
+	var age time.Duration
+	var changedRecently bool
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM now() - pending_since)::bigint * 1000000000,
+		changed_at > now() - interval '1 minute' FROM pending_publish_tags WHERE tag = $1`, tag).Scan(&age, &changedRecently); err != nil {
+		t.Fatal(err)
+	}
+	if age < 39*time.Minute {
+		t.Fatalf("pending_since is %v old after a rewrite and a failed deploy, want the first write 40 minutes ago", age)
+	}
+	if !changedRecently {
+		t.Fatal("changed_at did not move forward with the newer write")
+	}
+}
+
+func TestWorkerRecordsStaticBuilds(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	mode := func(static bool) *StaticPublisher {
+		return &StaticPublisher{Active: func(context.Context) (bool, error) { return static, nil }}
+	}
+	if _, builds := NewWorker(pool, Settings{}, mode(true)).readStaticMode(ctx); !builds {
+		t.Fatal("readStaticMode = no build for a static publisher in static mode")
+	}
+	if _, builds := NewWorker(pool, Settings{}, PublisherFunc(func(context.Context, PublishEvent) error { return nil })).readStaticMode(ctx); builds {
+		t.Fatal("readStaticMode = build with no static publisher")
+	}
+	// Server mode: the static publisher builds nothing and the deploy succeeds.
+	var before int64
+	if err := pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM deploys`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewWorker(pool, Settings{}, mode(false)).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("server-mode deploy: %v", err)
+	}
+	var builds int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM deploys WHERE id > $1 AND static_build`, before).Scan(&builds); err != nil {
+		t.Fatal(err)
+	}
+	if builds != 0 {
+		t.Fatal("a server-mode deploy was recorded as a static build")
+	}
+
+	// The mode flips to static after the worker read it: the run reads it once,
+	// so it builds nothing and is recorded as no build, instead of building
+	// (here: failing for want of a pool) under a server-mode record.
+	var reads atomic.Int32
+	flips := &StaticPublisher{Active: func(context.Context) (bool, error) { return reads.Add(1) > 1, nil }}
+	if err := NewWorker(pool, Settings{}, flips).Work(ctx, &river.Job[StaticDeployArgs]{Args: StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("deploy with a mode flip: %v", err)
+	}
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("render mode read %d times in one deploy, want 1", got)
 	}
 }
 

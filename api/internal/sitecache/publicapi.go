@@ -216,7 +216,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
 		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = []string{publicAPITag}
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		d.store(c, cacheKey, entry)
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
 	return writePublicAPIOriginResponse(c, resp, method == http.MethodHead)

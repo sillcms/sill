@@ -7,6 +7,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError } from '../../api';
 import { applyServerErrors } from '../../form-errors';
+import { formatDateTime } from '../../format';
 import {
   deleteRedirect,
   ignoreNotFound,
@@ -26,7 +27,7 @@ import { showToast } from '../../toast';
 import { Badge, FilterPill } from '../../ui/Badge';
 import { Button, IconButton } from '../../ui/Button';
 import { Checkbox } from '../../ui/Choice';
-import { Field, Input } from '../../ui/Field';
+import { Field, FormAlert, Input } from '../../ui/Field';
 import { rangeText } from '../../ui/helpers';
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../ui/Menu';
 import { Dialog, DialogClose } from '../../ui/Overlay';
@@ -376,7 +377,7 @@ function NotFoundList({ search, onCreate }: { search: Search; onCreate: (path: s
                   </td>
                   <td className="ui-num" data-label="Hits">{nf.hits}</td>
                   <td className="ui-num" data-label="30 days">{nf.hits_30d}</td>
-                  <td className="pg-mut" data-label="Last seen">{new Date(nf.last_seen).toLocaleString()}</td>
+                  <td className="pg-mut" data-label="Last seen">{formatDateTime(nf.last_seen)}</td>
                   <td className="pg-mut rd-ref" data-label="From">{nf.referrer || '—'}</td>
                   <td className="pg-act">
                     <Menu
@@ -516,11 +517,7 @@ function RedirectForm({ target, onDone }: { target: FormTarget; onDone: () => vo
       }
     >
       <form id={formId} className="rd-form" onSubmit={handleSubmit((values) => save.mutate(values))} noValidate>
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
         <Field
           label="From"
           error={errors.source_path?.message}

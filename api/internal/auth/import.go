@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/db"
@@ -54,9 +53,13 @@ func (s *Store) ImportUsers(ctx context.Context, users []ImportUser) (imported i
 	res, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (result, error) {
 		var r result
 		for i, u := range users {
+			id, err := db.NewID()
+			if err != nil {
+				return result{}, err
+			}
 			tag, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, password_hash, password_changed_at)
 				VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END) ON CONFLICT (email) DO NOTHING`,
-				uuid.New(), u.Email, u.Name, string(u.Role), passwordHashes[i])
+				id, u.Email, u.Name, string(u.Role), passwordHashes[i])
 			if err != nil {
 				return result{}, err
 			}

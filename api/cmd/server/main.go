@@ -25,8 +25,10 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/exports"
+	"gocms/api/internal/health"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
+	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
@@ -57,6 +59,9 @@ func main() {
 		fatal("config", err)
 	}
 	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
+	}
+	if err := cfg.CheckExportDir(importer.KeyPrefix); err != nil {
 		fatal("export directory", err)
 	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
@@ -118,6 +123,7 @@ func main() {
 	})
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
@@ -133,6 +139,7 @@ func main() {
 	if mailer != nil {
 		river.AddWorker(workers, auth.NewEmailChangeWorker(pool, authMailer{mailer}, cfg.AdminURL))
 		river.AddWorker(workers, auth.NewPasswordResetWorker(pool, authMailer{mailer}, cfg.AdminURL))
+		river.AddWorker(workers, auth.NewInviteWorker(pool, authMailer{mailer}, cfg.AdminURL))
 		river.AddWorker(workers, notifications.NewMailWorker(pool, mailer))
 	}
 	backupDriver, err := storage.NewLocal(cfg.BackupDir)
@@ -140,7 +147,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
@@ -148,6 +155,7 @@ func main() {
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},
+			importer.Queue:     {MaxWorkers: 1},
 			backups.Queue:      {MaxWorkers: 1},
 		},
 		Workers: workers,
@@ -162,10 +170,13 @@ func main() {
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
+	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
+	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
+	settingsStore.CDNTest = cdnConnectionTest(cfg)
 	backupStore := backups.NewStore(pool, jobs, backupDriver, backups.Config{
 		Dir: cfg.BackupDir, Interval: cfg.BackupInterval, Retention: cfg.BackupRetention,
 		Media: mediaDriver, Maintenance: settingsStore,
@@ -231,8 +242,10 @@ func main() {
 	}
 	defer func() { _ = cacheStore.Close() }()
 	var purgeGate *sitecache.PurgeGate
+	var cachePing health.Check
 	if redisStore, ok := cacheStore.(*sitecache.RedisStore); ok {
 		purgeGate = redisStore.PurgeGate()
+		cachePing = redisStore.Ping
 	}
 	listener := &sitecache.NotifyListener{
 		Pool: pool, Store: cacheStore, Redirects: redirectCache, Settings: settingsCache, PurgeGate: purgeGate,
@@ -285,6 +298,7 @@ func main() {
 	}
 	authStore := auth.NewStore(pool)
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
+	authStore.AdminURL = cfg.AdminURL
 	if mailer != nil {
 		authStore.SetEmailJobs(jobs)
 	}
@@ -294,6 +308,16 @@ func main() {
 	if cfg.TwoFactorEnabled {
 		if err := authStore.ConfigureTwoFactor(twoFactorSecret, cfg.TOTPIssuer); err != nil {
 			fatal("two-factor encryption key", err)
+		}
+		// Sign-in opens only the labelled key, so secrets sealed before #340
+		// must move before the first request.
+		// https://github.com/sillcms/sill/issues/347
+		resealed, unreadable, err := authStore.ResealLegacyTwoFactorSecrets(ctx)
+		if err != nil {
+			fatal("two-factor secret re-seal", err)
+		}
+		if resealed > 0 || unreadable > 0 {
+			slog.Info("two-factor secrets re-sealed", "event", "auth.two_factor_resealed", "resealed", resealed, "unreadable", unreadable)
 		}
 	}
 	if cfg.PasskeysEnabled {
@@ -336,9 +360,12 @@ func main() {
 		Integrations:     integrations.NewStore(pool),
 		Backups:          backupStore,
 		Exports:          exports.NewStore(pool, jobs, exportDriver),
+		Imports:          importer.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 		Notifications:    notificationStore,
+		CachePing:        cachePing,
+		CacheOff:         cfg.PageCache == "off",
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

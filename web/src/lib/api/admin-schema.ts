@@ -4,6 +4,106 @@
  */
 
 export interface paths {
+    "/api/v1/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site health checks
+         * @description Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server; ok for the in-memory cache or with PAGE_CACHE=off), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when the oldest unpublished content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.
+         */
+        get: operations["getAdminHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sitemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sitemap status
+         * @description Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (one blog index per active language, published entries in active languages and the term archives with published entries, less noindex entries and archives by their own robots value or their type's default) and, in static mode, when the last successful static build finished. The count is cached for up to a minute. Requires entries:read.
+         */
+        get: operations["getSitemapStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/metrics/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Posts published, this period against the one before
+         * @description Counts posts published in the last `days` days and in the `days` days before them, in total and for every active language. Requires entries:read.
+         */
+        get: operations["getPublishingSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * First-run setup checklist
+         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         */
+        get: operations["getSetupChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/setup/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide the setup checklist for the site
+         * @description Sets dismissed for every user and returns the checklist. Dismissing again keeps the first time. Requires settings:manage (administrators).
+         */
+        post: operations["dismissSetupChecklist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource": {
         parameters: {
             query?: never;
@@ -86,11 +186,54 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent publish history */
+        /** Deploy history, newest first */
         get: operations["listDeploys"];
         put?: never;
-        /** Publish the site now */
+        /**
+         * Publish the site now
+         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have, or deploys:manage, which includes it. Editors are rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         */
         post: operations["triggerDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run visitors see
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         */
+        get: operations["getLiveDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One deploy run
+         * @description A non-numeric or unknown id is a 404.
+         */
+        get: operations["getDeploy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -106,7 +249,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -257,6 +400,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run one action on up to 100 entries
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         */
+        post: operations["bulkEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate an entry as a new draft
+         * @description Needs entries:create, entries:read and access to the source. Copies the type, language, title with " (copy)" added (the title is shortened to fit the 500-byte limit), body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
+         */
+        post: operations["duplicateEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/status": {
         parameters: {
             query?: never;
@@ -268,7 +451,7 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match.
+         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one.
          */
         post: operations["setEntryStatus"];
         delete?: never;
@@ -287,7 +470,7 @@ export interface paths {
         get?: never;
         /**
          * Set an entry's editor, reviewer and due date
-         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise).
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.
          */
         put: operations["assignEntry"];
         post?: never;
@@ -309,9 +492,157 @@ export interface paths {
         post?: never;
         /**
          * Remove a user from an entry's editor and reviewer roles
-         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry.
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.
          */
         delete: operations["unassignEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an entry for review
+         * @description Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).
+         */
+        post: operations["submitEntryForReview"];
+        /**
+         * Withdraw an entry from review
+         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
+         */
+        delete: operations["withdrawEntryReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an entry in review
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
+         */
+        post: operations["approveEntryReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/request-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request changes to an entry in review
+         * @description Sends the entry back to its submitter with a required note (422 without one). Who may is as for approve (403 otherwise); 409 when no round is open or changes were already requested.
+         */
+        post: operations["requestEntryChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an entry's review comment threads
+         * @description Threads oldest first, each with its newest 100 comments at most, oldest first, and comment_count for the whole thread. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.
+         */
+        get: operations["listEntryReviewThreads"];
+        put?: never;
+        /**
+         * Open a review comment thread on an entry
+         * @description Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor (a missing field, a block_id over 200 characters, or offsets outside 0 <= start <= end <= 2147483647) or a body that is empty or over 5,000 characters is a 422 and stores nothing.
+         */
+        post: operations["createEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply in a review comment thread
+         * @description Adds a comment and returns the thread. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry; 422 on body as for opening a thread.
+         */
+        post: operations["replyToEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a review comment thread
+         * @description Marks the thread resolved and records who resolved it. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry.
+         */
+        post: operations["resolveEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a resolved review comment thread
+         * @description Marks the thread open again. Errors are as for resolve.
+         */
+        post: operations["reopenEntryReviewThread"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -324,9 +655,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List an entry's terms */
+        /**
+         * List an entry's terms
+         * @description While the entry's working draft holds a term set, lists that set instead of the live terms.
+         */
         get: operations["getEntryTerms"];
-        /** Replace an entry's terms */
+        /**
+         * Replace an entry's terms
+         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone.
+         */
         put: operations["setEntryTerms"];
         post?: never;
         delete?: never;
@@ -683,6 +1020,46 @@ export interface paths {
         put?: never;
         /** Ignore one not-found path */
         post: operations["ignoreNotFound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home pipeline counts: drafts, overdue, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         */
+        get: operations["adminPipelineCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/me/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work waiting on the caller: overdue drafts, due this week and missing alt text
+         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
+         */
+        get: operations["adminMyAssignments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1118,7 +1495,7 @@ export interface paths {
         };
         /**
          * Page cache clear status
-         * @description Reports when the site cache was last cleared manually from the admin and by whom. Requires settings:manage.
+         * @description Reports when the site cache was last cleared manually from the admin and by whom, whether CDN purging is configured and turned on, and the latest deploy run. Requires settings:manage.
          */
         get: operations["getCacheStatus"];
         put?: never;
@@ -1149,6 +1526,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/cache/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the cached copies of single addresses
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/, and a page and its markdown mirror (/blog/hello and /blog/hello.md) each clear the markdown copy both serve. No public API purge, static rebuild or deploy hook runs. When purging the CDN by tag, the purge also drops the every-publish fallback tag: a response whose full tag list did not fit the tag header cannot be purged by address. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user, counted separately on each API instance.
+         */
+        post: operations["purgeCachePaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn CDN purging on or off
+         * @description Stores whether publishes purge the CDN. The CDN URL and credentials stay in CDN_PURGE_* and are never read or written here. Queues no deploy: the flag changes no page. Requires settings:manage.
+         */
+        put: operations["setCDNPurge"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the CDN purge connection
+         * @description Sends one purge request for a tag or URL no page carries, with the configured credentials, and reports ok or an error class. Never returns the token, the URL or the CDN's response. Requires settings:manage. Rate-limited to once a minute.
+         */
+        post: operations["testCDNConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -1160,7 +1597,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
         post?: never;
@@ -1417,7 +1854,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a backup over the site
-         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
+         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators) and a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 before the body is read and no restore starts.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -1501,6 +1938,63 @@ export interface paths {
         get: operations["downloadExport"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/imports/wordpress/wxr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a WordPress export and start a scan
+         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
+         */
+        post: operations["startWordPressScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/imports/wordpress/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One WordPress import run with its status, report and checkpoint */
+        get: operations["getWordPressImportRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a stopped scan from its checkpoint
+         * @description Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.
+         */
+        post: operations["retryWordPressImportRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1717,6 +2211,112 @@ export interface paths {
          * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
          */
         post: operations["rotateToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List invites, newest first, with the People and Invites tab counts */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite a person by email with a role and Can publish
+         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an invite so its link stops working */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a new link with a new expiry; the previous link stops working */
+        post: operations["resendInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a new copyable link without emailing it; the previous link stops working */
+        post: operations["newInviteLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invite/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the invite a link's token belongs to */
+        post: operations["lookupInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invite/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create the invitee's account from an invite link */
+        post: operations["acceptInvite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1954,7 +2554,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an entry's working draft
-         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms.
          */
         post: operations["publishEntryDraft"];
         delete?: never;
@@ -1974,7 +2574,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule or reschedule an entry draft change
-         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
          */
         post: operations["scheduleEntryDraft"];
         /**
@@ -2504,6 +3104,52 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SetupChecklist: {
+            items: {
+                /** @enum {string} */
+                key: "site_address" | "languages" | "two_step" | "invite" | "analytics" | "first_post";
+                done: boolean;
+                /** @description Admin path of the screen that does the step, such as /entries, or null while no admin screen does it yet. */
+                link: string | null;
+            }[];
+            complete: boolean;
+            dismissed: boolean;
+        };
+        HealthCheck: {
+            /** @enum {string} */
+            key: "database" | "cache" | "jobs" | "sitemap";
+            /** @enum {string} */
+            status: "ok" | "warning" | "problem";
+            message: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        HealthReport: {
+            checks: components["schemas"]["HealthCheck"][];
+        };
+        SitemapStatus: {
+            /** Format: uri */
+            url: string;
+            page_count: number;
+            /**
+             * Format: date-time
+             * @description When the last successful deploy finished; null in server mode or before the first one.
+             */
+            last_built_at: string | null;
+        };
+        PeriodCount: {
+            current: number;
+            previous: number;
+        };
+        PublishingSummary: {
+            days: number;
+            total: components["schemas"]["PeriodCount"];
+            languages: {
+                lang: string;
+                current: number;
+                previous: number;
+            }[];
+        };
         AdminLanguage: {
             code: string;
             /** @description Display name */
@@ -2607,6 +3253,78 @@ export interface components {
             expires_at: string | null;
             /** @description Succeeded and not yet expired */
             downloadable: boolean;
+        };
+        ImportRun: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            mode: "scan" | "import";
+            /** @enum {string} */
+            source: "wxr";
+            /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
+            source_ref: string;
+            filename: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description Lowercase hex SHA-256 of the uploaded file */
+            sha256: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "scanned" | "succeeded" | "failed";
+            /** @description Scan counts; present once the scan has finished */
+            report?: {
+                /** @description Posts in every status except auto-draft and trash; revisions excluded */
+                posts: number;
+                pages: number;
+                categories: number;
+                tags: number;
+                authors: number;
+                /** @description Attachments carrying a file URL */
+                media: number;
+                /** @description Navigation menus (nav_menu terms) */
+                menus: number;
+                comments: number;
+                /** @description Custom post types and their object counts; none of them have a Sill target yet */
+                unsupported_post_types: {
+                    [key: string]: number;
+                };
+                /** @description Posts, pages and custom objects whose body or metadata uses a page builder Sill does not convert */
+                unsupported_content: number;
+                /** @description The first 100 objects using unsupported page-builder markup */
+                unsupported: {
+                    post_id: string;
+                    type: string;
+                    title: string;
+                    builders: ("Elementor" | "Divi" | "WPBakery")[];
+                    reason: string;
+                }[];
+                /** @description Builders detected anywhere in the export */
+                page_builders: ("Elementor" | "Divi" | "WPBakery")[];
+                permalinks: {
+                    /** @description Published posts and pages whose source permalink path is exactly the path Sill serves them at */
+                    kept: number;
+                    /** @description Published posts and pages whose source path differs, so keeping their address needs a redirect */
+                    need_redirect: number;
+                };
+            };
+            /** @description Why the last attempt failed; empty when none did */
+            error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** @description Resumable scan position; absent before the first checkpoint write */
+            checkpoint?: {
+                phase: string;
+                /** Format: int64 */
+                offset_bytes: number;
+                elements_done: number;
+                /** Format: date-time */
+                updated_at: string;
+            };
         };
         Backup: {
             /** Format: uuid */
@@ -2766,6 +3484,16 @@ export interface components {
             published_at?: string;
             /** Format: date-time */
             publish_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry went into the trash. Absent outside the trash.
+             */
+            trashed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry is deleted for good: trashed_at plus 30 days. Absent outside the trash.
+             */
+            purge_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2795,6 +3523,11 @@ export interface components {
             draft_needs_review?: boolean;
             /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
             imported_html_count?: number;
+            /**
+             * @description Admin lists filtered by publish_from and publish_to only: new for a scheduled entry, change for a live entry whose working draft is scheduled.
+             * @enum {string}
+             */
+            scheduled_kind?: "new" | "change";
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
             /**
@@ -2833,21 +3566,39 @@ export interface components {
             editor_name?: string;
             /**
              * Format: uuid
-             * @description Admin list reads only, present when the entry has an assigned reviewer.
+             * @description Admin list reads and the admin entry detail, present when the entry has an assigned reviewer.
              */
             reviewer_id?: string;
-            /** @description Admin list reads only, the assigned reviewer's display name. */
+            /** @description Admin list reads and the admin entry detail, the assigned reviewer's display name. */
             reviewer_name?: string;
             /**
              * Format: date-time
              * @description Admin list reads only, present when the entry's assignment has a due date.
              */
             due_at?: string;
+            /**
+             * @description Admin reads only. approval_outdated is an approval of an earlier version of the entry. Public routes never return it.
+             * @enum {string}
+             */
+            review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
+            review_note?: string;
+            /** @description Admin reads of one entry only (GET /entries/{id} and the entry a create or save returns): counts changes to the entry's terms. A reviewer sends it to approve as expected_terms_version. */
+            terms_version?: number;
+            /**
+             * Format: uuid
+             * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
+             */
+            review_submitted_by?: string;
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry. */
+            can_decide_review?: boolean;
+            /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
+            can_withdraw_review?: boolean;
             /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
             tags?: components["schemas"]["TermSummary"][];
-            /** @description Admin entry list only, the note left on the latest save; absent when that save had none. */
+            /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
             revision_note?: string;
-            /** @description Admin entry list only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
+            /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
             updated_by?: {
                 /**
                  * Format: uuid
@@ -2861,6 +3612,18 @@ export interface components {
                 /** @description Site path of the user's profile photo; absent when they have none. */
                 avatar_url?: string;
             };
+            /** @description Admin entry detail only, who created the entry; absent when unknown. */
+            created_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last made the entry's content live; absent when unknown or never published. */
+            published_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the entry; present while its status is scheduled. */
+            scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last saved the working draft; present with draft_updated_at. */
+            draft_updated_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the working draft; present with draft_publish_at. */
+            draft_scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, how many revisions the entry keeps. */
+            revision_count?: number;
         };
         EntryInput: {
             /** @enum {string} */
@@ -2914,6 +3677,98 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        Review: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @enum {string} */
+            review_state: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            review_note: string;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: uuid */
+            submitted_by: string | null;
+            /** Format: date-time */
+            submitted_at: string | null;
+            /**
+             * Format: uuid
+             * @description Who last approved or requested changes
+             */
+            decided_by: string | null;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** @description The entry version the approval covers */
+            approved_version: number | null;
+            /**
+             * Format: uuid
+             * @description Who ended the last round: withdrew it, removed the reviewer or published the entry
+             */
+            reset_by: string | null;
+            /** Format: date-time */
+            reset_at: string | null;
+            /**
+             * Format: uuid
+             * @description The administrator who last published the entry without a current approval; cleared when the entry is sent for review
+             */
+            overridden_by: string | null;
+            /** Format: date-time */
+            overridden_at: string | null;
+            /** @description The entry's current version */
+            version: number;
+            /** @description Counts changes to the entry's terms; approve expects it as expected_terms_version */
+            terms_version: number;
+        };
+        ThreadAnchor: {
+            /** @description The _key of a body block */
+            block_id: string;
+            quote: string;
+            /** @description Offset of the quote in the block's text, as the editor counts it */
+            start: number;
+            /** @description Not less than start */
+            end: number;
+        };
+        ReviewThreadInput: {
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @description Plain text */
+            body: string;
+        };
+        ReviewComment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            author_id: string | null;
+            author_name: string | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ReviewThread: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @enum {string} */
+            state: "open" | "resolved" | "text_changed" | "outdated";
+            /** Format: uuid */
+            created_by: string | null;
+            created_by_name: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            resolved_by: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** @description All the thread's comments, including any that comments leaves out */
+            comment_count: number;
+            /** @description The thread's newest 100 comments at most, oldest first */
+            comments: components["schemas"]["ReviewComment"][];
+        };
+        ReviewInput: {
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            note?: string;
         };
         AssignmentInput: {
             /** Format: uuid */
@@ -3033,6 +3888,22 @@ export interface components {
             author_id?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Display name, or name, of the user whose save replaced this version; empty when unknown. */
+            author_name: string;
+            /** @description The note left on the save that replaced this version; empty when it had none. */
+            note: string;
+            /**
+             * @description agent when that save used an API token or OAuth app.
+             * @enum {string}
+             */
+            actor_type: "person" | "agent";
+        };
+        /** @description A user who changed an entry. */
+        EntryActor: {
+            /** Format: uuid */
+            id: string | null;
+            /** @description The user's display name, or their name when they have not set one. */
+            name: string;
         };
         TermSummary: {
             /** Format: uuid */
@@ -3410,15 +4281,35 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
             id: number;
-            status: string;
-            detail: string;
+            /**
+             * @description unknown marks runs recorded before kinds were.
+             * @enum {string}
+             */
+            kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
-            finished_at?: string;
+            finished_at: string | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+            /** @description Pages the static build wrote; null while running, after a failed build, or when no static build ran. */
+            pages_total: number | null;
+            /** @description Pages the static build finished, also on failure; null when no static build ran. */
+            pages_done: number | null;
+            /** @description The page path the failed build was rendering, or empty. */
+            failed_page: string;
+            /** @description Empty unless the run failed. */
+            failure_reason: string;
+        };
+        DeployLiveState: {
+            live: components["schemas"]["Deploy"] | null;
+            latest_failed: components["schemas"]["Deploy"] | null;
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
@@ -3546,6 +4437,41 @@ export interface components {
             /** @description Plaintext cms_ token, shown only once */
             token: string;
         };
+        PipelineCounts: {
+            lang: string;
+            drafts: number;
+            overdue: number;
+            scheduled: number;
+            published_this_week: number;
+        };
+        AssignedEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            due_at: string;
+        };
+        MyAssignments: {
+            overdue_drafts: components["schemas"]["AssignedEntry"][];
+            due_this_week: components["schemas"]["AssignedEntry"][];
+            missing_alt: {
+                count: number;
+                items: {
+                    /** Format: uuid */
+                    media_id: string;
+                    filename: string;
+                    url: string;
+                    /** Format: uuid */
+                    entry_id: string;
+                    entry_title: string;
+                    entry_lang: string;
+                }[];
+            };
+        };
         AdminShellCounts: {
             lang: string;
             pages: number;
@@ -3588,6 +4514,74 @@ export interface components {
                 label: string;
             }[];
         };
+        /** @description An invitation; it never carries a token */
+        Invite: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            role: components["schemas"]["Role"];
+            can_publish: boolean;
+            note: string;
+            /** Format: uuid */
+            invited_by: string | null;
+            /** @description Empty when the inviter's account was deleted */
+            invited_by_name: string;
+            /** @enum {string} */
+            status: "pending" | "expired" | "used" | "revoked";
+            /** @enum {string} */
+            email_status: "queued" | "sent" | "failed" | "not_sent";
+            /**
+             * Format: date-time
+             * @description When the latest email went out; null when none did
+             */
+            sent_at: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            used_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        IssuedInvite: components["schemas"]["Invite"] & {
+            /** @description <ADMIN_URL>/accept-invite#token=…; present only when the link was issued by this request */
+            link?: string;
+        };
+        InviteInput: {
+            /** Format: email */
+            email: string;
+            role: components["schemas"]["Role"];
+            /** @default true */
+            can_publish: boolean;
+            note?: string;
+            /** @default 7 */
+            expires_in_days: number;
+            /** @default true */
+            send_email: boolean;
+        };
+        InviteCounts: {
+            /**
+             * Format: int64
+             * @description Active users
+             */
+            people: number;
+            /**
+             * Format: int64
+             * @description Pending invites
+             */
+            invites: number;
+        };
+        InviteDetails: {
+            email: string;
+            role: components["schemas"]["Role"];
+            can_publish: boolean;
+            invited_by_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @enum {string} */
+            state: "pending";
+        };
         /** @description RFC 9457 problem details */
         Problem: {
             /** @description Always about:blank */
@@ -3605,7 +4599,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -3620,6 +4614,11 @@ export interface components {
             current_version?: number;
             /** @description The role capability the caller lacks, such as media:upload; set on a 403 from a route's capability check */
             required_capability?: string;
+            /**
+             * @description Why an invite link is gone; set when code is gone
+             * @enum {string}
+             */
+            state?: "expired" | "used" | "revoked";
         };
         Webhook: {
             /** Format: uuid */
@@ -3684,6 +4683,8 @@ export interface components {
             robots_txt: string;
             /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
             scheduled_publishing: boolean;
+            /** @description When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it */
+            require_approval: boolean;
             /**
              * @description Saved rendering mode override; null follows the server environment
              * @enum {string|null}
@@ -3731,6 +4732,8 @@ export interface components {
             robots_txt?: string;
             /** @description Missing means true */
             scheduled_publishing?: boolean;
+            /** @description Missing keeps the current value */
+            require_approval?: boolean;
             /**
              * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
              * @enum {string|null}
@@ -4053,6 +5056,31 @@ export interface components {
             last_cleared_at: string | null;
             /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
             last_cleared_by: components["schemas"]["CacheClearActor"] | null;
+            cdn: components["schemas"]["CDNStatus"];
+        };
+        CDNStatus: {
+            /** @description CDN_PURGE_URL is set and PUBLISHERS includes cdn */
+            configured: boolean;
+            /** @description Publishes purge the CDN; on until an administrator turns it off */
+            enabled: boolean;
+            /** @description The latest deploy run, which carries the CDN purge, or null before the first */
+            last_purge: components["schemas"]["PurgeResult"] | null;
+        };
+        PurgeResult: {
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        CDNTestResult: {
+            ok: boolean;
+            /**
+             * @description Why the test failed; absent when ok
+             * @enum {string}
+             */
+            error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
         };
     };
     responses: {
@@ -4181,6 +5209,135 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAdminHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["HealthReport"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSitemapStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SitemapStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPublishingSummary: {
+        parameters: {
+            query?: {
+                /** @description Length of each period in days, 1 to 90. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingSummary"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    dismissSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed; the caller's checklist */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOAuthProtectedResourceMetadata: {
         parameters: {
             query?: never;
@@ -4376,7 +5533,11 @@ export interface operations {
     };
     listDeploys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4394,6 +5555,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
@@ -4422,6 +5584,60 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLiveDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployLiveState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Deploy"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -4444,6 +5660,8 @@ export interface operations {
                 imported_html?: boolean;
                 /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
                 assignee?: string;
+                /** @description Lists only entries in this review state; any other value is a 422 */
+                review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
                 /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
                 author?: string;
                 /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
@@ -4454,6 +5672,10 @@ export interface operations {
                 updated_to?: string;
                 /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
                 publish_month?: string;
+                /** @description With publish_to, lists scheduled entries that publish in the window and live entries whose working draft is scheduled in it; each row carries scheduled_kind. Inclusive RFC 3339 time */
+                publish_from?: string;
+                /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
+                publish_to?: string;
                 /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
                 sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
@@ -4775,6 +5997,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Revision"][];
+                        /** @description How many revisions the entry keeps. */
+                        total: number;
                     };
                 };
             };
@@ -4847,6 +6071,98 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    bulkEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** @enum {string} */
+                    action: "status" | "add_tag" | "set_author";
+                    /**
+                     * @description With action status. While require_approval is on, publishing or scheduling an entry needs a current approval, with no override; a refused entry's result has ok false and error "approval required".
+                     * @enum {string}
+                     */
+                    status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                    /**
+                     * Format: date-time
+                     * @description With action status scheduled.
+                     */
+                    publish_at?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action add_tag: a tag in each entry's language.
+                     */
+                    term_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action set_author: an active user who may edit entries.
+                     */
+                    author_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description One result per id, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: {
+                            /** Format: uuid */
+                            id: string;
+                            ok: boolean;
+                            /** @description Why this entry was refused, e.g. forbidden or not found. */
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    duplicateEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setEntryStatus: {
         parameters: {
             query?: never;
@@ -4863,6 +6179,8 @@ export interface operations {
                     status: "draft" | "scheduled" | "published" | "private" | "trash";
                     /** Format: date-time */
                     publish_at?: string;
+                    /** @description With status published, publish without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by. Administrators signed in with a browser session cookie only: a personal API token or an OAuth token gets 403 whatever its role. 422 with any other status. On an entry that is already published nothing goes live, so no override is recorded and the review round is left as it is. */
+                    override_approval?: boolean;
                 };
             };
         };
@@ -4882,6 +6200,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -4950,6 +6269,309 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    submitEntryForReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    withdrawEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    approveEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expected_version: number;
+                    expected_terms_version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestEntryChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReviewThreads: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewThreadInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    replyToEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resolveEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reopenEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getEntryTerms: {
         parameters: {
             query?: never;
@@ -4969,6 +6591,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -4992,6 +6616,8 @@ export interface operations {
             content: {
                 "application/json": {
                     term_ids: string[];
+                    /** @description The version from the read this write is based on. When set and the terms changed since, the write is refused with 409 */
+                    version?: string;
                 };
             };
         };
@@ -5004,6 +6630,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -5011,6 +6639,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -5030,6 +6659,10 @@ export interface operations {
                 type?: "image" | "document";
                 /** @description true lists only images whose alt text in lang is empty. */
                 missing_alt?: boolean;
+                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */
+                unused?: boolean;
+                /** @description newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422. */
+                sort?: "newest" | "oldest" | "name" | "size";
             };
             header?: never;
             path?: never;
@@ -5044,7 +6677,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Media"][];
+                        data: (components["schemas"]["Media"] & {
+                            /** @description Entries whose live row or saved draft uses the file, each counted once. */
+                            use_count: number;
+                        })[];
                         /** Format: int64 */
                         total: number;
                         /** Format: int64 */
@@ -5920,6 +7556,59 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminPipelineCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PipelineCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMyAssignments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MyAssignments"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -6939,6 +8628,97 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    purgeCachePaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Purge queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setCDNPurge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStatus"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testCDNConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test finished */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CDNTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getSettings: {
         parameters: {
             query?: never;
@@ -7659,6 +9439,106 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    startWordPressScan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description WordPress eXtended RSS (WXR) export file
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getWordPressImportRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retryWordPressImportRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listTerms: {
         parameters: {
             query?: {
@@ -8157,6 +10037,291 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listInvites: {
+        parameters: {
+            query?: {
+                /** @description Lists only invites in this state; omit for every invite */
+                status?: "pending" | "expired" | "used" | "revoked";
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Invite"][];
+                        /** Format: int64 */
+                        total: number;
+                        counts: components["schemas"]["InviteCounts"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IssuedInvite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resendInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default 7 */
+                    expires_in_days?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Invite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    newInviteLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default 7 */
+                    expires_in_days?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IssuedInvite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    lookupInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["InviteDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The invite expired, was used or was revoked; state says which */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    name: string;
+                    /** @description Must satisfy the active password policy, breach check included */
+                    password: string;
+                    /** @description Admin language tag such as en or he */
+                    language?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["User"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The invite expired, was used or was revoked; state says which */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
@@ -8624,7 +10789,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Publish the draft without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by before the draft is applied. Administrators signed in with a browser session cookie only: others, and any personal API token or OAuth token, get 403. */
+                    override_approval?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -8700,6 +10872,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };

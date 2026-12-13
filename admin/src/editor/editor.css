@@ -244,6 +244,13 @@
   list-style: none;
 }
 
+.ed-tag-pop .ed-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
 .ed-tag-pop p {
   margin: 4px;
   font-size: var(--text-sm);
@@ -337,13 +344,21 @@
   transition: opacity 0.12s ease, visibility 0.12s;
 }
 
-.ed .body-editor:focus-within .toolbar {
+/* The block type list opens in a portal, outside .body-editor, so an open list keeps the toolbar up too. */
+.ed .body-editor:focus-within .toolbar,
+.ed .toolbar:has([data-popup-open]) {
   opacity: 1;
   visibility: visible;
 }
 
-.ed .toolbar select {
-  height: 30px;
+/* A fixed width, so the toolbar does not shift as the block type changes. */
+.ed .toolbar .ui-selb {
+  width: 9.5rem;
+}
+
+/* The kit field may shrink to nothing in a row; the toolbar scrolls instead. */
+.ed .toolbar > .ui-field {
+  flex: none;
 }
 
 /* Side panel */
@@ -638,11 +653,23 @@
 
 .ed-save-xs {
   gap: 4px;
+  max-width: 100%;
   font-size: var(--text-xs);
 }
 
+/* On a phone the caption truncates inside the title column, so it never runs
+   into the stage badges beside it. */
+.ed-save-xs .ed-save-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ed-crumb-stage {
+  display: inline-flex;
+  align-items: center;
   margin-left: 4px;
+  white-space: nowrap;
 }
 
 .ui-stage-trash {
@@ -686,6 +713,7 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
+  height: auto;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -710,7 +738,362 @@
   white-space: nowrap;
 }
 
+.ed-picker-crumbs ol,
+.ed-picker-folders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-picker-crumbs li,
+.ed-picker-folders li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ed-picker-crumbs li + li::before {
+  content: '/' / '';
+  margin-inline-end: 6px;
+  color: var(--mut);
+}
+
+.ed-picker-crumbs button,
+.ed-picker-folders button {
+  height: auto;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--sub);
+  font: inherit;
+  font-size: var(--text-sm);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ed-picker-crumbs button {
+  padding: 2px 4px;
+  text-decoration: underline;
+}
+
+.ed-picker-crumbs button[aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ed-picker-folders button {
+  padding: 4px 10px;
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.ed-picker-folders button:hover {
+  background: var(--muted);
+}
+
 /* Phone, after Editor-Phone */
+
+/* Review: the badge beside the stage, the requested changes above the title */
+.ed-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.ed-review-who {
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-sm);
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+/* The desktop top bar. The entry title gives way first and truncates with an
+   ellipsis, then the reviewer's name does; the stage and review badges keep
+   their size. As the bar narrows, the site's name and the save state's words
+   go, then the top Request changes button (also in the More menu), then the
+   type crumb and Preview's word. The crumb clips as a last resort, with a
+   margin so focus rings still show. */
+.shell:has(.ed) .shell-top {
+  container: ed-top / inline-size;
+}
+
+.shell:has(.ed) .shell-crumb {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.shell:has(.ed) .shell-crumb > * {
+  flex: none;
+}
+
+/* The title shrinks first, down to 3em; only then does the reviewer's name
+   give way. Shrinking is shared in proportion to flex-shrink times width, so
+   the title's factor is large enough that the stage's share rounds to nothing
+   (a share of even half a pixel put an ellipsis on the name). The badges never
+   shrink. */
+.shell:has(.ed) .shell-crumb > .shell-crumb-i:has(.shell-here) {
+  flex: 0 100000 auto;
+  min-width: 3em;
+}
+
+/* A grid whose last track, the reviewer's name, has a zero minimum: the
+   stage's smallest size is its badges, so the name shrinks and the badges
+   never do. */
+.shell:has(.ed) .ed-crumb-stage {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-template-columns: auto auto minmax(0, auto);
+  column-gap: 6px;
+  align-items: center;
+  flex: 0 1 auto;
+}
+
+.shell:has(.ed) .ed-crumb-stage .ed-review {
+  display: contents;
+}
+
+.shell:has(.ed) .shell-here {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell:has(.ed) .shell-tools {
+  flex: none;
+}
+
+@container ed-top (width < 1320px) {
+  /* The site switcher keeps its favicon; its name stays the button's label. */
+  .shell-site :is(.shell-site-n, .shell-ic) {
+    display: none;
+  }
+
+  .ed-save-top .ed-save-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container ed-top (width < 1150px) {
+  .ed-top-request {
+    display: none;
+  }
+}
+
+@container ed-top (width < 1000px) {
+  /* The sidebar lists the type; the review badges need the room. */
+  .shell-crumb > .shell-crumb-i:not(:has(.shell-here)),
+  .shell-lang .shell-ic {
+    display: none;
+  }
+
+  .ed-top-preview .ed-top-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.ed-review-note {
+  padding: 12px 14px;
+  border: 1px solid var(--idea-bd);
+  border-radius: var(--r-lg);
+  background: var(--idea-bg);
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.ed-review-note h2 {
+  margin: 0 0 4px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--idea-fg);
+}
+
+.ed-review-note p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.ed-reviewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-reviewer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.ed-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Comments: marked quotes in the body. The underline keeps the mark visible
+   where forced colors drop the background. */
+.ed .pt-editor .ed-cmark {
+  background: var(--rev-bg);
+  text-decoration: underline 2px var(--rev-mark);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ed .pt-editor .ed-cmark-on {
+  background: var(--rev-bd);
+}
+
+@media (forced-colors: active) {
+  .ed .pt-editor .ed-cmark {
+    background: Mark;
+    color: MarkText;
+    text-decoration-color: MarkText;
+  }
+}
+
+.ed .toolbar .toolbar-comment[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ed-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  overflow-wrap: break-word;
+}
+
+.ed-thread[data-active] {
+  border-color: var(--rev-mark);
+}
+
+.ed-thread:is([data-state='resolved'], [data-state='text_changed'], [data-state='outdated']) .ed-thread-quote {
+  text-decoration: none;
+  color: var(--sub);
+}
+
+.ed-thread-h {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.ed-thread-state {
+  font-size: var(--text-xs);
+  color: var(--sub);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ed-thread[data-state='open'] .ed-thread-state {
+  color: var(--rev-fg);
+}
+
+.ed-side .panel .ed-thread-quote {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  text-align: left;
+  text-decoration: underline 2px var(--rev-mark);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.ed-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-comment-meta {
+  font-size: var(--text-xs);
+  color: var(--mut);
+}
+
+.ed-comment-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ed-side .panel .ed-comment-body {
+  margin-top: 2px;
+  white-space: pre-wrap;
+}
+
+.ed-reply {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.ed-reply .ui-field {
+  align-self: stretch;
+}
+
+.ed-thread-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ed-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--rev-mark);
+  color: var(--sub);
+  font-family: var(--font-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
 @media (max-width: 767px) {
   .shell:has(.ed) :is(.shell-menu, .shell-title, .shell-bell, .shell-lang, .shell-status) {
     display: none;
@@ -750,10 +1133,23 @@
 
   .ed-phone-stage {
     display: inline-flex;
+    min-width: 0;
+  }
+
+  /* The reviewer's name stays on a phone, cut short before the badges are. */
+  .ed-phone-stage .ed-review {
+    min-width: 0;
+  }
+
+  .ed-phone-stage .ed-review-who {
+    max-width: 6em;
+    font-size: var(--text-xs);
   }
 
   .ed-top-preview,
   .ed-top-publish,
+  .ed-top-decide,
+  .ed-crumb-stage .ed-review-who,
   .ed-panel-open,
   .ed-desk,
   .ed-hr {

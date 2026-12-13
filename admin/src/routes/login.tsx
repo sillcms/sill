@@ -6,8 +6,8 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import {
   ApiError,
+  errorText,
   login,
-  sessionQuery,
   type TwoFactorChallenge,
   type TwoFactorEnrollment,
 } from '../api';
@@ -15,19 +15,22 @@ import {
   type CodeForm,
   CodeSchema,
   enrollMutation,
+  finishSignIn,
   setupKey,
   signInExpired,
   signInTimedOut,
   verifyMutation,
 } from '../auth';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
+import { returnPathParam } from '../return-path';
 import { ssoMessage, ssoProviderQuery, ssoStartURL } from '../sso';
 import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/login')({
   // Set by the single sign-on callback: two_factor when a code is still
-  // needed, otherwise the reason the sign-in failed.
-  validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined) }),
+  // needed, otherwise the reason the sign-in failed. redirect is the page the
+  // session guard came from.
+  validateSearch: z.object({ sso: z.string().max(40).optional().catch(undefined), redirect: returnPathParam }),
   component: LoginPage,
 });
 
@@ -39,15 +42,11 @@ const LoginSchema = z.object({
 });
 type LoginForm = z.infer<typeof LoginSchema>;
 
-function errorText(err: unknown) {
-  if (err instanceof ApiError) return err.message;
-  return err ? 'Could not reach the server.' : '';
-}
 
 function LoginPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { sso } = Route.useSearch();
+  const { sso, redirect } = Route.useSearch();
   const provider = useQuery(ssoProviderQuery);
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(
     sso === 'two_factor' ? { two_factor_required: true, setup_required: false } : null,
@@ -68,12 +67,7 @@ function LoginPage() {
     resolver: zodResolver(LoginSchema),
     defaultValues: { email: '', password: '' },
   });
-  // The sign-in answer is the bare user; drop any cached session so the shell
-  // loads the full profile, which carries the password-change reminder.
-  const signedIn = () => {
-    queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
-    void navigate({ to: '/' });
-  };
+  const signedIn = () => void finishSignIn(queryClient, navigate, redirect);
   const signIn = useMutation({
     mutationFn: (values: LoginForm) => login(values.email, values.password),
     // The variables hold the password; drop them as soon as the page unmounts.
@@ -91,14 +85,14 @@ function LoginPage() {
         onBack={() => {
           signIn.reset();
           setChallenge(null);
-          if (sso) void navigate({ to: '/login', search: {}, replace: true });
+          if (sso) void navigate({ to: '/login', search: { redirect }, replace: true });
         }}
         onExpired={() => {
           signIn.reset();
           setValue('password', '');
           setTimedOut(true);
           setChallenge(null);
-          if (sso) void navigate({ to: '/login', search: {}, replace: true });
+          if (sso) void navigate({ to: '/login', search: { redirect }, replace: true });
         }}
       />
     );
@@ -106,7 +100,7 @@ function LoginPage() {
 
   // A failed sign-in marks both inputs: saying which one was wrong would
   // tell an attacker which emails have accounts.
-  const serverError = errorText(signIn.error) || (timedOut ? signInTimedOut : '');
+  const serverError = signIn.error ? errorText(signIn.error) : timedOut ? signInTimedOut : '';
   const emailInvalid = Boolean(serverError || errors.email);
   const passwordInvalid = Boolean(serverError || errors.password);
 
@@ -190,7 +184,7 @@ function LoginPage() {
         {provider.data?.enabled && (
           <>
             <p className="auth-or">or</p>
-            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL('/')}>
+            <a className="ui-btn ui-btn-lg auth-submit auth-sso" href={ssoStartURL(redirect)}>
               Sign in with {provider.data.name}
             </a>
           </>
@@ -243,7 +237,9 @@ function TwoStep({
       ? recovery
         ? 'That recovery code did not work. Check it and try again.'
         : 'That code did not work. Try the newest code from your app.'
-      : errorText(verify.error);
+      : verify.error
+        ? errorText(verify.error)
+        : '';
   const fieldError = errors.code?.message ?? '';
   const invalid = Boolean(serverError || fieldError);
 

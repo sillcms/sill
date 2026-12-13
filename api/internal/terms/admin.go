@@ -176,6 +176,13 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 	if err != nil {
 		return err
 	}
+	// entry_terms and entry_draft_terms lose the rows by cascade, so an
+	// approval of each entry's old term set must stop counting, as for a merge.
+	if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1
+		WHERE id IN (SELECT entry_id FROM entry_terms WHERE term_id = ANY($1)
+			UNION SELECT entry_id FROM entry_draft_terms WHERE term_id = ANY($1))`, ids); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM terms WHERE id = ANY($1)`, ids); err != nil {
 		return err
 	}
@@ -258,10 +265,14 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 			if exists {
 				continue
 			}
+			id, err := db.NewID()
+			if err != nil {
+				return nil, err
+			}
 			term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
 				(id, taxonomy, lang, slug, name, description, seo, translation_group)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+cols,
-				uuid.New(), src.Taxonomy, lang, src.Slug, src.Name, src.Description, src.SEO, src.TranslationGroup))
+				id, src.Taxonomy, lang, src.Slug, src.Name, src.Description, src.SEO, src.TranslationGroup))
 			if err != nil {
 				return nil, mapErr(err)
 			}

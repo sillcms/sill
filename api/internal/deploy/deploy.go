@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,10 @@ import (
 type StaticDeployArgs struct {
 	Reason string   `json:"reason"`
 	Tags   []string `json:"tags,omitempty"`
+	// AddressPurge is the only argument in the uniqueness key, so full
+	// publishes absorb one another and address purges absorb one another,
+	// but neither kind absorbs the other.
+	AddressPurge bool `json:"address_purge" river:"unique"`
 }
 
 func (StaticDeployArgs) Kind() string { return "static_deploy" }
@@ -44,7 +49,7 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 		Queue:       "deploy",
 		MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{
-			// Reason and tags are excluded on purpose: any pending publish absorbs new requests.
+			ByArgs: true,
 			ByState: []rivertype.JobState{
 				rivertype.JobStateAvailable,
 				rivertype.JobStatePending,
@@ -74,6 +79,51 @@ type PublishEvent struct {
 	Reason    string
 	Tags      []string
 	ChangedAt time.Time
+	// AddressPurge carries the queued job's intent: path tags waiting in the
+	// shared pending batch cannot tell an address purge from a full publish
+	// that happens to drain them.
+	AddressPurge bool
+	// static is the render mode the worker read once for this run, so the
+	// deploy record and the static publisher agree. Nil means the static
+	// publisher reads the mode itself.
+	static *staticMode
+	// report collects the page counts the static publisher saw; nil outside
+	// the worker.
+	report *runReport
+}
+
+// runReport is what a run's publishers report back for its deploys row.
+type runReport struct {
+	pagesTotal *int
+	pagesDone  *int
+}
+
+func (r *runReport) setPages(total, done *int) {
+	if r != nil {
+		r.pagesTotal, r.pagesDone = total, done
+	}
+}
+
+// PathsOnly reports an explicit address purge that only drops the cached
+// copies of site addresses. A manual or content publish stays a full publish
+// even when the tags still pending for it are all path tags. An empty address
+// purge is a no-op batch that a full publish already drained. A batch that
+// also holds a content change is an ordinary publish.
+func (e PublishEvent) PathsOnly() bool {
+	if !e.AddressPurge {
+		return false
+	}
+	for _, tag := range e.Tags {
+		if !strings.HasPrefix(tag, PathTagPrefix) {
+			return false
+		}
+	}
+	return true
+}
+
+type staticMode struct {
+	active bool
+	err    error
 }
 
 // Publisher is implemented by the cache, webhook, static and CDN purge drivers.
@@ -141,21 +191,41 @@ func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags [
 	if err := RecordTagsTx(ctx, tx, tags); err != nil {
 		return err
 	}
-	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "content_changed"},
+	args := StaticDeployArgs{Reason: "content_changed"}
+	if pathTagsOnly(tags) {
+		args.AddressPurge = true
+	}
+	_, err := n.client.InsertTx(ctx, tx, args,
 		&river.InsertOpts{ScheduledAt: time.Now().Add(n.settings.Debounce)})
 	return err
 }
 
+func pathTagsOnly(tags []string) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	for _, tag := range tags {
+		if !strings.HasPrefix(tag, PathTagPrefix) {
+			return false
+		}
+	}
+	return true
+}
+
 // RecordTagsTx upserts pending publish tags and bumps their durable purge
-// generations. A repeated tag moves forward to the newest write's timestamp.
+// generations. A repeated tag moves changed_at forward to the newest write;
+// pending_since keeps the first write's time until a deploy publishes the tag.
 func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	tags = uniqueTags(tags)
 	if len(tags) == 0 {
 		return nil
 	}
+	// prunePurgeGenerationsBatch locks candidates in tag order; keep upserts in
+	// the same order so neither writer waits on rows in reverse order.
 	if _, err := tx.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = generation + 1 WHERE id = true RETURNING generation)
 		INSERT INTO purge_generations (tag, generation)
 		SELECT tags.tag, tick.generation FROM unnest($1::text[]) AS tags(tag), tick
+		ORDER BY tags.tag
 		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, tags); err != nil {
 		return err
 	}
@@ -235,7 +305,7 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	drained, changedAt, err := drainPendingTags(ctx, w.pool)
+	drained, changedAt, since, err := drainPendingTags(ctx, w.pool)
 	if err != nil {
 		return err
 	}
@@ -243,12 +313,24 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt}
+	report := &runReport{}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge, report: report}
+	buildsStatic := false
+	if !event.PathsOnly() {
+		event.static, buildsStatic = w.readStaticMode(ctx)
+	}
 
+	// A republish that a queued publish absorbed runs with that job's reason,
+	// so it records as a publish.
+	kind := KindPublish
+	if job.Args.Reason == "manual" {
+		kind = KindRepublish
+	}
 	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status) VALUES ('running') RETURNING id`).Scan(&deployID); err != nil {
+	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind) VALUES ('running', $1, $2) RETURNING id`,
+		buildsStatic, kind).Scan(&deployID); err != nil {
 		if len(drained) > 0 {
-			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained); rerr != nil {
+			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
 			}
 		}
@@ -261,17 +343,21 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		// put the drained batch back for the next attempt before recording the
 		// failed run. Tags written by newer publishes already exist and are kept.
 		// The job context may already have ended with a timed-out build.
-		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained); err != nil {
+		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); err != nil {
 			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
 		}
 	}
-	status, detail := "succeeded", ""
+	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
-		status, detail = "failed", publishErr.Error()
+		// An error chain can name server paths, so detail holds the fixed
+		// reason too; the "deploy failed" log line below has the cause.
+		reason, page = failureOf(publishErr)
+		status, detail = "failed", reason
 	}
 	// The job context may have expired with the build; the outcome is still recorded.
-	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
-		deployID, status, detail); err != nil {
+	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+		pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7 WHERE id = $1`,
+		deployID, status, detail, report.pagesTotal, report.pagesDone, reason, page); err != nil {
 		return err
 	}
 	if publishErr != nil {
@@ -291,10 +377,51 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	return nil
 }
 
-func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string) error {
+// restoreTags puts a drained batch back after a failed publish. Each tag keeps
+// the pending_since it was drained with, or an older one written meanwhile,
+// so a failing deploy does not make the oldest unpublished change look new.
+func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string, since map[string]time.Time) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return RecordTagsTx(ctx, tx, tags)
+		if err := RecordTagsTx(ctx, tx, tags); err != nil {
+			return err
+		}
+		names := make([]string, 0, len(since))
+		times := make([]time.Time, 0, len(since))
+		for tag, at := range since {
+			names = append(names, tag)
+			times = append(times, at)
+		}
+		_, err := tx.Exec(ctx, `UPDATE pending_publish_tags p SET pending_since = LEAST(p.pending_since, s.since)
+			FROM unnest($1::text[], $2::timestamptz[]) AS s(tag, since) WHERE p.tag = s.tag`, names, times)
+		return err
 	})
+}
+
+// readStaticMode reads the render mode once for a run and reports whether the
+// run builds the static site: a static publisher is configured and the site is
+// in static mode. The mode is nil when no static publisher reads one. A failed
+// read counts as no build; the static publisher then fails the deploy itself.
+func (w *Worker) readStaticMode(ctx context.Context) (*staticMode, bool) {
+	var mode *staticMode
+	builds := false
+	for _, p := range w.publishers {
+		sp, ok := p.(*StaticPublisher)
+		if !ok {
+			continue
+		}
+		if sp.Active == nil {
+			builds = true
+			continue
+		}
+		if mode == nil {
+			active, err := sp.Active(ctx)
+			mode = &staticMode{active: active, err: err}
+		}
+		if mode.err == nil && mode.active {
+			builds = true
+		}
+	}
+	return mode, builds
 }
 
 func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
@@ -308,23 +435,26 @@ func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
 }
 
 // drainPendingTags atomically takes every currently pending tag. Each row can
-// be returned by only one transaction, even if workers race.
-func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, error) {
+// be returned by only one transaction, even if workers race. It returns the
+// tags, the newest change among them and each tag's pending_since.
+func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, map[string]time.Time, error) {
 	tags := []string{}
+	since := map[string]time.Time{}
 	var latest time.Time
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at`)
+		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at, pending_since`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var tag string
-			var changedAt time.Time
-			if err := rows.Scan(&tag, &changedAt); err != nil {
+			var changedAt, pendingSince time.Time
+			if err := rows.Scan(&tag, &changedAt, &pendingSince); err != nil {
 				return err
 			}
 			tags = append(tags, tag)
+			since[tag] = pendingSince
 			if changedAt.After(latest) {
 				latest = changedAt
 			}
@@ -332,10 +462,10 @@ func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.T
 		return rows.Err()
 	})
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, nil, err
 	}
 	sort.Strings(tags)
-	return tags, latest, nil
+	return tags, latest, since, nil
 }
 
 func uniqueTags(tags []string) []string {
@@ -364,6 +494,13 @@ func NewWebhookPublisher(s Settings) *WebhookPublisher {
 }
 
 func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
+	if event.PathsOnly() {
+		return nil
+	}
+	return withReason(ReasonHookFailed, p.publish(ctx, event))
+}
+
+func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) error {
 	if p.settings.HookURL == "" {
 		return ErrHookNotConfigured
 	}
@@ -404,29 +541,4 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-type Deploy struct {
-	ID         int64      `json:"id"`
-	Status     string     `json:"status"`
-	Detail     string     `json:"detail"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
-
-func Recent(ctx context.Context, pool *pgxpool.Pool) ([]Deploy, error) {
-	rows, err := pool.Query(ctx, `SELECT id, status, detail, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 20`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Deploy{}
-	for rows.Next() {
-		var d Deploy
-		if err := rows.Scan(&d.ID, &d.Status, &d.Detail, &d.StartedAt, &d.FinishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
 }

@@ -16,8 +16,10 @@ import (
 // ScheduleDraft makes a published entry's working draft go live at publishAt.
 // Calling it again moves the scheduled time and accepts the entry's current
 // version as the one the scheduler may apply. The scheduling user's
-// capabilities are checked again when the schedule applies, so a nil user is
-// refused.
+// capabilities, and the approval the site may require, are checked again when
+// the schedule applies, so a nil user is refused. While the site requires
+// approval, a draft without an approval of its current version fails with
+// ErrApprovalRequired.
 func (s *Store) ScheduleDraft(ctx context.Context, id uuid.UUID, publishAt time.Time, u *auth.User) (Entry, error) {
 	if !publishAt.After(time.Now()) {
 		return Entry{}, ValidationError{Msg: "publish_at must be in the future", Field: "publish_at"}
@@ -26,16 +28,22 @@ func (s *Store) ScheduleDraft(ctx context.Context, id uuid.UUID, publishAt time.
 		return Entry{}, ErrForbidden
 	}
 	return s.inScheduleTx(ctx, id, u, func(tx pgx.Tx, before Entry, d draft) (Entry, error) {
+		if err := requireApprovalTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		}
 		version := before.Version + 1
 		userID := u.ID
 		scheduledBy := &userID
 		if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET publish_at = $2, scheduled_version = $3,
-			scheduled_by = $4, needs_review = false, needs_review_reason = NULL
-			WHERE entry_id = $1`, id, publishAt, version, scheduledBy); err != nil {
+			scheduled_by = $4, scheduled_by_agent = $5, needs_review = false, needs_review_reason = NULL
+			WHERE entry_id = $1`, id, publishAt, version, scheduledBy, u.Agent); err != nil {
 			return Entry{}, err
 		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
+			return Entry{}, err
+		}
+		if err := keepApprovalTx(ctx, tx, id, before.Version, e.Version); err != nil {
 			return Entry{}, err
 		}
 		d.publishAt = &publishAt
@@ -55,7 +63,7 @@ func (s *Store) CancelScheduledDraft(ctx context.Context, id uuid.UUID, u *auth.
 			return Entry{}, ErrNoScheduledChange
 		}
 		if _, err := tx.Exec(ctx, `UPDATE entry_drafts SET publish_at = NULL, scheduled_version = NULL,
-			scheduled_by = NULL, needs_review = false, needs_review_reason = NULL
+			scheduled_by = NULL, scheduled_by_agent = '', needs_review = false, needs_review_reason = NULL
 			WHERE entry_id = $1`, id); err != nil {
 			return Entry{}, err
 		}
@@ -99,9 +107,10 @@ func (s *Store) inScheduleTx(ctx context.Context, id uuid.UUID, u *auth.User,
 // ApplyDueDraft applies one scheduled working draft whose time has passed. A
 // missing, future, already locked or already applied draft is a no-op. When the
 // entry version moved after the schedule was made, the draft is marked
-// needs_review and the live entry is left unchanged. A validation or conflict
-// failure is permanent, so it is recorded on the draft instead of returned for
-// a job retry.
+// needs_review and the live entry is left unchanged, as it is when the site
+// requires approval and the draft has none of its current version. A
+// validation or conflict failure is permanent, so it is recorded on the draft
+// instead of returned for a job retry.
 func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 	var publishAt *time.Time
 	var scheduledVersion *int
@@ -130,10 +139,17 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 				WHERE entry_id = $1`, id, reason)
 			return err
 		}
+		approved, err := approvalCurrentTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !approved {
+			return markNeedsReview(ErrApprovalRequired.Error())
+		}
 		if d.scheduledVersion == nil || *d.scheduledVersion != before.Version {
 			return markNeedsReview("the entry changed after the change was scheduled")
 		}
-		scheduler, err := scheduledUserTx(ctx, tx, d.scheduledBy)
+		scheduler, err := scheduledUserTx(ctx, tx, id, d.scheduledBy)
 		if err != nil {
 			return err
 		}
@@ -145,6 +161,9 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 		}
 		_, err = s.writeLockedTx(ctx, tx, before, scheduler, false, nil, scheduler.Has(auth.CapRedirectsManage), func(tx pgx.Tx) (Entry, error) {
 			if err := s.saveRevisionTx(ctx, tx, before, d.in, scheduler); err != nil {
+				return Entry{}, err
+			}
+			if err := applyDraftTermsTx(ctx, tx, id); err != nil {
 				return Entry{}, err
 			}
 			if _, ok, err := takeDraftTx(ctx, tx, id); err != nil {
@@ -159,7 +178,7 @@ func (s *Store) ApplyDueDraft(ctx context.Context, id uuid.UUID) error {
 			if err := recordChangeTx(ctx, tx, id, scheduler, nil); err != nil {
 				return Entry{}, err
 			}
-			return e, nil
+			return e, recordPublisherTx(ctx, tx, id, scheduler)
 		})
 		return err
 	})
@@ -192,14 +211,18 @@ func copyInt(v *int) *int {
 	return &copy
 }
 
-func scheduledUserTx(ctx context.Context, tx pgx.Tx, id *uuid.UUID) (*auth.User, error) {
+// scheduledUserTx loads the user who scheduled entryID's draft, with the agent
+// they scheduled it through, or nil when that user is gone or deactivated.
+func scheduledUserTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, id *uuid.UUID) (*auth.User, error) {
 	if id == nil {
 		return nil, nil
 	}
 	var u auth.User
 	var role string
-	err := tx.QueryRow(ctx, `SELECT id, role, NOT can_publish FROM users WHERE id = $1 AND deactivated_at IS NULL`, *id).
-		Scan(&u.ID, &role, &u.PublishingWithdrawn)
+	err := tx.QueryRow(ctx, `SELECT u.id, u.role, NOT u.can_publish, d.scheduled_by_agent
+		FROM users u, entry_drafts d
+		WHERE u.id = $1 AND u.deactivated_at IS NULL AND d.entry_id = $2`, *id, entryID).
+		Scan(&u.ID, &role, &u.PublishingWithdrawn, &u.Agent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

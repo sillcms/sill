@@ -31,6 +31,8 @@ type Deps struct {
 	Media     *media.Store
 	Menus     *menus.Store
 	Terms     *terms.Store
+	// Search backs search_entries. Nil uses Store's keyword search.
+	Search content.Searcher
 	// MaxBodyBytes matches the admin API's body limit, so a request it accepts is accepted here too.
 	MaxBodyBytes int64
 }

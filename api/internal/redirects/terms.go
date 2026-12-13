@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
 )
 
 // TermRef is the part of a term that determines its archive URL.
@@ -197,8 +199,12 @@ func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, 
 	}
 	id, recorded := planned[from]
 	if recorded && id == uuid.Nil {
+		newID, err := db.NewID()
+		if err != nil {
+			return false, err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, term_id)
-			VALUES ($1, $2, $3, 301, $4)`, uuid.New(), from, to, termID); err != nil {
+			VALUES ($1, $2, $3, 301, $4)`, newID, from, to, termID); err != nil {
 			return false, err
 		}
 	}
@@ -216,12 +222,16 @@ func redirectTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, term
 	// with no exact row there, shadowed the archive: the term never served that
 	// address, so the rule stays in charge. A new exact row would override the pattern.
 	_, _, shadowed := patterns.Lookup(from)
+	id, err := db.NewID()
+	if err != nil {
+		return false, err
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, term_id)
 		SELECT $2::uuid, $1, $3, 301, $4::uuid
 		WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $5::boolean
 		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
 		WHERE redirects.term_id = EXCLUDED.term_id`,
-		from, uuid.New(), to, termID, shadowed)
+		from, id, to, termID, shadowed)
 	if err != nil {
 		return false, err
 	}

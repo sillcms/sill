@@ -1,10 +1,14 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { runLimited } from '../../../bulk';
+import { sessionQuery } from '../../../api';
+import { can } from '../../../capabilities';
+import { canPickTags } from '../../../editor/view';
 import {
+  bulkEntries,
+  type BulkInput,
   createEntry,
   duplicateEntry,
   type Entry,
@@ -24,21 +28,27 @@ import {
   COLUMN_LABELS,
   type Column,
   type ColumnId,
+  entersTrash,
   entryCount,
   entryLanguages,
   joinSort,
   moveColumn,
   parseColumns,
+  purgeLabel,
   relativeTime,
   SORT_FIELDS,
   type SortField,
   splitSort,
   STAGES,
+  TRASH_NOTICE,
   untitledSlug,
 } from '../../../entry-list';
+import { formatDateTime } from '../../../format';
 import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
+import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
 import { showToast } from '../../../toast';
+import { peopleQuery, type Person } from '../../../users';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
@@ -68,7 +78,8 @@ export const Route = createFileRoute('/_app/entries/')({
   component: EntriesPage,
 });
 
-const BULK_LIMIT = 5;
+// The most ids POST /entries/bulk takes in one request.
+const BULK_MAX = 100;
 const PHONE = '(max-width: 767px)';
 const NO_FILTERS = { status: undefined, author: undefined, tag: undefined, q: undefined };
 
@@ -113,6 +124,14 @@ function EntriesPage() {
     enabled: languages.list !== undefined,
   });
   const [selected, setSelected] = useState<string[]>([]);
+  // The language of every entry ever selected, so the bulk bar knows the
+  // selection's language even for entries on another page.
+  const [langOf, setLangOf] = useState<Record<string, string>>({});
+  // The status each entry had when selected, for entries no longer on the page.
+  const statusOf = useRef<Record<string, EntryStatus>>({});
+  const session = useQuery(sessionQuery);
+  const canTag = session.data ? canPickTags(session.data.role) : false;
+  const canReassign = session.data ? can(session.data.role, 'entries:edit_any') : false;
   useEffect(() => {
     if (!list.data || list.isPlaceholderData) return;
     const clamped = clampPage(search.page, list.data.total, perPage);
@@ -133,6 +152,7 @@ function EntriesPage() {
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
+      if (entry.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
   const duplicate = useMutation({
@@ -143,17 +163,58 @@ function EntriesPage() {
     },
   });
 
-  async function bulk(status: EntryStatus, verb: string) {
+  // Runs a bulk action over the selection, 100 ids per request, and keeps the
+  // entries the server refused selected. Returns whether every entry went
+  // through.
+  async function runBulk(action: Omit<BulkInput, 'ids'>, verb: string): Promise<boolean> {
     setBulkBusy(true);
+    const failed: string[] = [];
     try {
-      const failed = await runLimited(selected, BULK_LIMIT, (id) => setStatus(id, status));
+      for (let i = 0; i < selected.length; i += BULK_MAX) {
+        const ids = selected.slice(i, i + BULK_MAX);
+        try {
+          const results = await bulkEntries({ ...action, ids });
+          failed.push(...results.filter((r) => !r.ok).map((r) => r.id));
+        } catch {
+          failed.push(...ids);
+        }
+      }
       setSelected(failed);
       if (failed.length > 0) {
         showToast(`Could not ${verb} ${failed.length} of the selected entries. They are still selected.`);
       }
+      return failed.length === 0;
     } finally {
       setBulkBusy(false);
       invalidateEntryWrites(queryClient, entryKeys.all);
+    }
+  }
+
+  async function bulk(status: EntryStatus, verb: string) {
+    const statuses = { ...statusOf.current, ...Object.fromEntries(rows.map((e) => [e.id, e.status])) };
+    const notice = status === 'trash' && entersTrash(selected, statuses);
+    if ((await runBulk({ action: 'status', status }, verb)) && notice) showToast(TRASH_NOTICE);
+  }
+
+  function select(entries: readonly Pick<Entry, 'id' | 'lang' | 'status'>[], on: boolean) {
+    const ids = new Set(entries.map((e) => e.id));
+    setSelected(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.has(id)));
+    if (!on) return;
+    setLangOf((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.id, e.lang])) }));
+    statusOf.current = { ...statusOf.current, ...Object.fromEntries(entries.map((e) => [e.id, e.status])) };
+  }
+
+  async function bulkTag(tag: AdminTerm) {
+    const count = selected.length;
+    if (await runBulk({ action: 'add_tag', term_id: tag.id }, `add “${tag.name}” to`)) {
+      showToast(`Added “${tag.name}” to ${count === 1 ? '1 entry' : `${count} entries`}.`);
+    }
+  }
+
+  async function bulkAuthor(person: Person) {
+    const count = selected.length;
+    if (await runBulk({ action: 'set_author', author_id: person.id }, 'change the author of')) {
+      showToast(`Gave ${count === 1 ? '1 entry' : `${count} entries`} to ${person.name}.`);
     }
   }
 
@@ -213,6 +274,8 @@ function EntriesPage() {
           <Button size="sm" disabled={bulkBusy} onClick={() => void bulk('published', 'publish')}>
             Publish
           </Button>
+          {canTag && <BulkAddTag lang={selectionLanguage(selected, langOf)} disabled={bulkBusy} onPick={(tag) => void bulkTag(tag)} />}
+          {canReassign && <BulkChangeAuthor disabled={bulkBusy} onPick={(person) => void bulkAuthor(person)} />}
           <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void bulk('trash', 'trash')}>
             Move to trash
           </Button>
@@ -241,13 +304,7 @@ function EntriesPage() {
                     checked={allOnPage}
                     indeterminate={someOnPage && !allOnPage}
                     disabled={rows.length === 0}
-                    onCheckedChange={(on) =>
-                      setSelected(
-                        on
-                          ? [...new Set([...selected, ...rows.map((r) => r.id)])]
-                          : selected.filter((id) => !rows.some((r) => r.id === id)),
-                      )
-                    }
+                    onCheckedChange={(on) => select(rows, on)}
                   >
                     <span className="ui-sr">Select all on this page</span>
                   </Checkbox>
@@ -302,12 +359,7 @@ function EntriesPage() {
               {rows.map((entry) => (
                 <tr key={entry.id} aria-selected={selected.includes(entry.id)}>
                   <td className="el-ck">
-                    <Checkbox
-                      checked={selected.includes(entry.id)}
-                      onCheckedChange={(on) =>
-                        setSelected(on ? [...selected, entry.id] : selected.filter((id) => id !== entry.id))
-                      }
-                    >
+                    <Checkbox checked={selected.includes(entry.id)} onCheckedChange={(on) => select([entry], on)}>
                       <span className="ui-sr">Select {entry.title}</span>
                     </Checkbox>
                   </td>
@@ -325,7 +377,7 @@ function EntriesPage() {
                       entry={entry}
                       busy={statusChange.isPending || duplicate.isPending}
                       onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
-                      onDuplicate={() => duplicate.mutate(entry)}
+                      onDuplicate={() => duplicate.mutate(entry.id)}
                     />
                   </td>
                 </tr>
@@ -352,12 +404,133 @@ function EntriesPage() {
   );
 }
 
+// "Add tag…" in the bulk bar. Tags belong to one language, so the action is
+// off while the selection spans languages.
+function BulkAddTag({ lang, disabled, onPick }: { lang: string | undefined; disabled: boolean; onPick: (tag: AdminTerm) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const tags = useQuery({ ...everyTermQuery('tag', lang ?? ''), enabled: open && lang !== undefined });
+
+  if (lang === undefined) {
+    return (
+      <span className="el-bulk-note">
+        <Button size="sm" disabled aria-describedby="el-bulk-tag-note">
+          Add tag…
+        </Button>
+        <span id="el-bulk-tag-note">Select entries in one language to add a tag.</span>
+      </span>
+    );
+  }
+  const needle = q.trim().toLowerCase();
+  const options = (tags.data ?? []).filter((t) => t.name.toLowerCase().includes(needle)).slice(0, 8);
+
+  return (
+    <Popover
+      label="Add a tag to the selected entries"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <Button size="sm" disabled={disabled}>
+          Add tag…
+        </Button>
+      }
+    >
+      <div className="el-tag-pop">
+        <input className="ui-inp" aria-label="Find a tag" placeholder="Find a tag" value={q} onChange={(e) => setQ(e.target.value)} />
+        {tags.isPending ? (
+          <p>Loading…</p>
+        ) : tags.isError ? (
+          <p>Could not load tags.</p>
+        ) : options.length === 0 ? (
+          <p>{(tags.data ?? []).length === 0 ? 'No tags in this language yet.' : 'No matches.'}</p>
+        ) : (
+          <ul>
+            {options.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  className="ui-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ('');
+                    onPick(t);
+                  }}
+                >
+                  {t.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
+// "Change author…" in the bulk bar, for roles that may edit anyone's entries.
+function BulkChangeAuthor({ disabled, onPick }: { disabled: boolean; onPick: (person: Person) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const people = useQuery({ ...peopleQuery(q.trim()), enabled: open, placeholderData: keepPreviousData });
+  const options = people.data ?? [];
+
+  return (
+    <Popover
+      label="Change the author of the selected entries"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQ('');
+      }}
+      trigger={
+        <Button size="sm" disabled={disabled}>
+          Change author…
+        </Button>
+      }
+    >
+      <div className="el-tag-pop">
+        <input className="ui-inp" aria-label="Find a person" placeholder="Find a person" value={q} onChange={(e) => setQ(e.target.value)} />
+        {people.isPending ? (
+          <p>Loading…</p>
+        ) : people.isError ? (
+          <p>Could not load people.</p>
+        ) : options.length === 0 ? (
+          <p>No matches.</p>
+        ) : (
+          <ul>
+            {options.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className="ui-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    setQ('');
+                    onPick(p);
+                  }}
+                >
+                  <span className="el-person">
+                    <Avatar name={p.name} />
+                    {p.name}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Popover>
+  );
+}
+
 function NewEntryAction({ type, lang }: { type: Entry['type']; lang: string | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const create = useMutation({
-    mutationFn: (language: string) =>
-      createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
+    mutationFn: (language: string) => createEntry({ type, lang: language, slug: untitledSlug(), title: 'Untitled', body: [], seo: {} }),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
@@ -427,11 +600,7 @@ function StageFilter({
 }) {
   return (
     <Menu label="Stage" trigger={<FilterPill label="Stage" {...(value && { value: STAGES[value].label })} />}>
-      <MenuRadioGroup
-        label="Stage"
-        value={value ?? ANY}
-        onValueChange={(next) => onChange(STATUSES.find((s) => s === next))}
-      >
+      <MenuRadioGroup label="Stage" value={value ?? ANY} onValueChange={(next) => onChange(STATUSES.find((s) => s === next))}>
         <MenuRadioItem value={ANY}>Any stage</MenuRadioItem>
         {STATUSES.map((s) => (
           <MenuRadioItem key={s} value={s} meta={page?.status_counts[s]}>
@@ -563,10 +732,7 @@ function ViewMenu({
           <li key={c.id} className="el-col">
             <GripVertical size={14} className="ui-icon" aria-hidden />
             <span className="el-grow">{COLUMN_LABELS[c.id]}</span>
-            <Switch
-              checked={c.shown}
-              onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}
-            >
+            <Switch checked={c.shown} onCheckedChange={(on) => onColumns(columns.map((x) => (x.id === c.id ? { ...x, shown: on } : x)))}>
               <span className="ui-sr">Show {COLUMN_LABELS[c.id]}</span>
             </Switch>
             <ColumnMover
@@ -599,17 +765,7 @@ function ViewMenu({
   );
 }
 
-function ColumnMover({
-  id,
-  first,
-  last,
-  onMove,
-}: {
-  id: ColumnId;
-  first: boolean;
-  last: boolean;
-  onMove: (by: -1 | 1) => void;
-}) {
+function ColumnMover({ id, first, last, onMove }: { id: ColumnId; first: boolean; last: boolean; onMove: (by: -1 | 1) => void }) {
   const name = COLUMN_LABELS[id];
   return (
     <span className="el-move">
@@ -658,10 +814,22 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return (
         <td>
           <StageBadge status={entry.status} />
+          <PurgeNote entry={entry} now={now} className="el-time" />
         </td>
       );
     case 'note':
       return <td className="el-note">{entry.revision_note ?? ''}</td>;
+    case 'author':
+      return (
+        <td>
+          {entry.author && (
+            <span className="el-person">
+              <Avatar name={entry.author.name} {...(entry.author.avatar_url && { src: entry.author.avatar_url })} />
+              {entry.author.name}
+            </span>
+          )}
+        </td>
+      );
     case 'by':
       return (
         <td>
@@ -671,7 +839,7 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
     case 'updated':
       return (
         <td className="ui-num el-time">
-          <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString()}>
+          <time dateTime={entry.updated_at} title={formatDateTime(entry.updated_at)}>
             {relativeTime(entry.updated_at, now)}
           </time>
         </td>
@@ -685,6 +853,11 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return <td className="ui-num el-time">{at ? relativeTime(at, now) : ''}</td>;
     }
   }
+}
+
+function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; className: string }) {
+  if (!entry.purge_at) return null;
+  return <span className={className}> {purgeLabel(entry.purge_at, now)}</span>;
 }
 
 function StageBadge({ status }: { status: EntryStatus }) {
@@ -788,6 +961,7 @@ function EntryCards({
             </span>
             <span className="el-card-meta">
               <StageBadge status={entry.status} />
+              <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
             </span>
           </Link>

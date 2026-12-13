@@ -57,6 +57,8 @@ const (
 	CapTokensManageOwn   Capability = "tokens:manage_own"
 	CapTokensManageAny   Capability = "tokens:manage_any"
 	CapDeploysManage     Capability = "deploys:manage"
+	CapDeploysRun        Capability = "deploys:run"
+	CapCachePurgePaths   Capability = "cache:purge_paths"
 	CapRedirectsManage   Capability = "redirects:manage"
 	CapMediaUpload       Capability = "media:upload"
 	CapMediaManageAny    Capability = "media:manage_any"
@@ -67,12 +69,13 @@ const (
 	CapIntegrationsRead  Capability = "integrations:read"
 	CapBackupsManage     Capability = "backups:manage"
 	CapExportsManage     Capability = "exports:manage"
+	CapImportsManage     Capability = "imports:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
-// authors publish their own work, editors publish everyone's work, and
-// administrators also manage users, tokens, deploys, webhooks, content
-// exports and backups.
+// authors publish their own work, editors publish everyone's work, republish
+// the site and clear single cached pages, and administrators also manage users,
+// tokens, deploys, webhooks, content exports and backups.
 var RoleCapabilities = map[Role]map[Capability]bool{
 	RoleContributor: capabilitySet(
 		CapEntriesRead,
@@ -109,6 +112,8 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapTokensManageOwn,
 		CapPreferencesManageOwn,
 		CapIntegrationsRead,
+		CapDeploysRun,
+		CapCachePurgePaths,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -124,6 +129,8 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapPreferencesManageOwn,
 		CapTokensManageAny,
 		CapDeploysManage,
+		CapDeploysRun,
+		CapCachePurgePaths,
 		CapRedirectsManage,
 		CapMediaUpload,
 		CapMediaManageAny,
@@ -134,6 +141,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapIntegrationsRead,
 		CapBackupsManage,
 		CapExportsManage,
+		CapImportsManage,
 	),
 }
 

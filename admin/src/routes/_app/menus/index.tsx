@@ -7,12 +7,13 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError } from '../../../api';
 import { applyServerErrors } from '../../../form-errors';
+import { formatDateTime } from '../../../format';
 import { defaultLanguage, languageList, languagesQuery } from '../../../languages';
 import { copyMenu, createMenu, deleteMenu, type Menu, menuKeys, menuListQuery } from '../../../menus';
 import { showToast } from '../../../toast';
 import { Badge } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
-import { Field, Input } from '../../../ui/Field';
+import { Field, FormAlert, Input } from '../../../ui/Field';
 import { Menu as ActionMenu, MenuItem, MenuSeparator } from '../../../ui/Menu';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { EmptyState, LoadError, NewAction, Page, PageHeader, SkeletonRows } from '../../../ui/Page';
@@ -67,6 +68,8 @@ function MenusPage() {
               {menus.map((menu) => {
                 const id = menu.id;
                 if (!id) return null;
+                // Each language has its own copy of a menu, so the name alone repeats.
+                const actions = `Actions for ${menu.name} (${menu.lang})`;
                 return (
                   <tr key={id}>
                     <td>
@@ -81,12 +84,12 @@ function MenusPage() {
                     <td>
                       <Badge>{menu.lang.toUpperCase()}</Badge>
                     </td>
-                    <td className="ui-num pg-mut" data-label="Updated">{menu.updated_at && new Date(menu.updated_at).toLocaleString()}</td>
+                    <td className="ui-num pg-mut" data-label="Updated">{menu.updated_at && formatDateTime(menu.updated_at)}</td>
                     <td className="pg-act">
                       <ActionMenu
-                        label={`Actions for ${menu.name}`}
+                        label={actions}
                         trigger={
-                          <IconButton label={`Actions for ${menu.name}`}>
+                          <IconButton label={actions}>
                             <MoreHorizontal size={16} aria-hidden />
                           </IconButton>
                         }
@@ -222,11 +225,7 @@ function CreateMenuForm({
       footer={<FormFooter form={id} label="Create" busy={create.isPending} />}
     >
       <form id={id} className="rd-form" noValidate onSubmit={handleSubmit(submit)}>
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
         <Field label="Name" error={errors.name?.message}>
           <Input {...register('name')} />
         </Field>
@@ -302,11 +301,7 @@ function CopyMenuForm({
       footer={<FormFooter form={id} label="Copy" busy={copy.isPending} />}
     >
       <form id={id} className="rd-form" noValidate onSubmit={handleSubmit((values) => copy.mutate(values))}>
-        {errors.root?.server?.message && (
-          <p role="alert" className="pg-alert">
-            {errors.root.server.message}
-          </p>
-        )}
+        <FormAlert errors={errors} />
         <Field label="Language" error={errors.lang?.message}>
           <Input list={`${id}-langs`} {...register('lang')} />
         </Field>

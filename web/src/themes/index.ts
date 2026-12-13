@@ -3,6 +3,7 @@ import type { LanguageLink } from "../lib/language-links";
 import type { ThemeTokens } from "../lib/theme";
 import * as businessTheme from "./business";
 import * as starterTheme from "./starter";
+import * as twentyTwentyFiveTheme from "./twentytwentyfive";
 
 export type ThemeMeta = { key: string; name: string; description: string };
 export type ThemeComponent<Props> = (props: Props) => unknown;
@@ -40,10 +41,12 @@ export interface Theme {
 
 const starter: Theme = starterTheme;
 const business: Theme = businessTheme;
+const twentytwentyfive: Theme = twentyTwentyFiveTheme;
 
-export const themes: Record<string, Theme> & { starter: Theme; business: Theme } = {
+export const themes: Record<string, Theme> & { starter: Theme; business: Theme; twentytwentyfive: Theme } = {
   starter,
   business,
+  twentytwentyfive,
 };
 
 export function getThemeKey(configured = process.env.SITE_THEME ?? import.meta.env?.SITE_THEME): string {

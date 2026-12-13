@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as KitRouteImport } from './routes/[_]kit'
+import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
@@ -24,6 +25,7 @@ import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
@@ -35,6 +37,11 @@ const AppRoute = AppRouteImport.update({
 const KitRoute = KitRouteImport.update({
   id: '/_kit',
   path: '/_kit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AcceptInviteRoute = AcceptInviteRouteImport.update({
+  id: '/accept-invite',
+  path: '/accept-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -102,6 +109,11 @@ const AppMenusIdRoute = AppMenusIdRouteImport.update({
   path: '/menus/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsLanguagesRoute = AppSettingsLanguagesRouteImport.update({
+  id: '/settings/languages',
+  path: '/settings/languages',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
   id: '/terms/',
   path: '/terms/',
@@ -121,6 +133,7 @@ const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/cache': typeof AppCacheRoute
@@ -131,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
@@ -139,6 +153,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/cache': typeof AppCacheRoute
@@ -150,6 +165,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
@@ -160,6 +176,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/_kit': typeof KitRoute
+  '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_app/cache': typeof AppCacheRoute
@@ -171,6 +188,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/settings/languages': typeof AppSettingsLanguagesRoute
   '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
@@ -182,6 +200,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/_kit'
+    | '/accept-invite'
     | '/login'
     | '/reset-password'
     | '/cache'
@@ -192,6 +211,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/languages'
     | '/translations/$id'
     | '/entries/'
     | '/menus/'
@@ -200,6 +220,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/_kit'
+    | '/accept-invite'
     | '/login'
     | '/reset-password'
     | '/cache'
@@ -211,6 +232,7 @@ export interface FileRouteTypes {
     | '/'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/languages'
     | '/translations/$id'
     | '/entries'
     | '/menus'
@@ -220,6 +242,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/_kit'
+    | '/accept-invite'
     | '/login'
     | '/reset-password'
     | '/_app/cache'
@@ -231,6 +254,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
+    | '/_app/settings/languages'
     | '/_app/translations/$id'
     | '/_app/entries/'
     | '/_app/menus/'
@@ -241,6 +265,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   KitRoute: typeof KitRoute
+  AcceptInviteRoute: typeof AcceptInviteRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
 }
@@ -259,6 +284,13 @@ declare module '@tanstack/react-router' {
       path: '/_kit'
       fullPath: '/_kit'
       preLoaderRoute: typeof KitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accept-invite': {
+      id: '/accept-invite'
+      path: '/accept-invite'
+      fullPath: '/accept-invite'
+      preLoaderRoute: typeof AcceptInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -352,6 +384,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMenusIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/languages': {
+      id: '/_app/settings/languages'
+      path: '/settings/languages'
+      fullPath: '/settings/languages'
+      preLoaderRoute: typeof AppSettingsLanguagesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/terms/': {
       id: '/_app/terms/'
       path: '/terms'
@@ -386,6 +425,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
+  AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
@@ -403,6 +443,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
+  AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
   AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,
@@ -415,6 +456,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   KitRoute: KitRoute,
+  AcceptInviteRoute: AcceptInviteRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
 }

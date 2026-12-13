@@ -14,7 +14,19 @@ export type NavItem = {
   id: string;
   label: string;
   icon: NavIcon;
-  to: '/' | '/entries' | '/media' | '/menus' | '/terms' | '/redirects' | '/translations' | '/users' | '/tokens' | '/security' | '/cache';
+  to:
+    | '/'
+    | '/entries'
+    | '/media'
+    | '/menus'
+    | '/terms'
+    | '/redirects'
+    | '/translations'
+    | '/users'
+    | '/tokens'
+    | '/security'
+    | '/cache'
+    | '/settings/languages';
   type?: 'page' | 'post';
   count?: number | undefined;
 };
@@ -45,6 +57,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
     {
       label: 'Settings',
       items: [
+        { id: 'languages', label: 'Languages', icon: 'lang', to: '/settings/languages', show: can(role, 'settings:manage') },
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
         { id: 'security', label: 'Security', icon: 'shield', to: '/security', show: can(role, 'settings:manage') },
@@ -67,6 +80,10 @@ export function activeItem(groups: readonly NavGroup[], pathname: string, type: 
   return items.find((i) => under(pathname, i.to) && (i.type === undefined || i.type === type));
 }
 
+const PATH_LABELS: Record<string, string> = {
+  'settings/languages': 'Languages',
+};
+
 const SECTION_LABELS: Record<string, string> = {
   entries: 'Entries',
   media: 'Media',
@@ -88,6 +105,8 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const item = activeItem(groups, pathname, type);
   const [section, ...rest] = pathname.split('/').filter(Boolean);
   if (section === undefined) return [{ label: 'Home' }];
+  const pathLabel = PATH_LABELS[[section, ...rest].join('/')];
+  if (pathLabel) return [{ label: pathLabel }];
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;

@@ -1,6 +1,55 @@
-import { mutationOptions } from '@tanstack/react-query';
+import { mutationOptions, type QueryClient } from '@tanstack/react-query';
+import { redirect } from '@tanstack/react-router';
 import { z } from 'zod';
-import { ApiError, completeTwoFactorLogin, startTwoFactorEnrollment } from './api';
+import { ApiError, completeTwoFactorLogin, sessionQuery, startTwoFactorEnrollment } from './api';
+import { DEFAULT_RETURN_PATH, loginSearch } from './return-path';
+import { showToast } from './toast';
+
+// requireSession is the session guard in routes/_app.tsx. Signed out, it
+// sends the editor to /login with href as the page to come back to.
+export async function requireSession(queryClient: QueryClient, href: string): Promise<void> {
+  try {
+    await queryClient.ensureQueryData(sessionQuery);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) throw redirect({ to: '/login', search: loginSearch(href) });
+    throw err;
+  }
+}
+
+// leaveExpiredSession sends the editor to /login when the session ends while
+// the admin is open, with the current page to come back to. An unsaved-changes
+// guard may hold the page: on "Stay" the editor can sign in from another tab,
+// which shares the cookie, and the editor's autosave retry then goes through.
+// The cached user goes only once the page is /login: removed while the shell
+// is still mounted, its useSuspenseQuery would refetch, get a 401 and throw to
+// the error screen, and the typed text with it. Already on /login, after
+// "Stay" and a manual sign-in visit, it only drops the cached user.
+export async function leaveExpiredSession(
+  router: {
+    state: { location: { href: string; pathname: string } };
+    navigate: (opts: { to: '/login'; search: { redirect?: string } }) => Promise<void>;
+  },
+  queryClient: QueryClient,
+): Promise<void> {
+  const removeSession = () => queryClient.removeQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  if (router.state.location.pathname === '/login') return removeSession();
+  showToast('Your session ended. Sign in again to save your changes.');
+  await router.navigate({ to: '/login', search: loginSearch(router.state.location.href) });
+  if (router.state.location.pathname === '/login') removeSession();
+}
+
+// finishSignIn ends every sign-in route: password, two-step code and single
+// sign-on. The sign-in answer is the bare user; dropping any cached session
+// makes the shell load the full profile, which carries the password-change
+// reminder. href, not to: a return path is any admin path, not a typed route.
+export function finishSignIn(
+  queryClient: QueryClient,
+  navigate: (options: { href: string }) => Promise<void>,
+  returnPath: string | undefined,
+): Promise<void> {
+  queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
+  return navigate({ href: returnPath ?? DEFAULT_RETURN_PATH });
+}
 
 // Lengths copy the two-step request body in api/openapi/admin.json.
 export const CodeSchema = z

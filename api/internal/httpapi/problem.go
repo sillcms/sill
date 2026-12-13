@@ -28,6 +28,8 @@ type problemDetails struct {
 	CurrentVersion *int `json:"current_version,omitempty"`
 	// RequiredCapability names the capability a 403 from a route guard lacked.
 	RequiredCapability string `json:"required_capability,omitempty"`
+	// State says why an invite link is gone: expired, used or revoked.
+	State string `json:"state,omitempty"`
 }
 
 type problemFieldError struct {
@@ -48,6 +50,7 @@ type errorMapping struct {
 	logCause bool
 	version  *int
 	required string
+	state    string
 }
 
 // errorHandler maps known errors to status codes and hides everything else.
@@ -70,6 +73,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 
 		CurrentVersion:     mapping.version,
 		RequiredCapability: mapping.required,
+		State:              mapping.state,
 	}
 	if mapping.field != "" {
 		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
@@ -101,12 +105,17 @@ func mapError(err error) errorMapping {
 		}
 		return mapping
 	}
+	if gone, ok := errors.AsType[auth.InviteGoneError](err); ok {
+		return errorMapping{status: fiber.StatusGone, detail: gone.Error(), code: "gone", state: gone.State}
+	}
 	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
 		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
 	}
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
+	case errors.Is(err, content.ErrApprovalRequired):
+		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "approval_required"}
 	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, db.ErrConflict):

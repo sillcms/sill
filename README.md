@@ -140,6 +140,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [API reference](docs/reference/api.md) | Admin routes, roles and tokens |
 | [Public API](docs/reference/public-api.md) | The read API the site and other clients use |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
+| [Admin app](docs/guides/admin.md) | Return path after sign-in, route errors, reload after a deploy |
 | [Connect agents over MCP](docs/guides/mcp.md) | Claude Code, Codex and other MCP clients |
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |

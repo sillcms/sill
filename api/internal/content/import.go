@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/db"
 	"gocms/api/internal/redirects"
 )
 
@@ -37,12 +38,16 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 		if err != nil {
 			return err
 		}
+		var gated bool
+		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT require_approval FROM site_settings), false)`).Scan(&gated); err != nil {
+			return err
+		}
 		tags := []string{}
 		published := []Entry{}
 		imported := make([]uuid.UUID, 0, len(items))
 		for i, item := range items {
 			in := item.Input
-			e, dropped, err := importEntryTx(ctx, tx, langs, item)
+			e, dropped, err := importEntryTx(ctx, tx, langs, item, gated)
 			if err != nil {
 				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
 			}
@@ -85,7 +90,9 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 }
 
 // importEntryTx reports whether it left out a cover the media library lacks.
-func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry) (Entry, bool, error) {
+// gated is whether the site requires approval, which refuses a published
+// entry: an import cannot carry an approval.
+func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry, gated bool) (Entry, bool, error) {
 	in := item.Input
 	if err := in.validate(); err != nil {
 		return Entry{}, false, err
@@ -96,6 +103,10 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	}
 	if !ValidStatus(status) {
 		return Entry{}, false, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+	}
+	if gated && status == "published" {
+		return Entry{}, false, ValidationError{Field: "status", Msg: "the site requires approval, so a published entry cannot be imported: " +
+			"import it as a draft and review it, or turn require_approval off for the import"}
 	}
 	if status == "scheduled" {
 		if in.PublishAt == nil {
@@ -116,16 +127,23 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	} else if err != nil {
 		return Entry{}, false, err
 	}
-	group := uuid.New()
+	group, err := db.NewID()
+	if err != nil {
+		return Entry{}, false, err
+	}
 	if in.TranslationGroup != nil {
 		group = *in.TranslationGroup
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Entry{}, false, err
 	}
 	e, err := ScanEntry(tx.QueryRow(ctx, `INSERT INTO entries
 		(id, type, slug, lang, translation_group, status, title, body, seo, published_at, publish_at, cover_media_id, excerpt)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			coalesce($10::timestamptz, CASE WHEN $6 = 'published' THEN now() ELSE NULL END), $11, $12, $13)
 		RETURNING `+EntryCols,
-		uuid.New(), in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
+		id, in.Type, in.Slug, in.Lang, group, status, in.Title, in.Body, in.SEO, item.PublishedAt, in.PublishAt,
 		in.CoverMediaID.ID, *in.Excerpt))
 	return e, dropped, mapErr(err)
 }

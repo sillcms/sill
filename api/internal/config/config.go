@@ -397,6 +397,11 @@ func Load() (Config, error) {
 			if !isHeaderName(c.CDNPurgeAuthHeader) || !isHeaderName(c.CDNTagHeader) {
 				return c, errors.New("CDN_PURGE_AUTH_HEADER and CDN_TAG_HEADER must be HTTP header names")
 			}
+			// The front door writes the tag header on public responses, so a
+			// tag header named Cache-Control would clobber their cache control.
+			if strings.EqualFold(c.CDNTagHeader, "Cache-Control") {
+				return c, errors.New("CDN_TAG_HEADER must not be Cache-Control")
+			}
 			if strings.ContainsFunc(string(c.CDNPurgeAuth), func(r rune) bool { return r < ' ' || r == 0x7f }) {
 				return c, errors.New("CDN_PURGE_AUTH must not contain control characters")
 			}

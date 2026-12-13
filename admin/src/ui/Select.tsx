@@ -1,6 +1,6 @@
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { cx } from './cx';
 import { MenuRowContent } from './Menu';
 
@@ -32,6 +32,7 @@ export function Select({
   hideLabel?: boolean;
   className?: string;
 }) {
+  const descriptionId = useId();
   return (
     <div className={cx('ui-field', className)}>
       <BaseSelect.Root
@@ -47,7 +48,7 @@ export function Select({
         {...(disabled !== undefined && { disabled })}
       >
         <BaseSelect.Label className={hideLabel ? 'ui-sr' : 'ui-label'}>{label}</BaseSelect.Label>
-        <BaseSelect.Trigger className="ui-inp ui-selb">
+        <BaseSelect.Trigger className="ui-inp ui-selb" {...(description && { 'aria-describedby': descriptionId })}>
           <BaseSelect.Value {...(placeholder !== undefined && { placeholder })} />
           <BaseSelect.Icon className="ui-icon">
             <ChevronDown size={14} aria-hidden />
@@ -76,7 +77,11 @@ export function Select({
           </BaseSelect.Positioner>
         </BaseSelect.Portal>
       </BaseSelect.Root>
-      {description && <p className="ui-help">{description}</p>}
+      {description && (
+        <p id={descriptionId} className="ui-help">
+          {description}
+        </p>
+      )}
     </div>
   );
 }

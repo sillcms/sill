@@ -23,7 +23,11 @@ const listWhere = `($1::uuid IS NULL OR author_id = $1)
 	AND ($12::timestamptz IS NULL OR updated_at < $12)
 	AND ($13::timestamptz IS NULL OR (coalesce(published_at, publish_at) >= $13
 		AND coalesce(published_at, publish_at) < $14))
-	AND ($15::boolean IS NULL OR (body @> '[{"_type":"importedHtml"}]') = $15)`
+	AND ($15::boolean IS NULL OR (body @> '[{"_type":"importedHtml"}]') = $15)
+	AND ($16 = '' OR ` + reviewStateSQL + ` = $16)
+	AND ($17::timestamptz IS NULL OR (status = 'scheduled' AND publish_at BETWEEN $17 AND $18)
+		OR (status IN ('published', 'private') AND EXISTS (SELECT 1 FROM entry_drafts d
+			WHERE d.entry_id = entries.id AND d.publish_at BETWEEN $17 AND $18)))`
 
 // listTagged is the tag filter ($10).
 const listTagged = `($10::uuid IS NULL OR EXISTS (SELECT 1 FROM entry_terms et
@@ -62,7 +66,8 @@ func (f ListFilter) args() []any {
 		monthEnd = &end
 	}
 	return []any{f.AuthorID, f.Type, f.Lang, f.Status, pattern, f.TranslationGroup, f.ScheduledChange, f.Assignee,
-		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML}
+		f.Author, f.Tag, f.UpdatedFrom, f.UpdatedTo, f.PublishMonth, monthEnd, f.ImportedHTML, f.ReviewState,
+		f.PublishFrom, f.PublishTo}
 }
 
 // AuthorCount is how many listed entries one author has. ID is nil for
@@ -80,9 +85,9 @@ type TagCount struct {
 	Count int64     `json:"count"`
 }
 
-// UpdatedBy is who last changed an entry. Agent is the API token or OAuth app
-// they used, empty for a change made in the admin. ID is nil once the user
-// is deleted.
+// UpdatedBy names the user behind a change to an entry. Agent, the API token
+// or OAuth app they used, is set only on an entry's updated_by and is empty for
+// a change made in the admin. ID is nil once the user is deleted.
 type UpdatedBy struct {
 	ID        *uuid.UUID `json:"id"`
 	Name      string     `json:"name"`

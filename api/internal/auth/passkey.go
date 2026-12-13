@@ -302,6 +302,10 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		transports = append(transports, string(transport))
 	}
 	p := Passkey{Name: name, BackupEligible: cred.Flags.BackupEligible, BackupState: cred.Flags.BackupState, Transports: transports}
+	id, err := db.NewID()
+	if err != nil {
+		return nil, err
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := holdSignIns(ctx, tx, userID, Credential{SessionID: sessionID}); err != nil {
 			return err
@@ -313,7 +317,7 @@ func (s *Store) FinishPasskeyRegistration(ctx context.Context, userID, sessionID
 		WHERE (SELECT count(*) FROM passkey_credentials WHERE user_id = $2 AND rp_id = $3) < $16
 		ON CONFLICT (rp_id, credential_id) DO NOTHING
 		RETURNING id, created_at`,
-			uuid.New(), userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
+			id, userID, svc.rpID, cred.ID, cred.PublicKey, cred.AttestationType, cred.AttestationFormat,
 			transports, cred.Authenticator.AAGUID, string(cred.Authenticator.Attachment), int64(cred.Authenticator.SignCount),
 			int16(cred.Flags.ProtocolValue()), cred.Flags.BackupEligible, cred.Flags.BackupState, name, MaxPasskeysPerUser).
 			Scan(&p.ID, &p.CreatedAt)

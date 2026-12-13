@@ -42,7 +42,16 @@ func (p CachePublisher) Publish(ctx context.Context, event deploy.PublishEvent) 
 	if err != nil {
 		return err
 	}
-	return NotifyPurgeAtGeneration(ctx, p.Pool, channel, PublishTags(event.Tags), generation)
+	return NotifyPurgeAtGeneration(ctx, p.Pool, channel, EventTags(event), generation)
+}
+
+// EventTags is the set of tags event purges from the page cache: only its
+// path tags for an address purge, PublishTags for any other publish.
+func EventTags(event deploy.PublishEvent) []string {
+	if event.PathsOnly() {
+		return event.Tags
+	}
+	return PublishTags(event.Tags)
 }
 
 // PublishTags is the full set of tags a publish purges: the changed tags plus

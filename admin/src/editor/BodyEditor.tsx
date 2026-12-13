@@ -1,4 +1,5 @@
-import type { Editor } from '@tiptap/core';
+import { type Editor, Extension } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type KeyboardEvent as ReactKeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import {
@@ -13,12 +14,30 @@ import {
 import { fromEditor, MARK, NODE, type PMNode, type PTObject, toEditor } from '../pt/convert';
 import { ptExtensions } from '../pt/extensions';
 import { countUnsafeLinks, safeHref } from '../pt/href';
-import { Dialog } from './Dialog';
+import type { ReviewThread, ThreadAnchor } from '../review';
+import { Button } from '../ui/Button';
+import { Checkbox } from '../ui/Choice';
+import { Dialog, Tooltip } from '../ui/Overlay';
+import { Select } from '../ui/Select';
+import { type AnchorResult, anchorRange, commentMarksKey, commentMarksPlugin, selectionAnchor, threadAt } from './comments';
 import { buildOutline, type OutlineHeading, resolveOutlineSelection } from './outline';
 
 export type BodyEditorHandle = {
   focusAt: (pos: number) => void;
+  commentAnchor: () => AnchorResult | null;
+  // Gives a block added in the editor the _key its last save stored, so later
+  // saves keep it and a thread anchored to it stays attached.
+  pinKey: (index: number, key: string) => void;
+  // Selects an anchor's text in the body; false when it is no longer there.
+  selectAnchor: (anchor: ThreadAnchor) => boolean;
 };
+
+const CommentMarks = Extension.create({
+  name: 'commentMarks',
+  addProseMirrorPlugins: () => [commentMarksPlugin()],
+});
+
+const isCommentKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.altKey && e.code === 'KeyM';
 
 type Slash = { query: string; from: number; to: number; index: number; top: number; left: number };
 
@@ -34,12 +53,21 @@ export function BodyEditor({
   onChange,
   onOutlineChange,
   labelledBy,
+  marks,
+  activeMark,
+  onComment,
+  onMarkSelect,
   ref,
 }: {
   initial: readonly PTObject[];
   onChange: (body: PTObject[]) => void;
   onOutlineChange?: (headings: OutlineHeading[]) => void;
   labelledBy: string;
+  // Open review threads, whose quotes are marked in the body.
+  marks: readonly Pick<ReviewThread, 'id' | 'anchor'>[];
+  activeMark: string | null;
+  onComment: () => void;
+  onMarkSelect: (threadId: string) => void;
   ref?: Ref<BodyEditorHandle>;
 }) {
   const [slash, setSlash] = useState<Slash | null>(null);
@@ -53,11 +81,24 @@ export function BodyEditor({
   // useEditor hands each event to the options of the latest render, so these
   // callbacks see the current props and slash state without refs.
   const editor = useEditor({
-    extensions: ptExtensions(),
+    extensions: [...ptExtensions(), CommentMarks],
     content: toEditor(initial),
     editorProps: {
       attributes: { 'aria-labelledby': labelledBy, 'aria-multiline': 'true', role: 'textbox', class: 'pt-editor' },
-      handleKeyDown: (_view, event) => handleSlashKey(event),
+      handleKeyDown: (view, event) => {
+        if (isCommentKey(event)) {
+          event.preventDefault();
+          const { from, to } = view.state.selection;
+          if (selectionAnchor(view.state.doc, from, to).ok) onComment();
+          return true;
+        }
+        return handleSlashKey(event);
+      },
+      handleClick: (view, pos) => {
+        const id = threadAt(view.state, pos);
+        if (id) onMarkSelect(id);
+        return false;
+      },
     },
     onCreate: ({ editor }) => onOutlineChange?.(buildOutline(editor.state.doc)),
     onUpdate: ({ editor }) => {
@@ -78,6 +119,7 @@ export function BodyEditor({
             link: editor.isActive(MARK.link),
             image: editor.isActive(NODE.image),
             listItem: editor.state.selection.$from.parent.attrs.listItem as string | null,
+            comment: selectionAnchor(editor.state.doc, editor.state.selection.from, editor.state.selection.to),
           }
         : null,
   });
@@ -139,11 +181,11 @@ export function BodyEditor({
     return false;
   }
 
-  // A toolbar is one tab stop; arrow keys move between its controls.
+  // The formatting controls are one tab stop; arrow keys move between them.
+  // Comment is a tab stop of its own, so a reviewer reaches it with Tab.
   function toolbarKeys(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
-    if ((e.target as HTMLElement).tagName === 'SELECT' && (e.key === 'Home' || e.key === 'End')) return;
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select')];
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled, .toolbar-comment)')];
     const at = items.indexOf(e.target as HTMLElement);
     if (at < 0) return;
     e.preventDefault();
@@ -157,9 +199,9 @@ export function BodyEditor({
   }
 
   useEffect(() => {
-    const first = wrapRef.current?.querySelector<HTMLElement>('[role="toolbar"] select');
-    if (first) first.tabIndex = 0;
-  }, []);
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(editor.state.tr.setMeta(commentMarksKey, { threads: marks, active: activeMark }).setMeta('addToHistory', false));
+  }, [editor, marks, activeMark]);
 
   useImperativeHandle(
     ref,
@@ -169,6 +211,28 @@ export function BodyEditor({
         const selection = resolveOutlineSelection(editor.state.doc, pos);
         if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
         editor.view.dispatch(editor.state.tr.setSelection(selection).scrollIntoView());
+      },
+      commentAnchor() {
+        if (!editor || editor.isDestroyed) return null;
+        const { from, to } = editor.state.selection;
+        return selectionAnchor(editor.state.doc, from, to);
+      },
+      pinKey(index: number, key: string) {
+        if (!editor || editor.isDestroyed) return;
+        const { doc } = editor.state;
+        if (index >= doc.childCount) return;
+        let pos = 0;
+        for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
+        if (doc.child(index).attrs.key !== null) return;
+        editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'key', key).setMeta('addToHistory', false));
+      },
+      selectAnchor(anchor: ThreadAnchor) {
+        if (!editor || editor.isDestroyed) return false;
+        const range = anchorRange(editor.state.doc, anchor);
+        if (!range) return false;
+        if (editor.view.dom instanceof HTMLElement) editor.view.dom.focus({ preventScroll: true });
+        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from, range.to)).scrollIntoView());
+        return true;
       },
     }),
     [editor],
@@ -183,24 +247,21 @@ export function BodyEditor({
   return (
     <div className="body-editor" ref={wrapRef}>
       <div role="toolbar" aria-label="Formatting" className="toolbar" onKeyDown={toolbarKeys}>
-        <select
-          aria-label="Block type"
-          tabIndex={0}
+        <Select
+          label="Block type"
+          hideLabel
           value={state.block?.id ?? ''}
-          onChange={(e) => {
-            const type = BLOCK_TYPES.find((t) => t.id === e.target.value);
+          options={[
+            ...(state.block ? [] : [{ value: '', label: '—' }]),
+            ...BLOCK_TYPES.map((t) => ({ value: t.id, label: t.kind === 'image' ? `Insert ${t.label.toLowerCase()}…` : t.label })),
+          ]}
+          onValueChange={(id) => {
+            const type = BLOCK_TYPES.find((t) => t.id === id);
             if (!type) return;
             if (type.kind === 'image') setImageDialog({ mode: 'insert', attrs: { src: '/media/', alt: '', decorative: null, width: 0, height: 0 } });
             else applyTextType(editor, type);
           }}
-        >
-          {!state.block && <option value="">—</option>}
-          {BLOCK_TYPES.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.kind === 'image' ? `Insert ${t.label.toLowerCase()}…` : t.label}
-            </option>
-          ))}
-        </select>
+        />
         {MARK_BUTTONS.map((b) => (
           <button
             key={b.mark}
@@ -249,6 +310,24 @@ export function BodyEditor({
         >
           Edit image
         </button>
+        <Tooltip content={state.comment.ok ? 'Comment on the selected text (Ctrl+Alt+M, ⌘⌥M)' : state.comment.reason}>
+          <button
+            type="button"
+            className="toolbar-comment"
+            aria-disabled={!state.comment.ok || undefined}
+            aria-keyshortcuts="Control+Alt+M Meta+Alt+M"
+            aria-describedby={state.comment.ok ? undefined : `${menuId}-comment-why`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (state.comment.ok) onComment();
+            }}
+          >
+            Comment
+          </button>
+        </Tooltip>
+        <span id={`${menuId}-comment-why`} hidden>
+          {state.comment.ok ? '' : state.comment.reason}
+        </span>
       </div>
       {unsafeLinks > 0 && (
         <p role="status" className="form-error">
@@ -326,19 +405,36 @@ function LinkDialog({
   onApply: (href: string) => void;
 }) {
   return (
-    <Dialog open={open} title="Link" onClose={onClose}>
-      <LinkForm initial={initial} onClose={onClose} onApply={onApply} />
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title="Link"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="link-form" variant="primary">
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <LinkForm initial={initial} onApply={onApply} />
     </Dialog>
   );
 }
 
-// Dialog mounts its children only while open, so each opening starts from
+// The dialog mounts its content only while open, so each opening starts from
 // the current link with no error left over.
-function LinkForm({ initial, onClose, onApply }: { initial: string; onClose: () => void; onApply: (href: string) => void }) {
+function LinkForm({ initial, onApply }: { initial: string; onApply: (href: string) => void }) {
   const [href, setHref] = useState(initial);
   const [error, setError] = useState('');
   return (
     <form
+      id="link-form"
+      className="ui-field"
       onSubmit={(e) => {
         e.preventDefault();
         const value = href.trim();
@@ -351,27 +447,23 @@ function LinkForm({ initial, onClose, onApply }: { initial: string; onClose: () 
       }}
       noValidate
     >
-      <label htmlFor="link-href">Address</label>
+      <label className="ui-label" htmlFor="link-href">
+        Address
+      </label>
       <input
         id="link-href"
+        className="ui-inp"
         value={href}
         onChange={(e) => setHref(e.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby="link-help link-error"
-        autoFocus
       />
-      <p id="link-help" className="hint">
+      <p id="link-help" className="ui-help">
         Leave empty to remove the link.
       </p>
       <p id="link-error" role="alert" className="form-error">
         {error}
       </p>
-      <div className="dialog-actions">
-        <button type="submit">Apply</button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
     </form>
   );
 }
@@ -386,22 +478,28 @@ function ImageDialog({
   onApply: (attrs: ImageAttrs) => void;
 }) {
   return (
-    <Dialog open={state !== null} title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'} onClose={onClose}>
-      {state && <ImageForm state={state} onClose={onClose} onApply={onApply} />}
+    <Dialog
+      open={state !== null}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="sm"
+      title={state?.mode === 'edit' ? 'Edit image' : 'Insert image'}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="image-form" variant="primary">
+            {state?.mode === 'edit' ? 'Update' : 'Insert'}
+          </Button>
+        </>
+      }
+    >
+      {state && <ImageForm attrs={state.attrs} onApply={onApply} />}
     </Dialog>
   );
 }
 
-function ImageForm({
-  state,
-  onClose,
-  onApply,
-}: {
-  state: { mode: 'insert' | 'edit'; attrs: ImageAttrs };
-  onClose: () => void;
-  onApply: (attrs: ImageAttrs) => void;
-}) {
-  const a = state.attrs;
+function ImageForm({ attrs: a, onApply }: { attrs: ImageAttrs; onApply: (attrs: ImageAttrs) => void }) {
   const [values, setValues] = useState({
     src: a.src,
     alt: a.alt,
@@ -411,20 +509,25 @@ function ImageForm({
   });
   const [error, setError] = useState('');
   const field = (name: 'src' | 'alt' | 'width' | 'height', label: string, type = 'text') => (
-    <>
-      <label htmlFor={`image-${name}`}>{label}</label>
+    <div className="ui-field">
+      <label className="ui-label" htmlFor={`image-${name}`}>
+        {label}
+      </label>
       <input
         id={`image-${name}`}
+        className="ui-inp"
         type={type}
         min={type === 'number' ? 1 : undefined}
         value={values[name]}
         disabled={name === 'alt' && values.decorative === true}
         onChange={(e) => setValues({ ...values, [name]: e.target.value })}
       />
-    </>
+    </div>
   );
   return (
     <form
+      id="image-form"
+      className="dialog-form"
       onSubmit={(e) => {
         e.preventDefault();
         const width = Number(values.width);
@@ -439,24 +542,17 @@ function ImageForm({
     >
       {field('src', 'Address (/media/…)')}
       {field('alt', 'Alternative text')}
-      <label htmlFor="image-decorative">Decorative image</label>
-      <input
-        id="image-decorative"
-        type="checkbox"
+      <Checkbox
         checked={values.decorative === true}
-        onChange={(e) => setValues({ ...values, decorative: e.target.checked, alt: e.target.checked ? '' : values.alt })}
-      />
+        onCheckedChange={(checked) => setValues({ ...values, decorative: checked, alt: checked ? '' : values.alt })}
+      >
+        Decorative image
+      </Checkbox>
       {field('width', 'Width (px)', 'number')}
       {field('height', 'Height (px)', 'number')}
       <p role="alert" className="form-error">
         {error}
       </p>
-      <div className="dialog-actions">
-        <button type="submit">{state.mode === 'edit' ? 'Update' : 'Insert'}</button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
     </form>
   );
 }

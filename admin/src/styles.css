@@ -288,7 +288,6 @@ button.secondary {
 }
 
 input:where(:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [class*='ui-'])),
-select,
 textarea:where(:not([class*='ui-'])) {
   font: inherit;
   font-size: var(--text-base);
@@ -317,7 +316,6 @@ input[type='radio'] {
 }
 
 input[aria-invalid='true'],
-select[aria-invalid='true'],
 textarea[aria-invalid='true'] {
   background: var(--err-bg);
 }
@@ -710,30 +708,9 @@ textarea[aria-invalid='true'] {
   background: var(--del-bg);
 }
 
-.dialog {
-  max-width: 400px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-xl);
-  padding: 20px;
-  background: var(--bg);
-  color: var(--ink);
-  box-shadow: var(--float);
-}
-
-.dialog::backdrop {
-  background: var(--scrim);
-}
-
-.dialog form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.dialog-actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
+/* The fields of a dialog form sit in the dialog body's own column. */
+.dialog-form {
+  display: contents;
 }
 
 /* Translations */

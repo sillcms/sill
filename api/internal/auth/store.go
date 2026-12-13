@@ -64,7 +64,9 @@ type Store struct {
 	// MaxTokenLifetime, when positive, caps the expiry of new tokens and
 	// stops any token older than it from authenticating.
 	MaxTokenLifetime time.Duration
-	emailJobs        JobInserter
+	// AdminURL is the admin's address, where invite links point.
+	AdminURL  string
+	emailJobs JobInserter
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -143,8 +145,12 @@ func (s *Store) CreateUser(ctx context.Context, email, name string, role Role) (
 	if err := validateUserInput(email, name, role); err != nil {
 		return User{}, err
 	}
+	id, err := db.NewID()
+	if err != nil {
+		return User{}, err
+	}
 	u, err := scanUser(s.pool.QueryRow(ctx, `INSERT INTO users (id, email, name, role)
-		VALUES ($1, $2, $3, $4) RETURNING `+userCols, uuid.New(), email, name, string(role)))
+		VALUES ($1, $2, $3, $4) RETURNING `+userCols, id, email, name, string(role)))
 	return u, mapErr(err)
 }
 
@@ -187,6 +193,12 @@ func (s *Store) DeleteUser(ctx context.Context, id uuid.UUID) error {
 		}
 		// Before the delete, because it sets entries.author_id to NULL.
 		if err := unscheduleEntries(ctx, tx, id); err != nil {
+			return err
+		}
+		// Before the delete, which sets invited_by to NULL: a link must not
+		// outlive the user who sent it.
+		if _, err := tx.Exec(ctx, `UPDATE user_invites SET revoked_at = now()
+			WHERE invited_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, id); err != nil {
 			return err
 		}
 		res, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)

@@ -76,9 +76,12 @@ func (s *Store) Import(ctx context.Context, rows []Input, createdBy *uuid.UUID, 
 				taken[in.SourcePath] = true
 				list = append(list, Redirect{SourcePath: in.SourcePath, Target: in.Target, Status: in.Status})
 				if !dryRun {
-					var id uuid.UUID
-					err := tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status, created_by)
-						VALUES ($1, $2, $3, $4, $5) RETURNING id`, uuid.New(), in.SourcePath, in.Target, in.Status, createdBy).Scan(&id)
+					id, err := db.NewID()
+					if err != nil {
+						return nil, err
+					}
+					err = tx.QueryRow(ctx, `INSERT INTO redirects (id, source_path, target, status, created_by)
+						VALUES ($1, $2, $3, $4, $5) RETURNING id`, id, in.SourcePath, in.Target, in.Status, createdBy).Scan(&id)
 					if err != nil {
 						return nil, mapErr(err)
 					}

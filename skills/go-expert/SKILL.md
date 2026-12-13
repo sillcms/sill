@@ -237,6 +237,8 @@ slog.Info(fmt.Sprintf("published %d entries for %s", n, lang))
 | Unstructured log message, or `fmt.Sprintf` in the message | `slog` key-value attributes |
 | `t.Fatal`/`t.FailNow` called from a goroutine the test started | Report the error back to the test goroutine and fail there |
 | Database test that fails instead of skipping without `TEST_DATABASE_URL` | Use `testdb.Open(t)` |
+| `tls.Config.CurvePreferences` set, or `GODEBUG=tlsmlkem=0` or `tlssecpmlkem=0` | Leave them unset; the default offers the hybrid post-quantum key exchanges (Go 1.24+, more in 1.26) |
+| New RSA encryption, ECDH key agreement, ECDSA or JWT signing, or a custom key combiner | Stop and ask for a security review before building it |
 
 ## Quality checklist
 

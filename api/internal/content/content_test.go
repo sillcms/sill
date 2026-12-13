@@ -274,7 +274,8 @@ func TestTranslationsReturnedForTranslationGroup(t *testing.T) {
 	pool := testdb.Open(t)
 	store := content.NewStore(pool, &testdb.Notifier{})
 	ctx := t.Context()
-	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr') ON CONFLICT (code) DO NOTHING`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO languages (code, url_prefix) VALUES ('de', 'de'), ('fr', 'fr')
+		ON CONFLICT (code) DO UPDATE SET url_prefix = EXCLUDED.url_prefix, active = true`); err != nil {
 		t.Fatalf("add languages: %v", err)
 	}
 

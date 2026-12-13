@@ -185,12 +185,33 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt,
 				updated_at = now(), updated_by = EXCLUDED.updated_by,
 				needs_review = entry_drafts.publish_at IS NOT NULL,
-				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NOT NULL
-					THEN 'the draft changed after it was scheduled' ELSE NULL END
+				needs_review_reason = CASE WHEN entry_drafts.publish_at IS NULL THEN NULL
+					WHEN coalesce((SELECT require_approval FROM site_settings), false) THEN $11
+					ELSE 'the draft changed after it was scheduled' END
 			RETURNING updated_at, publish_at, scheduled_version, scheduled_by, needs_review, needs_review_reason`,
-			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt).Scan(
+			id, in.Type, in.Slug, in.Lang, in.Title, in.Body, in.SEO, editorID, in.CoverMediaID.ID, *in.Excerpt,
+			ErrApprovalRequired.Error()).Scan(
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
+		}
+		// Terms are per language: a draft that changes language drops the
+		// terms of its term set in the old one, as the entry would.
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_draft_terms dt USING terms t
+			WHERE dt.entry_id = $1 AND t.id = dt.term_id AND t.lang <> $2`, id, in.Lang); err != nil {
+			return Entry{}, err
+		}
+		// A draft without a term set that leaves the live language gets one,
+		// holding the live terms in its language (normally none), so term
+		// reads and writes never start from terms in the old language.
+		if _, err := tx.Exec(ctx, `WITH d AS (
+				UPDATE entry_drafts d SET has_terms = true FROM entries e
+				WHERE d.entry_id = $1 AND e.id = d.entry_id AND NOT d.has_terms AND d.lang <> e.lang
+				RETURNING d.entry_id, d.lang)
+			INSERT INTO entry_draft_terms (entry_id, term_id)
+			SELECT d.entry_id, et.term_id FROM d
+			JOIN entry_terms et ON et.entry_id = d.entry_id
+			JOIN terms t ON t.id = et.term_id AND t.lang = d.lang`, id); err != nil {
+			return Entry{}, err
 		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
@@ -207,8 +228,25 @@ func bumpVersionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Entry, error) 
 
 // PublishDraft makes a published entry's working draft live. ifVersion must
 // match the entry's version. A nil user is an internal caller and skips the
-// permission check.
+// permission check. While the site requires approval, a draft without an
+// approval of its current version fails with ErrApprovalRequired.
 func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	return s.publishDraft(ctx, id, ifVersion, u, false)
+}
+
+// PublishDraftOverridingApproval publishes the draft as PublishDraft does, but
+// without a current approval when the site requires one, recording u on the
+// entry's review as who overrode it before the draft is applied. Only an
+// administrator may; others get ErrForbidden. The caller checks that u is at
+// the admin in a browser session.
+func (s *Store) PublishDraftOverridingApproval(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User) (Entry, error) {
+	if u == nil || u.Role != auth.RoleAdministrator {
+		return Entry{}, ErrForbidden
+	}
+	return s.publishDraft(ctx, id, ifVersion, u, true)
+}
+
+func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u *auth.User, override bool) (Entry, error) {
 	allowed := func(before Entry) bool {
 		return u == nil || auth.CanPublishEntry(u, before.AuthorID)
 	}
@@ -221,12 +259,27 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if ifVersion != before.Version {
 			return Entry{}, StaleVersionError{Current: before.Version}
 		}
+		approved, err := approvalCurrentTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		if !approved && !override {
+			return Entry{}, ErrApprovalRequired
+		}
+		if err := applyDraftTermsTx(ctx, tx, id); err != nil {
+			return Entry{}, err
+		}
 		d, ok, err := takeDraftTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
 		}
 		if !ok {
 			return Entry{}, ErrNoDraft
+		}
+		if !approved {
+			if err := recordOverrideTx(ctx, tx, id, u); err != nil {
+				return Entry{}, err
+			}
 		}
 		if err := s.saveRevisionTx(ctx, tx, before, d.in, u); err != nil {
 			return Entry{}, err
@@ -238,7 +291,7 @@ func (s *Store) PublishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
 			return Entry{}, err
 		}
-		return e, nil
+		return e, recordPublisherTx(ctx, tx, id, u)
 	})
 }
 
@@ -278,6 +331,9 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 // content as a revision. It is used when the entry stops being public, after
 // which edits go to the entry directly.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
+	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
+		return Entry{}, err
+	}
 	d, ok, err := takeDraftTx(ctx, tx, e.ID)
 	if err != nil || !ok {
 		return e, err

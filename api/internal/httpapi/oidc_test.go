@@ -158,3 +158,53 @@ func TestOIDCStartRedirectsWhenTheProviderIsDown(t *testing.T) {
 		t.Fatalf("start with the provider down = %d %q, want 303 to the sign-in page with sso=failed", resp.StatusCode, loc)
 	}
 }
+
+// A provider sign-in that still needs the two-step code must keep the page the
+// editor started from, so the code step can return there (#309).
+func TestOIDCTwoFactorSignInKeepsTheReturnPath(t *testing.T) {
+	p := oidctest.New(t)
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.TwoFactorEnabled = true
+		if err := d.Auth.ConfigureTwoFactor("test-only two-factor key", "Test CMS"); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Auth.ConfigureOIDC(auth.OIDCConfig{
+			Name: "Test IdP", IssuerURL: p.URL(), ClientID: p.ClientID, ClientSecret: "secret",
+			CallbackURL: "https://admin.example.test/api/v1/admin/session/oidc/callback",
+			AdminURL:    "https://admin.example.test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Auth.PutOIDCPolicy(t.Context(), auth.OIDCPolicy{DefaultRole: auth.RoleContributor}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	signIn := func(code, redirect string) string {
+		t.Helper()
+		resp := oidcGet(t, app, "/api/v1/admin/session/oidc/start?redirect="+url.QueryEscape(redirect))
+		binding := responseCookie(resp, auth.OIDCBindingCookieName)
+		authURL := resp.Header.Get("Location")
+		if binding == nil || authURL == "" {
+			t.Fatalf("start status = %d, no binding cookie or Location", resp.StatusCode)
+		}
+		state, _ := url.Parse(authURL)
+		p.Issue(authURL, code, nil)
+		resp = oidcGet(t, app, "/api/v1/admin/session/oidc/callback?code="+code+"&state="+url.QueryEscape(state.Query().Get("state")),
+			&http.Cookie{Name: auth.OIDCBindingCookieName, Value: binding.Value})
+		return resp.Header.Get("Location")
+	}
+
+	// The first sign-in creates the account; then it turns two-step on.
+	if loc := signIn("code-1", "/"); loc != "https://admin.example.test/" {
+		t.Fatalf("first sign-in Location = %q", loc)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_totp (user_id, secret_ciphertext, recovery_code_hashes, enabled)
+		SELECT id, 'unused-ciphertext', '[]'::jsonb, true FROM users WHERE email = 'ada@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+
+	want := "https://admin.example.test/login?redirect=" + url.QueryEscape("/redirects?tab=not-found") + "&sso=two_factor"
+	if loc := signIn("code-2", "/redirects?tab=not-found"); loc != want {
+		t.Fatalf("two-step sign-in Location = %q, want %q", loc, want)
+	}
+}

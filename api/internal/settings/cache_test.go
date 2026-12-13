@@ -229,3 +229,80 @@ func TestCacheClearRateLimitErrorMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestCDNTestConcurrentRateLimit(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	actorID := testdb.User(t, pool, "administrator")
+
+	var mu sync.Mutex
+	var calls int
+	store := NewStore(pool, deploy.NotifierFunc(func(context.Context, pgx.Tx, []string) error { return nil }))
+	store.CDNTest = func(context.Context) error {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return nil
+	}
+
+	// Same setup as TestClearCacheConcurrentRateLimit: both tests line up on
+	// the row lock, so only FOR UPDATE keeps the second from reading a nil
+	// cdn_tested_at and calling the CDN too.
+	if _, err := pool.Exec(ctx, `INSERT INTO cache_clear_state (id) VALUES (true) ON CONFLICT (id) DO NOTHING`); err != nil {
+		t.Fatalf("seed cache_clear_state: %v", err)
+	}
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin blocker tx: %v", err)
+	}
+	defer func() { _ = blocker.Rollback(ctx) }()
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM cache_clear_state WHERE id = true FOR SHARE`); err != nil {
+		t.Fatalf("lock cache_clear_state FOR SHARE: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			_, err := store.TestCDN(ctx, actorID)
+			errs <- err
+		})
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(errs) == 0 && time.Now().Before(deadline) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			_ = blocker.Rollback(ctx)
+			wg.Wait()
+			t.Fatalf("poll pg_stat_activity: %v", err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		wg.Wait()
+		t.Fatalf("rollback blocker tx: %v", err)
+	}
+	wg.Wait()
+	close(errs)
+
+	var succeeded, rateLimited int
+	for err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		if _, ok := errors.AsType[CDNTestRateLimitError](err); ok {
+			rateLimited++
+			continue
+		}
+		t.Errorf("concurrent TestCDN err = %v, want nil or CDNTestRateLimitError", err)
+	}
+	if succeeded != 1 || rateLimited != 1 || calls != 1 {
+		t.Fatalf("succeeded = %d, rateLimited = %d, CDN calls = %d, want 1, 1 and 1", succeeded, rateLimited, calls)
+	}
+}

@@ -308,3 +308,9 @@ func TestHeartbeatRecordsThisServerAndDeletesItOnExit(t *testing.T) {
 	default:
 	}
 }
+
+func TestNewStoreHeartbeatInstanceIsTimeOrdered(t *testing.T) {
+	if v := NewStore(nil, nil, nil, Config{}).instance.Version(); v != 7 {
+		t.Fatalf("heartbeat instance id version = %d, want 7", v)
+	}
+}

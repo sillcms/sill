@@ -198,6 +198,23 @@ func (o *oidcSignIn) returnURL(target string) (string, bool) {
 	return u.String(), true
 }
 
+// OIDCTwoFactorURL returns the sign-in page that asks for the two-step code
+// after a provider sign-in. When returnTo is a page in the admin it rides
+// along as ?redirect=, so the code step returns the editor there; a target on
+// another allowed origin is dropped, because the admin only navigates within
+// itself. It is "" when single sign-on is off.
+func (s *Store) OIDCTwoFactorURL(returnTo string) string {
+	login := s.OIDCLoginURL()
+	if login == "" {
+		return ""
+	}
+	q := url.Values{"sso": {"two_factor"}}
+	if path, ok := strings.CutPrefix(returnTo, s.oidc.cfg.AdminURL); ok && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && path != "/" {
+		q.Set("redirect", path)
+	}
+	return login + "?" + q.Encode()
+}
+
 // OIDCStart is a started sign-in: send the browser to URL and keep Binding in
 // the OIDCBindingCookieName cookie until the callback.
 type OIDCStart struct {
@@ -505,7 +522,9 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 		if err := validateUserInput(email, name, policy.DefaultRole); err != nil {
 			return uuid.Nil, &OIDCRefusal{Reason: OIDCRefusedAccountUnusable}
 		}
-		userID = uuid.New()
+		if userID, err = db.NewID(); err != nil {
+			return uuid.Nil, err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, role, email_managed_by)
 			VALUES ($1, $2, $3, $4, $5)`, userID, email, name, string(policy.DefaultRole), provider); err != nil {
 			return uuid.Nil, mapErr(err)
@@ -513,8 +532,12 @@ func oidcUser(ctx context.Context, tx pgx.Tx, provider, issuer, subject, email, 
 	default:
 		return uuid.Nil, err
 	}
+	identityID, err := db.NewID()
+	if err != nil {
+		return uuid.Nil, err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO user_identities (id, user_id, issuer, subject, email)
-		VALUES ($1, $2, $3, $4, $5)`, uuid.New(), userID, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)`, identityID, userID, issuer, subject, email)
 	return userID, mapErr(err)
 }
 

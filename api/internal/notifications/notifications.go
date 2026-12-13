@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/db"
 )
 
 // EventTokenExpiring tells a user that one of their API tokens expires
@@ -92,7 +94,10 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 	if n.DedupeKey != "" {
 		dedupe = &n.DedupeKey
 	}
-	id := uuid.New()
+	id, err := db.NewID()
+	if err != nil {
+		return false, err
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO notifications (id, user_id, event, title, body, link, dedupe_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -129,7 +134,10 @@ func (s *Store) queueEmail(ctx context.Context, tx pgx.Tx, id, userID uuid.UUID,
 	if n.Link != "" {
 		text += "\n\n" + s.adminURL + n.Link
 	}
-	outboxID := uuid.New()
+	outboxID, err := db.NewID()
+	if err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO email_outbox (id, user_id, notification_id, to_address, subject, body)
 		SELECT $1, u.id, $2, u.email, $3, $4
