@@ -304,6 +304,67 @@ func TestInviteCopiedLinkAccept(t *testing.T) {
 	}
 }
 
+func TestInviteListFiltersByStatus(t *testing.T) {
+	app, pool := inviteApp(t)
+	for _, email := range []string{"pending@example.test", "used@example.test", "revoked@example.test", "expired@example.test"} {
+		status, body := request(t, app, http.MethodPost, "/api/v1/admin/invites", adminToken,
+			`{"email":"`+email+`","role":"author","send_email":false}`)
+		if status != http.StatusCreated {
+			t.Fatalf("create %s = %d %s", email, status, body)
+		}
+	}
+	for _, closed := range []struct{ email, sql string }{
+		{"used@example.test", `UPDATE user_invites SET used_at = now() WHERE email = $1`},
+		{"revoked@example.test", `UPDATE user_invites SET revoked_at = now() WHERE email = $1`},
+		{"expired@example.test", `UPDATE user_invites SET expires_at = now() - interval '1 minute' WHERE email = $1`},
+	} {
+		if _, err := pool.Exec(t.Context(), closed.sql, closed.email); err != nil {
+			t.Fatalf("close %s: %v", closed.email, err)
+		}
+	}
+
+	for _, tc := range []struct{ status, wantEmail string }{
+		{"pending", "pending@example.test"},
+		{"used", "used@example.test"},
+		{"revoked", "revoked@example.test"},
+		{"expired", "expired@example.test"},
+	} {
+		status, body := request(t, app, http.MethodGet, "/api/v1/admin/invites?status="+tc.status, adminToken, "")
+		if status != http.StatusOK {
+			t.Fatalf("status=%s = %d %s, want 200", tc.status, status, body)
+		}
+		var list struct {
+			Data []struct {
+				Email  string `json:"email"`
+				Status string `json:"status"`
+			} `json:"data"`
+			Total int64 `json:"total"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("decode status=%s: %v", tc.status, err)
+		}
+		if len(list.Data) != 1 {
+			t.Fatalf("status=%s rows = %+v, want only %s", tc.status, list.Data, tc.wantEmail)
+		}
+		if list.Data[0].Email != tc.wantEmail || list.Data[0].Status != tc.status || list.Total != 1 {
+			t.Errorf("status=%s row = %+v total %d, want %s with total 1", tc.status, list.Data[0], list.Total, tc.wantEmail)
+		}
+	}
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/invites?status=archived", adminToken, "")
+	var problem struct {
+		Errors []struct {
+			Field string `json:"field"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatalf("decode unknown status problem: %v", err)
+	}
+	if status != http.StatusUnprocessableEntity || len(problem.Errors) != 1 || problem.Errors[0].Field != "status" {
+		t.Errorf("status=archived = %d %s, want 422 on status", status, body)
+	}
+}
+
 func TestInviteValidationExpiryAndGuards(t *testing.T) {
 	app, pool := inviteApp(t)
 	for _, tc := range []struct{ body, field string }{

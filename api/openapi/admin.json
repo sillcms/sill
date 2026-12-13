@@ -8022,6 +8022,20 @@
         ],
         "parameters": [
           {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "expired",
+                "used",
+                "revoked"
+              ]
+            },
+            "description": "Lists only invites in this state; omit for every invite"
+          },
+          {
             "$ref": "#/components/parameters/Limit"
           },
           {
@@ -8067,6 +8081,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

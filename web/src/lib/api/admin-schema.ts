@@ -9633,6 +9633,8 @@ export interface operations {
     listInvites: {
         parameters: {
             query?: {
+                /** @description Lists only invites in this state; omit for every invite */
+                status?: "pending" | "expired" | "used" | "revoked";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -9660,6 +9662,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
