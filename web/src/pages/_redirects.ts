@@ -9,37 +9,90 @@ const unavailableStatuses = new Set([410, 451]);
 // Mirrors the API's validSitePath and hasSpaceOrControl checks.
 const tokenSafe = (value: string) => !/[\s\u0000-\u001f\u007f-\u009f]/.test(value);
 const sitePath = (value: string) => value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\");
-const patternSource = (value: string) => value.endsWith("/*") && value.indexOf("*") === value.length - 1;
-// Hosts read *, :name segments and a trailing ! as syntax; the API allows only a trailing /*.
-const hostSyntax = (value: string) => /\/:|!$/.test(value) || (value.includes("*") && !patternSource(value));
-const sourceSafe = (value: string) => tokenSafe(value) && sitePath(value) && !hostSyntax(value);
-const occurrences = (value: string, token: string) => value.split(token).length - 1;
-const splatInPathOnly = (target: string) => {
-  const total = occurrences(target, ":splat");
-  let pathStart = 0;
+const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+type SourcePattern = { params: string[]; splat: boolean; literalLength: number };
+
+// Mirrors the API's parseSource: :name segments and a final /* are syntax the
+// host shares; any other *, a bad or repeated name, or a trailing ! is not.
+export const parseSource = (source: string): SourcePattern | null => {
+  if (source.endsWith("!")) return null;
+  const segments = source.split("/");
+  const splat = segments[segments.length - 1] === "*";
+  if (splat) segments.pop();
+  const params: string[] = [];
+  let literalLength = splat ? source.length - 1 : source.length;
+  let offset = 0;
+  for (const segment of segments) {
+    if (segment.includes("*")) return null;
+    if (segment.startsWith(":")) {
+      const name = segment.slice(1);
+      if (!ident.test(name) || name === "splat" || params.includes(name)) return null;
+      params.push(name);
+      literalLength = Math.min(literalLength, offset);
+    }
+    offset += segment.length + 1;
+  }
+  if (splat) params.push("splat");
+  return { params, splat, literalLength };
+};
+
+const pathBounds = (target: string): [number, number] | null => {
+  let start = 0;
   if (!target.startsWith("/")) {
     const schemeEnd = target.indexOf("://");
-    if (schemeEnd < 0) return false;
+    if (schemeEnd < 0) return null;
     const slash = target.indexOf("/", schemeEnd + 3);
-    if (slash < 0) return false;
-    pathStart = slash;
+    if (slash < 0) return null;
+    start = slash;
   }
-  let pathEnd = target.length;
+  let end = target.length;
   for (const marker of ["?", "#"]) {
-    const at = target.indexOf(marker, pathStart);
-    if (at >= 0) pathEnd = Math.min(pathEnd, at);
+    const at = target.indexOf(marker, start);
+    if (at >= 0) end = Math.min(end, at);
   }
-  return occurrences(target.slice(pathStart, pathEnd), ":splat") === total;
+  return [start, end];
 };
-const targetSafe = (source: string, value: string) =>
-  tokenSafe(value) &&
-  (sitePath(value) || /^https?:\/\/[^/]/i.test(value)) &&
-  (!value.includes(":splat") || (patternSource(source) && splatInPathOnly(value)));
 
-export const redirectLine = (r: Redirect) =>
-  redirectStatuses.has(r.status) && sourceSafe(r.source_path) && targetSafe(r.source_path, r.target)
+// A pattern's target may use only its own parameters, and only in the path,
+// so the host and the front door expand it the same way.
+const tokensSafe = (pattern: SourcePattern, target: string) => {
+  const bounds = pathBounds(target);
+  for (const match of target.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    const name = match[1] ?? "";
+    if (name === "splat" && !pattern.splat) return false;
+    if (!pattern.params.length) continue;
+    if (!pattern.params.includes(name)) return false;
+    if (!bounds || match.index < bounds[0] || match.index >= bounds[1]) return false;
+  }
+  return true;
+};
+
+const targetSafe = (pattern: SourcePattern, value: string) =>
+  tokenSafe(value) && (sitePath(value) || /^https?:\/\/[^/]/i.test(value)) && tokensSafe(pattern, value);
+
+export const redirectLine = (r: Redirect) => {
+  const pattern = tokenSafe(r.source_path) && sitePath(r.source_path) ? parseSource(r.source_path) : null;
+  return redirectStatuses.has(r.status) && pattern && targetSafe(pattern, r.target)
     ? `${r.source_path} ${r.target} ${r.status}`
     : null;
+};
+
+// Hosts apply the first rule that matches, so rules follow the front door's
+// precedence: exact sources, then patterns with the longest text before their
+// first parameter or *, then a pattern without * before one with it.
+export const byPrecedence = (a: Redirect, b: Redirect) => {
+  const asPattern = (source: string) => {
+    const p = parseSource(source);
+    return p && p.params.length ? p : null;
+  };
+  const pa = asPattern(a.source_path);
+  const pb = asPattern(b.source_path);
+  if (!pa !== !pb) return pa ? 1 : -1;
+  if (pa && pb && pa.literalLength !== pb.literalLength) return pb.literalLength - pa.literalLength;
+  if (pa && pb && pa.splat !== pb.splat) return pa.splat ? 1 : -1;
+  return a.source_path < b.source_path ? -1 : a.source_path > b.source_path ? 1 : 0;
+};
 
 export const commentLine = (r: Redirect) =>
   tokenSafe(r.source_path) && tokenSafe(r.target) ? `# ${r.status} ${r.source_path} -> ${r.target}` : null;
@@ -55,7 +108,7 @@ export const firstPageLines = (langs: Language[], allTerms: Term[]) =>
 export const GET: APIRoute = async () => {
   const [all, langs, allTerms] = await Promise.all([redirects(), languages(), terms()]);
   // CMS redirects come first: hosts apply the first rule that matches.
-  const lines = [...all.map(redirectLine).filter((line): line is string => line !== null), ...firstPageLines(langs, allTerms)];
+  const lines = [...[...all].sort(byPrecedence).map(redirectLine).filter((line): line is string => line !== null), ...firstPageLines(langs, allTerms)];
   const unavailable = all.filter((r) => unavailableStatuses.has(r.status));
   const body = [
     "# Managed by the CMS; generated at build time.",

@@ -12,7 +12,7 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "bun"
-    directories: ["/admin", "/web"]
+    directory: "/admin"
     schedule:
       interval: "weekly"
     cooldown:
@@ -21,6 +21,20 @@ updates:
     groups:
       js-minor:
         update-types: ["minor", "patch"]
+
+  - package-ecosystem: "bun"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      js-minor:
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker"
     directories: ["/api", "/web"]

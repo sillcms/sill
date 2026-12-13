@@ -7,6 +7,7 @@ with the session cookie; API tokens stay for scripts and agents.
 ```sh
 bun install
 bun run dev        # http://localhost:5173, proxies /api to CMS_API_URL (default http://localhost:8795)
+                   # and media files (/media/…) to the site front door at CMS_SITE_URL (default http://localhost:8080)
 bun run typecheck
 bun run build      # static files in dist/
 ```
@@ -17,7 +18,7 @@ People have no password until they use a reset link. Until the CMS can send mail
 CLI and hand it over:
 
 ```sh
-cd api && go run ./cmd/cms user reset-link --admin-url http://localhost:5173 person@example.com
+cd api && go run ./cmd/sill user reset-link --admin-url http://localhost:5173 person@example.com
 ```
 
 The link works once and expires after an hour. Setting a password ends the person's other sessions.

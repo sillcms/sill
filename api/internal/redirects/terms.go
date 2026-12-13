@@ -1,0 +1,257 @@
+package redirects
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"gocms/api/internal/db"
+)
+
+// TermRef is the part of a term that determines its archive URL.
+type TermRef struct {
+	Taxonomy string
+	Slug     string
+	Lang     string
+}
+
+// TermPath is the Go equivalent of web/src/lib/paths.ts termPath.
+func TermPath(t TermRef, langs []Language) string {
+	prefix := ""
+	for _, lang := range langs {
+		if lang.Code == t.Lang {
+			if !lang.IsDefault && lang.URLPrefix != "" {
+				prefix = lang.URLPrefix + "/"
+			}
+			break
+		}
+	}
+	return "/" + prefix + t.Taxonomy + "/" + t.Slug + "/"
+}
+
+// AllLanguages returns every configured language, active or not. Term
+// redirects use it to derive archive addresses, because a term in an inactive
+// language still has its own prefix and never lived at the default language's
+// address.
+func AllLanguages(ctx context.Context, q Querier) ([]Language, error) {
+	rows, err := q.Query(ctx, `SELECT code, url_prefix, is_default FROM languages`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Language, error) {
+		var lang Language
+		err := row.Scan(&lang.Code, &lang.URLPrefix, &lang.IsDefault)
+		return lang, err
+	})
+}
+
+// RecordTermMoveTx records a permanent redirect from one term archive address
+// to another, owned by termID. It follows RecordEntryMoveTx: without
+// manageRedirects it changes only redirects termID owns, and a redirect anyone
+// else owns at the new address fails with a ValidationError. A pattern matching
+// the new address fails it even with manageRedirects, because removing the
+// pattern would change every other address it covers. It reports whether a
+// redirect from the old address now points at the new one.
+func RecordTermMoveTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
+	if from == to {
+		return false, nil
+	}
+	patterns, err := patternTableTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	// The front door serves a matching pattern before the archive, so the move
+	// would leave the archive unreachable.
+	if _, _, shadowed := patterns.Lookup(to); shadowed {
+		return false, ValidationError{Msg: "a redirect pattern covers this address; change the pattern first", Field: "slug"}
+	}
+	var owner *uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT term_id FROM redirects WHERE source_path = $1 FOR UPDATE`, to).Scan(&owner)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return false, err
+	case !manageRedirects && (owner == nil || *owner != termID):
+		return false, ValidationError{Msg: "a managed redirect uses this address; ask an editor to remove it first", Field: "slug"}
+	default:
+		// The archive now lives at `to`: a redirect away from it would loop.
+		if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE source_path = $1`, to); err != nil {
+			return false, err
+		}
+	}
+	return redirectTermAddressTx(ctx, tx, patterns, termID, from, to, manageRedirects)
+}
+
+// RecordTermDeleteTx records a permanent redirect from the archive address of
+// termID, which is about to be deleted, to `to`. It changes the redirects at
+// the old address that RecordTermMoveTx would, but leaves those at `to` alone:
+// the term never served that address. Because `to` can already lead elsewhere
+// through other redirects, it skips each redirect it would write that would
+// close a loop, rather than failing the delete. It removes a redirect to the
+// old address whose source would match `to`, instead of pointing it at
+// itself. It reports whether a redirect from the old address now points at
+// `to`.
+func RecordTermDeleteTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
+	if from == to {
+		return false, nil
+	}
+	// Blocks other redirect writers, as a redirect save does, so the loop
+	// check below sees every rule that will exist when tx commits.
+	if _, err := tx.Exec(ctx, `LOCK TABLE redirects IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return false, err
+	}
+	type rule struct {
+		Redirect
+		termID *uuid.UUID
+	}
+	rows, err := tx.Query(ctx, `SELECT id, source_path, target, status, term_id FROM redirects`)
+	if err != nil {
+		return false, err
+	}
+	rules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (rule, error) {
+		var r rule
+		err := row.Scan(&r.ID, &r.SourcePath, &r.Target, &r.Status, &r.termID)
+		return r, err
+	})
+	if err != nil {
+		return false, err
+	}
+
+	// planned maps the source of each redirect this delete would write to its
+	// id, uuid.Nil for the new row at from.
+	planned := map[string]uuid.UUID{}
+	var atFrom *rule
+	var dropped []uuid.UUID
+	list := make([]Redirect, 0, len(rules))
+	for i, r := range rules {
+		// A 410 or 451 rule sends no Location, so its target is never followed.
+		rewrite := r.Target == from && sendsLocation(r.Status) &&
+			(manageRedirects || r.termID != nil && *r.termID == termID)
+		p, parsed := parseSource(r.SourcePath)
+		switch {
+		case r.SourcePath == from:
+			atFrom = &rules[i]
+		case rewrite && parsed && targetMatchedBySource(p, to):
+			// Its source would match its new target. The front door skips such
+			// a rule, but the static export would still write it out as a loop.
+			dropped = append(dropped, r.ID)
+			continue
+		case rewrite:
+			planned[r.SourcePath] = r.ID
+		}
+		list = append(list, r.Redirect)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM redirects WHERE id = ANY($1)`, dropped); err != nil {
+		return false, err
+	}
+	// As in RecordTermMoveTx, a row owned by anything else at the old address,
+	// or a pattern matching it with no exact row there, stays in charge.
+	if atFrom != nil {
+		if atFrom.termID != nil && *atFrom.termID == termID {
+			planned[from] = atFrom.ID
+		}
+	} else if _, _, shadowed := NewTable(list).Lookup(from); !shadowed {
+		planned[from] = uuid.Nil
+	}
+
+	for {
+		after := []Redirect{}
+		for _, r := range list {
+			if _, ok := planned[r.SourcePath]; ok {
+				r.Target = to
+				if r.SourcePath == from {
+					r.Status = 301
+				}
+			}
+			after = append(after, r)
+		}
+		if _, ok := planned[from]; ok && atFrom == nil {
+			after = append(after, Redirect{SourcePath: from, Target: to, Status: 301})
+		}
+		// Every new loop runs through `to`, the target of all planned redirects.
+		hops, loop := NewTable(after).Follow(to)
+		if !loop {
+			break
+		}
+		skipped := false
+		for _, hop := range hops {
+			if _, ok := planned[hop.Rule.SourcePath]; ok && !hop.Slash {
+				delete(planned, hop.Rule.SourcePath)
+				skipped = true
+			}
+		}
+		if !skipped {
+			break
+		}
+	}
+
+	var ids []uuid.UUID
+	for _, id := range planned {
+		if id != uuid.Nil {
+			ids = append(ids, id)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, status = CASE WHEN source_path = $3 THEN 301 ELSE status END,
+		updated_at = now() WHERE id = ANY($1)`, ids, to, from); err != nil {
+		return false, err
+	}
+	id, recorded := planned[from]
+	if recorded && id == uuid.Nil {
+		newID, err := db.NewID()
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, term_id)
+			VALUES ($1, $2, $3, 301, $4)`, newID, from, to, termID); err != nil {
+			return false, err
+		}
+	}
+	return recorded, nil
+}
+
+// redirectTermAddressTx points redirects aimed at from to `to` instead and
+// records one from `from`, owned by termID.
+func redirectTermAddressTx(ctx context.Context, tx pgx.Tx, patterns *Table, termID uuid.UUID, from, to string, manageRedirects bool) (bool, error) {
+	if _, err := tx.Exec(ctx, `UPDATE redirects SET target = $2, updated_at = now()
+		WHERE target = $1 AND ($4 OR term_id = $3)`, from, to, termID, manageRedirects); err != nil {
+		return false, err
+	}
+	// A row owned by anything else at the old address, or a pattern matching it
+	// with no exact row there, shadowed the archive: the term never served that
+	// address, so the rule stays in charge. A new exact row would override the pattern.
+	_, _, shadowed := patterns.Lookup(from)
+	id, err := db.NewID()
+	if err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status, term_id)
+		SELECT $2::uuid, $1, $3, 301, $4::uuid
+		WHERE EXISTS (SELECT 1 FROM redirects WHERE source_path = $1) OR NOT $5::boolean
+		ON CONFLICT (source_path) DO UPDATE SET target = EXCLUDED.target, status = EXCLUDED.status, updated_at = now()
+		WHERE redirects.term_id = EXCLUDED.term_id`,
+		from, id, to, termID, shadowed)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// patternTableTx loads the pattern redirects into the table the front door
+// matches requests with.
+func patternTableTx(ctx context.Context, tx pgx.Tx) (*Table, error) {
+	rows, err := tx.Query(ctx, `SELECT source_path, target, status FROM redirects WHERE match_kind = 'pattern'`)
+	if err != nil {
+		return nil, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Redirect, error) {
+		var r Redirect
+		err := row.Scan(&r.SourcePath, &r.Target, &r.Status)
+		return r, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return NewTable(list), nil
+}

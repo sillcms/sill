@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly SITE_DESCRIPTION?: string;
   readonly SITE_LOGO_URL?: string;
   readonly SITE_TWITTER?: string;
+  readonly NOT_FOUND_BEACON_URL?: string;
 }
 
 interface ImportMeta {

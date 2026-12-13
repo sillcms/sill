@@ -3,6 +3,7 @@ package httpapi
 import (
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -12,26 +13,66 @@ import (
 )
 
 type translationProgressResponse struct {
-	Lang              string     `json:"lang"`
-	EntryExists       bool       `json:"entry_exists"`
-	EntryID           *uuid.UUID `json:"entry_id,omitempty"`
-	TranslationStatus string     `json:"translation_status,omitempty"`
-	SourceChanged     *bool      `json:"source_changed,omitempty"`
+	Lang              string          `json:"lang"`
+	Name              string          `json:"name"`
+	EntryExists       bool            `json:"entry_exists"`
+	EntryID           *uuid.UUID      `json:"entry_id,omitempty"`
+	Title             string          `json:"title,omitempty"`
+	Status            string          `json:"status,omitempty"`
+	TranslationStatus string          `json:"translation_status,omitempty"`
+	SourceChanged     *bool           `json:"source_changed,omitempty"`
+	UpdatedAt         *time.Time      `json:"updated_at,omitempty"`
+	Translator        *content.Author `json:"translator,omitempty"`
+	SourceChangedAt   *time.Time      `json:"source_changed_at,omitempty"`
+	SourceChangedBy   *content.Author `json:"source_changed_by,omitempty"`
 }
 
 func redactTranslationProgress(u *auth.User, list []content.TranslationProgress) []translationProgressResponse {
 	out := make([]translationProgressResponse, 0, len(list))
 	for _, item := range list {
-		progress := translationProgressResponse{Lang: item.Lang, EntryExists: item.EntryID != nil}
+		progress := translationProgressResponse{Lang: item.Lang, Name: item.Name, EntryExists: item.EntryID != nil}
 		if item.EntryID == nil || auth.CanAccessEntry(u, item.AuthorID) {
 			sourceChanged := item.SourceChanged
 			progress.EntryID = item.EntryID
+			progress.Title = item.Title
+			progress.Status = item.Status
 			progress.TranslationStatus = item.TranslationStatus
 			progress.SourceChanged = &sourceChanged
+			progress.UpdatedAt = item.UpdatedAt
+			progress.Translator = item.Translator
+			progress.SourceChangedAt = item.SourceChangedAt
+			progress.SourceChangedBy = item.SourceChangedBy
 		}
 		out = append(out, progress)
 	}
 	return out
+}
+
+// bindEntryInput refuses a body that is not valid UTF-8, which encoding/json
+// would otherwise store with each bad byte silently replaced by U+FFFD.
+func bindEntryInput(c fiber.Ctx) (content.Input, error) {
+	if !utf8.Valid(c.Body()) {
+		return content.Input{}, fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+	}
+	return bindBody[content.Input](c)
+}
+
+// assignableEntryID reads the entry id of an assignment route and checks that
+// the caller may edit that entry.
+func assignableEntryID(c fiber.Ctx, d Deps) (uuid.UUID, error) {
+	id, err := uuidParam(c, "id")
+	if err != nil {
+		return id, err
+	}
+	e, err := d.Store.Get(c.Context(), id)
+	if err != nil {
+		return id, err
+	}
+	u, _ := auth.UserFromContext(c)
+	if !auth.CanEditEntry(u, e.AuthorID, e.Status) {
+		return id, fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+	return id, nil
 }
 
 func registerEntryRoutes(adm fiber.Router, d Deps) {
@@ -42,7 +83,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		}
 		u, _ := auth.UserFromContext(c)
 		f := content.ListFilter{Type: c.Query("type"), Lang: c.Query("lang"), Status: c.Query("status"), Q: c.Query("q"),
-			Limit: limit, Offset: offset}
+			Sort: c.Query("sort"), Limit: limit, Offset: offset}
 		if raw := c.Query("translation_group"); raw != "" {
 			group, err := uuid.Parse(raw)
 			if err != nil {
@@ -57,14 +98,74 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			}
 			f.ScheduledChange = &scheduled
 		}
+		if raw := c.Query("imported_html"); raw != "" {
+			imported, err := strconv.ParseBool(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "imported_html must be true or false", Field: "imported_html"}
+			}
+			f.ImportedHTML = &imported
+		}
+		f.ReviewState = c.Query("review_state")
+		if raw := c.Query("assignee"); raw != "" {
+			assignee, err := uuid.Parse(raw)
+			if err != nil {
+				return content.ValidationError{Msg: "assignee must be a UUID", Field: "assignee"}
+			}
+			f.Assignee = &assignee
+		}
+		for _, id := range []struct {
+			name string
+			dst  **uuid.UUID
+		}{{"author", &f.Author}, {"tag", &f.Tag}} {
+			if raw := c.Query(id.name); raw != "" {
+				v, err := uuid.Parse(raw)
+				if err != nil {
+					return content.ValidationError{Msg: id.name + " must be a UUID", Field: id.name}
+				}
+				*id.dst = &v
+			}
+		}
+		for _, date := range []struct {
+			name string
+			dst  **time.Time
+			add  time.Duration
+		}{{"updated_from", &f.UpdatedFrom, 0}, {"updated_to", &f.UpdatedTo, 24 * time.Hour}} {
+			if raw := c.Query(date.name); raw != "" {
+				day, err := time.Parse(time.DateOnly, raw)
+				if err != nil {
+					return content.ValidationError{Msg: date.name + " must be a date (YYYY-MM-DD)", Field: date.name}
+				}
+				day = day.Add(date.add)
+				*date.dst = &day
+			}
+		}
+		if raw := c.Query("publish_month"); raw != "" {
+			month, err := time.Parse("2006-01", raw)
+			if err != nil {
+				return content.ValidationError{Msg: "publish_month must be a month (YYYY-MM)", Field: "publish_month"}
+			}
+			f.PublishMonth = &month
+		}
+		for _, at := range []struct {
+			name string
+			dst  **time.Time
+		}{{"publish_from", &f.PublishFrom}, {"publish_to", &f.PublishTo}} {
+			if raw := c.Query(at.name); raw != "" {
+				t, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					return content.ValidationError{Msg: at.name + " must be an RFC 3339 time", Field: at.name}
+				}
+				*at.dst = &t
+			}
+		}
 		if !u.Has(auth.CapEntriesEditAny) {
 			f.AuthorID = &u.ID
 		}
-		list, err := d.Store.ListAll(c.Context(), f)
+		page, err := d.Store.ListPage(c.Context(), f)
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		return c.JSON(page)
 	})
 	adm.Get("/entries/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")
@@ -78,6 +179,19 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		u, _ := auth.UserFromContext(c)
 		if !auth.CanAccessEntry(u, e.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
+		}
+		e, err = d.Store.WithDetails(c.Context(), e)
+		if err != nil {
+			return err
+		}
+		e, err = d.Store.WithAudit(c.Context(), e)
+		if err != nil {
+			return err
+		}
+		_, noSession := sessionCookieUser(c)
+		e, err = d.Store.WithReview(c.Context(), e, u, noSession == nil)
+		if err != nil {
+			return err
 		}
 		return entryWithETag(c, e)
 	})
@@ -101,12 +215,37 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		return sendData(c, fiber.StatusOK, redactTranslationProgress(u, list))
 	})
 	adm.Post("/entries", auth.Require(auth.CapEntriesCreate), idempotentCreate(d), func(c fiber.Ctx) error {
-		in, err := bindBody[content.Input](c)
+		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)
 		e, err := d.Store.Create(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, e)
+	})
+	adm.Post("/entries/bulk", auth.RequireAny(auth.CapEntriesPublishOwn, auth.CapEntriesPublishAny,
+		auth.CapEntriesEditOwn, auth.CapEntriesEditAny), func(c fiber.Ctx) error {
+		in, err := bindBody[content.BulkInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		results, err := d.Store.Bulk(c.Context(), in, u)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"results": results})
+	})
+	adm.Post("/entries/:id/duplicate", auth.Require(auth.CapEntriesCreate), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		e, err := d.Store.Duplicate(c.Context(), id, u)
 		if err != nil {
 			return err
 		}
@@ -121,7 +260,7 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		in, err := bindBody[content.Input](c)
+		in, err := bindEntryInput(c)
 		if err != nil {
 			return err
 		}
@@ -146,8 +285,9 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		type statusInput struct {
-			Status    string     `json:"status"`
-			PublishAt *time.Time `json:"publish_at"`
+			Status           string     `json:"status"`
+			PublishAt        *time.Time `json:"publish_at"`
+			OverrideApproval bool       `json:"override_approval"`
 		}
 		body, err := bindBody[statusInput](c)
 		if err != nil {
@@ -161,11 +301,57 @@ func registerEntryRoutes(adm fiber.Router, d Deps) {
 		if !auth.CanPublishEntry(u, current.AuthorID) {
 			return fiber.NewError(fiber.StatusForbidden, "forbidden")
 		}
-		e, err := d.Store.SetStatus(c.Context(), id, body.Status, body.PublishAt)
+		var e content.Entry
+		switch {
+		case !body.OverrideApproval:
+			e, err = d.Store.SetStatusAs(c.Context(), id, body.Status, body.PublishAt, u)
+		case body.Status != "published":
+			// The scheduler checks the approval again, so a scheduled override would not hold.
+			return content.ValidationError{Msg: "override_approval applies only to status published", Field: "override_approval"}
+		default:
+			// The override is a person's way out at the admin, never a token's:
+			// an agent must not skip review (https://github.com/sillcms/sill/issues/364).
+			if _, err := sessionCookieUser(c); err != nil {
+				return err
+			}
+			e, err = d.Store.PublishOverridingApproval(c.Context(), id, u)
+		}
 		if err != nil {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, e)
+	})
+	adm.Put("/entries/:id/assignees", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := assignableEntryID(c, d)
+		if err != nil {
+			return err
+		}
+		in, err := bindBody[content.AssignmentInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		a, err := d.Store.Assign(c.Context(), id, in, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, a)
+	})
+	adm.Delete("/entries/:id/assignees/:userId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := assignableEntryID(c, d)
+		if err != nil {
+			return err
+		}
+		userID, err := uuidParam(c, "userId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		a, err := d.Store.Unassign(c.Context(), id, userID, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, a)
 	})
 	adm.Delete("/entries/:id", auth.Require(auth.CapEntriesDeleteOwn), func(c fiber.Ctx) error {
 		id, err := uuidParam(c, "id")

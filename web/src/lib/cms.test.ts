@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/client";
-import { entriesPage, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { entries, entriesPage, previewEntry, publishedEntry, searchEntries, termArchive, terms, type Entry, type SearchHit, type Term } from "./cms";
+import { mustAt } from "../test-utils";
 
 function recorder(status: number, payload?: unknown) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -17,7 +18,7 @@ describe("searchEntries", () => {
     const { calls, fetch } = recorder(200, { data: [hit] });
     const result = await searchEntries("en", "hello world", 20, fetch);
     expect(result).toEqual({ ok: true, hits: [hit] });
-    const url = new URL(calls[0].url);
+    const url = new URL(mustAt(calls, 0).url);
     expect(url.pathname).toBe("/api/public/v1/search");
     expect(url.searchParams.get("q")).toBe("hello world");
     expect(url.searchParams.get("lang")).toBe("en");
@@ -83,7 +84,7 @@ describe("keyset-backed site reads", () => {
       expect(page.counts).toEqual({ en: 25 });
     });
     expect(calls).toHaveLength(1);
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
   test("entriesPage walks cursors only as far as its offset requires", async () => {
@@ -103,13 +104,30 @@ describe("keyset-backed site reads", () => {
       expect(page.counts).toEqual({ en: 105 });
     });
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toContain("/api/public/v1/entries?");
-    expect(calls[0]).toContain("limit=100");
-    expect(calls[0]).not.toContain("cursor=");
-    expect(calls[1]).toContain("cursor=page-2");
-    expect(calls[1]).toContain("limit=5");
+    expect(mustAt(calls, 0)).toContain("/api/public/v1/entries?");
+    expect(mustAt(calls, 0)).toContain("limit=100");
+    expect(mustAt(calls, 0)).not.toContain("cursor=");
+    expect(mustAt(calls, 1)).toContain("cursor=page-2");
+    expect(mustAt(calls, 1)).toContain("limit=5");
   });
 
+
+  test("entries lists a default-language entry another language borrows once", async () => {
+    const english = entry(1);
+    const german = { ...entry(2), lang: "de" };
+    const fetcher = (async (input: URL | Request | string) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/languages")) {
+        return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }, { code: "de", url_prefix: "de", is_default: false, direction: "ltr" }] });
+      }
+      const data = url.searchParams.get("lang") === "de" ? [german, english] : [english];
+      return Response.json({ data, next_cursor: null, counts: { en: 1, de: 2 } });
+    }) as typeof fetch;
+
+    await withFetch(fetcher, async () => {
+      expect((await entries()).map((item) => item.id).sort()).toEqual([english.id, german.id].sort());
+    });
+  });
 
   test("terms walks the public keyset pages", async () => {
     const term = (id: number): Term => ({ id: `term-${id}`, taxonomy: "tag", lang: "en", slug: `term-${String(id).padStart(3, "0")}`, name: `Term ${id}`, description: "", translation_group: `tg-${id}` });
@@ -149,7 +167,7 @@ describe("keyset-backed site reads", () => {
       expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(0, 10).map((item) => item.slug));
     });
     expect(calls).toHaveLength(1);
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("10");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("10");
   });
 
   test("termArchive preserves the offset contract over cursored API pages", async () => {
@@ -174,8 +192,8 @@ describe("keyset-backed site reads", () => {
       const archive = await termArchive("tag", "en", "news", 10, 95);
       expect(archive?.entries.map((item) => item.slug)).toEqual(rows.slice(95, 105).map((item) => item.slug));
     });
-    expect(new URL(calls[0], "https://cms.test").searchParams.get("limit")).toBe("100");
-    expect(new URL(calls[1], "https://cms.test").searchParams.get("limit")).toBe("5");
+    expect(new URL(mustAt(calls, 0), "https://cms.test").searchParams.get("limit")).toBe("100");
+    expect(new URL(mustAt(calls, 1), "https://cms.test").searchParams.get("limit")).toBe("5");
   });
 
   test("publishedEntry reads embedded translations and terms", async () => {
@@ -190,5 +208,34 @@ describe("keyset-backed site reads", () => {
       expect(result?.translations).toEqual([{ lang: "de", slug: "hallo", url: "https://example.test/de/blog/hallo/" }]);
       expect(result?.terms).toEqual([{ id: "term-1", taxonomy: "tag", slug: "news", name: "News" }]);
     });
+  });
+});
+
+describe("previewEntry", () => {
+  test("posts the token in the body, never the URL, and returns the working copy", async () => {
+    const draft: Entry = { ...entry(1), title: "Draft", terms: [{ id: "t", taxonomy: "tag", slug: "news", name: "News" }] };
+    const { calls, fetch } = recorder(200, { data: draft });
+    const result = await previewEntry("pv_secret", fetch);
+    expect(result).toEqual({ state: "ok", entry: draft, translations: [], terms: draft.terms ?? [] });
+    const call = mustAt(calls, 0);
+    expect(new URL(call.url).pathname).toBe("/api/public/v1/preview");
+    expect(call.url).not.toContain("pv_secret");
+    expect(call.init.method).toBe("POST");
+    expect(JSON.parse(String(call.init.body))).toEqual({ token: "pv_secret" });
+  });
+
+  test.each([
+    [410, "expired"],
+    [404, "not-found"],
+  ] as const)("maps HTTP %i to the %s state", async (status, state) => {
+    const { fetch } = recorder(status, { status });
+    expect(await previewEntry("pv_x", fetch)).toEqual({ state });
+  });
+
+  test("throws on other failures so the front door shows the not-ready page", async () => {
+    const { fetch } = recorder(500, { status: 500 });
+    const error = await previewEntry("pv_x", fetch).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain("CMS /preview: 500");
   });
 });

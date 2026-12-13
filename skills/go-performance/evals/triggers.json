@@ -1,0 +1,17 @@
+{
+  "skill": "go-performance",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "The front door's cache hit path allocates 14 times per request. Get that down and show the benchstat." },
+    { "kind": "should-trigger", "prompt": "Write a benchmark for content.Store's post listing query and compare it before and after batching the term lookups." },
+    { "kind": "should-trigger", "prompt": "Here is a CPU profile from the API under load: 40% is in regexp.MustCompile inside the redirects handler. Fix it." },
+    { "kind": "should-trigger", "prompt": "The webhook sender creates a new http.Client for every delivery. Is that costing us, and what should it do instead?" },
+    { "kind": "should-trigger", "prompt": "Should we set GOMEMLIMIT for the API container? Heap grows to 900 MB during exports." },
+    { "kind": "should-ignore", "prompt": "Add pagination with a clamped limit to the GET /api/redirects endpoint.", "instead": "go-expert" },
+    { "kind": "should-ignore", "prompt": "The Astro build takes four minutes; make the public site build faster." },
+    { "kind": "should-ignore", "prompt": "Replace sort.Slice with slices.SortFunc across api/ now that the go line allows it.", "instead": "modern-go" },
+    { "kind": "should-ignore", "prompt": "Write a doc comment for content.Store.write explaining why the deploy notifier runs inside the transaction.", "instead": "writing-comments" },
+    { "kind": "edge", "trigger": false, "prompt": "The API hangs after a few hours and goroutine count keeps rising. Find out why.", "instead": "triaging-bugs", "why": "a leak or hang is a bug to diagnose, not an optimization" },
+    { "kind": "edge", "trigger": true, "prompt": "Page cache misses all wait on the same slow render when a post goes viral. Collapse concurrent misses for one URL.", "why": "request collapsing with singleflight is in this skill's scope" },
+    { "kind": "edge", "trigger": true, "prompt": "Is the new menus endpoint fast enough? It runs one query per menu item.", "why": "latency and pgx query cost are in the description, and the skill has a No N+1 rule" }
+  ]
+}

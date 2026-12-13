@@ -1,0 +1,84 @@
+:where(html[data-theme="twentytwentyfive"]) {
+  .tt5-list-heading > :last-child {
+    margin-block-end: 0;
+  }
+
+  .tt5-posts {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .tt5-post {
+    padding-block: var(--tt5-space-60);
+  }
+
+  .tt5-post-image {
+    display: block;
+    margin-block-end: var(--tt5-gap);
+  }
+
+  .tt5-post-image-img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+  }
+
+  .tt5-post-title {
+    font-size: var(--tt5-x-large);
+  }
+
+  .tt5-post-title a {
+    text-decoration: none;
+  }
+
+  .tt5-post-title a:hover {
+    text-decoration: underline;
+  }
+
+  .tt5-post-excerpt {
+    font-size: var(--tt5-medium);
+  }
+
+  .tt5-post-date {
+    margin-block: var(--tt5-space-40) 0;
+    font-size: var(--tt5-small);
+  }
+
+  .tt5-post-date a {
+    color: var(--color-muted);
+    text-decoration: none;
+  }
+
+  .tt5-post-date a:hover {
+    text-decoration: underline;
+  }
+
+  .tt5-empty {
+    padding-block: var(--tt5-space-60);
+  }
+
+  .tt5-pagination {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--tt5-space-30);
+    padding-block-end: var(--tt5-space-60);
+    font-size: var(--tt5-medium);
+    font-weight: 500;
+  }
+
+  .tt5-pagination a {
+    text-decoration: none;
+  }
+
+  .tt5-pagination a:hover {
+    text-decoration: underline;
+  }
+
+  &:root[dir="rtl"] .tt5-pagination span[aria-hidden="true"] {
+    display: inline-block;
+    transform: scaleX(-1);
+  }
+}

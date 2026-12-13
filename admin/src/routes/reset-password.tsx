@@ -1,11 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { type PasswordRequirements, passwordRequirementsQuery, resetPassword } from '../api';
+import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
 import { applyServerErrors } from '../form-errors';
+import { clearTokenFragment } from '../users';
+import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/reset-password')({
   component: ResetPasswordPage,
@@ -49,26 +52,27 @@ const resetFields = ['password', 'confirm'] as const;
 
 function ResetPasswordPage() {
   const [token] = useState(tokenFromHash);
+  useEffect(() => clearTokenFragment(window), []);
   const requirements = useQuery(passwordRequirementsQuery);
 
   if (requirements.isPending) {
     return (
-      <main className="auth-page">
-        <div className="auth-form">
+      <AuthLayout>
+        <div className="auth-card">
           <h1>Choose a new password</h1>
-          <p>Loading…</p>
+          <p className="auth-sub">Loading…</p>
         </div>
-      </main>
+      </AuthLayout>
     );
   }
   if (requirements.isError) {
     return (
-      <main className="auth-page">
-        <div className="auth-form" role="alert">
+      <AuthLayout>
+        <div className="auth-card" role="alert">
           <h1>Choose a new password</h1>
-          <p>Could not load the password requirements. Try again later.</p>
+          <AuthError>Could not load the password requirements. Try again later.</AuthError>
         </div>
-      </main>
+      </AuthLayout>
     );
   }
   return <ResetPasswordForm token={token} requirements={requirements.data} />;
@@ -93,24 +97,31 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
 
   if (reset.isSuccess) {
     return (
-      <main className="auth-page">
-        <div className="auth-form" role="status">
+      <AuthLayout>
+        <div className="auth-card" role="status">
           <h1>Password saved</h1>
-          <p>
-            You can now <Link to="/login">log in</Link> with your new password.
+          <p className="auth-sub">
+            You can now{' '}
+            <Link className="auth-link" to="/login">
+              sign in
+            </Link>{' '}
+            with your new password.
           </p>
         </div>
-      </main>
+      </AuthLayout>
     );
   }
 
   const tokenError = token ? '' : 'This page needs the reset link from your administrator.';
   const serverError = errors.root?.server?.message ?? '';
 
+  const passwordInvalid = Boolean(errors.password);
+  const confirmInvalid = Boolean(errors.confirm);
+
   return (
-    <main className="auth-page">
+    <AuthLayout>
       <form
-        className="auth-form"
+        className="auth-card"
         onSubmit={handleSubmit(
           (values) => reset.mutate(values),
           () => reset.reset(),
@@ -118,49 +129,53 @@ function ResetPasswordForm({ token, requirements }: { token: string; requirement
         aria-labelledby="reset-title"
         noValidate
       >
-        <h1 id="reset-title">Choose a new password</h1>
-        <div role="alert" id="reset-error" className="form-error">
-          {tokenError || serverError}
+        <div>
+          <h1 id="reset-title">Choose a new password</h1>
+          <p className="auth-sub">Sill admin</p>
         </div>
-        <label htmlFor="new-password">New password</label>
-        {/* No maxLength attribute: it would truncate pasted input before validation can report the limit. */}
-        <input
-          id="new-password"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={requirements.min_length}
-          {...register('password')}
-          aria-invalid={errors.password ? true : undefined}
-          aria-describedby={`password-hint${errors.password ? ' password-error' : ''}${tokenError || serverError ? ' reset-error' : ''}`}
-        />
-        <p id="password-hint" className="hint">
-          {requirements.min_length} to {requirements.max_length} characters.
-        </p>
-        {errors.password && (
-          <p id="password-error" className="form-error">
-            {errors.password.message}
-          </p>
-        )}
-        <label htmlFor="confirm-password">Repeat the new password</label>
-        <input
-          id="confirm-password"
-          type="password"
-          autoComplete="new-password"
-          required
-          {...register('confirm')}
-          aria-invalid={errors.confirm ? true : undefined}
-          aria-describedby={errors.confirm ? 'confirm-error' : undefined}
-        />
-        {errors.confirm && (
-          <p id="confirm-error" className="form-error">
-            {errors.confirm.message}
-          </p>
-        )}
-        <button type="submit" disabled={!token || reset.isPending}>
+        <div role="alert">{(tokenError || serverError) && <AuthError id="reset-error">{tokenError || serverError}</AuthError>}</div>
+        <div className="ui-field">
+          <label className="ui-label" htmlFor="new-password">
+            New password
+          </label>
+          {/* No maxLength attribute: it would truncate pasted input before validation can report the limit. */}
+          <PasswordInput
+            id="new-password"
+            autoComplete="new-password"
+            required
+            minLength={requirements.min_length}
+            {...register('password')}
+            invalid={passwordInvalid}
+            toggleLabel="Show new password"
+            aria-describedby={`${errors.password ? 'password-error' : 'password-hint'}${tokenError || serverError ? ' reset-error' : ''}`}
+          />
+          {errors.password ? (
+            <AuthError id="password-error">{errors.password.message}</AuthError>
+          ) : (
+            <p id="password-hint" className="ui-help">
+              {requirements.min_length} to {requirements.max_length} characters.
+            </p>
+          )}
+        </div>
+        <div className="ui-field">
+          <label className="ui-label" htmlFor="confirm-password">
+            Repeat the new password
+          </label>
+          <PasswordInput
+            id="confirm-password"
+            autoComplete="new-password"
+            required
+            {...register('confirm')}
+            invalid={confirmInvalid}
+            toggleLabel="Show repeated new password"
+            aria-describedby={errors.confirm ? 'confirm-error' : undefined}
+          />
+          {errors.confirm && <AuthError id="confirm-error">{errors.confirm.message}</AuthError>}
+        </div>
+        <Button type="submit" variant="primary" size="lg" className="auth-submit" disabled={!token || reset.isPending}>
           {reset.isPending ? 'Saving…' : 'Save password'}
-        </button>
+        </Button>
       </form>
-    </main>
+    </AuthLayout>
   );
 }

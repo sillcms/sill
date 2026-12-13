@@ -13,7 +13,7 @@ description: >-
   (go-performance), or dependency minimum-version decisions.
 ---
 
-# Modern Go in go-cms
+# Modern Go in Sill
 
 `go-expert` holds the general Go rules for this repository. This skill answers one narrower
 question: given the Go release `api/` targets, what is the current way to write this code, and

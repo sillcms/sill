@@ -24,6 +24,13 @@ test('toInput keeps unknown SEO keys and drops emptied fields', () => {
   expect(toInput(entry, values).seo as Record<string, unknown>).toEqual({ robots: 'noindex', custom: 1, description: 'New' });
 });
 
+test('toInput sends translation_status only when one was picked', () => {
+  const values = formValues(entry);
+  expect('translation_status' in toInput(entry, values)).toBe(false);
+  values.translation_status = 'done';
+  expect(toInput(entry, values).translation_status).toBe('done');
+});
+
 test('the schema follows the server limits', () => {
   const ok = formValues(entry);
   expect(EntryFormSchema.safeParse(ok).success).toBe(true);
@@ -34,4 +41,12 @@ test('the schema follows the server limits', () => {
   expect(EntryFormSchema.safeParse({ ...ok, title: 'é'.repeat(251) }).success).toBe(false);
   expect(EntryFormSchema.safeParse({ ...ok, seo: { ...ok.seo, canonical: '//evil.example' } }).success).toBe(false);
   expect(EntryFormSchema.safeParse({ ...ok, seo: { ...ok.seo, og_image: 'https://cdn.example/a.png' } }).success).toBe(true);
+});
+
+test('the cover goes out as set, and null clears it', () => {
+  const values = formValues({ ...entry, cover_media_id: 'm1' });
+  expect(toInput(entry, values).cover_media_id).toBe('m1');
+  values.cover_media_id = null;
+  expect(toInput(entry, values).cover_media_id).toBeNull();
+  expect(formValues(entry).cover_media_id).toBeNull();
 });

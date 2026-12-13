@@ -70,5 +70,33 @@ if [[ "$object_count" != "0" && "$force" != true ]]; then
   exit 1
 fi
 
-pg_url_exec TARGET pg_restore -w --dbname "$TARGET_DATABASE" --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges "$dump_file"
+# pg_restore loads entries before it creates the trigger that sets trashed_at,
+# so restored trash keeps the backup's clock. The marker row stops the
+# server's trash purge from deleting anything until the clock is reset: below
+# once the restore succeeds, or by the purge itself if this script stops
+# first. Backups leave the marker table out, so pg_restore never drops it.
+# Same statements as MarkRestore and FinishRestore in
+# api/internal/content/trash_purge.go.
+pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE IF NOT EXISTS trash_restore_marker (one boolean PRIMARY KEY DEFAULT true CHECK (one), created_at timestamptz NOT NULL DEFAULT now())" \
+  -c "INSERT INTO trash_restore_marker DEFAULT VALUES ON CONFLICT DO NOTHING"
+
+# On failure the marker stays: a nonzero exit does not prove the restore
+# rolled back (the COMMIT acknowledgment can be lost), and the marker may
+# predate this run. The next purge resets the clock and clears it, which at
+# worst gives the current trash fresh days.
+if ! pg_url_exec TARGET pg_restore -w --dbname "$TARGET_DATABASE" --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges "$dump_file"; then
+  exit 1
+fi
+
+pg_url_exec TARGET psql -w --no-psqlrc -q -v ON_ERROR_STOP=1 --single-transaction \
+  -c "DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute
+    WHERE attrelid = to_regclass('entries') AND attname = 'trashed_at' AND NOT attisdropped) THEN
+    UPDATE entries SET trashed_at = now() WHERE status = 'trash';
+  END IF;
+END
+\$\$" \
+  -c "DELETE FROM trash_restore_marker"
 printf 'restore complete\n'

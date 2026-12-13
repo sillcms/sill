@@ -122,6 +122,38 @@ test("languageSitemapXml lists term archives with entries and their translations
   expect(xml).not.toContain("/category/empty/");
 });
 
+test("languageSitemapXml leaves out noindex term archives and their hreflang references", () => {
+  const en = makeTerm({});
+  const de = makeTerm({ id: "term-2", lang: "de", slug: "neuigkeiten", seo: { robots: "NoIndex, follow" } });
+  const enXml = languageSitemapXml([], langs, "https://example.test", "en", { terms: [en, de] });
+  expect(enXml).toContain("<loc>https://example.test/category/news/</loc>");
+  expect(enXml).not.toContain("neuigkeiten");
+  const deXml = languageSitemapXml([], langs, "https://example.test", "de", { terms: [en, de] });
+  expect(deXml).not.toContain("neuigkeiten");
+});
+
+test("a term's own robots value overrides its taxonomy's noindex default in the sitemap", () => {
+  const tag = makeTerm({ id: "term-4", taxonomy: "tag", slug: "go", translation_group: "term-group-3", seo: { robots: "index, follow" } });
+  const settings = { languages: {}, seo_templates: { tag: { noindex: true } } };
+  const xml = languageSitemapXml([], langs, "https://example.test", "en", { terms: [tag], settings });
+  expect(xml).toContain("<loc>https://example.test/tag/go/</loc>");
+});
+
+test("languageSitemapXml leaves out types and taxonomies whose SEO default is noindex", () => {
+  const post = makeEntry({});
+  const indexedPost = makeEntry({ id: "00000000-0000-0000-0000-000000000005", slug: "kept", translation_group: "group-3", seo: { robots: "index, follow" } });
+  const page = makeEntry({ id: "00000000-0000-0000-0000-000000000006", type: "page", slug: "about", translation_group: "group-4" });
+  const category = makeTerm({});
+  const tag = makeTerm({ id: "term-4", taxonomy: "tag", slug: "go", translation_group: "term-group-3" });
+  const settings = { languages: {}, seo_templates: { post: { noindex: true }, tag: { noindex: true } } };
+  const xml = languageSitemapXml([post, indexedPost, page], langs, "https://example.test", "en", { terms: [category, tag], settings });
+  expect(xml).not.toContain("/blog/hello/");
+  expect(xml).toContain("<loc>https://example.test/blog/kept/</loc>");
+  expect(xml).toContain("<loc>https://example.test/about/</loc>");
+  expect(xml).toContain("<loc>https://example.test/category/news/</loc>");
+  expect(xml).not.toContain("/tag/go/");
+});
+
 test("blogIndexAlternates lists every language's blog index and x-default, as the sitemap does", () => {
   const alternates = blogIndexAlternates(langs, "https://example.test");
   expect(alternates).toEqual([

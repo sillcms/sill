@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +65,7 @@ func TestStaticPublisherSuccessSetsEnvironmentAndSwitchesCurrent(t *testing.T) {
 	outputDir := t.TempDir()
 	script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
-printf '%s|%s' "$OUTPUT" "$CMS_API_URL" > "$ASTRO_OUT_DIR/env.txt"
+printf '%s|%s|%s' "$OUTPUT" "$CMS_API_URL" "$ASTRO_CACHE_DIR" > "$ASTRO_OUT_DIR/env.txt"
 printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 echo build-ok
 `)
@@ -79,12 +80,39 @@ echo build-ok
 	if err != nil {
 		t.Fatalf("read env output: %v", err)
 	}
-	if got, want := string(env), "static|http://api.test"; got != want {
+	// The image cache sits outside builds/, so the next build reuses it.
+	if got, want := string(env), "static|http://api.test|"+filepath.Join(outputDir, "astro-cache"); got != want {
 		t.Fatalf("build environment = %q, want %q", got, want)
 	}
 	if names := staticBuildDirNames(t, outputDir); len(names) != 1 {
 		t.Fatalf("build dirs = %#v, want one", names)
 	}
+}
+
+func TestStaticPublisherBuildsOnlyInStaticMode(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir := t.TempDir()
+	outputDir := t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `
+mkdir -p "$ASTRO_OUT_DIR"
+printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
+`)
+	static := false
+	publisher := staticTestPublisher(pool, outputDir, webDir, script)
+	publisher.Active = func(context.Context) (bool, error) { return static, nil }
+
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish in live mode: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "current")); !os.IsNotExist(err) {
+		t.Fatalf("live mode publish built the site (current: %v)", err)
+	}
+
+	static = true
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish in static mode: %v", err)
+	}
+	currentStaticBuild(t, outputDir)
 }
 
 func TestStaticPublisherFailureKeepsCurrentAndRemovesPartialBuild(t *testing.T) {
@@ -111,8 +139,9 @@ exit 1
 	if err == nil {
 		t.Fatal("second Publish error = nil, want build failure")
 	}
-	if !strings.Contains(err.Error(), "broken-build-output") {
-		t.Fatalf("Publish error does not include build output: %q", err.Error())
+	// Raw build output is discarded, never put into the error.
+	if strings.Contains(err.Error(), "broken-build-output") {
+		t.Fatalf("Publish error includes build output: %q", err.Error())
 	}
 	if after := currentStaticBuild(t, outputDir); after != before {
 		t.Fatalf("current = %q after failure, want unchanged %q", after, before)

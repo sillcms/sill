@@ -133,13 +133,15 @@ func publicAPIProblem(c fiber.Ctx, status int, code, detail string) error {
 
 func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 	logging.SetCacheStatus(c, "bypass")
+	// Every publish purges the public API, whatever tags it carries.
+	d.setCDNTags(c, []string{publicAPITag})
 	if c.Path() == publicAPISearchPath {
 		// Runs after every exit, errors included: a search response may name an
 		// entry that is unpublished a moment later, and only the front door's own
 		// cache is purged on publish.
 		defer c.Set(fiber.HeaderCacheControl, publicAPISearchCacheControl)
 	}
-	if d.static != nil || d.publicAPIOff || !publicAPIRouteAllowed(c.Path()) {
+	if d.publicAPIOff || d.staticMode(c) || !publicAPIRouteAllowed(c.Path()) {
 		setPublicAPIHeaders(c)
 		return publicAPIProblem(c, fiber.StatusNotFound, "not_found", "not found")
 	}
@@ -214,7 +216,7 @@ func (d *frontDoor) handlePublicAPI(c fiber.Ctx) error {
 		http.Header(entry.Header).Del(fiber.HeaderXRequestID)
 		entry.ExpiresAt = entry.StoredAt.Add(publicAPICacheTTL)
 		entry.Tags = []string{publicAPITag}
-		_ = d.cache.Set(requestContext(c), cacheKey, entry)
+		d.store(c, cacheKey, entry)
 		return d.writePublicAPIEntry(c, entry, method == http.MethodHead)
 	}
 	return writePublicAPIOriginResponse(c, resp, method == http.MethodHead)

@@ -1,0 +1,54 @@
+---
+import { getImage } from "astro:assets";
+import { focalClass, imageQuality, responsiveImage, type Focal, type ImageBox } from "../lib/media";
+import { placeholderSrc, type Placeholder } from "../lib/placeholder";
+import "./cms-image.css";
+
+interface Props {
+  src: string;
+  alt: string;
+  display: ImageBox;
+  original?: ImageBox | undefined;
+  priority?: boolean;
+  class?: string;
+  placeholder?: Placeholder | null | undefined;
+  focal?: Focal | null | undefined;
+}
+const { src, alt, display, original, priority = false, class: baseClass, placeholder, focal } = Astro.props;
+// Only the image itself takes the focal point; the placeholder is a blur.
+const className = [baseClass, focalClass(focal)].filter(Boolean).join(" ") || undefined;
+const plan = responsiveImage(display, original);
+// Site files such as the starter's /hero.svg are served as they are: only
+// uploaded media goes through the image endpoint, and sharp does not take SVG.
+const resized = /^https?:\/\//.test(src) && !/\.svg$/i.test(new URL(src).pathname);
+// Astro's <Image> sizes the element from the copy in src; here the element
+// keeps the display size while src is the listed copy that covers it.
+const image = resized
+  ? await getImage({
+      src,
+      width: plan.src.width,
+      height: plan.src.height,
+      widths: plan.widths,
+      sizes: plan.sizes,
+      format: "webp",
+      quality: imageQuality,
+      priority,
+    })
+  : undefined;
+const { width: _width, height: _height, ...attributes } = image?.attributes ?? {};
+const placeholderUrl = placeholderSrc(placeholder);
+---
+{placeholderUrl ? (
+  <span class="cms-image">
+    <img class:list={[baseClass, "cms-image-placeholder"]} src={placeholderUrl} width={plan.width} alt="" aria-hidden="true" />
+    {image ? (
+      <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+    ) : (
+      <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+    )}
+  </span>
+) : image ? (
+  <img {...attributes} src={image.src} srcset={image.srcSet.attribute} width={plan.width} height={plan.height} alt={alt} class={className} />
+) : (
+  <img src={src} width={plan.width} height={plan.height} alt={alt} class={className} loading={priority ? "eager" : "lazy"} decoding="async" fetchpriority={priority ? "high" : undefined} />
+)}

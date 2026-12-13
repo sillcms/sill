@@ -1,5 +1,5 @@
-import { type Mutation, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
-import { ApiError, sessionQuery } from './api';
+import { hashKey, type Mutation, MutationCache, type Query, QueryCache, QueryClient } from '@tanstack/react-query';
+import { ApiError, errorText, sessionQuery } from './api';
 import { showToast } from './toast';
 
 declare module '@tanstack/react-query' {
@@ -7,12 +7,13 @@ declare module '@tanstack/react-query' {
     mutationMeta: {
       // false: the mutation shows its own error, as a form's role="alert" summary does.
       errorToast?: false;
-      errorMessage?: string;
+      errorMessage?: string | ((error: Error) => string);
     };
   }
 }
 
-export function createQueryClient() {
+// onSignedOut runs when the session ends while the editor is signed in.
+export function createQueryClient(onSignedOut: () => void = () => {}) {
   const queryClient: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError: recheckSession }),
     mutationCache: new MutationCache({ onError: onMutationError }),
@@ -23,23 +24,35 @@ export function createQueryClient() {
     },
   });
 
-  function recheckSession(error: Error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true });
+  function recheckSession(error: Error, query?: Query<unknown, unknown, unknown>) {
+    // The session's own failure must not refetch it again: that loops. A 401
+    // with a user still cached means the session ended under the shell; on the
+    // first load there is no user and the guard redirects.
+    if (query?.queryHash === hashKey(sessionQuery.queryKey)) {
+      if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
+      return;
     }
+    if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) return;
+    // A window focus refetches every query on screen and each 401 lands here:
+    // join a session fetch already running instead of restarting it, and skip
+    // a 401 once the session itself answered 401. After "Stay" on the unsaved
+    // changes dialog, another query's 401 no longer asks.
+    const session = queryClient.getQueryState(sessionQuery.queryKey);
+    if (error.status === 401 && session?.error instanceof ApiError && session.error.status === 401) return;
+    void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey, exact: true }, { cancelRefetch: false });
   }
 
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
     recheckSession(error);
     if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
     if (error instanceof ApiError && error.status === 401) return;
-    showToast(mutation.meta?.errorMessage ?? writeErrorText(error));
+    const message = mutation.meta?.errorMessage;
+    showToast(typeof message === 'function' ? message(error) : (message ?? writeErrorText(error)));
   }
 
   return queryClient;
 }
 
 function writeErrorText(error: Error): string {
-  if (!(error instanceof ApiError)) return 'Could not reach the server.';
-  return error.status < 500 ? error.message : 'The server could not save the change. Try again.';
+  return error instanceof ApiError && error.status >= 500 ? 'The server could not save the change. Try again.' : errorText(error);
 }

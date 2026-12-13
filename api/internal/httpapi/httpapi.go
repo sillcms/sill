@@ -13,13 +13,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/exports"
 	"gocms/api/internal/health"
+	"gocms/api/internal/integrations"
+	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/notifications"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
@@ -40,9 +46,17 @@ type Deps struct {
 	Menus         *menus.Store
 	Terms         *terms.Store
 	Settings      *settings.Store
+	Languages     *languages.Store
+	Integrations  *integrations.Store
+	Backups       *backups.Store
+	Exports       *exports.Store
 	// SiteSettings serves the renderer; an in-memory cache when the page cache is.
 	SiteSettings settings.PublicSource
-	Webhooks     *webhooks.Store
+	// SettingsCache is the in-memory settings snapshot the purge listener
+	// reloads. Public entry reads take the language fallback rules from it.
+	SettingsCache settings.PublicSource
+	Webhooks      *webhooks.Store
+	Previews      *previews.Store
 	// TrustedProxies decides which X-Forwarded-For hops count when limiting
 	// logins by client address.
 	TrustedProxies []*net.IPNet
@@ -52,6 +66,13 @@ type Deps struct {
 	// PasskeysEnabled exposes the passkey endpoints. The auth store carries
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
+	Notifications   *notifications.Store
+	// CachePing reaches the shared page cache server for the admin health
+	// check; nil when the page cache is in memory or off.
+	CachePing health.Check
+	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
+	// cache instead of an in-memory one.
+	CacheOff bool
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -78,6 +99,9 @@ func New(d Deps) *fiber.App {
 	})
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
+	if d.Backups != nil {
+		app.Use(restoreFence(d.Backups))
+	}
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
@@ -107,24 +131,46 @@ func New(d Deps) *fiber.App {
 	registerPublicAPIRoutes(app, d)
 
 	registerLoginRoutes(app, d)
+	registerInviteAcceptRoutes(app, d)
+	registerEmailChangeConfirmRoute(app, d)
 	if d.TwoFactorEnabled {
 		registerTwoFactorRoutes(app, d)
 	}
 	registerPasskeyRoutes(app, d)
+	registerOIDCRoutes(app, d)
 	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
 	registerSessionRoutes(adm, d)
+	registerOIDCPolicyRoutes(adm, d)
+	registerProfileRoutes(adm, d)
+	registerPreferenceRoutes(adm, d)
+	registerNotificationRoutes(adm, d)
 	registerRedirectRoutes(adm, d)
 	registerRevisionRoutes(adm, d)
 	registerDraftRoutes(adm, d)
+	registerPreviewRoutes(adm, d)
 	registerMediaRoutes(adm, d)
 	registerMenuRoutes(adm, d)
 	registerTermRoutes(adm, d)
 	registerSettingsRoutes(adm, d)
+	registerCacheRoutes(adm, d)
+	registerLanguageRoutes(adm, d)
+	registerTranslationRoutes(adm, d)
+	registerIntegrationRoutes(adm, d)
+	registerBackupRoutes(adm, d)
+	registerExportRoutes(adm, d)
 	registerWebhookRoutes(adm, d)
+	registerHomeRoutes(adm, d)
 	registerEntryRoutes(adm, d)
+	registerReviewRoutes(adm, d)
+	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
 	registerUserRoutes(adm, d)
+	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)
+	registerShellRoutes(adm, d)
+	registerSiteRoutes(adm, d)
+	registerHealthRoutes(adm, d)
+	registerSetupRoutes(adm, d)
 
 	return app
 }

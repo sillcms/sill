@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Entry is one rendered HTML page. Purged and expired entries are retained by
-// stores when possible so the front door can serve them stale-if-error.
+// Entry is one rendered HTML page. Expired entries are retained by stores when
+// possible so the front door can serve them stale-if-error; purged entries are
+// kept too but never served again.
 type Entry struct {
 	// Status is zero for a 200 page; a cached redirect keeps its 301.
 	Status    int
@@ -38,13 +39,12 @@ func (e Entry) clone() Entry {
 	return out
 }
 
-// Store is the cache-driver interface. It deliberately uses serializable
-// values rather than memory-only internals so a Redis driver can implement the
-// same contract later.
+// Store is the cache-driver interface. It uses serializable values rather than
+// memory-only internals so the Redis driver implements the same contract.
 type Store interface {
 	Get(ctx context.Context, key string) (Entry, bool, error)
-	// Generation is read before a render and stored on its Entry, so Set can
-	// tell a render that raced a purge of one of its tags.
+	// Generation is read before a render and stored on its Entry, so the
+	// store can tell a render that raced a purge of one of its tags.
 	Generation(ctx context.Context) (uint64, error)
 	Set(ctx context.Context, key string, entry Entry) error
 	PurgeTags(ctx context.Context, tags []string) error
@@ -52,15 +52,16 @@ type Store interface {
 	Close() error
 }
 
-// OpenStore selects a cache driver. "redis" is intentionally not implemented
-// yet; the interface above is the seam for it.
-func OpenStore(driver string, maxMB int) (Store, error) {
+// OpenStore selects a cache driver. redisURL is used only by "redis".
+func OpenStore(driver string, maxMB int, redisURL string) (Store, error) {
 	switch driver {
 	case "", "memory":
 		if maxMB <= 0 {
 			maxMB = 256
 		}
 		return NewMemoryStore(int64(maxMB) << 20), nil
+	case "redis":
+		return NewRedisStore(redisURL)
 	case "off":
 		return OffStore{}, nil
 	default:
@@ -101,9 +102,9 @@ type memoryLane struct {
 // render that started earlier is treated as purged.
 const maxPurgedTags = 10000
 
-// MemoryStore is a bounded LRU with a tag index. Purging marks entries stale
-// instead of deleting them, so they remain available for stale-if-error until
-// the byte bound evicts them. Keys with a query string (resized images, public
+// MemoryStore is a bounded LRU with a tag index. Purging marks entries purged
+// and drops them from the tag index; the front door never serves a purged
+// entry, even for stale-if-error, and it stays until the byte bound evicts it. Keys with a query string (resized images, public
 // API queries) get a quarter of the budget, so a flood of distinct queries
 // cannot evict pages and the total stays within maxBytes. Site searches take a
 // quarter of that share as their own lane, shared with search page renders:
