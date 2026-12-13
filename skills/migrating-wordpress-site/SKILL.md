@@ -4,7 +4,7 @@ description: >-
   Move a whole WordPress site to Sill: export WXR and users, scan and import content, port the
   theme, place plugin behavior, and verify content, feeds and old URLs. Use when a task asks to
   migrate, move or import a WordPress site, or to scan a WXR export. Do NOT use for a users-only
-  import (sill-cli), for porting for porting
+  import (sill-cli), for porting
   only a WordPress theme (wordpress-theme-port) or mapping one WordPress plugin
   (wordpress-plugin-port).
 ---
