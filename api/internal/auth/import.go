@@ -113,12 +113,6 @@ func (s *Store) ImportUsersDetailedTx(ctx context.Context, tx pgx.Tx, users []Im
 	return out, nil
 }
 
-// CanImportPasswordHash reports whether encoded is a password hash format
-// Sill's sign-in can check or safely carry until a reset.
-func CanImportPasswordHash(encoded string) bool {
-	return isImportablePasswordHash(encoded)
-}
-
 func isImportablePasswordHash(encoded string) bool {
 	if isPHPassHash(encoded) || isWordPressBcryptHash(encoded) || isBcryptHash(encoded) {
 		return true

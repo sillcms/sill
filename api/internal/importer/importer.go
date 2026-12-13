@@ -102,7 +102,8 @@ type Report struct {
 }
 
 // AccountFollowUp is one imported author an administrator must finish by
-// hand, most often because the export carried no password hash Sill can use.
+// hand. WXR authors never carry passwords, so every new author account needs
+// a password reset before sign-in.
 type AccountFollowUp struct {
 	SourceID string `json:"source_id"`
 	Login    string `json:"login"`

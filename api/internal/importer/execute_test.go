@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,8 +113,8 @@ func TestExecuteWorkerImportsCoreContent(t *testing.T) {
 	if report.EntriesSkipped != 0 {
 		t.Fatalf("entries skipped = %d, want 0 on a clean import", report.EntriesSkipped)
 	}
-	if len(report.AccountFollowUp) != 1 || report.AccountFollowUp[0].Email != "jane@example.com" {
-		t.Fatalf("account follow-up = %+v, want only Jane's missing password hash", report.AccountFollowUp)
+	if len(report.AccountFollowUp) != 2 || report.AccountFollowUp[0].Email != "admin@example.com" || report.AccountFollowUp[1].Email != "jane@example.com" {
+		t.Fatalf("account follow-up = %+v, want both new authors listed for password resets", report.AccountFollowUp)
 	}
 
 	var entryID uuid.UUID
@@ -211,18 +212,15 @@ func TestExecuteWorkerImportsCoreContent(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT password_hash FROM users WHERE email = 'jane@example.com'`).Scan(&janeHash); err != nil {
 		t.Fatalf("read jane hash: %v", err)
 	}
-	if adminHash == nil || *adminHash != "$P$B12345678abcdefghijklmnopqrstuv" {
-		t.Fatalf("admin password hash = %v, want the supported export hash preserved", adminHash)
-	}
-	if janeHash != nil {
-		t.Fatalf("jane password hash = %v, want none", janeHash)
+	if adminHash != nil || janeHash != nil {
+		t.Fatalf("imported password hashes = admin %v jane %v, want neither", adminHash, janeHash)
 	}
 	var janeRole string
 	if err := pool.QueryRow(t.Context(), `SELECT role FROM users WHERE email = 'jane@example.com'`).Scan(&janeRole); err != nil {
 		t.Fatalf("read jane role: %v", err)
 	}
-	if janeRole != "editor" {
-		t.Fatalf("jane role = %q, want editor", janeRole)
+	if janeRole != "contributor" {
+		t.Fatalf("jane role = %q, want contributor", janeRole)
 	}
 
 	var pending bool
@@ -242,6 +240,64 @@ func TestExecuteWorkerImportsCoreContent(t *testing.T) {
 	}
 	if termRows != 4 || targetedTermRows != 4 {
 		t.Fatalf("term map rows/targets = %d/%d, want the scan's 4 category and tag rows targeted in place", termRows, targetedTermRows)
+	}
+}
+
+func TestExecuteWorkerIgnoresWXRAuthorPasswordAndRole(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	wxr := `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/">
+<channel>
+	<title>Imported Site</title>
+	<link>https://wp.example.com</link>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>https://wp.example.com</wp:base_site_url>
+	<wp:author>
+		<wp:author_id>1</wp:author_id>
+		<wp:author_login>claimed-admin</wp:author_login>
+		<wp:author_email>claimed-admin@example.com</wp:author_email>
+		<wp:author_display_name>Claimed Admin</wp:author_display_name>
+		<wp:author_password_hash>$P$B12345678abcdefghijklmnopqrstuv</wp:author_password_hash>
+		<wp:author_role>administrator</wp:author_role>
+	</wp:author>
+</channel>
+</rss>`
+	scan, err := s.CreateWXRScan(t.Context(), userID, "authors.xml", strings.NewReader(wxr), MaxWXRBytes)
+	if err != nil {
+		t.Fatalf("CreateWXRScan: %v", err)
+	}
+	if err := runScanJob(t, pool, driver, scan); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	var role string
+	var hash *string
+	if err := pool.QueryRow(t.Context(), `SELECT role, password_hash FROM users WHERE email = 'claimed-admin@example.com'`).
+		Scan(&role, &hash); err != nil {
+		t.Fatalf("read imported author: %v", err)
+	}
+	if role != "contributor" {
+		t.Fatalf("imported author role = %q, want contributor", role)
+	}
+	if hash != nil {
+		t.Fatalf("imported author password hash = %v, want none", *hash)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.ImportReport == nil || len(got.ImportReport.AccountFollowUp) != 1 ||
+		got.ImportReport.AccountFollowUp[0].Email != "claimed-admin@example.com" {
+		t.Fatalf("account follow-up = %+v, want the imported author listed for a password reset", got.ImportReport)
 	}
 }
 

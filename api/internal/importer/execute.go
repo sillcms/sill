@@ -60,8 +60,6 @@ type importAuthor struct {
 	login    string
 	email    string
 	name     string
-	hash     string
-	role     auth.Role
 }
 
 type importTerm struct {
@@ -324,8 +322,6 @@ func prepareImportUnits(doc wxrImportDocument, lang string) ([]importUnit, *impo
 			login:    flat["author_login"],
 			email:    strings.ToLower(strings.TrimSpace(flat["author_email"])),
 			name:     strings.TrimSpace(flat["author_display_name"]),
-			hash:     authorPasswordHash(flat),
-			role:     wordpressImportRole(flat),
 		}
 		if a.sourceID == "" {
 			a.sourceID = a.login
@@ -578,16 +574,8 @@ func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid
 		followup("the export has no usable email address; create or complete the account by hand")
 		return markImportTargetTx(ctx, tx, runID, sourceRef, obj, nil, "skipped")
 	}
-	hash := a.hash
-	reason := ""
-	if hash == "" {
-		reason = "the export has no usable password hash; reset the password before sign-in"
-	} else if !auth.CanImportPasswordHash(hash) {
-		hash = ""
-		reason = "the export's password hash format is unsupported; reset the password before sign-in"
-	}
 	imported, err := w.auth.ImportUsersDetailedTx(ctx, tx, []auth.ImportUser{{
-		Email: a.email, Name: truncateBytes(a.name, 200), Role: a.role, PasswordHash: hash,
+		Email: a.email, Name: truncateBytes(a.name, 200), Role: auth.RoleContributor,
 	}})
 	if err != nil {
 		return err
@@ -600,10 +588,7 @@ func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid
 		state.report.UsersCreated++
 	}
 	if user.NeedsPasswordReset {
-		if reason == "" {
-			reason = "the exported password cannot be used directly; reset the password before sign-in"
-		}
-		followup(reason)
+		followup("WXR authors never carry passwords; reset the password before sign-in")
 	}
 	return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &user.ID, "user")
 }
@@ -763,40 +748,6 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 	}
 	state.report.EntriesCreated++
 	return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &entry.ID, "entry")
-}
-
-func authorPasswordHash(flat map[string]string) string {
-	for _, key := range []string{"author_password_hash", "author_password", "author_pass", "user_pass", "password_hash"} {
-		if hash := strings.TrimSpace(flat[key]); hash != "" {
-			return hash
-		}
-	}
-	return ""
-}
-
-func wordpressImportRole(flat map[string]string) auth.Role {
-	raw := flat["author_role"] + "," + flat["author_roles"] + "," + flat["role"]
-	best := auth.RoleAuthor
-	bestRank := 0
-	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
-	}) {
-		role, rank := auth.RoleAuthor, 0
-		switch strings.ToLower(strings.TrimSpace(part)) {
-		case "administrator":
-			role, rank = auth.RoleAdministrator, 4
-		case "editor":
-			role, rank = auth.RoleEditor, 3
-		case "author":
-			role, rank = auth.RoleAuthor, 2
-		case "contributor":
-			role, rank = auth.RoleContributor, 1
-		}
-		if rank > bestRank {
-			best, bestRank = role, rank
-		}
-	}
-	return best
 }
 
 var importSlugSep = regexp.MustCompile(`[^a-z0-9]+`)
