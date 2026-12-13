@@ -163,9 +163,12 @@ func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	if len(tags) == 0 {
 		return nil
 	}
+	// prunePurgeGenerationsBatch locks candidates in tag order; keep upserts in
+	// the same order so neither writer waits on rows in reverse order.
 	if _, err := tx.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = generation + 1 WHERE id = true RETURNING generation)
 		INSERT INTO purge_generations (tag, generation)
 		SELECT tags.tag, tick.generation FROM unnest($1::text[]) AS tags(tag), tick
+		ORDER BY tags.tag
 		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, tags); err != nil {
 		return err
 	}
