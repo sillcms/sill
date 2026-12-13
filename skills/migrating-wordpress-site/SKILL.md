@@ -28,12 +28,12 @@ The WXR importer is built in slices. At the time this skill was written, only th
 | Slice | Status to check |
 | --- | --- |
 | WXR scan, run checkpoints and WordPress-ID map | Shipped with [#468](https://github.com/sillcms/sill/issues/468) |
-| Posts, pages, authors, categories and tags | Not merged; check [#469](https://github.com/sillcms/sill/issues/469) |
+| Posts, pages, authors, categories and tags | Shipped with [#469](https://github.com/sillcms/sill/issues/469) |
 | Media fetching and attachment relationships | Not merged; check [#470](https://github.com/sillcms/sill/issues/470) |
 | Navigation menus | Not merged; check [#471](https://github.com/sillcms/sill/issues/471) |
 | Permalink preservation and 301 redirects | Not merged; check [#472](https://github.com/sillcms/sill/issues/472) |
 
-A pull request that lands any of #469, #470, #471 or #472 updates its row and its step in this skill in the same pull request.
+A pull request that lands any of #470, #471 or #472 updates its row and its step in this skill in the same pull request.
 
 Set these shell variables for the examples: `CMS_API` is the admin API origin (for local development, `http://localhost:8795`), `SITE_ORIGIN` is the public front-door origin (for local development, `http://localhost:8080`), `WXR_FILE` is the path to the WXR export, `WP_USERS_FILE` is the path to the users export, and `RUN_ID` is the import run id returned by the upload. Use an administrator token with the `imports:manage` capability in `SILL_TOKEN`.
 
@@ -120,15 +120,15 @@ Use the report to decide whether the site is inside the proof-of-concept importe
 
 ## 4. Run the import
 
-Check #469 through #472 before relying on this step, for example:
+Check #470 through #472 before relying on this step, for example:
 
 ```sh
-for issue in 469 470 471 472; do
+for issue in 470 471 472; do
   gh issue view "$issue" --repo sillcms/sill --json number,state,title
 done
 ```
 
-If #469 is still open, stop here and report that execution of the WXR import has not merged. If #470, #471 or #472 is open, its part of the migration is unavailable: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping. Use only behavior documented by the merged slices, and treat the migration as incomplete until every part the site needs has landed.
+If #470, #471 or #472 is open, its part of the migration is unavailable: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping. Use only behavior documented by the merged slices, and treat the migration as incomplete until every part the site needs has landed.
 
 For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` and [docs/reference/api.md](../../docs/reference/api.md); do not guess a route from the scan route's shape. Before writing, record the adjusted entry, term, media and menu counts that [Verify the migration](#7-verify-the-migration) uses as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
 
@@ -138,7 +138,17 @@ For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` a
 
 `WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
 
-Then start the import with that documented command or endpoint; use the scan's `RUN_ID` when the implementation asks for a run. Follow its status endpoint or run resource until it finishes, and use its documented retry route after a partial failure. Compare any per-item errors with the scan report before treating the import as complete.
+Then start the content import from the finished scan. It imports authors, categories, tags, posts and pages, and answers `202` with a new import run:
+
+```sh
+curl -sS -X POST \
+  -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID/import"
+```
+
+Save that run's `data.id` as `IMPORT_RUN_ID`; starting the import again for the same scan returns the same run. Poll `GET /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID` until `data.status` is `succeeded` or `failed`. After a failure, `POST /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID/retry` resumes from the checkpoint without duplicating imported objects.
+
+WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site. For the other slices, use the command or endpoint their documentation names. Compare any per-item errors with the scan report before treating the import as complete.
 
 ## 5. Port the theme
 
