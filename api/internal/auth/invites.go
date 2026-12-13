@@ -235,20 +235,28 @@ func (s *Store) CreateInvite(ctx context.Context, inviter uuid.UUID, in InviteIn
 	return inv, InviteLink(s.AdminURL, token), nil
 }
 
-// ListInvites returns invites newest first, how many there are in all, and
-// the tab counts: active users and pending invites.
-func (s *Store) ListInvites(ctx context.Context, limit, offset int) ([]Invite, int64, InviteCounts, error) {
+// ListInvites returns invites of status newest first (every invite when status
+// is empty), how many match in all, and the tab counts: active users and
+// pending invites. Any other non-empty status is a ValidationError.
+func (s *Store) ListInvites(ctx context.Context, limit, offset int, status string) ([]Invite, int64, InviteCounts, error) {
+	switch status {
+	case "", InvitePending, "expired", "used", "revoked":
+	default:
+		return nil, 0, InviteCounts{}, ValidationError{Msg: "status must be pending, expired, used or revoked", Field: "status"}
+	}
+	const statusFilter = `($1 = '' OR ` + inviteStatusSQL + ` = $1)`
 	var total int64
 	var counts InviteCounts
 	if err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM user_invites),
+		(SELECT count(*) FROM user_invites i WHERE `+statusFilter+`),
 		(SELECT count(*) FROM users WHERE deactivated_at IS NULL),
-		(SELECT count(*) FROM user_invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now())`).
+		(SELECT count(*) FROM user_invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now())`, status).
 		Scan(&total, &counts.People, &counts.Invites); err != nil {
 		return nil, 0, InviteCounts{}, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+inviteCols+inviteFrom+`
-		ORDER BY i.created_at DESC, i.id LIMIT $1 OFFSET $2`, limit, offset)
+		WHERE `+statusFilter+`
+		ORDER BY i.created_at DESC, i.id LIMIT $2 OFFSET $3`, status, limit, offset)
 	if err != nil {
 		return nil, 0, InviteCounts{}, err
 	}

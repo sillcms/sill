@@ -3,7 +3,8 @@ import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 
 // version arrives with the autosave API (#22); until then it is absent.
-export type Entry = components['schemas']['Entry'] & { version?: number };
+// terms_version arrives with Require approval (#364).
+export type Entry = components['schemas']['Entry'] & { version?: number; terms_version?: number };
 export type EntryInput = components['schemas']['EntryInput'];
 export type EntryStatus = Entry['status'];
 export type Revision = components['schemas']['Revision'];
@@ -48,6 +49,7 @@ export const entryKeys = {
   revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
   revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
   group: (group: string) => [...entryKeys.all, 'group', group] as const,
+  threads: (id: string) => [...entryKeys.detail(id), 'threads'] as const,
 };
 
 export function entryListParams(f: EntryListFilters): URLSearchParams {

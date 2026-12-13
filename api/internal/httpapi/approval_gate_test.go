@@ -86,7 +86,8 @@ func (f gateFixture) editorCount(t *testing.T, id uuid.UUID) int {
 }
 
 // requireApproval sets the site setting, and turns it off again when the test
-// ends: the package's tests share one database.
+// ends: the package's tests share one database. It sends the administrator's
+// session, since only a session may turn the setting off.
 func (f gateFixture) requireApproval(t *testing.T, on bool) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -94,7 +95,7 @@ func (f gateFixture) requireApproval(t *testing.T, on bool) {
 			t.Error(err)
 		}
 	})
-	status, raw := apiRequest(t, f.app, http.MethodPut, "/api/v1/admin/settings", f.admin, map[string]any{"require_approval": on})
+	status, raw := f.sessionCall(t, http.MethodPut, "/api/v1/admin/settings", f.admin, map[string]any{"require_approval": on}, nil)
 	if status != http.StatusOK || !strings.Contains(string(raw), `"require_approval":`+strconv.FormatBool(on)) {
 		t.Fatalf("set require_approval %v: %d %s", on, status, raw)
 	}
@@ -740,4 +741,98 @@ func TestCanDecideReviewFollowsApprovalGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Acceptance checks 1 to 7 of https://github.com/sillcms/sill/issues/430:
+// only a browser session turns Require approval off; a token may turn it on.
+func TestRequireApprovalOffNeedsSession(t *testing.T) {
+	f := newGateFixture(t)
+	const path = "/api/v1/admin/settings"
+	stored := func(t *testing.T) map[string]any {
+		t.Helper()
+		status, raw := apiRequest(t, f.app, http.MethodGet, path, f.admin, nil)
+		if status != http.StatusOK {
+			t.Fatalf("get settings: %d %s", status, raw)
+		}
+		return decodeData[map[string]any](t, raw)
+	}
+	wantStored := func(t *testing.T, key string, want bool) {
+		t.Helper()
+		if got := stored(t)[key]; got != want {
+			t.Fatalf("%s = %v, want %v", key, got, want)
+		}
+	}
+	tokenPut := func(t *testing.T, body map[string]any) (int, []byte) {
+		t.Helper()
+		return apiRequest(t, f.app, http.MethodPut, path, f.admin, body)
+	}
+	f.requireApproval(t, true)
+
+	// Check 1.
+	if status, raw := tokenPut(t, map[string]any{"require_approval": false}); status != http.StatusForbidden {
+		t.Fatalf("token turns it off: %d %s, want 403", status, raw)
+	}
+	wantStored(t, "require_approval", true)
+
+	// Check 2: nothing in the refused request is saved.
+	if status, raw := f.sessionCall(t, http.MethodPut, path, f.admin, map[string]any{"require_approval": true, "scheduled_publishing": true}, nil); status != http.StatusOK {
+		t.Fatalf("session turns scheduled publishing on: %d %s", status, raw)
+	}
+	if status, raw := tokenPut(t, map[string]any{"require_approval": false, "scheduled_publishing": false}); status != http.StatusForbidden {
+		t.Fatalf("token turns it off with another change: %d %s, want 403", status, raw)
+	}
+	wantStored(t, "scheduled_publishing", true)
+	wantStored(t, "require_approval", true)
+
+	// Check 4: a session cookie sent with an Authorization header is not a
+	// browser session.
+	bearer := http.Header{"Authorization": {"Bearer " + f.admin}}
+	if status, raw := f.sessionCall(t, http.MethodPut, path, f.admin, map[string]any{"require_approval": false}, bearer); status != http.StatusForbidden {
+		t.Fatalf("session plus token turns it off: %d %s, want 403", status, raw)
+	}
+	wantStored(t, "require_approval", true)
+	basic := http.Header{"Authorization": {"Basic x"}}
+	if status, raw := f.sessionCall(t, http.MethodPut, path, f.admin, map[string]any{"require_approval": false}, basic); status != http.StatusForbidden {
+		t.Fatalf("session plus Basic header turns it off: %d %s, want 403", status, raw)
+	}
+	wantStored(t, "require_approval", true)
+
+	// Check 6: a token's save that omits the setting or repeats it is
+	// unaffected. PUT rejects the read-only fields GET returns, so the
+	// round trip leaves them out.
+	readBack := func(t *testing.T) map[string]any {
+		t.Helper()
+		data := stored(t)
+		delete(data, "default_language")
+		delete(data, "effective_render_mode")
+		return data
+	}
+	data := readBack(t)
+	delete(data, "require_approval")
+	if status, raw := tokenPut(t, data); status != http.StatusOK {
+		t.Fatalf("token saves without require_approval: %d %s", status, raw)
+	}
+	data = readBack(t)
+	if status, raw := tokenPut(t, data); status != http.StatusOK {
+		t.Fatalf("token saves require_approval true: %d %s", status, raw)
+	}
+	wantStored(t, "require_approval", true)
+
+	// Check 3.
+	if status, raw := f.sessionCall(t, http.MethodPut, path, f.admin, map[string]any{"require_approval": false}, nil); status != http.StatusOK {
+		t.Fatalf("session turns it off: %d %s", status, raw)
+	}
+	wantStored(t, "require_approval", false)
+
+	// Check 7.
+	if status, raw := tokenPut(t, map[string]any{"require_approval": false}); status != http.StatusOK {
+		t.Fatalf("token keeps it off: %d %s", status, raw)
+	}
+	wantStored(t, "require_approval", false)
+
+	// Check 5.
+	if status, raw := tokenPut(t, map[string]any{"require_approval": true}); status != http.StatusOK {
+		t.Fatalf("token turns it on: %d %s", status, raw)
+	}
+	wantStored(t, "require_approval", true)
 }

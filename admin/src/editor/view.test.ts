@@ -12,6 +12,7 @@ import {
   notSavedText,
   primaryAction,
   publishDateText,
+  reviewBadge,
   saveStateText,
   searchPath,
   seoCount,
@@ -136,4 +137,13 @@ describe('canPickTags', () => {
     expect(canPickTags('author')).toBe(false);
     expect(canPickTags('contributor')).toBe(false);
   });
+});
+
+test('reviewBadge names each open or decided review state and shows none for a draft', () => {
+  expect(reviewBadge('in_review')?.label).toBe('In review');
+  expect(reviewBadge('changes_requested')?.label).toBe('Changes requested');
+  expect(reviewBadge('approved')?.label).toBe('Approved');
+  expect(reviewBadge('approval_outdated')?.label).toBe('Approval out of date');
+  expect(reviewBadge('draft')).toBeNull();
+  expect(reviewBadge(undefined)).toBeNull();
 });

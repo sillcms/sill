@@ -41,7 +41,7 @@ func registerInviteRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, total, counts, err := d.Auth.ListInvites(c.Context(), limit, offset)
+		list, total, counts, err := d.Auth.ListInvites(c.Context(), limit, offset, c.Query("status"))
 		if err != nil {
 			return err
 		}

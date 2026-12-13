@@ -48,6 +48,13 @@ describe("brief.sh renders", () => {
     expect(r.out).not.toContain("not a check");
   });
 
+  test("acceptance checks under an Acceptance criteria heading", () => {
+    const r = run({ "issue-body": "## Acceptance criteria\n1. The widget shows.\n\n## Notes\nnot a check\n" }, ...build);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Acceptance checks:\n1. The widget shows.\n\n## Steps");
+    expect(r.out).not.toContain("not a check");
+  });
+
   test("a merge request with the pull request's head, and stated skips", () => {
     const r = run({}, ...merge);
     expect(r.code).toBe(0);
@@ -78,6 +85,13 @@ describe("brief.sh refuses", () => {
     expect(empty.code).toBe(1);
     expect(empty.err).toContain("{{GOAL}} is empty");
     expect(empty.out).toBe("");
+  });
+
+  test("an issue with no acceptance heading", () => {
+    const r = run({ "issue-body": "## Checks\n1. The widget shows.\n" }, ...build);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("{{ACCEPTANCE_CHECKS}} is empty; give a value, or skip: <reason>");
+    expect(r.out).toBe("");
   });
 
   test("a #N other than the issue, the pull request or an allowed reference", () => {

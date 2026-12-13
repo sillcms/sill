@@ -64,6 +64,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * First-run setup checklist
+         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         */
+        get: operations["getSetupChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/setup/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide the setup checklist for the site
+         * @description Sets dismissed for every user and returns the checklist. Dismissing again keeps the first time. Requires settings:manage (administrators).
+         */
+        post: operations["dismissSetupChecklist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource": {
         parameters: {
             query?: never;
@@ -146,11 +186,51 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent publish history */
+        /** Deploy history, newest first */
         get: operations["listDeploys"];
         put?: never;
         /** Publish the site now */
         post: operations["triggerDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run visitors see
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         */
+        get: operations["getLiveDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One deploy run
+         * @description A non-numeric or unknown id is a 404.
+         */
+        get: operations["getDeploy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1494,7 +1574,7 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
         post?: never;
@@ -1751,7 +1831,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a backup over the site
-         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators).
+         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators) and a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 before the body is read and no restore starts.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -2944,6 +3024,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SetupChecklist: {
+            items: {
+                /** @enum {string} */
+                key: "site_address" | "languages" | "two_step" | "invite" | "analytics" | "first_post";
+                done: boolean;
+                /** @description Admin path of the screen that does the step, such as /entries, or null while no admin screen does it yet. */
+                link: string | null;
+            }[];
+            complete: boolean;
+            dismissed: boolean;
+        };
         HealthCheck: {
             /** @enum {string} */
             key: "database" | "cache" | "jobs" | "sitemap";
@@ -3241,6 +3332,16 @@ export interface components {
             published_at?: string;
             /** Format: date-time */
             publish_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry went into the trash. Absent outside the trash.
+             */
+            trashed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry is deleted for good: trashed_at plus 30 days. Absent outside the trash.
+             */
+            purge_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3337,7 +3438,7 @@ export interface components {
              * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
              */
             review_submitted_by?: string;
-            /** @description Admin entry detail only: whether the signed-in user may approve the entry or request changes now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live; approving also needs expected_version and expected_terms_version to match the entry. */
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry. */
             can_decide_review?: boolean;
             /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
             can_withdraw_review?: boolean;
@@ -4028,15 +4129,35 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
             id: number;
-            status: string;
-            detail: string;
+            /**
+             * @description unknown marks runs recorded before kinds were.
+             * @enum {string}
+             */
+            kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
-            finished_at?: string;
+            finished_at: string | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+            /** @description Pages the static build wrote; null while running, after a failed build, or when no static build ran. */
+            pages_total: number | null;
+            /** @description Pages the static build finished, also on failure; null when no static build ran. */
+            pages_done: number | null;
+            /** @description The page path the failed build was rendering, or empty. */
+            failed_page: string;
+            /** @description Empty unless the run failed. */
+            failure_reason: string;
+        };
+        DeployLiveState: {
+            live: components["schemas"]["Deploy"] | null;
+            latest_failed: components["schemas"]["Deploy"] | null;
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
@@ -5015,6 +5136,56 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    dismissSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed; the caller's checklist */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOAuthProtectedResourceMetadata: {
         parameters: {
             query?: never;
@@ -5210,7 +5381,11 @@ export interface operations {
     };
     listDeploys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5228,6 +5403,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
@@ -5256,6 +5432,59 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLiveDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployLiveState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Deploy"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -9528,6 +9757,8 @@ export interface operations {
     listInvites: {
         parameters: {
             query?: {
+                /** @description Lists only invites in this state; omit for every invite */
+                status?: "pending" | "expired" | "used" | "revoked";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -9555,6 +9786,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
