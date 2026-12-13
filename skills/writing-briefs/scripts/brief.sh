@@ -46,8 +46,9 @@ state=$(gh issue view "$issue" --json state --jq .state)
 [ "$state" = OPEN ] || refuse "issue #$issue is $state"
 keys=(ISSUE ISSUE_TITLE ACCEPTANCE_CHECKS RENDERED_AT)
 vals=("$issue" "$(gh issue view "$issue" --json title --jq .title)")
-# The acceptance checks are the lines under the issue's "## Acceptance checks" heading, up to the next heading.
-vals+=("$(gh issue view "$issue" --json body --jq .body | tr -d '\r' | awk '/^## /{f=0} f; /^## Acceptance checks/{f=1}' | sed '/./,$!d')")
+# The acceptance checks are the lines under the issue's "## Acceptance checks" or "## Acceptance criteria"
+# heading, up to the next heading.
+vals+=("$(gh issue view "$issue" --json body --jq .body | tr -d '\r' | awk '/^## /{f=0} f; /^## Acceptance (checks|criteria)/{f=1}' | sed '/./,$!d')")
 vals+=("$(date -u +%Y-%m-%dT%H:%MZ)")
 
 if [ -n "$pr" ]; then
