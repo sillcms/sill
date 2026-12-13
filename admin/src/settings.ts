@@ -1,0 +1,139 @@
+import { queryOptions } from '@tanstack/react-query';
+import { z } from 'zod';
+import type { components } from '../../web/src/lib/api/admin-schema';
+import { api } from './api';
+
+export type SiteSettings = components['schemas']['SiteSettings'];
+export type SiteSettingsInput = components['schemas']['SiteSettingsInput'];
+type SeoTypeTemplates = components['schemas']['SeoTypeTemplates'];
+
+export const settingsQuery = queryOptions({
+  queryKey: ['settings'],
+  queryFn: async ({ signal }) => (await api<{ data: SiteSettings }>('/settings', { signal })).data,
+  staleTime: 5 * 60_000,
+  // Only roles with settings.manage may read it; the others fall back to the
+  // languages seen on entries.
+  retry: false,
+});
+
+export function saveSettings(input: SiteSettingsInput) {
+  return api<{ data: SiteSettings }>('/settings', { method: 'PUT', body: JSON.stringify(input) }).then((r) => r.data);
+}
+
+const uuidOrEmpty = z.string().uuid('Choose an entry from the list.').or(z.literal(''));
+const seoTypeSchema = z.object({
+  title: z.string().max(500, 'Use at most 500 characters.'),
+  description: z.string().max(500, 'Use at most 500 characters.'),
+  noindex: z.boolean(),
+});
+
+export const SettingsFormSchema = z.object({
+  site_url: z.string().trim().max(2048, 'Use at most 2048 characters.'),
+  default_share_image_id: uuidOrEmpty,
+  google_site_verification: z
+    .string()
+    .trim()
+    .regex(/^([A-Za-z0-9_-]{20,100})?$/, 'Use the content value of the Google meta tag.'),
+  bing_site_verification: z
+    .string()
+    .trim()
+    .regex(/^([0-9A-Fa-f]{32})?$/, 'Use the 32-character msvalidate.01 value.'),
+  timezone: z.string().trim().max(64, 'Use at most 64 characters.'),
+  robots_txt: z.string().max(10000, 'Use at most 10000 characters.'),
+  scheduled_publishing: z.boolean(),
+  maintenance_mode: z.boolean(),
+  require_approval: z.boolean(),
+  render_mode: z.enum(['follow', 'live', 'static']),
+  language_fallback: z.object({
+    post: z.enum(['hide', 'default']),
+    page: z.enum(['hide', 'default']),
+  }),
+  languages: z.record(
+    z.string(),
+    z.object({
+      site_name: z.string().trim().max(200, 'Use at most 200 characters.'),
+      tagline: z.string().trim().max(300, 'Use at most 300 characters.'),
+      description: z.string().trim().max(300, 'Use at most 300 characters.'),
+      home_entry_id: uuidOrEmpty,
+    }),
+  ),
+  seo_templates: z.object({
+    title: z.string().max(500, 'Use at most 500 characters.'),
+    description: z.string().max(500, 'Use at most 500 characters.'),
+    category: seoTypeSchema,
+    tag: seoTypeSchema,
+    post: seoTypeSchema,
+    page: seoTypeSchema,
+  }),
+});
+export type SettingsFormValues = z.infer<typeof SettingsFormSchema>;
+
+function seoTypeValues(t: SeoTypeTemplates | undefined): SettingsFormValues['seo_templates']['post'] {
+  return { title: t?.title ?? '', description: t?.description ?? '', noindex: t?.noindex ?? false };
+}
+
+// The form edits every active language and keeps values stored for a language
+// that is no longer active, since the API replaces the whole map.
+export function settingsFormValues(settings: SiteSettings, activeLanguages: readonly string[]): SettingsFormValues {
+  const codes = [...new Set([...activeLanguages, ...Object.keys(settings.languages)])];
+  const languages: SettingsFormValues['languages'] = {};
+  for (const code of codes) {
+    const stored = settings.languages[code];
+    languages[code] = {
+      site_name: stored?.site_name ?? '',
+      tagline: stored?.tagline ?? '',
+      description: stored?.description ?? '',
+      home_entry_id: stored?.home_entry_id ?? '',
+    };
+  }
+  return {
+    site_url: settings.site_url,
+    default_share_image_id: settings.default_share_image_id ?? '',
+    google_site_verification: settings.google_site_verification,
+    bing_site_verification: settings.bing_site_verification,
+    timezone: settings.timezone,
+    robots_txt: settings.robots_txt,
+    scheduled_publishing: settings.scheduled_publishing,
+    maintenance_mode: settings.maintenance_mode,
+    require_approval: settings.require_approval,
+    render_mode: settings.render_mode ?? 'follow',
+    language_fallback: { post: settings.language_fallback.post, page: settings.language_fallback.page },
+    languages,
+    seo_templates: {
+      title: settings.seo_templates.title ?? '',
+      description: settings.seo_templates.description ?? '',
+      category: seoTypeValues(settings.seo_templates.category),
+      tag: seoTypeValues(settings.seo_templates.tag),
+      post: seoTypeValues(settings.seo_templates.post),
+      page: seoTypeValues(settings.seo_templates.page),
+    },
+  };
+}
+
+export function settingsInput(values: SettingsFormValues, updatedAt: string | undefined): SiteSettingsInput {
+  const languages: NonNullable<SiteSettingsInput['languages']> = {};
+  for (const [code, language] of Object.entries(values.languages)) {
+    languages[code] = {
+      site_name: language.site_name,
+      tagline: language.tagline,
+      description: language.description,
+      home_entry_id: language.home_entry_id || null,
+    };
+  }
+  return {
+    updated_at: updatedAt ?? null,
+    default_share_image_id: values.default_share_image_id || null,
+    google_site_verification: values.google_site_verification,
+    bing_site_verification: values.bing_site_verification,
+    timezone: values.timezone,
+    site_url: values.site_url,
+    maintenance_mode: values.maintenance_mode,
+    robots_txt: values.robots_txt,
+    scheduled_publishing: values.scheduled_publishing,
+    require_approval: values.require_approval,
+    render_mode: values.render_mode === 'follow' ? null : values.render_mode,
+    language_fallback: values.language_fallback,
+    languages,
+    seo_templates: values.seo_templates,
+  };
+}

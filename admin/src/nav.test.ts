@@ -27,9 +27,11 @@ describe('navGroups', () => {
   });
 
   test('only an administrator sees language, security and cache settings', () => {
+    expect(ids('administrator')).toContain('settings');
     expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
     expect(ids('administrator')).toContain('cache');
+    expect(ids('editor')).not.toContain('settings');
     expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
     expect(ids('editor')).not.toContain('cache');
@@ -83,6 +85,11 @@ describe('activeItem', () => {
     expect(activeItem(groups, '/menus/abc', undefined)?.id).toBe('menus');
     expect(activeItem(groups, '/menusx', undefined)).toBeUndefined();
   });
+
+  test('the nested languages screen activates Languages rather than Settings', () => {
+    expect(activeItem(groups, '/settings', undefined)?.id).toBe('settings');
+    expect(activeItem(groups, '/settings/languages', undefined)?.id).toBe('languages');
+  });
 });
 
 describe('crumbs', () => {
@@ -93,6 +100,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/', undefined)).toEqual([{ label: 'Home' }]);
     expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
+    expect(crumbs(navGroups('editor', counts), '/settings', undefined)).toEqual([{ label: 'Settings' }]);
   });
 
   test('a detail page links back to its section', () => {

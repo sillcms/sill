@@ -9,11 +9,11 @@ import {
   restoreRevision,
   revisionQuery,
   revisionsQuery,
-  settingsQuery,
   translationsQuery,
 } from '../entries';
 import { formatDateTime } from '../format';
 import { languageList, languagesQuery } from '../languages';
+import { settingsQuery } from '../settings';
 import { invalidateEntryWrites, siteQuery } from '../nav';
 import type { PTObject } from '../pt/convert';
 import { bodyLines, diffLines } from '../pt/diff';

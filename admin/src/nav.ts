@@ -8,7 +8,20 @@ export type ShellCounts = components['schemas']['AdminShellCounts'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 export type AdminSite = components['schemas']['AdminSite'];
 
-export type NavIcon = 'home' | 'page' | 'post' | 'image' | 'menu' | 'tag' | 'redirect' | 'lang' | 'users' | 'key' | 'shield' | 'refresh';
+export type NavIcon =
+  | 'home'
+  | 'page'
+  | 'post'
+  | 'image'
+  | 'menu'
+  | 'tag'
+  | 'redirect'
+  | 'lang'
+  | 'users'
+  | 'key'
+  | 'shield'
+  | 'refresh'
+  | 'settings';
 
 export type NavItem = {
   id: string;
@@ -26,6 +39,7 @@ export type NavItem = {
     | '/tokens'
     | '/security'
     | '/cache'
+    | '/settings'
     | '/settings/languages';
   type?: 'page' | 'post';
   count?: number | undefined;
@@ -57,6 +71,7 @@ export function navGroups(role: string, counts: ShellCounts | undefined): NavGro
     {
       label: 'Settings',
       items: [
+        { id: 'settings', label: 'Settings', icon: 'settings', to: '/settings', show: can(role, 'settings:manage') },
         { id: 'languages', label: 'Languages', icon: 'lang', to: '/settings/languages', show: can(role, 'settings:manage') },
         { id: 'users', label: 'Users', icon: 'users', to: '/users', show: can(role, 'users:manage') },
         { id: 'tokens', label: 'API tokens', icon: 'key', to: '/tokens' },
@@ -76,8 +91,12 @@ function under(pathname: string, to: string): boolean {
 
 // The item for the current page: Pages and Posts share /entries and differ by ?type=.
 export function activeItem(groups: readonly NavGroup[], pathname: string, type: unknown): NavItem | undefined {
-  const items = groups.flatMap((g) => g.items);
-  return items.find((i) => under(pathname, i.to) && (i.type === undefined || i.type === type));
+  let best: NavItem | undefined;
+  for (const item of groups.flatMap((g) => g.items)) {
+    if (!under(pathname, item.to) || (item.type !== undefined && item.type !== type)) continue;
+    if (!best || item.to.length > best.to.length) best = item;
+  }
+  return best;
 }
 
 const PATH_LABELS: Record<string, string> = {
@@ -95,6 +114,7 @@ const SECTION_LABELS: Record<string, string> = {
   tokens: 'API tokens',
   security: 'Security',
   cache: 'Cache',
+  settings: 'Settings',
 };
 
 export type Crumb = { label: string; to?: string };

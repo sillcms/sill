@@ -353,3 +353,20 @@
     color: var(--ink);
   }
 }
+
+/* Site settings */
+
+.st-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding-block-start: var(--sp-12);
+  border-block-start: 1px solid var(--line2);
+}
+
+.st-h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--ink);
+}

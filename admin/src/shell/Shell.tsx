@@ -20,6 +20,7 @@ import {
   Newspaper,
   PanelLeft,
   RotateCw,
+  Settings,
   ShieldCheck,
   Tag,
   Users,
@@ -66,6 +67,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   key: KeyRound,
   shield: ShieldCheck,
   refresh: RotateCw,
+  settings: Settings,
 };
 
 const PHONE = '(max-width: 767px)';

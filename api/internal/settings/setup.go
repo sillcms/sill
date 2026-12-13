@@ -41,7 +41,7 @@ func (s *Store) Setup(ctx context.Context, user uuid.UUID) (Setup, error) {
 		return Setup{}, err
 	}
 	out := Setup{Dismissed: dismissed, Items: []SetupItem{
-		{Key: "site_address", Done: siteAddress},
+		{Key: "site_address", Done: siteAddress, Link: new("/settings")},
 		{Key: "languages", Done: languages || dismissed, Link: new("/settings/languages")},
 		{Key: "two_step", Done: twoStep},
 		{Key: "invite", Done: invite, Link: new("/users?tab=invites")},
