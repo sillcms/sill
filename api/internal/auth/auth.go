@@ -69,6 +69,7 @@ const (
 	CapIntegrationsRead  Capability = "integrations:read"
 	CapBackupsManage     Capability = "backups:manage"
 	CapExportsManage     Capability = "exports:manage"
+	CapImportsManage     Capability = "imports:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
@@ -140,6 +141,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapIntegrationsRead,
 		CapBackupsManage,
 		CapExportsManage,
+		CapImportsManage,
 	),
 }
 
