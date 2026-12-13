@@ -1944,6 +1944,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/imports/wordpress/wxr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a WordPress export and start a scan
+         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
+         */
+        post: operations["startWordPressScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/imports/wordpress/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One WordPress import run with its status, report and checkpoint */
+        get: operations["getWordPressImportRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a stopped scan from its checkpoint
+         * @description Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.
+         */
+        post: operations["retryWordPressImportRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/terms": {
         parameters: {
             query?: never;
@@ -3196,6 +3253,78 @@ export interface components {
             expires_at: string | null;
             /** @description Succeeded and not yet expired */
             downloadable: boolean;
+        };
+        ImportRun: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            mode: "scan" | "import";
+            /** @enum {string} */
+            source: "wxr";
+            /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
+            source_ref: string;
+            filename: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description Lowercase hex SHA-256 of the uploaded file */
+            sha256: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "scanned" | "succeeded" | "failed";
+            /** @description Scan counts; present once the scan has finished */
+            report?: {
+                /** @description Posts in every status except auto-draft and trash; revisions excluded */
+                posts: number;
+                pages: number;
+                categories: number;
+                tags: number;
+                authors: number;
+                /** @description Attachments carrying a file URL */
+                media: number;
+                /** @description Navigation menus (nav_menu terms) */
+                menus: number;
+                comments: number;
+                /** @description Custom post types and their object counts; none of them have a Sill target yet */
+                unsupported_post_types: {
+                    [key: string]: number;
+                };
+                /** @description Posts, pages and custom objects whose body or metadata uses a page builder Sill does not convert */
+                unsupported_content: number;
+                /** @description The first 100 objects using unsupported page-builder markup */
+                unsupported: {
+                    post_id: string;
+                    type: string;
+                    title: string;
+                    builders: ("Elementor" | "Divi" | "WPBakery")[];
+                    reason: string;
+                }[];
+                /** @description Builders detected anywhere in the export */
+                page_builders: ("Elementor" | "Divi" | "WPBakery")[];
+                permalinks: {
+                    /** @description Published posts and pages whose source permalink path is exactly the path Sill serves them at */
+                    kept: number;
+                    /** @description Published posts and pages whose source path differs, so keeping their address needs a redirect */
+                    need_redirect: number;
+                };
+            };
+            /** @description Why the last attempt failed; empty when none did */
+            error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** @description Resumable scan position; absent before the first checkpoint write */
+            checkpoint?: {
+                phase: string;
+                /** Format: int64 */
+                offset_bytes: number;
+                elements_done: number;
+                /** Format: date-time */
+                updated_at: string;
+            };
         };
         Backup: {
             /** Format: uuid */
@@ -9307,6 +9436,106 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startWordPressScan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description WordPress eXtended RSS (WXR) export file
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["TooLarge"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getWordPressImportRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    retryWordPressImportRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };

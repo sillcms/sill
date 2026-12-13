@@ -1,0 +1,390 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0"
+	xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:wp="http://wordpress.org/export/1.2/"
+>
+<channel>
+	<title>Example Site</title>
+	<link>https://wp.example.com</link>
+	<description>Just another WordPress site</description>
+	<pubDate>Mon, 01 Jan 2024 00:00:00 +0000</pubDate>
+	<language>en-US</language>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>https://wp.example.com</wp:base_site_url>
+	<wp:base_blog_url>https://wp.example.com</wp:base_blog_url>
+
+	<wp:author>
+		<wp:author_id>1</wp:author_id>
+		<wp:author_login>admin</wp:author_login>
+		<wp:author_email>admin@example.com</wp:author_email>
+		<wp:author_display_name>Admin User</wp:author_display_name>
+		<wp:author_first_name>Admin</wp:author_first_name>
+		<wp:author_last_name>User</wp:author_last_name>
+	</wp:author>
+	<wp:author>
+		<wp:author_id>2</wp:author_id>
+		<wp:author_login>editorjane</wp:author_login>
+		<wp:author_email>jane@example.com</wp:author_email>
+		<wp:author_display_name>Jane Editor</wp:author_display_name>
+		<wp:author_first_name>Jane</wp:author_first_name>
+		<wp:author_last_name>Editor</wp:author_last_name>
+	</wp:author>
+
+	<wp:category>
+		<wp:term_id>11</wp:term_id>
+		<wp:category_nicename>news</wp:category_nicename>
+		<wp:category_parent></wp:category_parent>
+		<wp:cat_name>News</wp:cat_name>
+	</wp:category>
+	<wp:category>
+		<wp:term_id>12</wp:term_id>
+		<wp:category_nicename>updates</wp:category_nicename>
+		<wp:category_parent>news</wp:category_parent>
+		<wp:cat_name>Updates</wp:cat_name>
+	</wp:category>
+	<wp:tag>
+		<wp:term_id>21</wp:term_id>
+		<wp:tag_slug>release</wp:tag_slug>
+		<wp:tag_name>Release</wp:tag_name>
+	</wp:tag>
+	<wp:tag>
+		<wp:term_id>22</wp:term_id>
+		<wp:tag_slug>featured</wp:tag_slug>
+		<wp:tag_name>Featured</wp:tag_name>
+	</wp:tag>
+	<wp:term>
+		<wp:term_id>31</wp:term_id>
+		<wp:term_taxonomy>nav_menu</wp:term_taxonomy>
+		<wp:term_slug>main-menu</wp:term_slug>
+		<wp:term_name>Main Menu</wp:term_name>
+	</wp:term>
+
+	<item>
+		<title>Hello World</title>
+		<link>https://wp.example.com/blog/hello-world/</link>
+		<pubDate>Mon, 08 Jan 2024 10:00:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=101</guid>
+		<description></description>
+		<content:encoded><![CDATA[<p>A plain post body.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>101</wp:post_id>
+		<wp:post_date>2024-01-08 10:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-08 10:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-08 10:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-08 10:00:00</wp:post_modified_gmt>
+		<wp:comment_status>open</wp:comment_status>
+		<wp:ping_status>open</wp:ping_status>
+		<wp:post_name>hello-world</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>post</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<category domain="category" nicename="news">News</category>
+		<category domain="post_tag" nicename="release">Release</category>
+		<wp:postmeta>
+			<wp:meta_key>_edit_last</wp:meta_key>
+			<wp:meta_value>1</wp:meta_value>
+		</wp:postmeta>
+		<wp:comment>
+			<wp:comment_id>1001</wp:comment_id>
+			<wp:comment_author>Visitor</wp:comment_author>
+			<wp:comment_author_email>visitor@example.com</wp:comment_author_email>
+			<wp:comment_author_url></wp:comment_author_url>
+			<wp:comment_author_IP>192.0.2.1</wp:comment_author_IP>
+			<wp:comment_date>2024-01-09 09:00:00</wp:comment_date>
+			<wp:comment_date_gmt>2024-01-09 09:00:00</wp:comment_date_gmt>
+			<wp:comment_content>First comment.</wp:comment_content>
+			<wp:comment_approved>1</wp:comment_approved>
+			<wp:comment_type>comment</wp:comment_type>
+			<wp:comment_parent>0</wp:comment_parent>
+			<wp:comment_user_id>0</wp:comment_user_id>
+		</wp:comment>
+		<wp:comment>
+			<wp:comment_id>1002</wp:comment_id>
+			<wp:comment_author>Another Visitor</wp:comment_author>
+			<wp:comment_author_email>another@example.com</wp:comment_author_email>
+			<wp:comment_author_url></wp:comment_author_url>
+			<wp:comment_author_IP>192.0.2.2</wp:comment_author_IP>
+			<wp:comment_date>2024-01-09 10:00:00</wp:comment_date>
+			<wp:comment_date_gmt>2024-01-09 10:00:00</wp:comment_date_gmt>
+			<wp:comment_content>Second comment.</wp:comment_content>
+			<wp:comment_approved>1</wp:comment_approved>
+			<wp:comment_type>comment</wp:comment_type>
+			<wp:comment_parent>1001</wp:comment_parent>
+			<wp:comment_user_id>0</wp:comment_user_id>
+		</wp:comment>
+	</item>
+
+	<item>
+		<title>Dated Post</title>
+		<link>https://wp.example.com/2024/03/dated-post/</link>
+		<pubDate>Fri, 15 Mar 2024 12:00:00 +0000</pubDate>
+		<dc:creator>editorjane</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=102</guid>
+		<description></description>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>102</wp:post_id>
+		<wp:post_date>2024-03-15 12:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-03-15 12:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-03-15 12:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-03-15 12:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>open</wp:ping_status>
+		<wp:post_name>dated-post</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>post</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<category domain="category" nicename="updates">Updates</category>
+		<category domain="post_tag" nicename="featured">Featured</category>
+		<wp:postmeta>
+			<wp:meta_key>_elementor_edit_mode</wp:meta_key>
+			<wp:meta_value>builder</wp:meta_value>
+		</wp:postmeta>
+		<wp:postmeta>
+			<wp:meta_key>_elementor_data</wp:meta_key>
+			<wp:meta_value>[{"id":"abc","elType":"section"}]</wp:meta_value>
+		</wp:postmeta>
+	</item>
+
+	<item>
+		<title>Draft Notes</title>
+		<link>https://wp.example.com/?p=103</link>
+		<pubDate>Mon, 18 Mar 2024 09:00:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=103</guid>
+		<description></description>
+		<content:encoded><![CDATA[<p>Work in progress.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>103</wp:post_id>
+		<wp:post_date>2024-03-18 09:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-03-18 09:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-03-18 09:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-03-18 09:00:00</wp:post_modified_gmt>
+		<wp:comment_status>open</wp:comment_status>
+		<wp:ping_status>open</wp:ping_status>
+		<wp:post_name>draft-notes</wp:post_name>
+		<wp:status>draft</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>post</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+	</item>
+
+	<item>
+		<title>About</title>
+		<link>https://wp.example.com/about/</link>
+		<pubDate>Tue, 02 Jan 2024 08:00:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?page_id=201</guid>
+		<description></description>
+		<content:encoded><![CDATA[<p>About us.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>201</wp:post_id>
+		<wp:post_date>2024-01-02 08:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-02 08:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-02 08:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-02 08:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>about</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>page</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+	</item>
+
+	<item>
+		<title>Home</title>
+		<link>https://wp.example.com/</link>
+		<pubDate>Tue, 02 Jan 2024 08:05:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?page_id=202</guid>
+		<description></description>
+		<content:encoded><![CDATA[<p>Welcome.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>202</wp:post_id>
+		<wp:post_date>2024-01-02 08:05:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-02 08:05:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-02 08:05:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-02 08:05:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>home</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>page</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+	</item>
+
+	<item>
+		<title>Landing</title>
+		<link>https://wp.example.com/landing/</link>
+		<pubDate>Wed, 03 Jan 2024 08:00:00 +0000</pubDate>
+		<dc:creator>editorjane</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?page_id=203</guid>
+		<description></description>
+		<content:encoded><![CDATA[[et_pb_section][et_pb_row][et_pb_column type="4_4"][et_pb_text]Divi content[/et_pb_text][/et_pb_column][/et_pb_row][/et_pb_section]]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>203</wp:post_id>
+		<wp:post_date>2024-01-03 08:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-03 08:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-03 08:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-03 08:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>landing</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>page</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<wp:postmeta>
+			<wp:meta_key>_et_pb_use_builder</wp:meta_key>
+			<wp:meta_value>on</wp:meta_value>
+		</wp:postmeta>
+	</item>
+
+	<item>
+		<title>Logo</title>
+		<link>https://wp.example.com/logo/</link>
+		<pubDate>Thu, 04 Jan 2024 08:00:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/wp-content/uploads/2024/01/logo.png</guid>
+		<description></description>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>301</wp:post_id>
+		<wp:post_date>2024-01-04 08:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-04 08:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-04 08:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-04 08:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>logo</wp:post_name>
+		<wp:status>inherit</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>attachment</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<wp:attachment_url>https://wp.example.com/wp-content/uploads/2024/01/logo.png</wp:attachment_url>
+	</item>
+
+	<item>
+		<title>Home link</title>
+		<link>https://wp.example.com/</link>
+		<pubDate>Fri, 05 Jan 2024 08:00:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=401</guid>
+		<description></description>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>401</wp:post_id>
+		<wp:post_date>2024-01-05 08:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-05 08:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-05 08:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-05 08:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>home-link</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>1</wp:menu_order>
+		<wp:post_type>nav_menu_item</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<category domain="nav_menu" nicename="main-menu">Main Menu</category>
+	</item>
+	<item>
+		<title>About link</title>
+		<link>https://wp.example.com/about/</link>
+		<pubDate>Fri, 05 Jan 2024 08:01:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=402</guid>
+		<description></description>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>402</wp:post_id>
+		<wp:post_date>2024-01-05 08:01:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-05 08:01:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-05 08:01:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-05 08:01:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>about-link</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>2</wp:menu_order>
+		<wp:post_type>nav_menu_item</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+		<category domain="nav_menu" nicename="main-menu">Main Menu</category>
+	</item>
+
+	<item>
+		<title>Portfolio Piece</title>
+		<link>https://wp.example.com/portfolio/portfolio-piece/</link>
+		<pubDate>Sat, 06 Jan 2024 08:00:00 +0000</pubDate>
+		<dc:creator>editorjane</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?post_type=portfolio&amp;p=501</guid>
+		<description></description>
+		<content:encoded><![CDATA[[vc_row][vc_column][vc_column_text]Bakery content[/vc_column_text][/vc_column][/vc_row]]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>501</wp:post_id>
+		<wp:post_date>2024-01-06 08:00:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-06 08:00:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-06 08:00:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-06 08:00:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>portfolio-piece</wp:post_name>
+		<wp:status>publish</wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>portfolio</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+	</item>
+
+	<item>
+		<title>Hello World revision</title>
+		<link>https://wp.example.com/?p=601</link>
+		<pubDate>Mon, 08 Jan 2024 10:30:00 +0000</pubDate>
+		<dc:creator>admin</dc:creator>
+		<guid isPermaLink="false">https://wp.example.com/?p=601</guid>
+		<description></description>
+		<content:encoded><![CDATA[<p>A revision body.</p>]]></content:encoded>
+		<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+		<wp:post_id>601</wp:post_id>
+		<wp:post_date>2024-01-08 10:30:00</wp:post_date>
+		<wp:post_date_gmt>2024-01-08 10:30:00</wp:post_date_gmt>
+		<wp:post_modified>2024-01-08 10:30:00</wp:post_modified>
+		<wp:post_modified_gmt>2024-01-08 10:30:00</wp:post_modified_gmt>
+		<wp:comment_status>closed</wp:comment_status>
+		<wp:ping_status>closed</wp:ping_status>
+		<wp:post_name>101-revision-v1</wp:post_name>
+		<wp:status>inherit</wp:status>
+		<wp:post_parent>101</wp:post_parent>
+		<wp:menu_order>0</wp:menu_order>
+		<wp:post_type>revision</wp:post_type>
+		<wp:post_password></wp:post_password>
+		<wp:is_sticky>0</wp:is_sticky>
+	</item>
+</channel>
+</rss>
