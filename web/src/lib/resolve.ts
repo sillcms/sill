@@ -22,7 +22,9 @@ const pagePattern = /^[1-9][0-9]{0,5}$/;
 // The page number from a trailing ["page", "<n>"], 0 when the segments are not
 // a page suffix.
 function pageNumber(segments: string[]): number {
-  return segments.length === 2 && segments[0] === "page" && pagePattern.test(segments[1]) ? Number(segments[1]) : 0;
+  if (segments.length !== 2) return 0;
+  const [first, second] = segments;
+  return first === "page" && second !== undefined && pagePattern.test(second) ? Number(second) : 0;
 }
 
 function segmentsFor(pathname: string): string[] {
@@ -64,8 +66,9 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
   if (rest.length === 1 && rest[0] === "search") return { kind: "search", lang: activeLang.code };
   if (rest[0] === "blog") {
     if (rest.length === 1) return { kind: "blog", lang: activeLang.code, page: 1 };
-    if (rest.length === 2 && slugPattern.test(rest[1])) {
-      return entry("post", rest[1]);
+    const slug = rest[1];
+    if (rest.length === 2 && slug !== undefined && slugPattern.test(slug)) {
+      return entry("post", slug);
     }
     const page = pageNumber(rest.slice(1));
     if (page === 1) return { kind: "redirect", location: blogPath(activeLang.code, langs) };
@@ -74,15 +77,16 @@ export function resolveRequestPath(pathname: string, langs: Language[], settings
   }
   const taxonomy = rest[0];
   if ((taxonomy === "category" || taxonomy === "tag") && (rest.length === 2 || rest.length === 4)) {
-    if (!slugPattern.test(rest[1])) return { kind: "not-found" };
-    if (rest.length === 2) return { kind: "term", taxonomy, lang: activeLang.code, slug: rest[1], page: 1 };
+    const slug = rest[1];
+    if (slug === undefined || !slugPattern.test(slug)) return { kind: "not-found" };
+    if (rest.length === 2) return { kind: "term", taxonomy, lang: activeLang.code, slug, page: 1 };
     const page = pageNumber(rest.slice(2));
-    if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug: rest[1], lang: activeLang.code }, langs) };
-    if (page > 1) return { kind: "term", taxonomy, lang: activeLang.code, slug: rest[1], page };
+    if (page === 1) return { kind: "redirect", location: termPath({ taxonomy, slug, lang: activeLang.code }, langs) };
+    if (page > 1) return { kind: "term", taxonomy, lang: activeLang.code, slug, page };
     return { kind: "not-found" };
   }
-  if (rest.length === 1 && slugPattern.test(rest[0])) {
-    return entry("page", rest[0]);
+  if (rest.length === 1 && taxonomy !== undefined && slugPattern.test(taxonomy)) {
+    return entry("page", taxonomy);
   }
   return { kind: "not-found" };
 }

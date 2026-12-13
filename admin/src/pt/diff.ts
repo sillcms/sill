@@ -20,23 +20,38 @@ export function diffLines(before: readonly string[], after: readonly string[]): 
   const m = before.length;
   const n = after.length;
   const lcs: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+
+  function line(lines: readonly string[], index: number): string {
+    const value = lines[index];
+    if (value === undefined) throw new Error('diff line index out of range');
+    return value;
+  }
+
+  function cell(row: number, column: number): number {
+    const value = lcs[row]?.[column];
+    if (value === undefined) throw new Error('diff table index out of range');
+    return value;
+  }
+
   for (let i = m - 1; i >= 0; i--) {
+    const row = lcs[i];
+    if (row === undefined) throw new Error('diff table index out of range');
     for (let j = n - 1; j >= 0; j--) {
-      lcs[i][j] = before[i] === after[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      row[j] = line(before, i) === line(after, j) ? cell(i + 1, j + 1) + 1 : Math.max(cell(i + 1, j), cell(i, j + 1));
     }
   }
   const out: DiffLine[] = [];
   let i = 0;
   let j = 0;
   while (i < m && j < n) {
-    if (before[i] === after[j]) {
-      out.push({ op: 'same', text: before[i] });
+    if (line(before, i) === line(after, j)) {
+      out.push({ op: 'same', text: line(before, i) });
       i++;
       j++;
-    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) out.push({ op: 'del', text: before[i++] });
-    else out.push({ op: 'add', text: after[j++] });
+    } else if (cell(i + 1, j) >= cell(i, j + 1)) out.push({ op: 'del', text: line(before, i++) });
+    else out.push({ op: 'add', text: line(after, j++) });
   }
-  while (i < m) out.push({ op: 'del', text: before[i++] });
-  while (j < n) out.push({ op: 'add', text: after[j++] });
+  while (i < m) out.push({ op: 'del', text: line(before, i++) });
+  while (j < n) out.push({ op: 'add', text: line(after, j++) });
   return out;
 }

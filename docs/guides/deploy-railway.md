@@ -62,7 +62,7 @@ The API uses the defaults `LISTEN_ADDR=:8795`, `SITE_LISTEN_ADDR=:8080`, `PAGE_C
 
 For media, use S3-compatible storage for persistent uploads. The container filesystem is ephemeral, and the included image runs as the non-root `cms` user while Railway mounts volumes as root, so a Railway volume at `/data/media` is not writable unless the whole service is run as root. Create a Railway bucket or use another S3-compatible service and set `MEDIA_DRIVER=s3` with the `MEDIA_S3_*` variables from [Media storage](media-storage.md#s3-compatible-storage). Map the bucket credential fields to `MEDIA_S3_ENDPOINT`, `MEDIA_S3_REGION`, `MEDIA_S3_BUCKET`, `MEDIA_S3_ACCESS_KEY_ID` and `MEDIA_S3_SECRET_ACCESS_KEY`. Railway buckets use virtual-hosted-style URLs for new buckets, which corresponds to `MEDIA_S3_PATH_STYLE=false`; use the URL style shown in the bucket's credentials.
 
-When the bucket or CDN has a public media origin, set the same `MEDIA_PUBLIC_URL` on `api` and `web`. Railway buckets are private, so leave it unset for them; the front door streams media through the API's credentials.
+When the bucket or CDN has a public media origin, set the same `MEDIA_PUBLIC_URL` (and `MEDIA_S3_PREFIX`, when used) on `api` and `web`. Railway buckets are private, so leave `MEDIA_PUBLIC_URL` unset for them; the front door streams media through the API's credentials.
 
 ## Set the renderer service variables
 
@@ -75,8 +75,9 @@ Set these variables on the `web` service before its first build:
 | `CMS_MEDIA_URL` | `http://api.railway.internal:8080` |
 | `SITE_URL` | the same public origin as on `api` |
 | `MEDIA_PUBLIC_URL` | the same public media origin as on `api`, or leave it unset |
+| `MEDIA_S3_PREFIX` | the same key prefix as on `api` when `MEDIA_PUBLIC_URL` is set, or leave it unset |
 
-Set `PORT=4321` explicitly so Railway and the Astro server agree on the renderer port. Without it, Railway's injected value can differ from the image default while the API service's `RENDER_ORIGIN_URL` expects `4321`. `SITE_URL`, `CMS_MEDIA_URL` and `MEDIA_PUBLIC_URL` are declared as `ARG` in `web/Dockerfile`, so Railway passes same-named service variables into the Docker build and bakes the values into the renderer image. Changing one of them needs a web service redeploy, not only a restart. `CMS_API_URL` and the runtime `SITE_*` settings are read when the renderer runs.
+Set `PORT=4321` explicitly so Railway and the Astro server agree on the renderer port. Without it, Railway's injected value can differ from the image default while the API service's `RENDER_ORIGIN_URL` expects `4321`. `SITE_URL`, `CMS_MEDIA_URL`, `MEDIA_PUBLIC_URL` and `MEDIA_S3_PREFIX` are declared as `ARG` in `web/Dockerfile`, so Railway passes same-named service variables into the Docker build and bakes the values into the renderer image. Changing one of them needs a web service redeploy, not only a restart. `CMS_API_URL` and the runtime `SITE_*` settings are read when the renderer runs.
 
 Set optional public identity and policy variables such as `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_THEME`, `SITE_NOINDEX` and the `SITE_AI_*` values on `web`. Their meanings and defaults are in [Configuration](../reference/configuration.md).
 
@@ -96,6 +97,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://cms.example.com/
 
 The readiness endpoint returns `{"status":"ready"}` when the database is reachable. The second command prints a status. A CMS-generated `404` is expected before any home entry exists and still proves the front door and renderer are connected; a `502` is a deployment problem.
 
+TLS for the public domain ends at Railway's edge, so Railway's TLS stack, not the CMS, decides whether visitor and editor traffic gets a quantum-safe key exchange. If you put your own proxy in front of Railway, use one whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The hop from that proxy to Railway still depends on Railway's edge. The CMS serves plain HTTP behind the edge, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
+
 ## Create the first administrator
 
 The operations CLI is not included in the server image. Create the first user from a checkout of this repository on a machine with Go 1.26, using a database connection reachable from that machine. Install and authenticate the Railway CLI, link the checkout to the project with `railway link --project <project-id-or-name>`, and open a private PostgreSQL tunnel without making the database public:
@@ -108,7 +111,7 @@ Leave that tunnel open, copy the connection URL it prints, and in a second termi
 
 ```sh
 cd api
-DATABASE_URL='<printed-connection-url>' go run ./cmd/cms user create \
+DATABASE_URL='<printed-connection-url>' go run ./cmd/sill user create \
   --email you@example.com --name "You" --role administrator
 ```
 

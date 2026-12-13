@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/media"
 	"gocms/api/internal/menus"
+	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/terms"
@@ -65,6 +66,7 @@ func testApp(t *testing.T) (*fiber.App, *pgxpool.Pool) {
 		Terms:        terms.NewStore(pool, notifier),
 		Media:        media.NewStore(pool, nil, notifier),
 		Auth:         auth.NewStore(pool),
+		Previews:     previews.NewStore(pool),
 		SiteURL:      "https://example.test",
 	}), pool
 }
@@ -181,7 +183,7 @@ func TestRedirectAPI(t *testing.T) {
 	}
 
 	missing := "/api-missing-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] + "/"
-	hit, err := redirects.NewStore(pool, &testdb.Notifier{}).RecordNotFound(context.Background(), missing)
+	hit, err := redirects.NewStore(pool, &testdb.Notifier{}).RecordNotFound(context.Background(), redirects.NotFoundHit{Path: missing})
 	if err != nil {
 		t.Fatalf("record not-found: %v", err)
 	}
@@ -253,7 +255,7 @@ func TestNotFoundValidation(t *testing.T) {
 	_, pool := testApp(t)
 	store := redirects.NewStore(pool, &testdb.Notifier{})
 	for _, path := range []string{"missing", "/" + strings.Repeat("a", 200), "/bad\npath"} {
-		if _, err := store.RecordNotFound(context.Background(), path); err == nil {
+		if _, err := store.RecordNotFound(context.Background(), redirects.NotFoundHit{Path: path}); err == nil {
 			t.Errorf("path %q was accepted, want validation error", path)
 		}
 	}

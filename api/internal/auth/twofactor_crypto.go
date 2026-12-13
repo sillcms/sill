@@ -14,20 +14,37 @@ import (
 
 const recoveryCodeLength = 12
 
+// totpCipher seals TOTP secrets under a key derived for two-factor use only.
+// legacy is the unlabelled sha256(secret) key releases before #340 sealed
+// with. Only reseal opens it; a code check never does.
+// https://github.com/sillcms/sill/issues/347
 type totpCipher struct {
-	aead cipher.AEAD
+	aead   cipher.AEAD
+	legacy cipher.AEAD
+}
+
+// twoFactorKey derives the TOTP sealing key with a purpose label, so a secret
+// reused for another setting (RotationKey, the OIDC state key) yields a
+// different key.
+func twoFactorKey(secret string) []byte {
+	sum := sha256.Sum256([]byte("sill/two-factor-secret/v1\x00" + secret))
+	return sum[:]
 }
 
 func newTOTPCipher(secret string) (*totpCipher, error) {
 	if secret == "" {
 		return nil, errors.New("empty two-factor encryption key")
 	}
-	key := sha256.Sum256([]byte(secret))
-	aead, err := chacha20poly1305.NewX(key[:])
+	aead, err := chacha20poly1305.NewX(twoFactorKey(secret))
 	if err != nil {
 		return nil, err
 	}
-	return &totpCipher{aead: aead}, nil
+	legacyKey := sha256.Sum256([]byte(secret))
+	legacy, err := chacha20poly1305.NewX(legacyKey[:])
+	if err != nil {
+		return nil, err
+	}
+	return &totpCipher{aead: aead, legacy: legacy}, nil
 }
 
 func (c *totpCipher) encrypt(plain string) (string, error) {
@@ -38,20 +55,44 @@ func (c *totpCipher) encrypt(plain string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(c.aead.Seal(nonce, nonce, []byte(plain), nil)), nil
 }
 
+var errTOTPCiphertext = errors.New("invalid or tampered encrypted two-factor secret")
+
+// decrypt opens a secret sealed under the current key only.
 func (c *totpCipher) decrypt(encrypted string) (string, error) {
+	return openSealed(c.aead, encrypted)
+}
+
+// reseal returns encrypted sealed under the current key when only the legacy
+// key opens it. ok is false when the current key already opens it.
+func (c *totpCipher) reseal(encrypted string) (sealed string, ok bool, err error) {
+	if _, err := openSealed(c.aead, encrypted); err == nil {
+		return "", false, nil
+	}
+	plain, err := openSealed(c.legacy, encrypted)
+	if err != nil {
+		return "", false, err
+	}
+	sealed, err = c.encrypt(plain)
+	if err != nil {
+		return "", false, err
+	}
+	return sealed, true, nil
+}
+
+func openSealed(aead cipher.AEAD, encrypted string) (string, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(encrypted)
 	if err != nil {
 		return "", err
 	}
-	if len(raw) < chacha20poly1305.NonceSizeX {
-		return "", errors.New("invalid encrypted two-factor secret")
-	}
 	n := chacha20poly1305.NonceSizeX
-	plain, err := c.aead.Open(nil, raw[:n], raw[n:], nil)
-	if err != nil {
-		return "", errors.New("invalid or tampered encrypted two-factor secret")
+	if len(raw) < n {
+		return "", errTOTPCiphertext
 	}
-	return string(plain), nil
+	opened, err := aead.Open(nil, raw[:n], raw[n:], nil)
+	if err != nil {
+		return "", errTOTPCiphertext
+	}
+	return string(opened), nil
 }
 
 func generateRecoveryCodes(count int) ([]string, error) {

@@ -15,22 +15,74 @@ there. For each HTML request the front door:
 3. on a miss, renders it through `RENDER_ORIGIN_URL` (singleflight: concurrent misses render once),
 4. stores only `200 text/html` and `200 text/markdown` responses, plus `200 text/plain` responses
    that opt in with `X-Cache-Tags`, using the comma-separated tag header and stripping that header before answering,
-5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600`,
-   and `304` for a matching `If-None-Match`,
+5. answers with an `ETag`, `Cache-Control: public, s-maxage=<PAGE_CACHE_TTL>, stale-while-revalidate=600, stale-if-error=<seconds>`,
+   and `304` for a matching `If-None-Match`. `stale-if-error` is one week (`604800`) for entries
+   and their markdown mirrors, and one day (`86400`) for every other page, so a CDN
+   in front keeps serving its copy while Sill is down. A CDN can serve a withdrawn page for that
+   long if its purge failed or was capped, so in URL mode set `CDN_PURGE_ALL_URL`.
 6. passes origin `404`s through unchanged and records their paths in the not-found log,
-7. never caches error responses, and serves the last purged or expired copy when the renderer
+7. never caches error responses, and serves the last expired, unpurged copy when the renderer
    errors or times out (otherwise a plain `502`).
 
 Astro's `/_image/` endpoint is the exception: the front door stores successful transformed images in
 the page store by their full URL, including the query string that identifies the transformation, and
-serves them with `Cache-Control: public, max-age=31536000`. Other assets are proxied through
+serves them with `Cache-Control: public, max-age=31536000`. It keeps each one fresh for that same
+year, because an upload never reuses a file name: changed bytes always get a new `/media/` path and
+so new image URLs. Deleting a media item, or changing its text, still purges its images at once. It passes on only the URLs the site's
+images use: an uploaded media file named by its `/media/` path (the renderer reads it from its
+`CMS_MEDIA_URL`) or a URL under `MEDIA_PUBLIC_URL`, written exactly as the site writes it; one of the
+widths 640, 750, 828, 960, 1080, 1280, 1600 or 1920; WebP at quality 85; and no height. Anything else
+gets `400`. A client may ask the renderer for 120 copies the cache does not hold yet per minute; past
+that it gets `429`. At most 4 copies are made at once, and a request that waits longer than half the
+render timeout gets `503`. The renderer's endpoint applies the same transform rules itself, and the
+front door answers `404` for any other spelling of the `/_image/` path. Static builds keep converted images in `<STATIC_OUTPUT_DIR>/astro-cache`
+and remove the ones the latest build no longer uses. Other assets are proxied through
 without caching in this layer. `PAGE_CACHE=memory` is a bounded
 per-instance LRU (`PAGE_CACHE_MAX_MB`). `PAGE_CACHE=off` leaves the reverse proxy active but disables
-the page cache. The store interface is deliberately serializable so a Redis driver can be added later
-without changing publishers or the front door.
+the page cache. `PAGE_CACHE=redis` keeps the pages in a Redis or Valkey server
+(`PAGE_CACHE_REDIS_URL`) that every API instance shares.
 
-With several API instances, each instance has its own memory cache. Purges are broadcast on the
-PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies them to its own store.
+With several API instances and `PAGE_CACHE=memory`, each instance has its own memory cache. Purges
+are broadcast on the PostgreSQL `sitecache_purge` LISTEN/NOTIFY channel, and every instance applies
+them to its own store. With `PAGE_CACHE=redis` a page rendered by one instance is served by all of
+them. Every instance still applies each purge to the shared store, after reloading its own settings,
+so a page another instance rendered with the old settings in the meantime is purged too.
+
+The Redis driver keeps each entry, fresh or purged, until the later of 24 hours and the entry's own
+expiry (a year for a resized image, `PAGE_CACHE_TTL` for a page), so a page can still be served when
+the renderer fails. A purge marks an entry stale without removing its bytes; they stay until that
+time or until Redis evicts them. The driver relies on the server's own memory limit for size: set
+`maxmemory` and an eviction policy of `volatile-lru`. Every page key has an expiry. The purge state (a counter, the
+last purge of each tag and a floor) has none, so `volatile-lru` never evicts it. A purge records
+only its tags, and a read compares the page with them, so purging `site` costs the same as purging
+one entry. The driver keeps purge records for the 100,000 most recently purged tags; dropping older
+ones raises the floor, so pages rendered before it read as purged and are rendered again. It does
+not support Redis Cluster.
+
+Redis never holds a visitor for long. Each Redis call has half a second in total, without retries,
+and a call that fails or times out counts as a miss and the page is rendered. After a failure the
+instance skips Redis for a second, so a down server does not add a timeout to every request. The API
+starts even when Redis is down.
+
+Every public write bumps the purge generations of its tags in PostgreSQL in the write's own
+transaction, and those rows are the durable copy of the invalidation. Redis holds only the reconciled
+copy. When the purge listener starts, reconnects its PostgreSQL LISTEN connection or sees a Redis
+call fail, it closes that instance's shared-cache hits, reads the durable generations and applies
+them to Redis before opening the hits again. A purge therefore cannot be lost when PostgreSQL did
+not retain its NOTIFY, when the process restarted while a retry was pending, or when Redis was down:
+the generation waits in PostgreSQL, and after Redis recovers the old page is a miss rather than a
+fresh hit.
+
+A request that carries the `cms_session` cookie or an `Authorization` header (even an empty one), or
+whose path the router sends to the preview handler (`/preview/<token>`, matched without regard to
+case or a trailing slash), always gets `Cache-Control: private, no-store`, on every front-door route (`SITE_LISTEN_ADDR`; the admin API and `/mcp` listen elsewhere) and every
+status, including errors Fiber sends before routing, whatever the renderer or the cache set. Its
+response has no `Cache-Tag`, `CDN-Cache-Control`, `Surrogate-Key`, `Surrogate-Control`,
+`Cloudflare-CDN-Cache-Control`, `Edge-Control` or `CDN_TAG_HEADER` header, and the
+front door never stores it in the page cache, so only an anonymous request fills the cache. A
+signed-in editor can still be served a page an anonymous visit cached, because the front door renders
+pages without the visitor's credentials, but no browser or CDN keeps that answer. `CDN_TAG_HEADER`
+cannot be `Cache-Control`.
 
 Entry pages send `Last-Modified` from the entry's `updated_at` in server mode. In static build mode
 the front door serves files with an `ETag` but no per-entry `Last-Modified`; the sitemap's `lastmod`
@@ -112,32 +164,164 @@ When the debounce settles, the worker atomically drains all pending tags and run
 - `static`: rebuilds the whole Astro site with `OUTPUT=static` and atomically switches
   `STATIC_OUTPUT_DIR/current` after a successful build. It ignores individual tags because every
   publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
+- `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
 
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
-`deploys`, and the job runs again when new tags arrive while it is working. Future CDN purgers can
-implement the same small publisher interface.
+`deploys`, and the job runs again when new tags arrive while it is working.
+
+### Manual cache clear
+
+An administrator (`settings:manage`) can clear every cached public page from **Settings > Cache** in
+the admin, or with `POST /api/v1/admin/cache/clear`. Clearing records the `site` tag and queues the
+debounced publish job in one transaction, so every configured publisher runs and the run is logged in
+`deploys`. The action is rate-limited to once a minute across all API instances (`429` with
+`Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
+cleared and by whom.
+
+### Purging a CDN
+
+Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front
+door caches them for `PAGE_CACHE_TTL`. Add the `cdn` driver (`PUBLISHERS=cache,cdn`) to purge the
+CDN on publish instead of waiting for that lifetime to run out. It works in two halves:
+
+- The front door puts the purge tags of every response a CDN may cache in the `CDN_TAG_HEADER`
+  response header (default `Cache-Tag`), so the CDN stores each response under its tags.
+  `Surrogate-Key` is space-separated; any other header name gets a comma-separated list. The header
+  is sent only while the `cdn` driver is configured, and CDNs that read it remove it before the
+  visitor sees it.
+- After a publish, the driver runs after every other driver and sends the same tags the front
+  door's own cache drops as JSON, `{"<CDN_PURGE_FIELD>": ["entry:...", ...]}`, with
+  `CDN_PURGE_METHOD` (default `POST`) to `CDN_PURGE_URL`, at most 100 tags per request. When
+  `CDN_PURGE_AUTH` is set, its value goes in the `CDN_PURGE_AUTH_HEADER` header (default
+  `Authorization`). The request does not follow redirects, and a non-2xx answer fails the publish so
+  it retries.
+
+| Response | Tags |
+|---|---|
+| Pages, feeds and other rendered files, with or without a query string | the page's own tags, such as `entry:<id>`, `list:<type>:<lang>` and `site` |
+| Resized images (`/_image/`) and media files (`/media/...`) | `media:<id>` |
+| Public API (`/api/public/...`) | `public-api`, which every publish purges |
+| Redirects served by the front door | `redirects` |
+| `robots.txt` from the site settings | `site` |
+| Static mode files | `site`, which every publish purges while the site is in static mode |
+
+A response whose tag list would pass 4 KiB, such as a page that references hundreds of terms or
+images, is tagged `every-publish` instead. CDNs drop tags past 16 KiB without an error, so a long
+list would be only partly purgeable. The driver adds `every-publish` to every purge, so such a page
+is refetched after any publish.
+
+Every page carries the `site` tag, and menu and settings changes publish it, so they purge the whole
+CDN cache for the site. The API discovery documents and the bot key directory change only with a
+new release of the server, so they carry no tag.
+
+Cloudflare (an API token with the Zone, Cache Purge permission):
+
+```
+PUBLISHERS=cache,cdn
+CDN_PURGE_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_AUTH=Bearer <api-token>
+```
+
+The defaults (`POST`, `Authorization`, field `tags`, header `Cache-Tag`) match Cloudflare's purge
+by tag. HTML is not cached by Cloudflare by default; add a cache rule that makes the site's pages
+eligible for cache and respects the origin's `Cache-Control`.
+
+Fastly:
+
+```
+PUBLISHERS=cache,cdn
+CDN_PURGE_URL=https://api.fastly.com/service/<service-id>/purge
+CDN_PURGE_AUTH_HEADER=Fastly-Key
+CDN_PURGE_AUTH=<api-token>
+CDN_PURGE_FIELD=surrogate_keys
+CDN_TAG_HEADER=Surrogate-Key
+```
+
+Any other CDN or caching proxy that accepts a tag purge as a JSON array over HTTP works the same way.
+
+#### Purging by URL
+
+For a CDN that can purge only by URL, set `CDN_PURGE_MODE=urls` and `SITE_URL` to the public site
+address. The driver then turns the drained tags into absolute page URLs under `SITE_URL` and sends
+them as `{"<CDN_PURGE_FIELD>": ["https://...", ...]}`, with the field defaulting to `files` and at
+most `CDN_PURGE_BATCH` (default 30) URLs per request. The front door sends no tag header in this
+mode. The URLs follow the Astro routes, whose path rules have a Go copy in the `redirects` package;
+a test pins both to the same cases in `web/test/site-paths.json`.
+
+| Tag | URLs purged |
+|---|---|
+| `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
+| `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
+| `list:page:<lang>` | the language sitemaps and the agent indexes |
+| `term:<id>` | every page of the term archive, the pages of its published entries and their markdown mirrors, and the language sitemaps |
+| `lang:<lang>` | every published page of the language, its home, blog, term archives and feed |
+| `site` | every URL above for every active language, plus `/robots.txt` and `/sitemap-index.xml` |
+| `media:<id>`, `media-file:<key>` | the file's `/media/` URL and its `/_image/` copy at each of the eight widths, written as the site links them; with `MEDIA_PUBLIC_URL`, also the copies linked by the public object URL, and that URL itself when it is on the site's host |
+
+A `media:<id>` tag finds the file only while the media item exists, so deleting one also publishes
+`media-file:<key>` with the file's storage key. No response carries that tag, and a CDN that purges by
+tag is never sent it. A deploy webhook receives it with the other tags. A `MEDIA_PUBLIC_URL` on
+another host is outside the CDN that purges the site, so its objects are not purged.
+
+Public API, redirect and `every-publish` tags have no URL form. Public API and redirect
+responses stay cached until their `s-maxage` (`PAGE_CACHE_TTL`) runs out. So does the old address
+of a deleted entry, and a deleted term's archive and the entry pages that showed it, because the
+URLs are worked out after the term is gone; a term's old archive address after a slug change is not
+purged either.
+
+A publish can expand to many URLs: every page shows the language's navigation, so publishing or
+unpublishing an entry purges its whole language. When a publish carries the `site` tag, or expands
+to more than `CDN_PURGE_MAX_URLS` (default 1000) URLs, the driver sends one request to
+`CDN_PURGE_ALL_URL` with `CDN_PURGE_ALL_BODY` as its body, using the same method and auth header.
+Without `CDN_PURGE_ALL_URL` it purges the first `CDN_PURGE_MAX_URLS` URLs and logs
+`deploy.cdn_purge_capped`; the rest expire with their `s-maxage`. The list puts the pages named by
+`entry` and `group` tags first, then term archives and the entries of those terms, and the language-
+and site-wide pages last, so the cap cuts the broad part. Every edit of an entry carries the tags of
+its terms, so editing a post in a category with hundreds of posts can pass the cap and, with
+`CDN_PURGE_ALL_URL` set, trigger a full purge. An archive also lists the page after its last one, so the page a list just stopped
+filling is purged too.
+
+Cloudflare purge by URL, for example on a plan without purge by tag:
+
+```
+PUBLISHERS=cache,cdn
+SITE_URL=https://www.example.com
+CDN_PURGE_MODE=urls
+CDN_PURGE_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_AUTH=Bearer <api-token>
+CDN_PURGE_ALL_URL=https://api.cloudflare.com/client/v4/zones/<zone-id>/purge_cache
+CDN_PURGE_ALL_BODY={"purge_everything":true}
+```
 
 ## Redirects and not-found paths
 
 Redirect sources are site paths such as `/old/`; a source ending in `/*` matches every path under that
-prefix, with exact matches first and the longest pattern prefix winning. Targets are site paths or
+prefix, and a `:name` segment matches any one segment. Exact matches come first, then the pattern
+with the longest text before its first parameter or `*`. Targets are site paths or
 absolute `http(s)` URLs, with status 301, 302, 307, 410 or 451. A pattern target may use `:splat` for
-the rest of the matched path. The Go front door enforces all five statuses on every host,
+the rest of the matched path and `:name` for a segment (see the
+[API reference](../reference/api.md#redirect-rules)). The front door counts each redirect it serves
+in memory and writes the counts to the database every 30 seconds. The Go front door enforces all five statuses on every host,
 so hard 410/451 responses no longer depend on a CDN. When a published entry's URL changes (for
 example because its slug was edited), the CMS upserts a 301 from the old entry URL to the new one.
 
 At static build time `web/src/pages/_redirects.ts` still emits `_redirects` in the
-Cloudflare Pages / Netlify format. Only 301, 302 and 307 are real rules in that file format; 410 and
+Cloudflare Pages / Netlify format, with `:name` and `/*` patterns as they are and the rules in the
+front door's order. Only 301, 302 and 307 are real rules in that file format; 410 and
 451 rows are emitted as comments for hosts that cannot represent them. The build reads the table
 from the private API listener; the front door does not expose it publicly. The front door upserts
-not-found hit counts itself, and the admin endpoint returns the 100 most-hit paths for editorial review.
+not-found hit counts itself, with the latest referrer (origin and path only) and whether only crawlers
+have asked for the path, judged by User-Agent. Each hit is also counted per UTC day for 30 days. The admin
+endpoints list, filter, export and ignore these paths for editorial review; see the API reference.
+A static export served by another host reports its 404s through a beacon instead; see
+[Static mode on other hosts](hosting.md#static-mode-on-other-hosts).
 
 ## Cache lifetime and redirects in memory
 
-`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds, and stale-if-error copies are not limited by it.
+`PAGE_CACHE_TTL` is a Go duration (default `60s`, minimum `1s`) for how long a cached page stays fresh. The same value is sent as `s-maxage`; `stale-while-revalidate` stays at 600 seconds and `stale-if-error` at one day or one week (see above), and the front door's own stale copies are not limited by it.
 
 With `PAGE_CACHE=memory` the front door also keeps the redirect table in memory. It loads the table at startup, reloads it when a purge carrying `site` or `redirects` arrives, and reloads it every minute as a backstop, so a redirect change takes effect after the publish debounce (`DEPLOY_DEBOUNCE`) or within a minute. With `PAGE_CACHE=off` every request checks the database.
 
 ## Not-found log limits
 
-The not-found log skips paths over 200 characters and common scanner probes (dotfiles such as `/.env` and `/.git/`, and server-script extensions). It keeps at most 5,000 rows: every 100th write prunes the rows with the fewest hits and the oldest last hit.
+The not-found log skips paths over 200 characters and common scanner probes (dotfiles such as `/.env` and `/.git/`, and server-script extensions). It keeps at most 5,000 rows: every 100th write prunes the rows with the fewest hits and the oldest last hit. The same pass drops daily counts older than 30 days. Ignored paths keep counting hits but stay out of the default list, the suggestions and the new count.

@@ -190,6 +190,95 @@ func TestTermAPI(t *testing.T) {
 	}
 }
 
+func TestTermSearchAppearance(t *testing.T) {
+	app, pool := testApp(t)
+	ctx := context.Background()
+	authStore := auth.NewStore(pool)
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	token, _, err := authStore.CreateToken(ctx, editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+
+	slug := termSlug("appearance-tag")
+	body := map[string]any{
+		"taxonomy": "tag", "lang": "en", "slug": slug, "name": "Appearance",
+		"seo": map[string]any{"title": "Own title", "description": "  ", "robots": "NoIndex, follow"},
+	}
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/terms", token, body)
+	if status != fiber.StatusCreated {
+		t.Fatalf("create term status = %d body %s, want 201", status, raw)
+	}
+	created := decodeData[terms.TermDetail](t, raw)
+	want := terms.SearchAppearance{OwnTitle: true, OwnDescription: false, Noindex: true}
+	if created.SearchAppearance != want {
+		t.Fatalf("created search_appearance = %+v, want %+v", created.SearchAppearance, want)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/terms/"+created.ID.String(), token, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("get term status = %d body %s, want 200", status, raw)
+	}
+	got := decodeData[terms.TermDetail](t, raw)
+	if got.ID != created.ID || got.SearchAppearance != want {
+		t.Fatalf("get term = %+v, want id %s with %+v", got, created.ID, want)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/terms/"+uuid.NewString(), token, nil)
+	if status != fiber.StatusNotFound {
+		t.Fatalf("get missing term status = %d body %s, want 404", status, raw)
+	}
+
+	body["seo"] = map[string]any{"description": "Own description"}
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/terms/"+created.ID.String(), token, body)
+	if status != fiber.StatusOK {
+		t.Fatalf("update term status = %d body %s, want 200", status, raw)
+	}
+	updated := decodeData[terms.TermDetail](t, raw)
+	want = terms.SearchAppearance{OwnDescription: true}
+	if updated.SearchAppearance != want {
+		t.Fatalf("updated search_appearance = %+v, want %+v", updated.SearchAppearance, want)
+	}
+
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/terms?taxonomy=tag&lang=en&limit=100", token, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("list terms status = %d body %s, want 200", status, raw)
+	}
+	found := false
+	for _, term := range decodeData[[]terms.AdminTerm](t, raw) {
+		if term.ID == created.ID {
+			found = true
+			if term.SearchAppearance != want {
+				t.Fatalf("listed search_appearance = %+v, want %+v", term.SearchAppearance, want)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("term %s missing from list %s", created.ID, raw)
+	}
+
+	body["seo"] = map[string]any{"robots": true}
+	status, raw = apiRequest(t, app, http.MethodPut, "/api/v1/admin/terms/"+created.ID.String(), token, body)
+	if status != fiber.StatusUnprocessableEntity {
+		t.Fatalf("boolean seo robots status = %d body %s, want 422", status, raw)
+	}
+
+	// Rows saved before robots was validated can still hold a non-string value.
+	if _, err := pool.Exec(ctx, `UPDATE terms SET seo = '{"title":"Legacy","robots":true}' WHERE id = $1`, created.ID); err != nil {
+		t.Fatalf("store legacy seo: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/terms/"+created.ID.String(), token, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("get legacy term status = %d body %s, want 200", status, raw)
+	}
+	want = terms.SearchAppearance{OwnTitle: true}
+	if got := decodeData[terms.TermDetail](t, raw).SearchAppearance; got != want {
+		t.Fatalf("legacy search_appearance = %+v, want %+v", got, want)
+	}
+}
+
 func TestTermSEORoundTrip(t *testing.T) {
 	app, pool := testApp(t)
 	ctx := context.Background()

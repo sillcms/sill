@@ -33,7 +33,9 @@ if [[ -e "$dump_file" ]]; then
   exit 1
 fi
 
-pg_url_exec DB pg_dump --format=custom --compress=6 --no-password --file="$dump_file"
+# trash_restore_marker belongs to the database it is in, not to its backups:
+# a restore must not drop or overwrite it (see scripts/restore.sh).
+pg_url_exec DB pg_dump --format=custom --compress=6 --no-password --exclude-table=trash_restore_marker --file="$dump_file"
 
 media_driver="${MEDIA_DRIVER:-local}"
 if [[ -z "$media_driver" || "$media_driver" == "local" ]]; then

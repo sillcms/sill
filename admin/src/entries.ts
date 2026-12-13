@@ -1,25 +1,45 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { components } from '../../web/src/lib/api/admin-schema';
+import type { components, paths } from '../../web/src/lib/api/admin-schema';
 import { api } from './api';
 
 // version arrives with the autosave API (#22); until then it is absent.
-export type Entry = components['schemas']['Entry'] & { version?: number };
+// terms_version arrives with Require approval (#364).
+export type Entry = components['schemas']['Entry'] & { version?: number; terms_version?: number };
 export type EntryInput = components['schemas']['EntryInput'];
 export type EntryStatus = Entry['status'];
 export type Revision = components['schemas']['Revision'];
 export type SiteSettings = components['schemas']['SiteSettings'];
 
-export const PAGE_SIZE = 50;
+export const PAGE_SIZES = [25, 50, 100] as const;
+export type PageSize = (typeof PAGE_SIZES)[number];
 export const STATUSES: readonly EntryStatus[] = ['draft', 'scheduled', 'published', 'private', 'trash'];
 export const TYPES: readonly Entry['type'][] = ['post', 'page'];
+export const SORTS = [
+  '-updated_at',
+  'updated_at',
+  '-created_at',
+  'created_at',
+  'title',
+  '-title',
+  '-publish_date',
+  'publish_date',
+] as const;
+export type EntrySort = (typeof SORTS)[number];
 
 export type EntryListFilters = {
   page: number;
-  type?: Entry['type'];
-  lang?: string;
-  status?: EntryStatus;
-  q?: string;
+  perPage: PageSize;
+  type?: Entry['type'] | undefined;
+  lang?: string | undefined;
+  status?: EntryStatus | undefined;
+  author?: string | undefined;
+  tag?: string | undefined;
+  q?: string | undefined;
+  sort?: EntrySort | undefined;
 };
+
+export type EntryPage =
+  paths['/api/v1/admin/entries']['get']['responses'][200]['content']['application/json'];
 
 export const entryKeys = {
   all: ['entries'] as const,
@@ -29,36 +49,23 @@ export const entryKeys = {
   revisions: (id: string) => [...entryKeys.detail(id), 'revisions'] as const,
   revision: (id: string, rev: string) => [...entryKeys.revisions(id), rev] as const,
   group: (group: string) => [...entryKeys.all, 'group', group] as const,
+  threads: (id: string) => [...entryKeys.detail(id), 'threads'] as const,
 };
 
-// GET /entries takes only limit and offset today. The filters are sent so the
-// list narrows on the server once it reads them, and applied to the returned
-// page so the screen is right meanwhile. `raw` is the unfiltered page length,
-// which decides whether a next page exists.
+export function entryListParams(f: EntryListFilters): URLSearchParams {
+  const q = new URLSearchParams({ limit: String(f.perPage), offset: String((f.page - 1) * f.perPage) });
+  for (const key of ['type', 'lang', 'status', 'author', 'tag', 'q', 'sort'] as const) {
+    const value = f[key];
+    if (value) q.set(key, value);
+  }
+  return q;
+}
+
 export const entryListQuery = (filters: EntryListFilters) =>
   queryOptions({
     queryKey: entryKeys.list(filters),
-    queryFn: async ({ signal }) => {
-      const q = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String((filters.page - 1) * PAGE_SIZE) });
-      for (const key of ['type', 'lang', 'status', 'q'] as const) {
-        const value = filters[key];
-        if (value) q.set(key, value);
-      }
-      const { data } = await api<{ data: Entry[] }>(`/entries?${q}`, { signal });
-      return { data: data.filter((e) => matches(e, filters)), raw: data.length };
-    },
+    queryFn: ({ signal }) => api<EntryPage>(`/entries?${entryListParams(filters)}`, { signal }),
   });
-
-export function matches(entry: Entry, f: EntryListFilters): boolean {
-  if (f.type && entry.type !== f.type) return false;
-  if (f.lang && entry.lang !== f.lang) return false;
-  if (f.status && entry.status !== f.status) return false;
-  if (f.q) {
-    const needle = f.q.toLowerCase();
-    if (!entry.title.toLowerCase().includes(needle) && !entry.slug.toLowerCase().includes(needle)) return false;
-  }
-  return true;
-}
 
 export const entryQuery = (id: string) =>
   queryOptions({
@@ -114,27 +121,33 @@ export function restoreRevision(id: string, rev: string) {
   return api<{ data: Entry }>(`/entries/${id}/revisions/${rev}/restore`, { method: 'POST' }).then((r) => r.data);
 }
 
-// A copy is a new draft in the same language with "-copy" on the slug; the
-// server answers 409 if that slug is taken and the editor can rename first.
-export function duplicateEntry(entry: Entry) {
-  return createEntry({
-    type: entry.type,
-    lang: entry.lang,
-    slug: `${entry.slug}-copy`,
-    title: `${entry.title} (copy)`,
-    body: entry.body,
-    seo: entry.seo,
-  });
+// The server picks the copy's slug (<slug>-copy, -copy-2, …), copies a live
+// entry's working draft, and makes the caller its author.
+export function duplicateEntry(id: string) {
+  return api<{ data: Entry }>(`/entries/${id}/duplicate`, { method: 'POST' }).then((r) => r.data);
 }
 
-export function entryInput(entry: Entry): EntryInput {
-  return {
-    type: entry.type,
-    lang: entry.lang,
-    slug: entry.slug,
-    title: entry.title,
-    body: entry.body,
-    seo: entry.seo,
-    translation_group: entry.translation_group,
-  };
+export type BulkInput = paths['/api/v1/admin/entries/bulk']['post']['requestBody']['content']['application/json'];
+export type BulkResult = paths['/api/v1/admin/entries/bulk']['post']['responses'][200]['content']['application/json']['results'][number];
+
+// Runs one action on up to 100 entries in one request. Each entry is checked
+// and written on its own, so the results say which ones failed.
+export function bulkEntries(input: BulkInput) {
+  return api<{ results: BulkResult[] }>('/entries/bulk', { method: 'POST', body: JSON.stringify(input) }).then((r) => r.results);
+}
+
+// Copies a published entry's working draft into the live entry. The API
+// answers 428 without If-Match, and 409 when version is not the stored one.
+export function publishDraft(id: string, version: number) {
+  return api<{ data: Entry }>(`/entries/${id}/draft/publish`, { method: 'POST', headers: { 'If-Match': `"${version}"` } }).then(
+    (r) => r.data,
+  );
+}
+
+// Drops a published entry's working draft; the live entry is unchanged. Like
+// publishDraft, it is made against the version the editor holds.
+export function discardDraft(id: string, version: number) {
+  return api<{ data: Entry }>(`/entries/${id}/draft`, { method: 'DELETE', headers: { 'If-Match': `"${version}"` } }).then(
+    (r) => r.data,
+  );
 }

@@ -51,6 +51,8 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 		{"media validation", media.ValidationError{Msg: "file is too large", Field: "file"}, invalid("file is too large", "file")},
 		{"settings validation", settings.ValidationError{Msg: "unknown language", Field: "languages"}, invalid("unknown language", "languages")},
 		{"webhooks validation", webhooks.ValidationError{Msg: "url is required", Field: "url"}, invalid("url is required", "url")},
+		{"content block validation", content.ValidationError{Msg: "body[1]: video url must be an absolute https URL", Field: "body", Path: "body[1].url", BlockType: "video"},
+			`{"type":"about:blank","title":"Unprocessable Entity","status":422,"detail":"body[1]: video url must be an absolute https URL","error":"body[1]: video url must be an absolute https URL","instance":"/fail","code":"validation","request_id":"pin-1","errors":[{"field":"body","message":"body[1]: video url must be an absolute https URL","path":"body[1].url","block_type":"video"}]}`},
 		{"wrapped validation", fmt.Errorf("save: %w", terms.ValidationError{Msg: "name is required", Field: "name"}), invalid("name is required", "name")},
 
 		{"content not found", content.ErrNotFound, notFound},
@@ -71,6 +73,8 @@ func TestProblemBodiesPerPackage(t *testing.T) {
 
 		{"content forbidden", content.ErrForbidden, forbidden},
 		{"media forbidden", media.ErrForbidden, forbidden},
+		{"missing capability", auth.MissingCapabilityError{Capability: auth.CapMenusManage},
+			`{"type":"about:blank","title":"Forbidden","status":403,"detail":"forbidden","error":"forbidden","instance":"/fail","code":"forbidden","request_id":"pin-1","required_capability":"menus:manage"}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

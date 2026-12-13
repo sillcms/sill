@@ -2,13 +2,21 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { leaveExpiredSession } from './auth';
 import { createQueryClient } from './query-client';
+import { RouteError } from './route-error';
 import { routeTree } from './routeTree.gen';
-import { Toasts } from './toast';
+import { installStaleChunkReload } from './stale-chunk';
+import { Toasts } from './Toasts';
+import './ui/fonts';
+import './ui/tokens.css';
+import './ui/ui.css';
 import './styles.css';
 
-const queryClient = createQueryClient();
-const router = createRouter({ routeTree, context: { queryClient } });
+installStaleChunkReload();
+
+const queryClient = createQueryClient(() => void leaveExpiredSession(router, queryClient));
+const router = createRouter({ routeTree, context: { queryClient }, defaultErrorComponent: RouteError });
 
 declare module '@tanstack/react-router' {
   interface Register {

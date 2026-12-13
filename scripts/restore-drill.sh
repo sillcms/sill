@@ -119,7 +119,10 @@ if ! RESTORE_DATABASE_URL="$scratch_url" scripts/restore.sh "${dump_files[0]}" >
   exit 1
 fi
 
-table_list_sql="SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1"
+# Backups leave out the trash restore marker (as countRows does in
+# api/internal/backups/worker.go), so a marker left in the source is not a
+# mismatch.
+table_list_sql="SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND tablename <> 'trash_restore_marker' ORDER BY 1"
 source_tables="$(pg_url_exec SOURCE psql -w -v ON_ERROR_STOP=1 -Atqc "$table_list_sql")"
 restored_tables="$(pg_url_exec SCRATCH psql -w -v ON_ERROR_STOP=1 -Atqc "$table_list_sql")"
 if [[ "$source_tables" != "$restored_tables" ]]; then

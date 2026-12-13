@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { fromEditor, MARK, type PMNode, setKeySource, toEditor } from './convert';
 import { ptExtensions } from './extensions';
 import { countUnsafeLinks, safeHref } from './href';
+import { must, mustAt } from '../test-utils';
 
 describe('safeHref', () => {
   for (const ok of [
@@ -63,8 +64,8 @@ describe('stored links', () => {
     expect(doc.textContent).toBe('click me');
     expect(doc.firstChild!.firstChild!.marks.map((m) => m.type.name)).toEqual([MARK.span]);
     const out = fromEditor(doc.toJSON() as PMNode);
-    expect(out[0].markDefs).toEqual([]);
-    expect(out[0].children).toEqual([{ _type: 'span', _key: 's1', text: 'click me', marks: [] }]);
+    expect(mustAt(out, 0).markDefs).toEqual([]);
+    expect(mustAt(out, 0).children).toEqual([{ _type: 'span', _key: 's1', text: 'click me', marks: [] }]);
   });
 
   test('a safe stored href comes back unchanged', () => {
@@ -80,14 +81,18 @@ describe('stored links', () => {
 
 describe('pasted links', () => {
   test('the link mark refuses an unsafe href when parsing HTML', () => {
-    const rule = schema.marks.ptLink.spec.parseDOM![0];
+    const linkMark = must(schema.marks.ptLink, 'ptLink mark');
+    const rule = mustAt(linkMark.spec.parseDOM, 0);
+    const getAttrs = must(rule.getAttrs, 'ptLink parseDOM getAttrs');
     const el = (href: string) => ({ getAttribute: (name: string) => (name === 'href' ? href : null) }) as unknown as HTMLElement & string;
-    expect(rule.getAttrs!(el('JaVaScRiPt:alert(1)'))).toBe(false);
-    expect(rule.getAttrs!(el('/about/'))).toMatchObject({ href: '/about/' });
+    expect(getAttrs(el('JaVaScRiPt:alert(1)'))).toBe(false);
+    expect(getAttrs(el('/about/'))).toMatchObject({ href: '/about/' });
   });
 
   test('rendering never writes an unsafe href', () => {
-    const spec = schema.marks.ptLink.spec.toDOM!(schema.marks.ptLink.create({ href: 'javascript:alert(1)' }), true) as [
+    const linkMark = must(schema.marks.ptLink, 'ptLink mark');
+    const toDOM = must(linkMark.spec.toDOM, 'ptLink toDOM');
+    const spec = toDOM(linkMark.create({ href: 'javascript:alert(1)' }), true) as [
       string,
       Record<string, unknown>,
     ];

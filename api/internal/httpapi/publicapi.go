@@ -41,6 +41,8 @@ type publicEntry struct {
 	Title            string              `json:"title"`
 	Body             json.RawMessage     `json:"body"`
 	SEO              json.RawMessage     `json:"seo"`
+	Excerpt          string              `json:"excerpt"`
+	Cover            *content.Cover      `json:"cover"`
 	PublishedAt      *time.Time          `json:"published_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
 	Translations     []publicTranslation `json:"translations"`
@@ -86,7 +88,20 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if err != nil {
 			return err
 		}
-		return sendData(c, fiber.StatusOK, list)
+		// The build needs only the rule; who added it and its hits stay in the admin API.
+		type buildRedirect struct {
+			ID         uuid.UUID `json:"id"`
+			SourcePath string    `json:"source_path"`
+			Target     string    `json:"target"`
+			Status     int       `json:"status"`
+			CreatedAt  time.Time `json:"created_at"`
+			UpdatedAt  time.Time `json:"updated_at"`
+		}
+		out := make([]buildRedirect, len(list))
+		for i, r := range list {
+			out[i] = buildRedirect{ID: r.ID, SourcePath: r.SourcePath, Target: r.Target, Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		}
+		return sendData(c, fiber.StatusOK, out)
 	})
 	get("/settings", func(c fiber.Ctx) error {
 		s, err := d.SiteSettings.Public(c.Context())
@@ -116,15 +131,35 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 			return fiber.NewError(fiber.StatusUnprocessableEntity, "unknown lang")
 		}
 		typ := c.Query("type")
-		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor)
+		var resolve bool
+		switch c.Query("resolve_media") {
+		case "", "false":
+		case "true":
+			resolve = true
+		default:
+			return fiber.NewError(fiber.StatusUnprocessableEntity, "resolve_media must be true or false")
+		}
+		fallback, err := publicFallback(c.Context(), d, langs)
 		if err != nil {
 			return err
+		}
+		entries, more, err := d.Store.ListPublishedKeyset(c.Context(), lang, typ, limit, cursor, fallback)
+		if err != nil {
+			return err
+		}
+		// The static export renders entry pages from this list, so it asks for
+		// the detail route's library text and placeholders on body images.
+		// Other list readers skip the media query.
+		if resolve {
+			if err := resolveEntryMedia(c.Context(), d.Media, entries, "", langs); err != nil {
+				return err
+			}
 		}
 		data, err := publicEntries(c.Context(), d, entries, langs, site)
 		if err != nil {
 			return err
 		}
-		counts, err := d.Store.PublishedCounts(c.Context(), typ)
+		counts, err := d.Store.PublishedCounts(c.Context(), typ, fallback)
 		if err != nil {
 			return err
 		}
@@ -185,12 +220,16 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		if !activeLanguage(langs, c.Params("lang")) {
 			return fiber.NewError(fiber.StatusNotFound, "not found")
 		}
-		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"))
+		fallback, err := publicFallback(c.Context(), d, langs)
+		if err != nil {
+			return err
+		}
+		entry, translations, termList, err := d.Store.GetPublished(c.Context(), c.Params("type"), c.Params("lang"), c.Params("slug"), fallback)
 		if err != nil {
 			return err
 		}
 		localized := []content.Entry{entry}
-		if err := resolveEntryMedia(c.Context(), d.Media, localized, c.Params("lang"), langs); err != nil {
+		if err := resolveEntryMedia(c.Context(), d.Media, localized, entry.Lang, langs); err != nil {
 			return err
 		}
 		data := makePublicEntry(localized[0], translations, termList, langs, site)
@@ -298,6 +337,7 @@ func registerPublicAPIRoutes(app *fiber.App, d Deps) {
 		c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
 		return c.Send(openapi.Public)
 	})
+	registerRendererPreviewRoute(api, d)
 	api.Use(func(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	})
@@ -417,6 +457,25 @@ func activeLanguage(langs []content.Language, code string) bool {
 	return false
 }
 
+// publicFallback reads the language fallback rules from the settings snapshot
+// in memory, so honoring them costs public entry reads no query. Deps without
+// a snapshot, as in tools and tests, apply no fallback.
+func publicFallback(ctx context.Context, d Deps, langs []content.Language) (content.Fallback, error) {
+	if d.SettingsCache == nil {
+		return content.Fallback{}, nil
+	}
+	s, err := d.SettingsCache.Public(ctx)
+	if err != nil {
+		return content.Fallback{}, err
+	}
+	for _, lang := range langs {
+		if lang.IsDefault {
+			return content.Fallback{Lang: lang.Code, Types: s.LanguageFallback.DefaultTypes()}, nil
+		}
+	}
+	return content.Fallback{}, nil
+}
+
 func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs []content.Language, site *url.URL) ([]publicEntry, error) {
 	translations, err := d.Store.PublishedTranslations(ctx, entries)
 	if err != nil {
@@ -430,8 +489,13 @@ func publicEntries(ctx context.Context, d Deps, entries []content.Entry, langs [
 	if err != nil {
 		return nil, err
 	}
+	covers, err := d.Store.PublicCovers(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]publicEntry, 0, len(entries))
 	for _, entry := range entries {
+		entry.Cover = covers[entry.ID]
 		out = append(out, makePublicEntry(entry, translations[entry.ID], termLists[entry.ID], langs, site))
 	}
 	return out, nil
@@ -456,6 +520,12 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 	if termList == nil {
 		termList = []terms.Summary{}
 	}
+	var cover *content.Cover
+	if entry.Cover != nil {
+		c := *entry.Cover
+		c.URL = absolutePublicURL(site, c.URL)
+		cover = &c
+	}
 	return publicEntry{
 		ID:               entry.ID,
 		Type:             entry.Type,
@@ -464,8 +534,10 @@ func makePublicEntry(entry content.Entry, translations []content.Translation, te
 		TranslationGroup: entry.TranslationGroup,
 		URL:              entryURL,
 		Title:            entry.Title,
-		Body:             absoluteImageURLs(entry.Body, site),
+		Body:             publicBody(entry.Body, site),
 		SEO:              absoluteSEOImage(entry.SEO, site),
+		Excerpt:          entry.Excerpt,
+		Cover:            cover,
 		PublishedAt:      entry.PublishedAt,
 		UpdatedAt:        entry.UpdatedAt,
 		Translations:     publicTranslations,
@@ -484,12 +556,35 @@ func absolutePublicURL(site *url.URL, value string) string {
 	return site.ResolveReference(ref).String()
 }
 
-func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
+// publicBody is body as visitors may see it: imported HTML blocks are
+// dropped, so their raw markup never reaches the site; links and buttons
+// whose target content.ValidLinkHref refuses are dropped, keeping a link's
+// text; and image srcs are made absolute. A body it cannot read is served
+// empty rather than as stored.
+func publicBody(body json.RawMessage, site *url.URL) json.RawMessage {
 	var blocks []map[string]any
 	if err := json.Unmarshal(body, &blocks); err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	changed := false
+	kept := blocks[:0]
+	for _, block := range blocks {
+		if block["_type"] == content.ImportedHTMLType {
+			changed = true
+			continue
+		}
+		if block["_type"] == "button" {
+			if href, _ := block["href"].(string); !content.ValidLinkHref(href) {
+				changed = true
+				continue
+			}
+		}
+		if dropUnsafeMarkDefs(block) {
+			changed = true
+		}
+		kept = append(kept, block)
+	}
+	blocks = kept
 	for _, block := range blocks {
 		if block["_type"] != "image" {
 			continue
@@ -508,9 +603,54 @@ func absoluteImageURLs(body json.RawMessage, site *url.URL) json.RawMessage {
 	}
 	out, err := json.Marshal(blocks)
 	if err != nil {
-		return body
+		return json.RawMessage(`[]`)
 	}
 	return out
+}
+
+// dropUnsafeMarkDefs removes from block the mark definitions that carry an
+// href content.ValidLinkHref refuses (and links with no href), and their keys
+// from the spans' marks, so the text stays and the target does not. It
+// reports whether it changed anything.
+func dropUnsafeMarkDefs(block map[string]any) bool {
+	defs, ok := block["markDefs"].([]any)
+	if !ok {
+		return false
+	}
+	dropped := map[string]bool{}
+	keptDefs := make([]any, 0, len(defs))
+	for _, raw := range defs {
+		def, _ := raw.(map[string]any)
+		rawHref, hasHref := def["href"]
+		href, _ := rawHref.(string)
+		if (hasHref || def["_type"] == "link") && !content.ValidLinkHref(href) {
+			if k, ok := def["_key"].(string); ok {
+				dropped[k] = true
+			}
+			continue
+		}
+		keptDefs = append(keptDefs, raw)
+	}
+	if len(keptDefs) == len(defs) {
+		return false
+	}
+	block["markDefs"] = keptDefs
+	children, _ := block["children"].([]any)
+	for _, raw := range children {
+		child, _ := raw.(map[string]any)
+		marks, ok := child["marks"].([]any)
+		if !ok {
+			continue
+		}
+		keptMarks := make([]any, 0, len(marks))
+		for _, m := range marks {
+			if k, _ := m.(string); !dropped[k] {
+				keptMarks = append(keptMarks, m)
+			}
+		}
+		child["marks"] = keptMarks
+	}
+	return true
 }
 
 func absoluteSEOImage(raw json.RawMessage, site *url.URL) json.RawMessage {
