@@ -8,7 +8,8 @@ import (
 // The failure reasons an API response may show. Each is a fixed sentence
 // chosen by failure class; no text from build output or an error message goes
 // into one, because scrubbing free text of paths, hosts and environment values
-// never proved complete. Build output goes only to the server log.
+// never proved complete. The server log gets the failure cause; raw build
+// output is discarded.
 const (
 	ReasonBuildFailed   = "The site build failed."
 	ReasonBuildTimedOut = "The site build took longer than the build timeout."

@@ -139,7 +139,7 @@ exit 1
 	if err == nil {
 		t.Fatal("second Publish error = nil, want build failure")
 	}
-	// Build output goes to the server log only, never into the error.
+	// Raw build output is discarded, never put into the error.
 	if strings.Contains(err.Error(), "broken-build-output") {
 		t.Fatalf("Publish error includes build output: %q", err.Error())
 	}
