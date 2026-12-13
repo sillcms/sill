@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -126,6 +127,40 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 	}
 	logging.FromContext(ctx).InfoContext(ctx, "site cache cleared", "event", "cache.cleared", "actor_id", actor)
 	return status, nil
+}
+
+const (
+	// MaxPurgePaths is how many addresses one PurgePaths call takes.
+	MaxPurgePaths = 50
+	// MaxPurgePathLen is the longest address PurgePaths takes.
+	MaxPurgePathLen = 2048
+)
+
+// PurgePaths drops the cached copies of the given site addresses, in this
+// instance, the shared store and the CDN, through the same publish that
+// clears a changed page. Each path must start with "/" but not "//".
+func (s *Store) PurgePaths(ctx context.Context, actor uuid.UUID, paths []string) error {
+	if len(paths) == 0 || len(paths) > MaxPurgePaths {
+		return ValidationError{Msg: fmt.Sprintf("paths must list 1 to %d addresses", MaxPurgePaths), Field: "paths"}
+	}
+	tags := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || len(p) > MaxPurgePathLen {
+			return ValidationError{
+				Msg:   fmt.Sprintf("path %q must start with a single / and be at most %d characters", p, MaxPurgePathLen),
+				Field: "paths",
+			}
+		}
+		tags = append(tags, deploy.PathTag(p))
+	}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return s.notify.PublicContentChangedTx(ctx, tx, tags)
+	})
+	if err != nil {
+		return fmt.Errorf("queue cache purge: %w", err)
+	}
+	logging.FromContext(ctx).InfoContext(ctx, "cached pages purged", "event", "cache.paths_purged", "actor_id", actor, "paths", paths)
+	return nil
 }
 
 // SetCDNPurge turns CDN purging on or off. It calls no deploy notifier: the

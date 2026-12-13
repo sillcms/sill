@@ -18,6 +18,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -240,6 +241,24 @@ func TestTagPurgeRevalidatesAndKeepsStaleCopy(t *testing.T) {
 	entry, ok, _ = cache.Get(context.Background(), "/purge-me/")
 	if !ok || entry.Purged {
 		t.Fatalf("revalidated entry = %+v, %v; want fresh", entry, ok)
+	}
+}
+
+func TestPathTagPurgesOnlyThatAddress(t *testing.T) {
+	var renders atomic.Int64
+	cache := NewMemoryStore(1 << 20)
+	app, _ := newTestDoor(t, htmlOrigin(&renders, "site"), cache, nil)
+
+	_, _, _ = request(t, app, http.MethodGet, "/about/", nil)
+	_, _, _ = request(t, app, http.MethodGet, "/", nil)
+	if err := cache.PurgeTags(context.Background(), []string{deploy.PathTag("/about")}); err != nil {
+		t.Fatal(err)
+	}
+	if entry, ok, err := cache.Get(context.Background(), "/about/"); err != nil || !ok || !entry.Purged {
+		t.Fatalf("/about/ after purge = %+v, %v, %v; want purged", entry, ok, err)
+	}
+	if entry, ok, err := cache.Get(context.Background(), "/"); err != nil || !ok || entry.Purged {
+		t.Fatalf("/ after purging /about = %+v, %v, %v; want still fresh", entry, ok, err)
 	}
 }
 

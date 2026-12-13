@@ -161,6 +161,7 @@ POST /api/v1/admin/terms/bulk-translate 2
 POST /api/v1/admin/terms 3
 POST /api/v1/admin/terms/:id/merge 2
 POST /api/v1/admin/cache/clear 2
+POST /api/v1/admin/cache/purge 2
 POST /api/v1/admin/cache/cdn/test 2
 POST /api/v1/admin/languages 3
 POST /api/v1/admin/entries/:id/translation/up-to-date 2

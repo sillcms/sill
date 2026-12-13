@@ -56,12 +56,12 @@ Roles follow WordPress' capability model:
 
 - **contributor**: create and edit own drafts; cannot publish
 - **author**: publish and edit own entries
-- **editor**: edit and publish any entry
+- **editor**: edit and publish any entry, republish the site and clear single cached pages
 - **administrator**: everything, plus users, tokens, deploys and webhooks
 
 Authors and contributors only see and change entries whose `author_id` is their user. Editors and
 administrators can work across authors. Every user can list, create and revoke their own API tokens;
-only administrators can manage users, trigger deploys and register webhooks. API tokens are 32 random bytes, hex-encoded
+only administrators can manage users and register webhooks, and only editors and administrators can trigger deploys. API tokens are 32 random bytes, hex-encoded
 with a `cms_` prefix. They are shown once, and only their SHA-256 hash is stored. Token lists include
 `last_used_at` (`null` until first use), updated at most once a minute. When `TOKEN_MAX_LIFETIME` is
 set, a new token's `expires_at` is capped to it and older tokens are refused. Lists also show
@@ -114,7 +114,7 @@ The supported scopes are the capability names used by the admin API:
 | Media | `media:upload`, `media:manage_any` |
 | Taxonomy and navigation | `terms:manage`, `menus:manage`, `redirects:manage` |
 | Account administration | `users:manage`, `tokens:manage_own`, `tokens:manage_any`, `preferences:manage_own` |
-| Site administration | `settings:manage`, `deploys:manage`, `webhooks:manage`, `integrations:read`, `exports:manage`, `backups:manage` |
+| Site administration | `settings:manage`, `deploys:manage`, `deploys:run`, `cache:purge_paths`, `webhooks:manage`, `integrations:read`, `exports:manage`, `backups:manage` |
 
 ## Two-step verification
 
@@ -143,7 +143,8 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `GET /api/v1/admin/entries/:id/revisions` | user | List visible entry revisions (metadata only) |
 | `GET /api/v1/admin/entries/:id/revisions/:rev` | user | Read a visible entry revision |
 | `POST /api/v1/admin/entries/:id/revisions/:rev/restore` | user | Restore a revision when allowed to edit the entry |
-| `GET/POST /api/v1/admin/deploys` | administrator | Publish history, publish now |
+| `GET /api/v1/admin/deploys` | administrator | Publish history (`deploys:manage`) |
+| `POST /api/v1/admin/deploys` | editor | Publish now (`deploys:run`), logged with `actor_id` |
 | `GET/POST /api/v1/admin/webhooks` | administrator | List outgoing webhook endpoints with their last delivery status, register one with `{"url","events","secret"}` ([webhooks guide](../guides/webhooks.md)) |
 | `DELETE /api/v1/admin/webhooks/:id` | administrator | Remove an endpoint; its queued deliveries are dropped |
 | `GET/POST /api/v1/admin/users` | administrator | List, create users |
@@ -211,6 +212,7 @@ The code step allows ten failed attempts per user in 15 minutes, across sessions
 | `PUT /api/v1/admin/settings` | administrator | Replace site settings: `google_site_verification`, `bing_site_verification`, `timezone` (IANA name, default `UTC`), `site_url`, `maintenance_mode`, `robots_txt`, `scheduled_publishing`, `render_mode`, `language_fallback`, `seo_templates`, `default_share_image_id`, and `languages.<code>.{site_name, tagline, description, home_entry_id}`. Unknown keys are rejected; the home entry must be in that language and the share image must be a live image in the media library. A save republishes every page. Send `updated_at` from the last read to get `409` instead of overwriting a newer save |
 | `GET /api/v1/admin/cache` | administrator | Read when the site cache was last cleared manually (`last_cleared_at`) and by whom (`last_cleared_by`: `id`, `name`, `email`, or `null`). Needs `settings:manage` |
 | `POST /api/v1/admin/cache/clear` | administrator | Clear every cached public page by recording the `site` tag and queueing a debounced publish job in one transaction (`202`). Needs `settings:manage`. Rate-limited to once a minute across all API instances (`429` with `Retry-After` and `RateLimit-*` headers) and logged with `actor_id` |
+| `POST /api/v1/admin/cache/purge` | editor | Clear the cached copies of 1 to 50 addresses, `{"paths": ["/about"]}`, in every instance and the CDN through a debounced publish (`202`). Each path starts with a single `/` and is at most 2,048 characters (`422` names the bad one); a trailing slash is ignored. Needs `cache:purge_paths`. Rate-limited to 10 calls a minute per user (`429` with `Retry-After`) and logged with `actor_id` |
 | `GET /api/v1/admin/health` | user | `checks`: `database`, `cache`, `jobs` and `sitemap`, each with `status` (`ok`, `warning` or `problem`), a fixed `message` and `checked_at`. `jobs` is a problem when a job was discarded in the last 24 hours and a warning when one has waited more than 10 minutes; `sitemap` warns in static mode when the oldest unpublished change has waited more than 30 minutes for a successful deploy. Messages never carry error text. `GET /readyz` stays the public probe. Needs `entries:read` |
 | `GET /api/v1/admin/sitemap` | user | The sitemap index `url` under `SITE_URL`, `page_count` (one blog index per active language, published entries in active languages and term archives with published entries, less noindex entries and archives; cached for up to a minute) and `last_built_at` (the last successful static build in static mode, `null` in server mode). Needs `entries:read` |
 | `GET /api/v1/admin/metrics/summary?days=7` | user | Posts published in the last `days` days (`current`) and the `days` before (`previous`), in `total` and per active language. `days` is 1 to 90 (`422` otherwise), default 7. Needs `entries:read` |

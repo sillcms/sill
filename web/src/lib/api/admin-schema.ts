@@ -189,7 +189,10 @@ export interface paths {
         /** Recent publish history */
         get: operations["listDeploys"];
         put?: never;
-        /** Publish the site now */
+        /**
+         * Publish the site now
+         * @description Queues a publish of the site. Requires deploys:run, which editors and administrators have.
+         */
         post: operations["triggerDeploy"];
         delete?: never;
         options?: never;
@@ -1471,6 +1474,26 @@ export interface paths {
          * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.
          */
         post: operations["clearCache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the cached copies of single addresses
+         * @description Purges each address in the page cache of every instance, and in the CDN when CDN purging is on, through the debounced deploy pipeline. A trailing slash is ignored, so /about also clears /about/. Requires cache:purge_paths, which editors and administrators have. Rate-limited to 10 calls a minute per user.
+         */
+        post: operations["purgeCachePaths"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8347,6 +8370,36 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    purgeCachePaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Purge queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

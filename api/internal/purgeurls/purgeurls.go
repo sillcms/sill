@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/sitecache"
@@ -67,10 +68,20 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	var entryIDs, groupIDs, termIDs, mediaIDs []uuid.UUID
 	var listLangs, pageListLangs, fullLangs, mediaKeys []string
 	site := false
+	var addresses []string
 	for _, tag := range tags {
 		if key, ok := strings.CutPrefix(tag, media.FileTagPrefix); ok {
 			if key != "" {
 				mediaKeys = append(mediaKeys, key)
+			}
+			continue
+		}
+		if p, ok := strings.CutPrefix(tag, deploy.PathTagPrefix); ok {
+			// The page is served at the address with a trailing slash; the
+			// address without one only redirects.
+			addresses = append(addresses, p)
+			if p != "/" {
+				addresses = append(addresses, p+"/")
 			}
 			continue
 		}
@@ -110,6 +121,7 @@ func Expand(ctx context.Context, q redirects.Querier, base string, mediaURL func
 	if err := x.load(ctx); err != nil {
 		return nil, err
 	}
+	x.add(addresses...)
 	if err := x.media(ctx, mediaIDs, mediaKeys); err != nil {
 		return nil, err
 	}

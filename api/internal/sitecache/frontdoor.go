@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/botauth"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
@@ -672,6 +673,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 
 	if resp.status == http.StatusOK && isCacheableRepresentation(resp.header) && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
+		entry.Tags = append(entry.Tags, deploy.PathTag(path))
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}
@@ -680,6 +682,7 @@ func (d *frontDoor) handle(c fiber.Ctx) error {
 	if resp.status == http.StatusMovedPermanently && len(parseTags(resp.header.Get("X-Cache-Tags"))) > 0 && shareable(resp.header) {
 		entry := d.entryFromResponse(resp)
 		entry.Status = resp.status
+		entry.Tags = append(entry.Tags, deploy.PathTag(path))
 		d.store(c, cacheKey, entry)
 		return d.writeEntry(c, entry, method == http.MethodHead)
 	}

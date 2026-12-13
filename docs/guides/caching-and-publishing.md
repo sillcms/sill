@@ -178,6 +178,13 @@ debounced publish job in one transaction, so every configured publisher runs and
 `Retry-After`), and **Settings > Cache** (`GET /api/v1/admin/cache`) shows when the cache was last
 cleared and by whom.
 
+An editor can clear single addresses instead, with `POST /api/v1/admin/cache/purge` and
+`{"paths": ["/about", "/blog/hello"]}` (up to 50). The front door files every cached page under a
+`path:<address>` tag as well as its content tags, so the purge records those tags and reaches every
+instance and the CDN the same way an edit does. A trailing slash is ignored, so `/about` also clears
+`/about/`. Editors can also republish the site with `POST /api/v1/admin/deploys`; clearing everything
+stays with administrators.
+
 ### Purging a CDN
 
 Pages already carry `Cache-Control: public, s-maxage=...`, so a CDN placed in front of the front

@@ -7,6 +7,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 )
 
 func registerDeployRoutes(adm fiber.Router, d Deps) {
@@ -17,13 +18,15 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, list)
 	})
-	adm.Post("/deploys", auth.Require(auth.CapDeploysManage), idempotentCreate(d), func(c fiber.Ctx) error {
+	adm.Post("/deploys", auth.Require(auth.CapDeploysRun), idempotentCreate(d), func(c fiber.Ctx) error {
 		if err := d.Deploys.Trigger(c.Context()); err != nil {
 			if errors.Is(err, deploy.ErrHookNotConfigured) {
 				return fiber.NewError(fiber.StatusConflict, err.Error())
 			}
 			return err
 		}
+		u, _ := auth.UserFromContext(c)
+		logging.FromContext(c.Context()).InfoContext(c.Context(), "deploy started", "event", "deploy.triggered", "actor_id", u.ID)
 		return c.SendStatus(fiber.StatusAccepted)
 	})
 }

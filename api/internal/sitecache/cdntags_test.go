@@ -19,8 +19,8 @@ func TestFrontDoorSendsPageTagsToCDN(t *testing.T) {
 	cases := []struct {
 		header, want string
 	}{
-		{"Cache-Tag", "entry:1,lang:en,site"},
-		{"Surrogate-Key", "entry:1 lang:en site"},
+		{"Cache-Tag", "entry:1,lang:en,site,path:/about"},
+		{"Surrogate-Key", "entry:1 lang:en site path:/about"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.header, func(t *testing.T) {
