@@ -28,6 +28,7 @@ import (
 	"gocms/api/internal/health"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/idempotency"
+	"gocms/api/internal/importer"
 	"gocms/api/internal/integrations"
 	"gocms/api/internal/languages"
 	"gocms/api/internal/logging"
@@ -58,6 +59,9 @@ func main() {
 		fatal("config", err)
 	}
 	if err := cfg.CheckExportDir(exports.KeyPrefix); err != nil {
+		fatal("export directory", err)
+	}
+	if err := cfg.CheckExportDir(importer.KeyPrefix); err != nil {
 		fatal("export directory", err)
 	}
 	sessionSecret, err := sessionEncryptionSecret(cfg)
@@ -151,6 +155,7 @@ func main() {
 			scheduler.Queue:    {MaxWorkers: 1},
 			"webhooks":         {MaxWorkers: 4},
 			exports.Queue:      {MaxWorkers: 1},
+			importer.Queue:     {MaxWorkers: 1},
 			backups.Queue:      {MaxWorkers: 1},
 		},
 		Workers: workers,
@@ -167,6 +172,7 @@ func main() {
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
+	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -354,6 +360,7 @@ func main() {
 		Integrations:     integrations.NewStore(pool),
 		Backups:          backupStore,
 		Exports:          exports.NewStore(pool, jobs, exportDriver),
+		Imports:          importer.NewStore(pool, jobs, exportDriver),
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 		Notifications:    notificationStore,

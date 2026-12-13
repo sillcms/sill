@@ -25,6 +25,7 @@ import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
+import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
@@ -108,6 +109,11 @@ const AppMenusIdRoute = AppMenusIdRouteImport.update({
   path: '/menus/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsLanguagesRoute = AppSettingsLanguagesRouteImport.update({
+  id: '/settings/languages',
+  path: '/settings/languages',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
   id: '/terms/',
   path: '/terms/',
@@ -138,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
@@ -158,6 +165,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/languages': typeof AppSettingsLanguagesRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
@@ -180,6 +188,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/settings/languages': typeof AppSettingsLanguagesRoute
   '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
@@ -202,6 +211,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/languages'
     | '/translations/$id'
     | '/entries/'
     | '/menus/'
@@ -222,6 +232,7 @@ export interface FileRouteTypes {
     | '/'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/languages'
     | '/translations/$id'
     | '/entries'
     | '/menus'
@@ -243,6 +254,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
+    | '/_app/settings/languages'
     | '/_app/translations/$id'
     | '/_app/entries/'
     | '/_app/menus/'
@@ -372,6 +384,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMenusIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/languages': {
+      id: '/_app/settings/languages'
+      path: '/settings/languages'
+      fullPath: '/settings/languages'
+      preLoaderRoute: typeof AppSettingsLanguagesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/terms/': {
       id: '/_app/terms/'
       path: '/terms'
@@ -406,6 +425,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
+  AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
@@ -423,6 +443,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
+  AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
   AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,

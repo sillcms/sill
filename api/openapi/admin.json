@@ -68,6 +68,9 @@
       "name": "exports"
     },
     {
+      "name": "imports"
+    },
+    {
       "name": "oauth"
     },
     {
@@ -7334,6 +7337,181 @@
         }
       }
     },
+    "/api/v1/admin/imports/wordpress/wxr": {
+      "post": {
+        "operationId": "startWordPressScan",
+        "summary": "Upload a WordPress export and start a scan",
+        "description": "Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).",
+        "tags": [
+          "imports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "WordPress eXtended RSS (WXR) export file"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ImportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/imports/wordpress/runs/{id}": {
+      "get": {
+        "operationId": "getWordPressImportRun",
+        "summary": "One WordPress import run with its status, report and checkpoint",
+        "tags": [
+          "imports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ImportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
+      "post": {
+        "operationId": "retryWordPressImportRun",
+        "summary": "Resume a stopped scan from its checkpoint",
+        "description": "Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.",
+        "tags": [
+          "imports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ImportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/terms": {
       "get": {
         "operationId": "listTerms",
@@ -12343,6 +12521,250 @@
           "downloadable": {
             "type": "boolean",
             "description": "Succeeded and not yet expired"
+          }
+        }
+      },
+      "ImportRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "mode",
+          "source",
+          "source_ref",
+          "filename",
+          "size_bytes",
+          "sha256",
+          "status",
+          "error",
+          "created_by",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "import"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "wxr"
+            ]
+          },
+          "source_ref": {
+            "type": "string",
+            "description": "Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lowercase hex SHA-256 of the uploaded file"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "scanned",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "report": {
+            "type": "object",
+            "description": "Scan counts; present once the scan has finished",
+            "required": [
+              "posts",
+              "pages",
+              "categories",
+              "tags",
+              "authors",
+              "media",
+              "menus",
+              "comments",
+              "unsupported_post_types",
+              "unsupported_content",
+              "unsupported",
+              "page_builders",
+              "permalinks"
+            ],
+            "properties": {
+              "posts": {
+                "type": "integer",
+                "description": "Posts in every status except auto-draft and trash; revisions excluded"
+              },
+              "pages": {
+                "type": "integer"
+              },
+              "categories": {
+                "type": "integer"
+              },
+              "tags": {
+                "type": "integer"
+              },
+              "authors": {
+                "type": "integer"
+              },
+              "media": {
+                "type": "integer",
+                "description": "Attachments carrying a file URL"
+              },
+              "menus": {
+                "type": "integer",
+                "description": "Navigation menus (nav_menu terms)"
+              },
+              "comments": {
+                "type": "integer"
+              },
+              "unsupported_post_types": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "description": "Custom post types and their object counts; none of them have a Sill target yet"
+              },
+              "unsupported_content": {
+                "type": "integer",
+                "description": "Posts, pages and custom objects whose body or metadata uses a page builder Sill does not convert"
+              },
+              "unsupported": {
+                "type": "array",
+                "description": "The first 100 objects using unsupported page-builder markup",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "post_id",
+                    "type",
+                    "title",
+                    "builders",
+                    "reason"
+                  ],
+                  "properties": {
+                    "post_id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "builders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "Elementor",
+                          "Divi",
+                          "WPBakery"
+                        ]
+                      }
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "page_builders": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "Elementor",
+                    "Divi",
+                    "WPBakery"
+                  ]
+                },
+                "description": "Builders detected anywhere in the export"
+              },
+              "permalinks": {
+                "type": "object",
+                "required": [
+                  "kept",
+                  "need_redirect"
+                ],
+                "properties": {
+                  "kept": {
+                    "type": "integer",
+                    "description": "Published posts and pages whose source permalink path is exactly the path Sill serves them at"
+                  },
+                  "need_redirect": {
+                    "type": "integer",
+                    "description": "Published posts and pages whose source path differs, so keeping their address needs a redirect"
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the last attempt failed; empty when none did"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "checkpoint": {
+            "type": "object",
+            "description": "Resumable scan position; absent before the first checkpoint write",
+            "required": [
+              "phase",
+              "offset_bytes",
+              "elements_done",
+              "updated_at"
+            ],
+            "properties": {
+              "phase": {
+                "type": "string"
+              },
+              "offset_bytes": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "elements_done": {
+                "type": "integer"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
           }
         }
       },
