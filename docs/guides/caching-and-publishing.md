@@ -263,6 +263,7 @@ a test pins both to the same cases in `web/test/site-paths.json`.
 
 | Tag | URLs purged |
 |---|---|
+| `path:<address>` | the address, its trailing-slash page, and its markdown mirror or inverse page |
 | `entry:<id>`, `group:<id>` | the entry page and its markdown mirror, the language root for a configured home, the address another language borrows it at under language fallback, and old addresses a move left a redirect at |
 | `list:post:<lang>` | every page of the blog index, the RSS feed, the language sitemaps, the agent indexes and every term archive page of the language |
 | `list:page:<lang>` | the language sitemaps and the agent indexes |
