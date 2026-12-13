@@ -117,8 +117,8 @@ func TestWorkerNon2xxRecordsFailedDeploy(t *testing.T) {
 	if status != "failed" {
 		t.Fatalf("deploy status = %q, want failed", status)
 	}
-	if !strings.Contains(detail, "deploy hook returned 500") {
-		t.Fatalf("deploy detail = %q", detail)
+	if detail != deploy.ReasonHookFailed {
+		t.Fatalf("deploy detail = %q, want %q", detail, deploy.ReasonHookFailed)
 	}
 }
 

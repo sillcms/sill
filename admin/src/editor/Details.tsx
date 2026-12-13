@@ -10,6 +10,7 @@ import {
   entryTermsQuery,
   entryTermsWrite,
   entryTermsWriteKey,
+  entryTermsWritten,
   everyTermQuery,
   newTermInput,
   type Taxonomy,
@@ -188,7 +189,7 @@ function Terms({ entry, taxonomy, canPick }: { entry: Entry; taxonomy: Taxonomy;
   const terms = useQuery(entryTermsQuery(entry.id));
   const write = useMutation({
     ...entryTermsWrite(entry.id),
-    onSuccess: (next: Term[]) => queryClient.setQueryData(entryTermsKey(entry.id), next),
+    onSuccess: (next: Term[]) => entryTermsWritten(queryClient, entry.id, next),
     // Terms that changed in another tab twice over: show them as they are now
     // beside the error.
     onError: (error) =>

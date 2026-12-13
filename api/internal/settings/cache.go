@@ -45,7 +45,8 @@ type CDNStatus struct {
 	LastPurge  *PurgeResult `json:"last_purge"`
 }
 
-// PurgeResult is the latest row of deploys.
+// PurgeResult is the latest deploys run that ran the publishers; a cache
+// clear row only queues one.
 type PurgeResult struct {
 	Status     string     `json:"status"`
 	StartedAt  time.Time  `json:"started_at"`
@@ -117,6 +118,9 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		}
 		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actor); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear: %w", err)
+		}
+		if err := deploy.RecordCacheClearTx(ctx, tx); err != nil {
+			return CacheStatus{}, fmt.Errorf("record cache clear run: %w", err)
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
 			return CacheStatus{}, fmt.Errorf("queue cache clear: %w", err)
@@ -248,7 +252,7 @@ func (s *Store) readCacheStatus(ctx context.Context, q querier) (CacheStatus, er
 		FROM (SELECT 1) one
 		LEFT JOIN cache_clear_state c ON c.id = true
 		LEFT JOIN users u ON u.id = c.cleared_by
-		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 1) d ON true`).
+		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys WHERE kind <> 'cache_clear' ORDER BY id DESC LIMIT 1) d ON true`).
 		Scan(&out.LastClearedAt, &actorID, &actorName, &actorEmail, &out.CDN.Enabled, &purgeStatus, &purgeStarted, &purgeFinished)
 	if err != nil {
 		return CacheStatus{}, fmt.Errorf("read cache clear state: %w", err)

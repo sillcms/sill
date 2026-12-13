@@ -113,9 +113,8 @@ pg_url_parse() {
   printf -v "${prefix}_SSLMODE" '%s' "$_pg_url_decoded"
 }
 
-pg_url_exec() {
+pg_url_export() {
   local prefix="$1"
-  shift
   local host_var="${prefix}_HOST"
   local port_var="${prefix}_PORT"
   local user_var="${prefix}_USER"
@@ -124,13 +123,19 @@ pg_url_exec() {
   local database_var="${prefix}_DATABASE"
   local sslmode_var="${prefix}_SSLMODE"
 
+  if [[ -n "${!host_var}" ]]; then export PGHOST="${!host_var}"; fi
+  if [[ -n "${!port_var}" ]]; then export PGPORT="${!port_var}"; fi
+  if [[ -n "${!user_var}" ]]; then export PGUSER="${!user_var}"; fi
+  if [[ "${!password_set_var}" == true ]]; then export PGPASSWORD="${!password_var}"; fi
+  if [[ -n "${!database_var}" ]]; then export PGDATABASE="${!database_var}"; fi
+  if [[ -n "${!sslmode_var}" ]]; then export PGSSLMODE="${!sslmode_var}"; fi
+}
+
+pg_url_exec() {
+  local prefix="$1"
+  shift
   (
-    if [[ -n "${!host_var}" ]]; then export PGHOST="${!host_var}"; fi
-    if [[ -n "${!port_var}" ]]; then export PGPORT="${!port_var}"; fi
-    if [[ -n "${!user_var}" ]]; then export PGUSER="${!user_var}"; fi
-    if [[ "${!password_set_var}" == true ]]; then export PGPASSWORD="${!password_var}"; fi
-    if [[ -n "${!database_var}" ]]; then export PGDATABASE="${!database_var}"; fi
-    if [[ -n "${!sslmode_var}" ]]; then export PGSSLMODE="${!sslmode_var}"; fi
+    pg_url_export "$prefix"
     "$@"
   )
 }

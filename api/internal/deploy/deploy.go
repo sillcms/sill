@@ -87,6 +87,21 @@ type PublishEvent struct {
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
 	static *staticMode
+	// report collects the page counts the static publisher saw; nil outside
+	// the worker.
+	report *runReport
+}
+
+// runReport is what a run's publishers report back for its deploys row.
+type runReport struct {
+	pagesTotal *int
+	pagesDone  *int
+}
+
+func (r *runReport) setPages(total, done *int) {
+	if r != nil {
+		r.pagesTotal, r.pagesDone = total, done
+	}
 }
 
 // PathsOnly reports an explicit address purge that only drops the cached
@@ -205,9 +220,12 @@ func RecordTagsTx(ctx context.Context, tx pgx.Tx, tags []string) error {
 	if len(tags) == 0 {
 		return nil
 	}
+	// prunePurgeGenerationsBatch locks candidates in tag order; keep upserts in
+	// the same order so neither writer waits on rows in reverse order.
 	if _, err := tx.Exec(ctx, `WITH tick AS (UPDATE purge_generation_state SET generation = generation + 1 WHERE id = true RETURNING generation)
 		INSERT INTO purge_generations (tag, generation)
 		SELECT tags.tag, tick.generation FROM unnest($1::text[]) AS tags(tag), tick
+		ORDER BY tags.tag
 		ON CONFLICT (tag) DO UPDATE SET generation = GREATEST(purge_generations.generation, excluded.generation)`, tags); err != nil {
 		return err
 	}
@@ -295,15 +313,22 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge}
+	report := &runReport{}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge, report: report}
 	buildsStatic := false
 	if !event.PathsOnly() {
 		event.static, buildsStatic = w.readStaticMode(ctx)
 	}
 
+	// A republish that a queued publish absorbed runs with that job's reason,
+	// so it records as a publish.
+	kind := KindPublish
+	if job.Args.Reason == "manual" {
+		kind = KindRepublish
+	}
 	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build) VALUES ('running', $1) RETURNING id`,
-		buildsStatic).Scan(&deployID); err != nil {
+	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind) VALUES ('running', $1, $2) RETURNING id`,
+		buildsStatic, kind).Scan(&deployID); err != nil {
 		if len(drained) > 0 {
 			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
 				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
@@ -322,13 +347,17 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
 		}
 	}
-	status, detail := "succeeded", ""
+	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
-		status, detail = "failed", publishErr.Error()
+		// An error chain can name server paths, so detail holds the fixed
+		// reason too; the "deploy failed" log line below has the cause.
+		reason, page = failureOf(publishErr)
+		status, detail = "failed", reason
 	}
 	// The job context may have expired with the build; the outcome is still recorded.
-	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now() WHERE id = $1`,
-		deployID, status, detail); err != nil {
+	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+		pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7 WHERE id = $1`,
+		deployID, status, detail, report.pagesTotal, report.pagesDone, reason, page); err != nil {
 		return err
 	}
 	if publishErr != nil {
@@ -468,6 +497,10 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 	if event.PathsOnly() {
 		return nil
 	}
+	return withReason(ReasonHookFailed, p.publish(ctx, event))
+}
+
+func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) error {
 	if p.settings.HookURL == "" {
 		return ErrHookNotConfigured
 	}
@@ -508,29 +541,4 @@ func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-type Deploy struct {
-	ID         int64      `json:"id"`
-	Status     string     `json:"status"`
-	Detail     string     `json:"detail"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-}
-
-func Recent(ctx context.Context, pool *pgxpool.Pool) ([]Deploy, error) {
-	rows, err := pool.Query(ctx, `SELECT id, status, detail, started_at, finished_at FROM deploys ORDER BY id DESC LIMIT 20`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Deploy{}
-	for rows.Next() {
-		var d Deploy
-		if err := rows.Scan(&d.ID, &d.Status, &d.Detail, &d.StartedAt, &d.FinishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
 }
