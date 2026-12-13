@@ -196,50 +196,56 @@ func (s *Store) EntryTerms(ctx context.Context, entryID uuid.UUID) ([]Term, erro
 }
 
 func (s *Store) Create(ctx context.Context, in Input) (Term, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
+		return s.CreateTx(ctx, tx, in)
+	})
+}
+
+// CreateTx is Create inside the caller's transaction, so an import can commit
+// the term atomically with the source-ID map row that owns it.
+func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, in Input) (Term, error) {
 	if err := in.validate(); err != nil {
 		return Term{}, err
 	}
-	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Term, error) {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+		return Term{}, err
+	}
+	group, err := db.NewID()
+	if err != nil {
+		return Term{}, err
+	}
+	if in.TranslationGroup != nil {
+		if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
 			return Term{}, err
 		}
-		group, err := db.NewID()
-		if err != nil {
-			return Term{}, err
-		}
-		if in.TranslationGroup != nil {
-			if err := validateGroupTx(ctx, tx, *in.TranslationGroup, in.Taxonomy); err != nil {
-				return Term{}, err
-			}
-			group = *in.TranslationGroup
-		}
-		if err := validateParentTx(ctx, tx, nil, in); err != nil {
-			return Term{}, err
-		}
-		id, err := db.NewID()
-		if err != nil {
-			return Term{}, err
-		}
-		term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
-			(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
-			id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
-		if err != nil {
-			return Term{}, mapErr(err)
-		}
-		// Sitemaps carry list:post:<lang> for every language; translations'
-		// archives link the new term as an hreflang alternate.
-		tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
-			WHERE translation_group = $1 AND id <> $2 ORDER BY id`, group, term.ID)
-		if err != nil {
-			return Term{}, err
-		}
-		tags = append(tags, "list:post:"+term.Lang)
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-			return Term{}, fmt.Errorf("queue publish: %w", err)
-		}
-		return term, nil
-	})
+		group = *in.TranslationGroup
+	}
+	if err := validateParentTx(ctx, tx, nil, in); err != nil {
+		return Term{}, err
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Term{}, err
+	}
+	term, err := scan(tx.QueryRow(ctx, `INSERT INTO terms
+		(id, taxonomy, lang, slug, name, description, seo, translation_group, parent_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols,
+		id, in.Taxonomy, in.Lang, in.Slug, in.Name, in.Description, in.SEO, group, in.ParentID))
+	if err != nil {
+		return Term{}, mapErr(err)
+	}
+	// Sitemaps carry list:post:<lang> for every language; translations'
+	// archives link the new term as an hreflang alternate.
+	tags, err := termTagsTx(ctx, tx, `SELECT id FROM terms
+		WHERE translation_group = $1 AND id <> $2 ORDER BY id`, group, term.ID)
+	if err != nil {
+		return Term{}, err
+	}
+	tags = append(tags, "list:post:"+term.Lang)
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		return Term{}, fmt.Errorf("queue publish: %w", err)
+	}
+	return term, nil
 }
 
 // Update replaces a term. When its archive address changes it records a
@@ -382,112 +388,123 @@ func (s *Store) SetEntryTermsFrom(ctx context.Context, entryID uuid.UUID, termID
 
 func (s *Store) setEntryTerms(ctx context.Context, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
-			return err
-		}
-		var entryLang, entryStatus string
-		err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
+		return s.setEntryTermsTx(ctx, tx, entryID, termIDs, base, editorID)
+	})
+}
 
-		inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)
-		if err != nil {
+// SetEntryTermsTx replaces an entry's term set inside the caller's transaction.
+// It carries no editor and no expected terms version, as an import's replace
+// of the set does.
+func (s *Store) SetEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID) error {
+	return s.setEntryTermsTx(ctx, tx, entryID, termIDs, "", nil)
+}
+
+func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, termIDs []uuid.UUID, base string, editorID *uuid.UUID) error {
+	if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+		return err
+	}
+	var entryLang, entryStatus string
+	err := tx.QueryRow(ctx, `SELECT lang, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&entryLang, &entryStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	inDraft, err := content.TermsInDraftTx(ctx, tx, entryID, entryStatus)
+	if err != nil {
+		return err
+	}
+	if inDraft {
+		if entryLang, err = content.EditedLangTx(ctx, tx, entryID, entryLang); err != nil {
 			return err
 		}
-		if inDraft {
-			if entryLang, err = content.EditedLangTx(ctx, tx, entryID, entryLang); err != nil {
-				return err
-			}
-		}
+	}
 
-		wanted := uniqueUUIDs(termIDs)
-		if len(wanted) > maxEntryTerms {
-			return ValidationError{Msg: fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms), Field: "term_ids"}
-		}
-		var found, sameLang int
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2)
+	wanted := uniqueUUIDs(termIDs)
+	if len(wanted) > maxEntryTerms {
+		return ValidationError{Msg: fmt.Sprintf("an entry can have at most %d terms", maxEntryTerms), Field: "term_ids"}
+	}
+	var found, sameLang int
+	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE lang = $2)
 			FROM (SELECT lang FROM terms WHERE id = ANY($1) FOR SHARE) t`, wanted, entryLang).Scan(&found, &sameLang); err != nil {
+		return err
+	}
+	if found != len(wanted) {
+		return ValidationError{Msg: "unknown term id", Field: "term_ids"}
+	}
+	if sameLang != found {
+		return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
+	}
+
+	current, err := content.EditedTermIDsTx(ctx, tx, entryID, inDraft)
+	if err != nil {
+		return err
+	}
+	existing := make(map[uuid.UUID]bool, len(current))
+	for _, id := range current {
+		existing[id] = true
+	}
+	// The entry row is locked above, so a second write based on the same
+	// read waits here and then sees the first one's terms.
+	if base != "" && base != TermsVersion(slices.Collect(maps.Keys(existing))) {
+		return ErrStaleTerms
+	}
+
+	wantedSet := make(map[uuid.UUID]bool, len(wanted))
+	for _, id := range wanted {
+		wantedSet[id] = true
+	}
+	added, removed := []uuid.UUID{}, []uuid.UUID{}
+	for _, id := range wanted {
+		if !existing[id] {
+			added = append(added, id)
+		}
+	}
+	for id := range existing {
+		if !wantedSet[id] {
+			removed = append(removed, id)
+		}
+	}
+	if len(added)+len(removed) == 0 {
+		return nil
+	}
+	if inDraft {
+		if err := content.SaveDraftTermsTx(ctx, tx, entryID, wanted, editorID); err != nil {
 			return err
 		}
-		if found != len(wanted) {
-			return ValidationError{Msg: "unknown term id", Field: "term_ids"}
-		}
-		if sameLang != found {
-			return ValidationError{Msg: "terms must use the entry's language", Field: "term_ids"}
-		}
-
-		current, err := content.EditedTermIDsTx(ctx, tx, entryID, inDraft)
-		if err != nil {
+		return countTermChangeTx(ctx, tx, entryID, editorID)
+	}
+	for _, id := range removed {
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1 AND term_id = $2`, entryID, id); err != nil {
 			return err
 		}
-		existing := make(map[uuid.UUID]bool, len(current))
-		for _, id := range current {
-			existing[id] = true
+	}
+	for _, id := range added {
+		if _, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, entryID, id); err != nil {
+			return err
 		}
-		// The entry row is locked above, so a second write based on the same
-		// read waits here and then sees the first one's terms.
-		if base != "" && base != TermsVersion(slices.Collect(maps.Keys(existing))) {
-			return ErrStaleTerms
-		}
+	}
 
-		wantedSet := make(map[uuid.UUID]bool, len(wanted))
-		for _, id := range wanted {
-			wantedSet[id] = true
-		}
-		added, removed := []uuid.UUID{}, []uuid.UUID{}
-		for _, id := range wanted {
-			if !existing[id] {
-				added = append(added, id)
-			}
-		}
-		for id := range existing {
-			if !wantedSet[id] {
-				removed = append(removed, id)
-			}
-		}
-		if len(added)+len(removed) == 0 {
-			return nil
-		}
-		if inDraft {
-			if err := content.SaveDraftTermsTx(ctx, tx, entryID, wanted, editorID); err != nil {
-				return err
-			}
-			return countTermChangeTx(ctx, tx, entryID, editorID)
+	if err := countTermChangeTx(ctx, tx, entryID, editorID); err != nil {
+		return err
+	}
+	if entryStatus == "published" {
+		sortUUIDs(added)
+		sortUUIDs(removed)
+		tags := []string{"entry:" + entryID.String()}
+		for _, id := range added {
+			tags = append(tags, "term:"+id.String())
 		}
 		for _, id := range removed {
-			if _, err := tx.Exec(ctx, `DELETE FROM entry_terms WHERE entry_id = $1 AND term_id = $2`, entryID, id); err != nil {
-				return err
-			}
+			tags = append(tags, "term:"+id.String())
 		}
-		for _, id := range added {
-			if _, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, entryID, id); err != nil {
-				return err
-			}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			return fmt.Errorf("queue publish: %w", err)
 		}
-
-		if err := countTermChangeTx(ctx, tx, entryID, editorID); err != nil {
-			return err
-		}
-		if entryStatus == "published" {
-			sortUUIDs(added)
-			sortUUIDs(removed)
-			tags := []string{"entry:" + entryID.String()}
-			for _, id := range added {
-				tags = append(tags, "term:"+id.String())
-			}
-			for _, id := range removed {
-				tags = append(tags, "term:"+id.String())
-			}
-			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
-				return fmt.Errorf("queue publish: %w", err)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // countTermChangeTx raises the entry's terms_version and counts editorID, when

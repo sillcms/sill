@@ -7459,11 +7459,64 @@
         }
       }
     },
+    "/api/v1/admin/imports/wordpress/runs/{id}/import": {
+      "post": {
+        "operationId": "startWordPressImport",
+        "summary": "Import the content of a scanned WordPress export",
+        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, posts and pages; Gutenberg block markup is converted to Sill content, while unsupported objects stay skipped for their own later migrations. WXR has no standard password element; supported hashes are read from optional author_password_hash, author_password, author_pass, user_pass or password_hash author fields. Optional author_role, author_roles or role fields map WordPress administrator, editor, author and contributor roles. Authors without a usable hash are created without a password and listed in account_follow_up. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
+        "tags": [
+          "imports"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ImportRun"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
       "post": {
         "operationId": "retryWordPressImportRun",
-        "summary": "Resume a stopped scan from its checkpoint",
-        "description": "Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.",
+        "summary": "Resume a stopped scan or import from its checkpoint",
+        "description": "Requeues the job of the same unfinished run: the worker resumes from the persisted checkpoint and WordPress-ID map instead of starting over, and no second run is created. A finished run answers 409.",
         "tags": [
           "imports"
         ],
@@ -12553,6 +12606,14 @@
               "import"
             ]
           },
+          "scan_run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For an import run, the scan run it was started from"
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -12711,6 +12772,74 @@
               }
             }
           },
+          "import_report": {
+            "type": "object",
+            "description": "What an import run wrote; present once it has finished",
+            "required": [
+              "users_created",
+              "users_existing",
+              "account_follow_up",
+              "terms_created",
+              "terms_skipped",
+              "entries_created",
+              "entries_skipped",
+              "objects_skipped"
+            ],
+            "properties": {
+              "users_created": {
+                "type": "integer"
+              },
+              "users_existing": {
+                "type": "integer",
+                "description": "Authors mapped to an account that already existed before this import"
+              },
+              "account_follow_up": {
+                "type": "array",
+                "description": "Imported authors an administrator must finish, usually by resetting a password",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "login",
+                    "email",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "login": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "terms_created": {
+                "type": "integer"
+              },
+              "terms_skipped": {
+                "type": "integer",
+                "description": "Terms whose WordPress-ID map row already had a Sill target"
+              },
+              "entries_created": {
+                "type": "integer"
+              },
+              "entries_skipped": {
+                "type": "integer",
+                "description": "Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated"
+              },
+              "objects_skipped": {
+                "type": "integer",
+                "description": "WXR items outside this migration's posts and pages scope, such as media, menus, revisions and custom post types"
+              }
+            }
+          },
           "error": {
             "type": "string",
             "description": "Why the last attempt failed; empty when none did"
@@ -12742,7 +12871,7 @@
           },
           "checkpoint": {
             "type": "object",
-            "description": "Resumable scan position; absent before the first checkpoint write",
+            "description": "Resumable scan or import position; absent before the first checkpoint write. offset_bytes is the scan parser position; elements_done is the deterministic object position used by imports.",
             "required": [
               "phase",
               "offset_bytes",

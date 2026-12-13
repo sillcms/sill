@@ -1,9 +1,10 @@
-// Package importer scans WordPress export (WXR) files as resumable River
-// jobs. A scan never writes entries, users, terms, media, menus or redirects:
-// it records run state, checkpoints and the WordPress object identities later
-// import slices use to map source objects onto Sill rows. Uploads are kept in
-// object storage under the export driver's private directory so a stopped job
-// can resume without the client sending the file again.
+// Package importer scans and imports WordPress export (WXR) files as
+// resumable River jobs. A scan never writes entries, users, terms, media,
+// menus or redirects: it records run state, checkpoints and the WordPress
+// object identities an import uses to map source objects onto Sill rows.
+// Uploads are kept in object storage under the export driver's private
+// directory so a stopped job can resume without the client sending the file
+// again.
 package importer
 
 import (
@@ -19,16 +20,15 @@ import (
 )
 
 const (
-	// MaxWXRBytes caps one WXR upload. The file is parsed twice (validate,
-	// then scan) and every element is held at most once, so the cap bounds
-	// scan memory and the time one job holds its worker.
+	// MaxWXRBytes caps one WXR upload, bounding the file a scan or import
+	// job parses and the time one job holds its worker.
 	MaxWXRBytes = 64 << 20
 	// KeyPrefix is the object-storage directory uploads are written under.
 	// The directory lives inside EXPORT_DIR, which is never served publicly.
 	KeyPrefix = "wordpress-imports"
-	// Queue is the River queue scan jobs run on.
+	// Queue is the River queue WordPress import jobs run on.
 	Queue = "wordpress-imports"
-	// MaxAttempts bounds River retries of one scan job.
+	// MaxAttempts bounds River retries of one scan or import job.
 	MaxAttempts = 3
 
 	maxWXRItems    = 50000
@@ -40,7 +40,7 @@ const (
 var (
 	ErrNotFound   = db.NotFound("not found")
 	ErrComplete   = db.Conflict("import run is already complete")
-	ErrNotScanRun = db.Conflict("only a scan run can be retried this way")
+	ErrNotScanned = db.Conflict("only a finished scan run can start an import")
 )
 
 // ErrTooLarge means the upload exceeded MaxWXRBytes. The HTTP layer maps it
@@ -101,6 +101,29 @@ type Report struct {
 	Permalinks           PermalinkReport   `json:"permalinks"`
 }
 
+// AccountFollowUp is one imported author an administrator must finish by
+// hand, most often because the export carried no password hash Sill can use.
+type AccountFollowUp struct {
+	SourceID string `json:"source_id"`
+	Login    string `json:"login"`
+	Email    string `json:"email"`
+	Reason   string `json:"reason"`
+}
+
+// ImportReport is what a finished import wrote. EntriesSkipped counts objects
+// the run skipped because their WordPress-ID map row already had a Sill
+// target; they are never imported a second time.
+type ImportReport struct {
+	UsersCreated    int               `json:"users_created"`
+	UsersExisting   int               `json:"users_existing"`
+	AccountFollowUp []AccountFollowUp `json:"account_follow_up"`
+	TermsCreated    int               `json:"terms_created"`
+	TermsSkipped    int               `json:"terms_skipped"`
+	EntriesCreated  int               `json:"entries_created"`
+	EntriesSkipped  int               `json:"entries_skipped"`
+	ObjectsSkipped  int               `json:"objects_skipped"`
+}
+
 // ObjectIdentity is one stable WordPress object key inside one source. Kind
 // is one of post, page, custom_post, media, menu, menu_item, term, author or
 // comment; SourceID is the object's WordPress ID (or login/slug when the
@@ -112,7 +135,9 @@ type ObjectIdentity struct {
 	Hash     string `json:"hash"`
 }
 
-// Checkpoint is the resumable scan position exposed with a run.
+// Checkpoint is the resumable scan or import position exposed with a run.
+// OffsetBytes is the scan parser position; ElementsDone is the deterministic
+// object position an import resumes from.
 type Checkpoint struct {
 	Phase        string    `json:"phase"`
 	OffsetBytes  int64     `json:"offset_bytes"`
@@ -121,21 +146,23 @@ type Checkpoint struct {
 }
 
 type Run struct {
-	ID         uuid.UUID   `json:"id"`
-	Mode       string      `json:"mode"`
-	Source     string      `json:"source"`
-	SourceRef  string      `json:"source_ref"`
-	Filename   string      `json:"filename"`
-	SizeBytes  int64       `json:"size_bytes"`
-	SHA256     string      `json:"sha256"`
-	Status     string      `json:"status"`
-	Report     *Report     `json:"report,omitempty"`
-	Error      string      `json:"error"`
-	CreatedBy  *uuid.UUID  `json:"created_by"`
-	CreatedAt  time.Time   `json:"created_at"`
-	StartedAt  *time.Time  `json:"started_at"`
-	FinishedAt *time.Time  `json:"finished_at"`
-	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	ID           uuid.UUID     `json:"id"`
+	Mode         string        `json:"mode"`
+	ScanRunID    *uuid.UUID    `json:"scan_run_id,omitempty"`
+	Source       string        `json:"source"`
+	SourceRef    string        `json:"source_ref"`
+	Filename     string        `json:"filename"`
+	SizeBytes    int64         `json:"size_bytes"`
+	SHA256       string        `json:"sha256"`
+	Status       string        `json:"status"`
+	Report       *Report       `json:"report,omitempty"`
+	ImportReport *ImportReport `json:"import_report,omitempty"`
+	Error        string        `json:"error"`
+	CreatedBy    *uuid.UUID    `json:"created_by"`
+	CreatedAt    time.Time     `json:"created_at"`
+	StartedAt    *time.Time    `json:"started_at"`
+	FinishedAt   *time.Time    `json:"finished_at"`
+	Checkpoint   *Checkpoint   `json:"checkpoint,omitempty"`
 
 	storageKey string
 }
@@ -164,6 +191,18 @@ func (RunArgs) InsertOpts() river.InsertOpts {
 			},
 		},
 	}
+}
+
+// ExecuteArgs is the River job that imports one scanned WXR file. It is
+// unique by run while active for the same reason as the scan job.
+type ExecuteArgs struct {
+	RunID uuid.UUID `json:"run_id" river:"unique"`
+}
+
+func (ExecuteArgs) Kind() string { return "wordpress_import_execute" }
+
+func (ExecuteArgs) InsertOpts() river.InsertOpts {
+	return RunArgs{}.InsertOpts()
 }
 
 type jobInserter interface {

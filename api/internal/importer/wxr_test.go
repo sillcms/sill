@@ -80,8 +80,8 @@ func scanAll(t *testing.T, data []byte) (*scanState, []ObjectIdentity) {
 func TestScanWXRReport(t *testing.T) {
 	state, _ := scanAll(t, readFixture(t))
 	report := state.report()
-	if report.Posts != 3 {
-		t.Fatalf("posts = %d, want 3", report.Posts)
+	if report.Posts != 4 {
+		t.Fatalf("posts = %d, want 4", report.Posts)
 	}
 	if report.Pages != 3 {
 		t.Fatalf("pages = %d, want 3", report.Pages)

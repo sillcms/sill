@@ -1981,6 +1981,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/imports/wordpress/runs/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import the content of a scanned WordPress export
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, posts and pages; Gutenberg block markup is converted to Sill content, while unsupported objects stay skipped for their own later migrations. WXR has no standard password element; supported hashes are read from optional author_password_hash, author_password, author_pass, user_pass or password_hash author fields. Optional author_role, author_roles or role fields map WordPress administrator, editor, author and contributor roles. Authors without a usable hash are created without a password and listed in account_follow_up. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         */
+        post: operations["startWordPressImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/imports/wordpress/runs/{id}/retry": {
         parameters: {
             query?: never;
@@ -1991,8 +2011,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Resume a stopped scan from its checkpoint
-         * @description Requeues the scan job of the same unfinished run: the worker resumes from the persisted checkpoint instead of starting over, and no second run is created. A finished run answers 409.
+         * Resume a stopped scan or import from its checkpoint
+         * @description Requeues the job of the same unfinished run: the worker resumes from the persisted checkpoint and WordPress-ID map instead of starting over, and no second run is created. A finished run answers 409.
          */
         post: operations["retryWordPressImportRun"];
         delete?: never;
@@ -3259,6 +3279,11 @@ export interface components {
             id: string;
             /** @enum {string} */
             mode: "scan" | "import";
+            /**
+             * Format: uuid
+             * @description For an import run, the scan run it was started from
+             */
+            scan_run_id?: string | null;
             /** @enum {string} */
             source: "wxr";
             /** @description Stable key the scanned object identities are stored under: the export's site URL, or its content hash when it carries none */
@@ -3306,6 +3331,27 @@ export interface components {
                     need_redirect: number;
                 };
             };
+            /** @description What an import run wrote; present once it has finished */
+            import_report?: {
+                users_created: number;
+                /** @description Authors mapped to an account that already existed before this import */
+                users_existing: number;
+                /** @description Imported authors an administrator must finish, usually by resetting a password */
+                account_follow_up: {
+                    source_id: string;
+                    login: string;
+                    email: string;
+                    reason: string;
+                }[];
+                terms_created: number;
+                /** @description Terms whose WordPress-ID map row already had a Sill target */
+                terms_skipped: number;
+                entries_created: number;
+                /** @description Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated */
+                entries_skipped: number;
+                /** @description WXR items outside this migration's posts and pages scope, such as media, menus, revisions and custom post types */
+                objects_skipped: number;
+            };
             /** @description Why the last attempt failed; empty when none did */
             error: string;
             /** Format: uuid */
@@ -3316,7 +3362,7 @@ export interface components {
             started_at: string | null;
             /** Format: date-time */
             finished_at: string | null;
-            /** @description Resumable scan position; absent before the first checkpoint write */
+            /** @description Resumable scan or import position; absent before the first checkpoint write. offset_bytes is the scan parser position; elements_done is the deterministic object position used by imports. */
             checkpoint?: {
                 phase: string;
                 /** Format: int64 */
@@ -9506,6 +9552,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startWordPressImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ImportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -136,7 +136,7 @@ func TestWorkerScanCompletesWithReportAndStableIdentities(t *testing.T) {
 		t.Fatal("scan finished without a report")
 	}
 	r := got.Report
-	if r.Posts != 3 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
+	if r.Posts != 4 || r.Pages != 3 || r.Categories != 2 || r.Tags != 2 || r.Authors != 2 ||
 		r.Media != 1 || r.Menus != 1 || r.Comments != 2 {
 		t.Fatalf("report counts = %+v", r)
 	}
@@ -267,7 +267,7 @@ func TestWorkerScanResumesFromCheckpointAfterInterruption(t *testing.T) {
 		t.Fatalf("resumed run = %q report %v", done.Status, done.Report)
 	}
 	r := done.Report
-	if r.Posts != 3 || r.Pages != 3 || r.Media != 1 || r.Comments != 2 || r.UnsupportedContent != 3 {
+	if r.Posts != 4 || r.Pages != 3 || r.Media != 1 || r.Comments != 2 || r.UnsupportedContent != 3 {
 		t.Fatalf("resumed report = %+v, want the same counts as an uninterrupted scan", r)
 	}
 	if done.Checkpoint == nil || done.Checkpoint.OffsetBytes < savedOffset {
