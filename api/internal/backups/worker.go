@@ -405,10 +405,28 @@ func (s *Store) readable(ctx context.Context, key string) error {
 	return f.Close()
 }
 
+func writeRestoreList(toc string) (string, error) {
+	file, err := os.CreateTemp("", "restore-*.list")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	if _, err := file.WriteString(restoreList(toc)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
 // restore replaces the site's database with the backup. Writes are fenced
 // off and everyone is signed out before the current site is backed up, so
 // nothing written after that backup is lost. pg_restore runs in one
-// transaction: when it fails the site is unchanged.
+// transaction; a nonzero exit does not prove the transaction rolled back.
 func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool) error {
 	if err := s.stage(ctx, id, "checking the backup", 5); err != nil {
 		return err
@@ -429,8 +447,8 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 	if err != nil {
 		return stageError{"the backup file could not be read", err}
 	}
-	listPath := path + ".list"
-	if err := os.WriteFile(listPath, []byte(restoreList(toc)), 0o600); err != nil {
+	listPath, err := writeRestoreList(toc)
+	if err != nil {
 		return stageError{"could not prepare the restore", err}
 	}
 	defer func() { _ = os.Remove(listPath) }()
@@ -513,7 +531,7 @@ func (s *Store) restore(ctx context.Context, id, backupID uuid.UUID, force bool)
 		// back (the COMMIT acknowledgment can be lost), and the marker may
 		// predate this restore. The next purge resets the clock and clears
 		// it, which at worst gives the current trash fresh days.
-		return stageError{"the restore failed; the site is unchanged", err}
+		return stageError{"the restore failed", err}
 	}
 	if _, err := content.FinishRestore(ctx, s.pool, true); err != nil {
 		// The marker stays, so the next trash purge resets the clock first.
