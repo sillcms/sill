@@ -653,7 +653,16 @@
 
 .ed-save-xs {
   gap: 4px;
+  max-width: 100%;
   font-size: var(--text-xs);
+}
+
+/* On a phone the caption truncates inside the title column, so it never runs
+   into the stage badges beside it. */
+.ed-save-xs .ed-save-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ed-crumb-stage {
@@ -809,11 +818,11 @@
   white-space: nowrap;
 }
 
-/* The desktop top bar. The entry title is the one crumb that gives way: it
-   truncates with an ellipsis, while the site, the type and the stage and review
-   badges keep their size. As the bar narrows, the reviewer's name, the save
-   state's words and the top Request changes button (also in the More menu)
-   go before anything can collide; the crumb clips as a last resort, with a
+/* The desktop top bar. The entry title gives way first and truncates with an
+   ellipsis, then the reviewer's name does; the stage and review badges keep
+   their size. As the bar narrows, the site's name and the save state's words
+   go, then the top Request changes button (also in the More menu), then the
+   type crumb and Preview's word. The crumb clips as a last resort, with a
    margin so focus rings still show. */
 .shell:has(.ed) .shell-top {
   container: ed-top / inline-size;
@@ -828,9 +837,30 @@
   flex: none;
 }
 
+/* The title shrinks first, down to 3em; only then does the reviewer's name
+   give way. Shrinking is shared in proportion to flex-shrink times width, so
+   the title's factor is large enough that the stage's share rounds to nothing
+   (a share of even half a pixel put an ellipsis on the name). The badges never
+   shrink. */
 .shell:has(.ed) .shell-crumb > .shell-crumb-i:has(.shell-here) {
-  flex: 0 1 auto;
+  flex: 0 100000 auto;
   min-width: 3em;
+}
+
+/* A grid whose last track, the reviewer's name, has a zero minimum: the
+   stage's smallest size is its badges, so the name shrinks and the badges
+   never do. */
+.shell:has(.ed) .ed-crumb-stage {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-template-columns: auto auto minmax(0, auto);
+  column-gap: 6px;
+  align-items: center;
+  flex: 0 1 auto;
+}
+
+.shell:has(.ed) .ed-crumb-stage .ed-review {
+  display: contents;
 }
 
 .shell:has(.ed) .shell-here {
@@ -844,7 +874,8 @@
 }
 
 @container ed-top (width < 1320px) {
-  .ed-crumb-stage .ed-review-who {
+  /* The site switcher keeps its favicon; its name stays the button's label. */
+  .shell-site :is(.shell-site-n, .shell-ic) {
     display: none;
   }
 
@@ -865,6 +896,12 @@
 }
 
 @container ed-top (width < 1000px) {
+  /* The sidebar lists the type; the review badges need the room. */
+  .shell-crumb > .shell-crumb-i:not(:has(.shell-here)),
+  .shell-lang .shell-ic {
+    display: none;
+  }
+
   .ed-top-preview .ed-top-label {
     position: absolute;
     width: 1px;

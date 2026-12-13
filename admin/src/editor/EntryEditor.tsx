@@ -530,7 +530,7 @@ export function EntryEditor({
             <span className="ed-phone-name">{title || 'Untitled'}</span>
             <span className="ed-save ed-save-xs">
               {saveIcon}
-              {saveText}
+              <span className="ed-save-text">{saveText}</span>
             </span>
           </span>
         </div>

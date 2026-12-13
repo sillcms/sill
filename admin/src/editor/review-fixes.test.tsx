@@ -11,10 +11,29 @@ import { commentTooLong, MoreThreads } from './CommentsPanel';
 import { SendForm } from './ReviewDialog';
 import { afterWrite, nextAnnouncement, reviewActions, statusWriteEndsReview } from './view';
 
-const inReview = {
-  id: 'e1',
-  version: 3,
-  title: 'Casey draft post',
+// Complete typed fixtures: every required Entry and ReviewThread field is set.
+function entry(fields: Partial<Entry>): Entry {
+  return {
+    id: 'e1',
+    type: 'post',
+    slug: 'casey-draft-post',
+    lang: 'en',
+    translation_group: 'g1',
+    status: 'draft',
+    title: 'Casey draft post',
+    body: [],
+    seo: {},
+    created_at: '2026-12-01T09:00:00Z',
+    updated_at: '2026-12-01T09:00:00Z',
+    version: 3,
+    translation_status: 'done',
+    source_changed: false,
+    excerpt: '',
+    ...fields,
+  };
+}
+
+const inReview = entry({
   review_state: 'in_review',
   review_note: 'Ready',
   reviewer_id: 'u-eve',
@@ -22,8 +41,8 @@ const inReview = {
   review_submitted_by: 'u-casey',
   can_decide_review: true,
   can_withdraw_review: true,
-} as unknown as Entry;
-const saved = { id: 'e1', version: 4, title: 'Casey draft post', status: 'published' } as unknown as Entry;
+});
+const saved = entry({ version: 4, status: 'published' });
 
 test('publishing, now or a working draft, ends the review round', () => {
   expect(statusWriteEndsReview('draft')).toBe(true);
@@ -87,7 +106,19 @@ test('a comment one character over the limit cannot be posted', () => {
   expect(commentTooLong('x'.repeat(5001))).toBe(true);
 });
 
-const thread = (i: number) => ({ id: `t${i}` }) as unknown as ReviewThread;
+const thread = (i: number): ReviewThread => ({
+  id: `t${i}`,
+  entry_id: 'e1',
+  anchor: { block_id: 'b1', quote: 'first paragraph', start: 4, end: 19 },
+  state: 'open',
+  created_by: 'u-eve',
+  created_by_name: 'Eve Editor',
+  created_at: '2026-12-01T09:00:00Z',
+  resolved_by: null,
+  resolved_at: null,
+  comment_count: 0,
+  comments: [],
+});
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 function fakeFetch(pages: Record<string, ReviewThread[]>) {
