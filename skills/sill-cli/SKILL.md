@@ -5,7 +5,8 @@ description: >-
   links, list and import users, change roles, and list, export or import entries. Use when a task
   names `sill user`, `sill users`, `sill entries`, WordPress user JSON import, entry JSONL
   export or import, or `DATABASE_URL`. Do NOT use for routine content editing covered by the
-  admin API or MCP server, or for starting an isolated verification stack (verify-sill).
+  admin API or MCP server, for starting an isolated verification stack (verify-sill), or for upgrading a
+  running install (upgrading-sill).
 ---
 
 # Use the sill CLI
@@ -32,7 +33,7 @@ Help is printed on stderr. Bare `sill --help` prints the command list but is tre
 
 The CLI talks to PostgreSQL directly. It does not call a running API server, so the API can be stopped while these commands run. Apart from help output and `entries import --dry-run`, every command connects to the database to do its work, and that connection applies pending migrations first; even a list or export can therefore write migration state.
 
-Run the CLI from the same commit as the server that uses the database. If the checkout is newer, stop: any connecting command, a list included, would migrate the database while the old server keeps running against it, and migrations are forward-only. That is an upgrade: take the backup and follow the upgrade procedure first.
+Run the CLI from the same commit as the server that uses the database. If the checkout is newer, stop: any connecting command, a list included, would migrate the database while the old server keeps running against it, and migrations are forward-only. That is an upgrade: follow the `upgrading-sill` skill first.
 
 `DATABASE_URL` selects the database. Before reading it, the executable tries to load `../.env` and then `.env`, both relative to the process working directory. Missing files are ignored. Variables already present in the process environment are not replaced, and because `../.env` is loaded first, a variable it sets wins over the same variable in `.env`. Running from `api/` therefore picks up the repository-root `.env`; an `api/.env` fills only variables not already set by the shell or the root file. When the binary runs from another directory, those two relative paths are resolved from that directory instead.
 
