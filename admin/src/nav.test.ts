@@ -26,9 +26,11 @@ describe('navGroups', () => {
     expect(ids('administrator')).toContain('redirects');
   });
 
-  test('only an administrator sees security and cache settings', () => {
+  test('only an administrator sees language, security and cache settings', () => {
+    expect(ids('administrator')).toContain('languages');
     expect(ids('administrator')).toContain('security');
     expect(ids('administrator')).toContain('cache');
+    expect(ids('editor')).not.toContain('languages');
     expect(ids('editor')).not.toContain('security');
     expect(ids('editor')).not.toContain('cache');
   });
@@ -89,6 +91,8 @@ describe('crumbs', () => {
   test('a list page is one crumb', () => {
     expect(crumbs(groups, '/entries', 'post')).toEqual([{ label: 'Posts' }]);
     expect(crumbs(groups, '/', undefined)).toEqual([{ label: 'Home' }]);
+    expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
+    expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
   });
 
   test('a detail page links back to its section', () => {
