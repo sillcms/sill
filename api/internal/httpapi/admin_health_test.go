@@ -77,8 +77,13 @@ func TestAdminHealthCacheUnreachableHidesTheError(t *testing.T) {
 	if got := checks["cache"]; got.Status != health.StatusProblem || got.Message != "Cache server unreachable" {
 		t.Fatalf("cache = %+v, want problem: Cache server unreachable", got)
 	}
+	// Only the text fields: a checked_at timestamp's nanoseconds can contain "6380".
+	var text strings.Builder
+	for _, c := range checks {
+		text.WriteString(c.Key + " " + c.Status + " " + c.Message + "\n")
+	}
 	for _, leak := range []string{"10.1.2.3", "6380", "dial", "refused"} {
-		if strings.Contains(raw, leak) {
+		if strings.Contains(text.String(), leak) {
 			t.Fatalf("response %s carries %q from the error", raw, leak)
 		}
 	}

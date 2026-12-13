@@ -1,0 +1,217 @@
+---
+name: migrating-wordpress-site
+description: >-
+  Move a whole WordPress site to Sill: export WXR and users, scan and import content, port the
+  theme, place plugin behavior, and verify content, feeds and old URLs. Use when a task asks to
+  migrate, move or import a WordPress site, or to scan a WXR export. Do NOT use for a users-only
+  import (sill-cli), for porting
+  only a WordPress theme (wordpress-theme-port) or mapping one WordPress plugin
+  (wordpress-plugin-port).
+---
+
+# Migrate a WordPress site to Sill
+
+Take the migration in this order: export the source data, scan it, read the scan report, import the content, port the theme, map plugin behavior, then verify the site and its old addresses. Do not reorder the scan and import: the scan is the dry run that shows what the import can represent before it writes.
+
+This skill covers the WXR route. Direct WordPress database access is a separate unmerged importer source tracked in [#473](https://github.com/sillcms/sill/issues/473), so do not ask for or use WordPress database credentials.
+
+## Secret boundaries
+
+- Never read `wp-config.php`, a database connection string, a `.env` file, an API token or a user password into the repository or the chat. Use the deployment's secret mechanism and shell environment variables.
+- The WordPress users export contains password hashes. Treat the users export as a secret: keep it outside the repository, do not print or paste its contents, and pass only its file path to `sill users import`.
+- Keep the Sill administrator token in an environment variable such as `SILL_TOKEN`. Do not write it to a file in the repository.
+
+## Importer status
+
+The WXR importer is built in slices. At the time this skill was written, only the scan slice had merged. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
+
+| Slice | Status to check |
+| --- | --- |
+| WXR scan, run checkpoints and WordPress-ID map | Shipped with [#468](https://github.com/sillcms/sill/issues/468) |
+| Posts, pages, authors, categories and tags | Not merged; check [#469](https://github.com/sillcms/sill/issues/469) |
+| Media fetching and attachment relationships | Not merged; check [#470](https://github.com/sillcms/sill/issues/470) |
+| Navigation menus | Not merged; check [#471](https://github.com/sillcms/sill/issues/471) |
+| Permalink preservation and 301 redirects | Not merged; check [#472](https://github.com/sillcms/sill/issues/472) |
+
+A pull request that lands any of #469, #470, #471 or #472 updates its row and its step in this skill in the same pull request.
+
+Set these shell variables for the examples: `CMS_API` is the admin API origin (for local development, `http://localhost:8795`), `SITE_ORIGIN` is the public front-door origin (for local development, `http://localhost:8080`), `WXR_FILE` is the path to the WXR export, `WP_USERS_FILE` is the path to the users export, and `RUN_ID` is the import run id returned by the upload. Use an administrator token with the `imports:manage` capability in `SILL_TOKEN`.
+
+## Destination
+
+Name the destination Sill instance before you write anything, and rehearse the whole migration on a non-production instance first.
+
+- Before step 2, confirm that `CMS_API` points at that instance.
+- Before step 4, confirm the database host and name the CLI will use without printing `DATABASE_URL`, and run the CLI from the same commit as the server: any connecting command applies pending migrations first.
+- When the destination already holds content, take a backup with [Backups](../../docs/guides/backups.md) before step 4.
+- Stop for the owner's go-ahead before any write to a production instance.
+
+## 1. Export the WordPress data
+
+On the WordPress server, export one complete WXR file. Do not pass WP-CLI's `--skip_comments`, `--skip_authors` or `--skip_terms`: the scan must count comments, authors, terms and navigation even when a later slice cannot import them. WP-CLI splits files at 15 MB by default, while the scan accepts one upload of at most 64 MiB, so ask for one unlimited stream:
+
+```sh
+MIGRATION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/wordpress-migration.XXXXXX")
+WXR_FILE="$MIGRATION_DIR/wordpress-export.xml"
+wp export --stdout --max_file_size=-1 > "$WXR_FILE"
+```
+
+If the resulting file is over 64 MiB, or the scan answers `422` that the file is too large or complex to scan (above 50,000 items or 2,000,000 XML elements), stop and report that the shipped scan cannot accept it. Do not trim content out of the export to make it fit.
+
+Export the users separately for the password-aware users importer:
+
+```sh
+WP_USERS_FILE="$MIGRATION_DIR/wp-users.json"
+wp user list --fields=user_login,user_email,display_name,user_pass,roles --format=json > "$WP_USERS_FILE"
+```
+
+Both files are made on the WordPress server, but the scan upload and the CLI read them where you run them. Copy them to that machine over a private channel such as `scp`, and after the import delete the users export from both machines: it holds password hashes.
+
+WXR does not contain attachment files themselves, only attachment records and URLs. It also does not contain WordPress settings, widgets, plugin configuration or password hashes.
+
+## 2. Run the scan
+
+Upload the WXR file as multipart field `file` to `POST /api/v1/admin/imports/wordpress/wxr`:
+
+```sh
+curl -sS -X POST \
+  -H "Authorization: Bearer $SILL_TOKEN" \
+  -F "file=@$WXR_FILE" \
+  "$CMS_API/api/v1/admin/imports/wordpress/wxr"
+```
+
+A valid upload returns `202` with `{"data":{"id":...,"status":"queued",...}}`; save `data.id` as `RUN_ID`. A malformed or too complex file returns `422`, a file over 64 MiB returns `413`, and a request without the `file` field returns `400`, with no import run queued. The scan writes no entries, users, terms, media, menus or redirects.
+
+Poll `GET /api/v1/admin/imports/wordpress/runs/:id` until `data.status` is `scanned` or `failed`:
+
+```sh
+curl -sS \
+  -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID"
+```
+
+When a scan fails before completion, resume the same run with `POST /api/v1/admin/imports/wordpress/runs/:id/retry`; do not upload the file again as a replacement for a retry:
+
+```sh
+curl -sS -X POST \
+  -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID/retry"
+```
+
+## 3. Read the scan report
+
+Read the same run endpoint and inspect `data.report` before importing:
+
+```sh
+curl -sS \
+  -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID"
+```
+
+The report fields are:
+
+- `posts`, `pages`, `categories`, `tags`, `authors`, `media`, `menus` and `comments`: source counts used later for verification.
+- `unsupported_post_types`: custom post type names and counts. They have no destination in the proof-of-concept importer.
+- `unsupported_content` and `unsupported`: objects whose markup uses Elementor, Divi or WPBakery. `unsupported` lists at most the first 100 objects; `unsupported_content` counts all of them.
+- `page_builders`: the builder names detected anywhere in the export.
+- `permalinks.kept` and `permalinks.need_redirect`: how many published posts and pages already use the exact Sill path versus how many need a 301. It treats posts as `/blog/<slug>/`, pages as `/<slug>/` and a page whose slug is `home` as `/` in the default language; date-based addresses, plain `?p=` addresses and slugs Sill cannot use unchanged need redirects. The current scan reports the partition counts, not a per-object list, so apply the same rule to the export's `<link>` values when you need to know which individual addresses fall in each partition.
+
+Use the report to decide whether the site is inside the proof-of-concept importer's scope. A site that depends on unsupported page-builder layouts, custom post types or comments is not fully migrated by the importer even when its posts and pages import.
+
+## 4. Run the import
+
+Check #469 through #472 before relying on this step, for example:
+
+```sh
+for issue in 469 470 471 472; do
+  gh issue view "$issue" --repo sillcms/sill --json number,state,title
+done
+```
+
+If #469 is still open, stop here and report that execution of the WXR import has not merged. If #470, #471 or #472 is open, its part of the migration is unavailable: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping. Use only behavior documented by the merged slices, and treat the migration as incomplete until every part the site needs has landed.
+
+For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` and [docs/reference/api.md](../../docs/reference/api.md); do not guess a route from the scan route's shape. Before writing, record the adjusted entry, term, media and menu counts that [Verify the migration](#7-verify-the-migration) uses as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
+
+```sh
+(cd api && go run ./cmd/sill users import "$WP_USERS_FILE")
+```
+
+`WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
+
+Then start the import with that documented command or endpoint; use the scan's `RUN_ID` when the implementation asks for a run. Follow its status endpoint or run resource until it finishes, and use its documented retry route after a partial failure. Compare any per-item errors with the scan report before treating the import as complete.
+
+## 5. Port the theme
+
+Load `wordpress-theme-port` and port the theme's templates, design and behavior to `web/src/themes/`. Configure the renderer with the real `SITE_THEME` value for the new theme and exercise the port through the public front door, not only through Astro's dev server. At minimum request the home page and representative imported post and page paths through the front door:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' "$SITE_ORIGIN/"
+```
+
+Preserve required license and attribution text for reused theme code and assets.
+
+## 6. Map plugin behavior
+
+Inventory the active plugins and the behavior the site relies on. On a server with WP-CLI, the installed plugin list is available as:
+
+```sh
+wp plugin list --status=active --format=json
+```
+
+Load `wordpress-plugin-port` for each behavior that matters to the migrated site. Map behavior only to shipped Sill boundaries; do not invent a plugin runtime or a private endpoint to make a migration look complete. Record behavior with no Sill equivalent as not carried over.
+
+## 7. Verify the migration
+
+Use the scan report and the adjusted destination counts from before the import as the baseline. Compare each after-import adjusted total with baseline plus the scan count; equivalently, subtract the baseline from the after-import adjusted total and compare the difference with the scan count. Account for objects the importer explicitly reported as skipped or failed. An unexplained difference is a failed migration.
+
+Read these admin API totals with the same administrator token:
+
+```sh
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/entries?type=post&limit=1"
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/entries?type=page&limit=1"
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/terms?taxonomy=category&limit=1"
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/terms?taxonomy=tag&limit=1"
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/media?limit=1"
+curl -sS -H "Authorization: Bearer $SILL_TOKEN" \
+  "$CMS_API/api/v1/admin/menus"
+```
+
+Compare:
+
+- for posts and pages, each `total` minus that response's `status_counts.trash` with the scan report's `posts` and `pages` (the scan leaves out WordPress trash and auto-drafts, while the unfiltered admin list includes Sill trash);
+- the category and tag `total` fields with `categories` and `tags` separately;
+- the media `total` field with `media`;
+- the number of objects in the menus response's `data` array with `menus`. These can differ for a correct import: Sill keeps one menu per location and language, while the scan counts WordPress `nav_menu` terms. Report a difference rather than treating it as a failure until the menu import (#471) defines the mapping.
+
+Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, covering both the kept and redirect partitions when both are nonzero; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path and query exactly, including the path's trailing slash:
+
+```sh
+OLD_PATH='/2024/05/example-post/'
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+  "$SITE_ORIGIN$OLD_PATH"
+```
+
+For a kept permalink, require `200` and an empty redirect target. For a moved permalink, require `301` as the first status and a `redirect_url` of the imported page's correct Sill address. Do not accept a redirect chain, a redirect to the home page, or a `200` page with the wrong content as success.
+
+Finish by checking the XML sitemap and RSS feed for every active language. Replace `en` with the language code:
+
+```sh
+LANG_CODE='en'
+curl -sS "$SITE_ORIGIN/sitemap-index.xml"
+curl -sS "$SITE_ORIGIN/sitemap-$LANG_CODE.xml"
+curl -sS "$SITE_ORIGIN/rss-$LANG_CODE.xml"
+```
+
+The sitemap index must list each language sitemap, and the language sitemap must contain the imported public entry addresses that search engines may index. The RSS feed contains at most the 20 newest indexable published posts for its language, so check the imported posts that fall in that window rather than expecting every post. Check these paths again on the public host after DNS or proxy cutover.
+
+## What does not carry over
+
+- Elementor, Divi and WPBakery markup does not become equivalent Sill layouts. The scan identifies it as unsupported; rebuild those pages in Sill content or accept the loss of that layout.
+- Comments do not carry over until Sill has a native comment model and [#474](https://github.com/sillcms/sill/issues/474) lands.
+- Custom post types do not carry over until [#6](https://github.com/sillcms/sill/issues/6) ships per-type tables and their importer lands in [#475](https://github.com/sillcms/sill/issues/475). Do not fold them into posts or pages.
+- Plugin behavior without a shipped Sill equivalent does not carry over. `wordpress-plugin-port` either maps it to a native boundary or records the gap; installing the WordPress plugin on Sill is not possible.
