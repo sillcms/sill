@@ -24,10 +24,28 @@ type PublishedCursor struct {
 	ID          uuid.UUID
 }
 
+// Fallback lets a language show the default language's published version of
+// an entry that has no published translation in that language. It covers the
+// content types in Types; the zero value covers none.
+type Fallback struct {
+	Lang  string
+	Types []string
+}
+
+func (f Fallback) appliesTo(lang string) bool {
+	return f.Lang != "" && f.Lang != lang && len(f.Types) > 0
+}
+
+// untranslatedIn matches an entries row whose translation group has no
+// published version in the language given as $1.
+const untranslatedIn = `NOT EXISTS (SELECT 1 FROM entries t
+	WHERE t.translation_group = entries.translation_group AND t.lang = $1 AND t.status = 'published')`
+
 // ListPublishedKeyset returns one page of published entries in one language,
 // newest first, and whether another page follows it. Empty typ includes posts
-// and pages; a nil cursor starts at the newest entry.
-func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor) ([]Entry, bool, error) {
+// and pages; a nil cursor starts at the newest entry. With fb, the page also
+// holds the default language's entries that lang lacks.
+func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit int, cursor *PublishedCursor, fb Fallback) ([]Entry, bool, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -40,11 +58,16 @@ func (s *Store) ListPublishedKeyset(ctx context.Context, lang, typ string, limit
 		publishedAt = cursor.PublishedAt
 		id = cursor.ID
 	}
+	langFilter, args := `lang = $1`, []any{lang, typ, publishedAt, id, limit + 1}
+	if fb.appliesTo(lang) {
+		langFilter = `(lang = $1 OR (lang = $6 AND type = ANY($7::text[]) AND ` + untranslatedIn + `))`
+		args = append(args, fb.Lang, fb.Types)
+	}
 	entries, err := CollectEntries(s.pool.Query(ctx, `SELECT `+EntryCols+` FROM entries
-		WHERE status = 'published' AND lang = $1 AND ($2 = '' OR type = $2)
+		WHERE status = 'published' AND `+langFilter+` AND ($2 = '' OR type = $2)
 		AND ($3::timestamptz IS NULL OR (published_at, id) < ($3::timestamptz, $4::uuid))
 		ORDER BY published_at DESC, id DESC
-		LIMIT $5`, lang, typ, publishedAt, id, limit+1))
+		LIMIT $5`, args...))
 	if err != nil {
 		return nil, false, err
 	}
@@ -166,4 +189,53 @@ func (s *Store) PublishedTranslations(ctx context.Context, entries []Entry) (map
 		out[entry.ID] = translations
 	}
 	return out, nil
+}
+
+// publicCover selects a live cover image as JSON, or NULL, with its alt text
+// in the entry's language. Both arguments are column references written in
+// this package, never input.
+func publicCover(mediaCol, langCol string) string {
+	return `(SELECT json_build_object('id', m.id, 'url', '/media/' || m.storage_key, 'mime', m.mime,
+			'width', m.width, 'height', m.height, 'alt', COALESCE(mt.alt, m.alt),
+			'blurhash', m.blurhash, 'dominant_color', m.dominant_color,
+			'focal_x', m.focal_x, 'focal_y', m.focal_y)
+		FROM media m LEFT JOIN media_translations mt ON mt.media_id = m.id AND mt.lang = ` + langCol + `
+			AND NOT EXISTS (SELECT 1 FROM languages l WHERE l.code = ` + langCol + ` AND l.is_default)
+		WHERE m.id = ` + mediaCol + ` AND m.status = 'live')`
+}
+
+// PublicCovers returns the live cover of each entry that has one, keyed by
+// entry ID, from one query. It reads the cover ID each Entry carries rather
+// than the stored row, so a preview of a draft shows the draft's cover.
+func (s *Store) PublicCovers(ctx context.Context, entries []Entry) (map[uuid.UUID]*Cover, error) {
+	out := map[uuid.UUID]*Cover{}
+	var ids, covers []uuid.UUID
+	var langs []string
+	for _, e := range entries {
+		if e.CoverMediaID != nil {
+			ids = append(ids, e.ID)
+			covers = append(covers, *e.CoverMediaID)
+			langs = append(langs, e.Lang)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT src.id, `+publicCover("src.cover", "src.lang")+`
+		FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS src(id, cover, lang)`, ids, covers, langs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var c *Cover
+		if err := rows.Scan(&id, &c); err != nil {
+			return nil, err
+		}
+		if c != nil {
+			out[id] = c
+		}
+	}
+	return out, rows.Err()
 }

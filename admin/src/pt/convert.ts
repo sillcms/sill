@@ -120,7 +120,8 @@ const textBlock: Converter = {
         if (part !== '') content.push({ type: 'text', text: part, marks });
       });
     }
-    const emptySpan = children.length === 1 && children[0].text === '' ? children[0] : null;
+    const firstChild = children.length === 1 ? children[0] : undefined;
+    const emptySpan = firstChild?.text === '' ? firstChild : null;
     return {
       type: NODE.text,
       attrs: {
@@ -154,7 +155,8 @@ const textBlock: Converter = {
       const names: string[] = [];
       for (const m of marks) {
         if (m.type === MARK.span) continue;
-        if (DECORATOR_OF[m.type]) names.push(DECORATOR_OF[m.type]);
+        const decorator = DECORATOR_OF[m.type];
+        if (decorator) names.push(decorator);
         else if (m.type === MARK.link) {
           let key = (m.attrs?.key as string | null) ?? null;
           const href = (m.attrs?.href as string | null) ?? null;
@@ -295,7 +297,8 @@ export function toEditor(body: readonly unknown[]): PMNode {
 
 export function fromEditor(doc: PMNode): PTObject[] {
   const nodes = doc.content ?? [];
-  if (nodes.length === 1 && nodes[0].type === NODE.text && !Array.isArray(nodes[0].attrs?.order) && !nodes[0].content?.length) {
+  const only = nodes.length === 1 ? nodes[0] : undefined;
+  if (only?.type === NODE.text && !Array.isArray(only.attrs?.order) && !only.content?.length) {
     return [];
   }
   return nodes.map(blockFromEditor);

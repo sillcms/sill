@@ -2,12 +2,16 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"gocms/api/internal/logging"
 	"net"
+	"net/mail"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,11 +36,28 @@ type Config struct {
 	PageCache              string
 	PageCacheMaxMB         int
 	PageCacheTTL           time.Duration
+	PageCacheRedisURL      logging.Secret
 	Publishers             []string
+	CDNPurgeURL            logging.Secret
+	CDNPurgeMethod         string
+	CDNPurgeAuthHeader     string
+	CDNPurgeAuth           logging.Secret
+	CDNPurgeField          string
+	CDNTagHeader           string
+	CDNPurgeMode           string
+	CDNPurgeBatch          int
+	CDNPurgeMaxURLs        int
+	CDNPurgeAllURL         logging.Secret
+	CDNPurgeAllBody        string
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
+	BackupDir              string
+	BackupInterval         time.Duration
+	BackupRetention        time.Duration
+	ExportDir              string
 	LogRequests            bool
+	WebhookAllowPrivate    bool
 	MediaS3Endpoint        string
 	MediaS3Region          string
 	MediaS3Bucket          string
@@ -59,6 +80,16 @@ type Config struct {
 	TokenMaxLifetime   time.Duration
 	SessionRetention   time.Duration
 	Environment        string
+	// MailDriver is "" (no email), smtp or log.
+	MailDriver   string
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword logging.Secret
+	SMTPTLS      string
+	MailFrom     string
+	AdminURL     string
+	OIDC         OIDC
 }
 
 func Load() (Config, error) {
@@ -73,14 +104,27 @@ func Load() (Config, error) {
 		CMSSigningKey:          logging.Secret(os.Getenv("CMS_SIGNING_KEY")),
 		SessionEncryptionKey:   logging.Secret(os.Getenv("SESSION_ENCRYPTION_KEY")),
 		TOTPEncryptionKey:      logging.Secret(os.Getenv("TOTP_ENCRYPTION_KEY")),
-		TOTPIssuer:             getenv("TOTP_ISSUER", "Go CMS"),
+		TOTPIssuer:             getenv("TOTP_ISSUER", "Sill"),
 		PageCache:              getenv("PAGE_CACHE", "memory"),
 		PageCacheMaxMB:         256,
 		PageCacheTTL:           time.Minute,
+		PageCacheRedisURL:      logging.Secret(os.Getenv("PAGE_CACHE_REDIS_URL")),
 		Publishers:             []string{"cache"},
+		CDNPurgeURL:            logging.Secret(os.Getenv("CDN_PURGE_URL")),
+		CDNPurgeMethod:         strings.ToUpper(getenv("CDN_PURGE_METHOD", "POST")),
+		CDNPurgeAuthHeader:     getenv("CDN_PURGE_AUTH_HEADER", "Authorization"),
+		CDNPurgeAuth:           logging.Secret(os.Getenv("CDN_PURGE_AUTH")),
+		CDNTagHeader:           getenv("CDN_TAG_HEADER", "Cache-Tag"),
+		CDNPurgeMode:           getenv("CDN_PURGE_MODE", "tags"),
+		CDNPurgeMaxURLs:        1000,
+		CDNPurgeAllURL:         logging.Secret(os.Getenv("CDN_PURGE_ALL_URL")),
+		CDNPurgeAllBody:        os.Getenv("CDN_PURGE_ALL_BODY"),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
+		BackupDir:              getenv("BACKUP_DIR", "./data/backups"),
+		BackupRetention:        30 * 24 * time.Hour,
+		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
 		LogRequests:            true,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
@@ -101,6 +145,14 @@ func Load() (Config, error) {
 		PublicAPIRate:      120,
 		SessionRetention:   90 * 24 * time.Hour,
 		Environment:        getenv("APP_ENV", "production"),
+		MailDriver:         os.Getenv("MAIL_DRIVER"),
+		SMTPHost:           os.Getenv("SMTP_HOST"),
+		SMTPPort:           587,
+		SMTPUsername:       os.Getenv("SMTP_USERNAME"),
+		SMTPPassword:       logging.Secret(os.Getenv("SMTP_PASSWORD")),
+		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
+		MailFrom:           os.Getenv("MAIL_FROM"),
+		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -108,6 +160,21 @@ func Load() (Config, error) {
 			return c, errors.New("DEPLOY_DEBOUNCE: " + err.Error())
 		}
 		c.DeployDebounce = d
+	}
+	// Cloudflare's purge by tag takes 100 tags a request and its purge by URL
+	// takes 30 URLs in a "files" list.
+	c.CDNPurgeField, c.CDNPurgeBatch = getenv("CDN_PURGE_FIELD", "tags"), 100
+	if c.CDNPurgeMode == "urls" {
+		c.CDNPurgeField, c.CDNPurgeBatch = getenv("CDN_PURGE_FIELD", "files"), 30
+	}
+	for name, dst := range map[string]*int{"CDN_PURGE_BATCH": &c.CDNPurgeBatch, "CDN_PURGE_MAX_URLS": &c.CDNPurgeMaxURLs} {
+		if v := os.Getenv(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				return c, fmt.Errorf("%s must be a positive integer", name)
+			}
+			*dst = n
+		}
 	}
 	if v := os.Getenv("PAGE_CACHE_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -158,6 +225,26 @@ func Load() (Config, error) {
 		}
 		c.SessionRetention = d
 	}
+	if v := os.Getenv("BACKUP_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_INTERVAL: " + err.Error())
+		}
+		if d != 0 && d < time.Hour {
+			return c, errors.New("BACKUP_INTERVAL must be 0 (off) or at least 1h")
+		}
+		c.BackupInterval = d
+	}
+	if v := os.Getenv("BACKUP_RETENTION"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return c, errors.New("BACKUP_RETENTION: " + err.Error())
+		}
+		if d < time.Hour {
+			return c, errors.New("BACKUP_RETENTION must be at least 1h")
+		}
+		c.BackupRetention = d
+	}
 	if v := os.Getenv("MEDIA_MAX_MB"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
@@ -171,6 +258,13 @@ func Load() (Config, error) {
 			return c, errors.New("LOG_REQUESTS must be a boolean")
 		}
 		c.LogRequests = enabled
+	}
+	if v := os.Getenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES must be a boolean")
+		}
+		c.WebhookAllowPrivate = enabled
 	}
 	if v := os.Getenv("TWO_FACTOR_ENABLED"); v != "" {
 		enabled, err := strconv.ParseBool(v)
@@ -249,8 +343,12 @@ func Load() (Config, error) {
 	}
 	switch c.PageCache {
 	case "memory", "off":
+	case "redis":
+		if c.PageCacheRedisURL == "" {
+			return c, errors.New("PAGE_CACHE_REDIS_URL is required when PAGE_CACHE=redis")
+		}
 	default:
-		return c, errors.New("PAGE_CACHE must be memory or off")
+		return c, errors.New("PAGE_CACHE must be memory, redis or off")
 	}
 	switch c.MediaDriver {
 	case "local":
@@ -286,6 +384,48 @@ func Load() (Config, error) {
 		switch name {
 		case "cache":
 		case "static":
+		case "cdn":
+			u, err := url.Parse(string(c.CDNPurgeURL))
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return c, errors.New("CDN_PURGE_URL must be an absolute http(s) URL when PUBLISHERS includes cdn")
+			}
+			switch c.CDNPurgeMethod {
+			case "POST", "PUT", "PATCH", "DELETE":
+			default:
+				return c, errors.New("CDN_PURGE_METHOD must be POST, PUT, PATCH or DELETE")
+			}
+			if !isHeaderName(c.CDNPurgeAuthHeader) || !isHeaderName(c.CDNTagHeader) {
+				return c, errors.New("CDN_PURGE_AUTH_HEADER and CDN_TAG_HEADER must be HTTP header names")
+			}
+			// The front door writes the tag header on public responses, so a
+			// tag header named Cache-Control would clobber their cache control.
+			if strings.EqualFold(c.CDNTagHeader, "Cache-Control") {
+				return c, errors.New("CDN_TAG_HEADER must not be Cache-Control")
+			}
+			if strings.ContainsFunc(string(c.CDNPurgeAuth), func(r rune) bool { return r < ' ' || r == 0x7f }) {
+				return c, errors.New("CDN_PURGE_AUTH must not contain control characters")
+			}
+			switch c.CDNPurgeMode {
+			case "tags":
+			case "urls":
+				if os.Getenv("SITE_URL") == "" {
+					return c, errors.New("SITE_URL is required when CDN_PURGE_MODE=urls")
+				}
+				if strings.ContainsAny(c.SiteURL, "?#") {
+					return c, errors.New("SITE_URL must have no query or fragment when CDN_PURGE_MODE=urls")
+				}
+			default:
+				return c, errors.New("CDN_PURGE_MODE must be tags or urls")
+			}
+			if c.CDNPurgeAllURL != "" {
+				u, err := url.Parse(string(c.CDNPurgeAllURL))
+				if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+					return c, errors.New("CDN_PURGE_ALL_URL must be an absolute http(s) URL")
+				}
+			}
+			if c.CDNPurgeAllBody != "" && !json.Valid([]byte(c.CDNPurgeAllBody)) {
+				return c, errors.New("CDN_PURGE_ALL_BODY must be JSON")
+			}
 		case "webhook":
 			if c.DeployHookURL == "" {
 				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
@@ -327,6 +467,50 @@ func Load() (Config, error) {
 	default:
 		return c, errors.New("APP_ENV must be production or development")
 	}
+	if v := os.Getenv("SMTP_PORT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > 65535 {
+			return c, errors.New("SMTP_PORT must be a port number")
+		}
+		c.SMTPPort = n
+	}
+	switch c.MailDriver {
+	case "":
+	case "log":
+		if c.Environment != "development" {
+			return c, errors.New("MAIL_DRIVER=log requires APP_ENV=development")
+		}
+	case "smtp":
+		if c.SMTPHost == "" {
+			return c, errors.New("SMTP_HOST is required when MAIL_DRIVER=smtp")
+		}
+		if c.SMTPTLS != "starttls" && c.SMTPTLS != "tls" {
+			return c, errors.New("SMTP_TLS must be starttls or tls")
+		}
+	default:
+		return c, fmt.Errorf("unknown MAIL_DRIVER %q (supported: smtp, log)", c.MailDriver)
+	}
+	if c.MailDriver != "" {
+		if a, err := mail.ParseAddress(c.MailFrom); err != nil || strings.ContainsAny(c.MailFrom, "\r\n") || a.Address == "" {
+			return c, fmt.Errorf("MAIL_FROM must be an email address when MAIL_DRIVER=%s", c.MailDriver)
+		}
+		if c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+			return c, fmt.Errorf("ADMIN_URL is required when MAIL_DRIVER=%s in production", c.MailDriver)
+		}
+	}
+	adminURL, err := url.Parse(c.AdminURL)
+	if err != nil || adminURL.Host == "" || (adminURL.Scheme != "http" && adminURL.Scheme != "https") || adminURL.User != nil || adminURL.RawQuery != "" || adminURL.Fragment != "" {
+		return c, errors.New("ADMIN_URL must be an absolute http(s) URL without credentials, query or fragment")
+	}
+	if c.OIDC, err = loadOIDC(c.AdminURL); err != nil {
+		return c, err
+	}
+	if c.OIDC.IssuerURL != "" && c.Environment == "production" && os.Getenv("ADMIN_URL") == "" {
+		return c, errors.New("ADMIN_URL is required when OIDC_ISSUER_URL is set in production")
+	}
+	if c.WebhookAllowPrivate && c.Environment == "production" {
+		return c, errors.New("WEBHOOK_ALLOW_PRIVATE_ADDRESSES requires APP_ENV=development")
+	}
 	if c.SessionEncryptionKey != "" && len(c.SessionEncryptionKey) < 16 {
 		return c, errors.New("SESSION_ENCRYPTION_KEY must be at least 16 characters")
 	}
@@ -336,7 +520,37 @@ func Load() (Config, error) {
 	if c.DatabaseURL == "" {
 		return c, errors.New("DATABASE_URL is required")
 	}
+	served := []string{c.StaticOutputDir, c.WebDir}
+	if c.MediaDriver == "local" {
+		served = append(served, c.MediaDir)
+	}
+	backupDir, err := filepath.Abs(c.BackupDir)
+	if err != nil {
+		return c, errors.New("BACKUP_DIR: " + err.Error())
+	}
+	for _, dir := range served {
+		if dir == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(dir); err == nil && within(backupDir, abs) {
+			return c, errors.New("BACKUP_DIR must not be inside MEDIA_DIR, STATIC_OUTPUT_DIR or WEB_DIR, which are served publicly")
+		}
+	}
 	return c, nil
+}
+
+// isHeaderName accepts letters, digits and hyphens, which covers every CDN
+// purge and tag header in use.
+func isHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 func getenv(k, def string) string {
@@ -344,4 +558,54 @@ func getenv(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// CheckExportDir creates the directory export files are written to
+// (EXPORT_DIR/objectPrefix), the local media directory and, with the static
+// publisher, the static output directory, then refuses an export directory
+// that overlaps either of the other two: the front door serves both to
+// anyone, and exports can hold drafts and private entries. Paths are compared
+// after every symlink is resolved, so creating the directories first is what
+// makes a link to a missing target resolvable or an error. Without the static
+// publisher nothing is written to or served from the static output directory,
+// so it is checked only when it already exists.
+func (c Config) CheckExportDir(objectPrefix string) error {
+	objects, err := realDir(filepath.Join(c.ExportDir, objectPrefix))
+	if err != nil {
+		return fmt.Errorf("EXPORT_DIR: %w", err)
+	}
+	var public []struct{ name, dir string }
+	if _, err := os.Stat(c.StaticOutputDir); err == nil || slices.Contains(c.Publishers, "static") {
+		public = append(public, struct{ name, dir string }{"STATIC_OUTPUT_DIR", c.StaticOutputDir})
+	}
+	if c.MediaDriver == "local" {
+		public = append(public, struct{ name, dir string }{"MEDIA_DIR", c.MediaDir})
+	}
+	for _, p := range public {
+		dir, err := realDir(p.dir)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.name, err)
+		}
+		if within(objects, dir) || within(dir, objects) {
+			return fmt.Errorf("EXPORT_DIR must not overlap %s, which is served publicly", p.name)
+		}
+	}
+	return nil
+}
+
+func realDir(p string) (string, error) {
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// within reports whether dir is root or below it.
+func within(dir, root string) bool {
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -121,17 +121,26 @@ func publicAddressControl(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
+	if !IsPublicAddr(ip) {
+		return errors.New("host resolves to a non-public address")
+	}
+	return nil
+}
+
+// IsPublicAddr reports whether ip is a globally routable unicast address,
+// treating an IPv4-mapped IPv6 address as the IPv4 address it carries.
+func IsPublicAddr(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() ||
 		(ip.Is6() && !globalUnicast6.Contains(ip)) {
-		return errors.New("host resolves to a non-public address")
+		return false
 	}
 	for _, prefix := range nonPublicPrefixes {
 		if prefix.Contains(ip) {
-			return errors.New("host resolves to a non-public address")
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // The netip predicates miss these special-purpose ranges. Shared (CGNAT) space

@@ -1,0 +1,17 @@
+{
+  "skill": "judging-alternatives",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Devin and Codex both built issue 206. Branches devin/206 and codex/206. Which should land?" },
+    { "kind": "should-trigger", "prompt": "Compare these two implementations of the notifications API and recommend one, both or neither." },
+    { "kind": "should-trigger", "prompt": "building-alternatives produced a second solution to the image resize task. Judge it against the first." },
+    { "kind": "should-trigger", "prompt": "Two lanes solved the restore guard differently. Run both test suites and tell me which is safer to merge." },
+    { "kind": "should-trigger", "prompt": "Pick between branch a/menus and branch b/menus for the menus task; explain the tradeoffs." },
+    { "kind": "should-ignore", "prompt": "Build an independent second solution to issue 206 without looking at the first one.", "instead": "building-alternatives" },
+    { "kind": "should-ignore", "prompt": "Review PR 250 before it lands.", "instead": "reviewing-changes" },
+    { "kind": "should-ignore", "prompt": "Should we use River or a plain goroutine for the purge queue?" },
+    { "kind": "should-ignore", "prompt": "Find every way the image resize branch can crash.", "instead": "adversarial-reviewer" },
+    { "kind": "edge", "trigger": false, "prompt": "Compare Fiber v3 and chi for the API router.", "why": "comparing libraries, not two solutions to one task" },
+    { "kind": "edge", "trigger": true, "prompt": "PR 240 and PR 241 both fix issue 199. Close one of them: which?", "why": "two pull requests for one task are two alternatives" },
+    { "kind": "edge", "trigger": false, "prompt": "Compare this branch with main and list what changed.", "instead": "reviewing-changes", "why": "one change against its base, not two solutions" }
+  ]
+}

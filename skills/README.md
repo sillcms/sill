@@ -8,12 +8,15 @@ Skills that agents working on this repository load on demand. `.claude/skills` a
 | [adversarial-reviewer](adversarial-reviewer/SKILL.md) | Hunt for defects an ordinary review misses, when asked, or to check your own change before handing it in. |
 | [writing-cms-docs](writing-cms-docs/SKILL.md) | Write or edit README, ADRs, task specs, skills, guides and release notes. |
 | [browser-verification](browser-verification/SKILL.md) | Check the public site or admin app in a real browser and collect evidence. |
+| [verify-sill](verify-sill/SKILL.md) | Start an isolated stack for one checkout, drive mapped admin features with exact recipes, and keep the evidence. |
 | [ux-acceptance-coordinator](ux-acceptance-coordinator/SKILL.md) | Run a black-box editor journey from `acceptance/journeys/` with an isolated tester agent. |
 | [building-cms-site](building-cms-site/SKILL.md) | Add public Astro pages while preserving the CMS content, URL, cache-tag, theme and static-export contracts. |
 | [wordpress-theme-port](wordpress-theme-port/SKILL.md) | Port a WordPress theme's design and templates to the CMS's Astro site. |
 | [writing-comments](writing-comments/SKILL.md) | Write or edit Go doc comments and inline comments. |
 | [triaging-bugs](triaging-bugs/SKILL.md) | Reproduce, diagnose and fix a reported bug with a regression test. |
 | [writing-prs](writing-prs/SKILL.md) | Write a pull request title and description. |
+| [writing-briefs](writing-briefs/SKILL.md) | Render the brief for a delegated build, fix round, re-review or merge request from a template, filled from `gh`. |
+| [documenting-changes](documenting-changes/SKILL.md) | Copy the docs a merged pull request changed into the public docs site (sillcms/docs), or report docs missing in sill, on a free model. |
 | [landing-branches](landing-branches/SKILL.md) | Merge a finished task branch onto main after others landed, resolving conflicts in shared files and fixing the check. |
 | [building-alternatives](building-alternatives/SKILL.md) | Build an independent second solution to a task, for comparison. |
 | [judging-alternatives](judging-alternatives/SKILL.md) | Compare two solutions to one task and recommend which to land. |
@@ -43,6 +46,23 @@ Keep the body of `SKILL.md` under 500 lines. Move material the agent needs only 
 Write directives and examples, not essays. Explain the why for rules that matter; an agent generalizes better from a constraint and its reason than from an unexplained prohibition. Describe goals and constraints rather than step-by-step procedures, so the agent can adapt and recover. If an exact sequence is fragile or ordering mistakes are expensive, write a script and point the skill to it.
 
 Know which kind of skill you are writing. A capability skill supplies something the base model does not do consistently, such as a repository-specific command or file operation. A preference skill encodes this repository's chosen workflow and boundaries. Capability skills need periodic re-evaluation as models improve; preference skills need updating when the repository's practice changes.
+
+## Trigger evals
+
+A skill whose description does not route the right prompts to it is dead weight, and one that fires on a neighbour's prompts is worse. `skills/<name>/evals/triggers.json` holds 10 to 20 prompts for one skill, each marked `should-trigger`, `should-ignore` or `edge`. An edge case states its expected outcome in `trigger` and its reason in `why`; `instead` names the neighbouring skill that should take a prompt. The Go, review and writing skills have evals so far, because their descriptions overlap most.
+
+```sh
+scripts/skill-evals.sh --check                       # validate the eval files; scripts/check.sh runs the same check
+scripts/skill-evals.sh --skill go-expert             # prints how many paid runs it would start, runs nothing
+scripts/skill-evals.sh --skill go-expert --yes       # one skill, 3 runs per prompt
+scripts/skill-evals.sh --runs 5 --out r.jsonl --yes  # every skill, results per run as JSON lines
+```
+
+Each run is a fresh `claude -p` in a detached worktree of `HEAD`, with project settings only, so user-level skills and memory do not compete, and edits and shell turned off. Installed plugins still load, so results can differ between machines with different plugins. Commit description changes before you rerun: uncommitted edits under `skills/` are not seen, and the script warns when there are some. A run ends after `--max-turns` (default 2) or `--timeout` seconds (default 300). A run passes when the skill under test loaded, through the Skill tool or by reading its `SKILL.md`, exactly when it should. The path the agent took is not graded, and neither is `instead`: the `neighbour` column shows how often the named neighbour took the prompt.
+
+The report gives pass rates by kind next to the mean turns, tokens and cost per run, and lists failed prompts with how many of their runs failed, so a flaky prompt (1/3) stands apart from one that always misroutes (3/3). Runs that errored (no result, a timeout, claude logged out) are counted apart from the pass rates, and five in a row stop the suite. The exit status is 0 only when every run passed. `--out` gets one line per run as it finishes, with the model, the `claude` version, the commit and `loadTurn`, the turn in which each skill first loaded; a should-trigger prompt that fails with "hit the turn cap with nothing loaded" may need a higher `--max-turns` rather than a new description.
+
+A full run costs real money: a capped run on Opus costs roughly $0.10 to $0.40, so 108 prompts times 3 runs is tens of dollars, which is why paid runs need `--yes`. Use `--skill` and `--model` for a cheaper pass.
 
 ## Retiring a skill
 

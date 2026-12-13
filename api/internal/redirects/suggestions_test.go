@@ -66,6 +66,45 @@ func TestSuggestionsRankedBySlugSimilarity(t *testing.T) {
 		if got.SuggestedTargets[i] != want[i] {
 			t.Fatalf("suggested targets = %#v, want %#v", got.SuggestedTargets, want)
 		}
+		if got.Suggestions[i] != (SuggestedTarget{Target: want[i], Reason: ReasonCloseMatch}) {
+			t.Fatalf("suggestions = %#v, want %q as a close match", got.Suggestions, want[i])
+		}
+	}
+}
+
+func TestSuggestionsSkipIgnoredPathsAndUnrelatedEntries(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	base := token()
+	insertPublishedEntry(t, pool, "post", "gamma-"+base+"-launch-notes", "en")
+	insertPublishedEntry(t, pool, "post", "zz"+base, "en")
+	path := "/blog/launch-" + base + "-qq/"
+	ignored := "/blog/ignored-" + base + "/"
+	insertNotFoundPath(t, pool, path, 900000003)
+	insertNotFoundPath(t, pool, ignored, 900000004)
+	store := NewStore(pool, &testdb.Notifier{})
+	if err := store.IgnoreNotFound(ctx, ignored); err != nil {
+		t.Fatalf("ignore: %v", err)
+	}
+
+	list, err := store.Suggestions(ctx, 100)
+	if err != nil {
+		t.Fatalf("Suggestions: %v", err)
+	}
+	for _, suggestion := range list {
+		if suggestion.Path == ignored {
+			t.Fatalf("ignored path %s was suggested", ignored)
+		}
+	}
+	got := findSuggestion(t, list, path)
+	want := SuggestedTarget{Target: "/blog/gamma-" + base + "-launch-notes/", Reason: ReasonSimilarWords}
+	for _, s := range got.Suggestions {
+		if s.Target == "/blog/zz"+base+"/" {
+			t.Fatalf("suggestions = %#v, want the unrelated entry left out", got.Suggestions)
+		}
+	}
+	if len(got.Suggestions) == 0 || got.Suggestions[0] != want {
+		t.Fatalf("suggestions = %#v, want first %#v", got.Suggestions, want)
 	}
 }
 

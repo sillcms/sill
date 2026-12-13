@@ -1,10 +1,16 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 func TestGenerateTOTPCodeRFC6238(t *testing.T) {
@@ -94,6 +100,64 @@ func TestTOTPCipherRoundTripAndTamper(t *testing.T) {
 	}
 	if _, err := newTOTPCipher(""); err == nil {
 		t.Fatal("empty encryption key accepted")
+	}
+}
+
+// sealWithLegacyKey seals plain the way two-factor secrets were sealed before
+// their key carried a purpose label: XChaCha20-Poly1305 under sha256(secret).
+func sealWithLegacyKey(t *testing.T, secret, plain string) string {
+	t.Helper()
+	key := sha256.Sum256([]byte(secret))
+	aead, err := chacha20poly1305.NewX(key[:])
+	if err != nil {
+		t.Fatalf("legacy cipher: %v", err)
+	}
+	nonce := make([]byte, chacha20poly1305.NonceSizeX)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatalf("nonce: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), nil))
+}
+
+func TestTwoFactorKeyIsLabelled(t *testing.T) {
+	const secret = "test-only shared key"
+	key := twoFactorKey(secret)
+	legacy := sha256.Sum256([]byte(secret))
+	if bytes.Equal(key, legacy[:]) {
+		t.Fatal("two-factor key is the unlabelled sha256 of the secret")
+	}
+	if bytes.Equal(key, RotationKey(secret)) {
+		t.Fatal("two-factor key equals the session-rotation key for the same secret")
+	}
+}
+
+func TestTOTPCipherRejectsLegacyCiphertextUntilResealed(t *testing.T) {
+	const secret = "test-only two-factor key"
+	c, err := newTOTPCipher(secret)
+	if err != nil {
+		t.Fatalf("newTOTPCipher: %v", err)
+	}
+	legacySealed := sealWithLegacyKey(t, secret, "JBSWY3DPEHPK3PXP")
+	if plain, err := c.decrypt(legacySealed); err == nil {
+		t.Fatalf("decrypt(legacy) = %q; want the legacy key refused", plain)
+	}
+
+	sealed, ok, err := c.reseal(legacySealed)
+	if err != nil || !ok {
+		t.Fatalf("reseal(legacy) ok %v, %v; want re-sealed", ok, err)
+	}
+	if plain, err := c.decrypt(sealed); err != nil || plain != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("decrypt(re-sealed) = %q, %v; want the secret", plain, err)
+	}
+	if _, ok, err := c.reseal(sealed); err != nil || ok {
+		t.Fatalf("reseal(current) ok %v, %v; want left alone", ok, err)
+	}
+	other, err := newTOTPCipher("another test-only key")
+	if err != nil {
+		t.Fatalf("other cipher: %v", err)
+	}
+	if _, _, err := other.reseal(legacySealed); err == nil {
+		t.Fatal("reseal opened a secret sealed under a different key")
 	}
 }
 

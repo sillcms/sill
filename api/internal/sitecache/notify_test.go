@@ -280,3 +280,97 @@ func TestFailedSettingsReloadIsRetriedBeforeThePurge(t *testing.T) {
 	}
 	t.Fatal("listener did not purge after the settings reload recovered")
 }
+
+type countingReloader struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (r *countingReloader) Reload(context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.n++
+	return nil
+}
+
+func (r *countingReloader) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.n
+}
+
+func TestSettingsReloadAfterListenerReconnects(t *testing.T) {
+	pool := notifyTestPool(t)
+	channel := "sitecache_purge_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	listenQuery := `LISTEN "` + channel + `"`
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	settings := &countingReloader{}
+	listener := &NotifyListener{Pool: pool, Channel: channel, Store: NewMemoryStore(1 << 20), Settings: settings}
+	go func() { _ = listener.Run(ctx) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE query = $1`, listenQuery).Scan(&n); err != nil {
+			t.Fatalf("find listener: %v", err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("listener did not start listening")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := settings.count(); got != 0 {
+		t.Fatalf("settings reloads on first connect = %d, want 0", got)
+	}
+
+	if _, err := pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = $1`, listenQuery); err != nil {
+		t.Fatalf("drop listener connection: %v", err)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if settings.count() > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("settings were not reloaded after the listener reconnected")
+}
+
+type flakyPurgeStore struct {
+	*MemoryStore
+	failures int
+	calls    int
+}
+
+func (s *flakyPurgeStore) PurgeTags(ctx context.Context, tags []string) error {
+	s.calls++
+	if s.calls <= s.failures {
+		return errors.New("cache server down")
+	}
+	return s.MemoryStore.PurgeTags(ctx, tags)
+}
+
+func TestPurgeWithRetryKeepsTheNotificationUntilThePurgeLands(t *testing.T) {
+	waits := purgeRetryWaits
+	purgeRetryWaits = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { purgeRetryWaits = waits })
+	store := &flakyPurgeStore{MemoryStore: NewMemoryStore(1 << 20), failures: 3}
+	ctx := t.Context()
+	if err := store.Set(ctx, "/one/", Entry{Body: []byte("1"), Tags: []string{"entry:1"}}); err != nil {
+		t.Fatal(err)
+	}
+	reported := 0
+	if err := purgeWithRetry(ctx, store, []string{"entry:1"}, func(error) { reported++ }); err != nil {
+		t.Fatal(err)
+	}
+	if store.calls != 4 || reported != 1 {
+		t.Fatalf("calls = %d reported = %d, want 4 calls and the first failure reported once", store.calls, reported)
+	}
+	if got, _, _ := store.Get(ctx, "/one/"); !got.Purged {
+		t.Fatal("entry still fresh after the retried purge")
+	}
+}

@@ -1,6 +1,7 @@
 package scheduler_test
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -32,11 +33,11 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	}
 
 	store := content.NewStore(pool, &testdb.Notifier{})
-	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil)
+	entries, _, err := store.ListPublishedKeyset(ctx, "en", "post", 100, nil, content.Fallback{})
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("scheduled ListPublishedKeyset len/error = %d/%v, want 0/nil", len(entries), err)
 	}
-	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due"); err != content.ErrNotFound {
+	if _, _, _, err := store.GetPublished(ctx, "post", "en", "due", content.Fallback{}); !errors.Is(err, content.ErrNotFound) {
 		t.Fatalf("scheduled GetPublished error = %v, want ErrNotFound", err)
 	}
 
@@ -83,6 +84,52 @@ func TestWorkerPublishesOnlyDueEntries(t *testing.T) {
 	}
 	if len(wantTags) != 0 {
 		t.Fatalf("missing pending tags: %v", wantTags)
+	}
+}
+
+func TestWorkerWaitsWhileScheduledPublishingIsOff(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	id := uuid.New()
+	authorID := testdb.User(t, pool, "author")
+	if _, err := pool.Exec(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, publish_at, author_id)
+		VALUES ($1, 'post', 'paused', 'en', $2, 'scheduled', 'Paused', now() - interval '1 minute', $3)`,
+		id, uuid.New(), authorID); err != nil {
+		t.Fatalf("insert scheduled entry: %v", err)
+	}
+	setScheduling := func(on bool) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO site_settings (id, scheduled_publishing) VALUES (true, $1)
+			ON CONFLICT (id) DO UPDATE SET scheduled_publishing = EXCLUDED.scheduled_publishing`, on); err != nil {
+			t.Fatalf("set scheduled_publishing: %v", err)
+		}
+	}
+	status := func() string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&s); err != nil {
+			t.Fatalf("read status: %v", err)
+		}
+		return s
+	}
+	worker := scheduler.NewWorker(pool, &testdb.Notifier{})
+	job := &river.Job[scheduler.PublishDueArgs]{}
+
+	setScheduling(false)
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatalf("work while off: %v", err)
+	}
+	if got := status(); got != "scheduled" {
+		t.Fatalf("status while scheduled publishing is off = %q, want scheduled", got)
+	}
+
+	setScheduling(true)
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatalf("work after turning on: %v", err)
+	}
+	if got := status(); got != "published" {
+		t.Fatalf("status after turning scheduled publishing on = %q, want published", got)
 	}
 }
 
@@ -198,7 +245,7 @@ func TestWorkerAppliesDueDraftChange(t *testing.T) {
 	store := content.NewStore(pool, notify)
 	scheduled := scheduledDraftFixture(t, pool, store, "due-change")
 
-	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "due-change")
+	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "due-change", content.Fallback{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +258,7 @@ func TestWorkerAppliesDueDraftChange(t *testing.T) {
 	if err := worker.Work(t.Context(), &river.Job[scheduler.PublishDueArgs]{}); err != nil {
 		t.Fatalf("work: %v", err)
 	}
-	public, _, _, err = store.GetPublished(t.Context(), "post", "en", "due-change")
+	public, _, _, err = store.GetPublished(t.Context(), "post", "en", "due-change", content.Fallback{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +397,7 @@ func TestWorkerSkipsPoisonedDraftChangeAndAppliesLaterOne(t *testing.T) {
 	if poisonedTitle != "Live title" || poisonedSlug != "poisoned-live" || !needsReview || reason == nil || *reason == "" {
 		t.Fatalf("poisoned change left title %q slug %q needs_review %v reason %v, want the live entry unchanged and a review reason", poisonedTitle, poisonedSlug, needsReview, reason)
 	}
-	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "good-live")
+	public, _, _, err := store.GetPublished(t.Context(), "post", "en", "good-live", content.Fallback{})
 	if err != nil {
 		t.Fatalf("read good entry: %v", err)
 	}
@@ -461,5 +508,33 @@ func TestConcurrentScheduledChangeAppliesOnce(t *testing.T) {
 	}
 	if got.Title != "Scheduled title" || got.Version != scheduled.Version+1 {
 		t.Fatalf("after concurrent runs title/version = %q/%d, want Scheduled title/%d", got.Title, got.Version, scheduled.Version+1)
+	}
+}
+
+func TestDuePublishWaitsForLanguageMove(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO entries
+		(id, type, slug, lang, translation_group, status, title, publish_at)
+		VALUES ($1, 'post', 'due', 'en', $2, 'scheduled', 'Due', now() - interval '1 minute')`,
+		uuid.New(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+
+	tx := testdb.BeginLanguageWrite(t, pool)
+	done := make(chan error, 1)
+	go func() {
+		done <- scheduler.NewWorker(pool, &testdb.Notifier{}).Work(ctx, &river.Job[scheduler.PublishDueArgs]{})
+	}()
+	testdb.WaitForLanguageLock(t, pool, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM entries WHERE slug = 'due'`).Scan(&status); err != nil || status != "published" {
+		t.Fatalf("status = %q, %v; want published", status, err)
 	}
 }

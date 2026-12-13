@@ -1,0 +1,27 @@
+:where(html[data-theme="twentytwentyfive"]) {
+  .tt5-not-found {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--tt5-space-50);
+    padding-block: var(--tt5-space-50);
+  }
+
+  .tt5-not-found-image {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    object-fit: cover;
+  }
+
+  .tt5-not-found-text > :last-child {
+    margin-block-end: 0;
+  }
+
+  /* Two columns from the source theme's columns breakpoint up, text at the bottom. */
+  @media (min-width: 782px) {
+    .tt5-not-found {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: end;
+    }
+  }
+}

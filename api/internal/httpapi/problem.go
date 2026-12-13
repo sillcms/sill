@@ -26,11 +26,18 @@ type problemDetails struct {
 
 	// CurrentVersion is set on a stale_version conflict.
 	CurrentVersion *int `json:"current_version,omitempty"`
+	// RequiredCapability names the capability a 403 from a route guard lacked.
+	RequiredCapability string `json:"required_capability,omitempty"`
+	// State says why an invite link is gone: expired, used or revoked.
+	State string `json:"state,omitempty"`
 }
 
 type problemFieldError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
+	// Path and BlockType locate an invalid entry body block.
+	Path      string `json:"path,omitempty"`
+	BlockType string `json:"block_type,omitempty"`
 }
 
 type errorMapping struct {
@@ -38,8 +45,12 @@ type errorMapping struct {
 	detail   string
 	code     string
 	field    string
+	path     string
+	block    string
 	logCause bool
 	version  *int
+	required string
+	state    string
 }
 
 // errorHandler maps known errors to status codes and hides everything else.
@@ -60,10 +71,12 @@ func errorHandler(c fiber.Ctx, err error) error {
 		Code:      mapping.code,
 		RequestID: requestID,
 
-		CurrentVersion: mapping.version,
+		CurrentVersion:     mapping.version,
+		RequiredCapability: mapping.required,
+		State:              mapping.state,
 	}
 	if mapping.field != "" {
-		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail}}
+		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
 	}
 	return c.Status(mapping.status).JSON(problem, "application/problem+json")
 }
@@ -75,6 +88,9 @@ func mapError(err error) errorMapping {
 		code:     "internal",
 		logCause: true,
 	}
+	if missing, ok := errors.AsType[auth.MissingCapabilityError](err); ok {
+		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden", required: string(missing.Capability)}
+	}
 	var fe *fiber.Error
 	if errors.As(err, &fe) {
 		mapping.status, mapping.detail = fe.Code, fe.Message
@@ -83,7 +99,14 @@ func mapError(err error) errorMapping {
 		return mapping
 	}
 	if detail, field, ok := validationError(err); ok {
-		return errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
+		mapping := errorMapping{status: fiber.StatusUnprocessableEntity, detail: detail, code: "validation", field: field}
+		if block, ok := errors.AsType[blockValidationFailure](err); ok {
+			mapping.path, mapping.block = block.ValidationPath(), block.ValidationBlockType()
+		}
+		return mapping
+	}
+	if gone, ok := errors.AsType[auth.InviteGoneError](err); ok {
+		return errorMapping{status: fiber.StatusGone, detail: gone.Error(), code: "gone", state: gone.State}
 	}
 	if stale, ok := errors.AsType[content.StaleVersionError](err); ok {
 		return errorMapping{status: fiber.StatusConflict, detail: stale.Error(), code: "stale_version", version: &stale.Current}
@@ -91,6 +114,8 @@ func mapError(err error) errorMapping {
 	switch {
 	case errors.Is(err, content.ErrForbidden), errors.Is(err, media.ErrForbidden):
 		return errorMapping{status: fiber.StatusForbidden, detail: "forbidden", code: "forbidden"}
+	case errors.Is(err, content.ErrApprovalRequired):
+		return errorMapping{status: fiber.StatusConflict, detail: err.Error(), code: "approval_required"}
 	case errors.Is(err, db.ErrNotFound):
 		return errorMapping{status: fiber.StatusNotFound, detail: "not found", code: "not_found"}
 	case errors.Is(err, db.ErrConflict):
@@ -106,6 +131,13 @@ func mapError(err error) errorMapping {
 type validationFailure interface {
 	error
 	ValidationField() string
+}
+
+// blockValidationFailure locates a validation failure inside an entry body.
+type blockValidationFailure interface {
+	error
+	ValidationPath() string
+	ValidationBlockType() string
 }
 
 func validationError(err error) (string, string, bool) {

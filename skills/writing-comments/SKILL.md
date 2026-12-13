@@ -47,7 +47,7 @@ A comment explaining a workaround, a regression guard or surprising library beha
 
 ```go
 // pgx returns jsonb with normalized spacing, so compare decoded values, not strings.
-// https://github.com/itaides/go-cms/issues/<n>
+// https://github.com/sillcms/sill/issues/<n>
 ```
 
 ## Banned

@@ -12,9 +12,14 @@ export type SaverOptions<T> = {
   onBusy: (busy: boolean) => void;
 };
 
+// What a save came to. ok is false when the PUT failed (error holds why) and
+// when nothing was sent: the saver had stopped, or read gave nothing to send.
+export type SaveResult = { ok: true; saved: Entry } | { ok: false; error?: unknown };
+
 export type EntrySaver = {
-  // Resolves when this save, or the queued save it joined, has finished.
-  save: (autosave: boolean) => Promise<void>;
+  // Resolves when this save, or the queued save it joined, has finished. It
+  // never rejects; a caller that must not go on after a failed write checks ok.
+  save: (autosave: boolean) => Promise<SaveResult>;
   // The version the next save sends as If-Match.
   version: number | undefined;
   // Drops a queued save and sends nothing more.
@@ -27,29 +32,31 @@ export type EntrySaver = {
 // version the running save returns. An explicit save outranks an autosave, so
 // a queued Ctrl+S still writes a revision.
 export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
-  let running: Promise<void> | null = null;
-  let queued: { autosave: boolean; done: Promise<void> } | null = null;
+  let running: Promise<SaveResult> | null = null;
+  let queued: { autosave: boolean; done: Promise<SaveResult> } | null = null;
   let stopped = false;
   let busy = false;
   const setBusy = (b: boolean) => {
     if (b !== busy) opts.onBusy((busy = b));
   };
 
-  async function send(autosave: boolean) {
-    if (stopped) return;
+  async function send(autosave: boolean): Promise<SaveResult> {
+    if (stopped) return { ok: false };
     const next = opts.read(autosave);
-    if (!next) return;
+    if (!next) return { ok: false };
     try {
       const saved = await saveEntry(opts.id, next.input, { version: saver.version, autosave });
       saver.version = saved.version;
       opts.onSaved(saved, autosave, next.sent);
+      return { ok: true, saved };
     } catch (err) {
       if (err instanceof StaleVersionError) stopped = true;
       opts.onError(err, autosave);
+      return { ok: false, error: err };
     }
   }
 
-  function start(autosave: boolean): Promise<void> {
+  function start(autosave: boolean): Promise<SaveResult> {
     setBusy(true);
     const run = send(autosave).finally(() => {
       running = null;
@@ -67,7 +74,7 @@ export function createEntrySaver<T>(opts: SaverOptions<T>): EntrySaver {
         return queued.done;
       }
       if (!running) return start(autosave);
-      const slot = { autosave, done: Promise.resolve() };
+      const slot: { autosave: boolean; done: Promise<SaveResult> } = { autosave, done: Promise.resolve({ ok: false }) };
       slot.done = running.then(() => {
         queued = null;
         return start(slot.autosave);

@@ -8,9 +8,22 @@ const siteURL = new URL(process.env.SITE_URL || "http://localhost:4321");
 const mediaURL = new URL(process.env.CMS_MEDIA_URL || siteURL);
 const mediaPublicValue = process.env.MEDIA_PUBLIC_URL || "";
 const mediaPublicURL = mediaPublicValue ? new URL(mediaPublicValue) : null;
-const remotePatterns = [{ protocol: mediaURL.protocol.slice(0, -1), hostname: mediaURL.hostname, port: mediaURL.port, pathname: "/media/**" }];
+// The address of storage key "" under MEDIA_PUBLIC_URL, built the way the API's
+// S3 driver builds public URLs (MEDIA_PUBLIC_URL, then MEDIA_S3_PREFIX).
+const mediaS3Prefix = (process.env.MEDIA_S3_PREFIX || "").replace(/^\/+|\/+$/g, "");
+const mediaPublicBase = mediaPublicURL
+  ? `${mediaPublicValue.trim().replace(/\/+$/, "")}/${mediaS3Prefix ? `${mediaS3Prefix}/` : ""}`
+  : "";
+// An empty port matches any port, so the scheme's default is written out.
+const remotePattern = (url, pathname) => ({
+  protocol: url.protocol.slice(0, -1),
+  hostname: url.hostname,
+  port: url.port || (url.protocol === "https:" ? "443" : "80"),
+  pathname,
+});
+const remotePatterns = [remotePattern(mediaURL, "/media/**")];
 if (mediaPublicURL) {
-  remotePatterns.push({ protocol: mediaPublicURL.protocol.slice(0, -1), hostname: mediaPublicURL.hostname, port: mediaPublicURL.port, pathname: "/**" });
+  remotePatterns.push(remotePattern(mediaPublicURL, "/**"));
 }
 
 // Astro excludes underscore-prefixed files in src/pages. Inject compatibility
@@ -24,6 +37,10 @@ function policyFiles() {
           injectRoute({ pattern: "/_redirects", entrypoint: "./src/pages/_redirects.ts", prerender: true });
           injectRoute({ pattern: "/_headers", entrypoint: "./src/pages/_headers.ts", prerender: true });
         }
+        // Preview share links show drafts, which a static export never contains.
+        if (output === "server") {
+          injectRoute({ pattern: "/preview/[token]", entrypoint: "./src/pages/_preview.astro", prerender: false });
+        }
         // Rendered per request in server mode so it follows the runtime SITE_AI_TRAIN, like robots.txt.
         injectRoute({ pattern: "/.well-known/tdmrep.json", entrypoint: "./src/pages/_tdmrep.ts", prerender: output === "static" });
       },
@@ -35,6 +52,9 @@ export default defineConfig({
   site: siteURL.href,
   output,
   outDir,
+  // Static builds pass a directory that outlives each build's output, so
+  // images converted for one build are reused by the next.
+  ...(process.env.ASTRO_CACHE_DIR ? { cacheDir: process.env.ASTRO_CACHE_DIR } : {}),
   ...(output === "server" ? { adapter: node({ mode: "standalone" }) } : {}),
   trailingSlash: "always",
   build: {
@@ -49,11 +69,14 @@ export default defineConfig({
     define: {
       __CMS_MEDIA_ORIGIN__: JSON.stringify(mediaURL.origin),
       __CMS_MEDIA_PUBLIC_ORIGIN__: JSON.stringify(mediaPublicURL ? mediaPublicURL.origin : ""),
+      __CMS_MEDIA_PUBLIC_BASE__: JSON.stringify(mediaPublicBase),
     },
   },
   image: {
     layout: "constrained",
     responsiveStyles: true,
     remotePatterns,
+    // Uploads are capped at 40 megapixels; anything larger is not decoded.
+    service: { entrypoint: "./src/lib/image-service.ts", config: { limitInputPixels: 40_000_000 } },
   },
 });

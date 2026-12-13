@@ -1,0 +1,62 @@
+---
+import PortableText from "../../components/PortableText.astro";
+import CmsImage from "../../components/CmsImage.astro";
+import type { Entry, Language, SiteSettings } from "../../lib/cms";
+import { heroImageSrc, knownBox, mediaAvailable, mediaOrigin } from "../../lib/media";
+import { isStaticOutput } from "../../lib/mode";
+import { termPath } from "../../lib/paths";
+import "./singular.css";
+
+interface Props {
+  entry: Entry;
+  langs: Language[];
+  settings: SiteSettings;
+}
+const { entry, langs } = Astro.props;
+const cover = entry.cover ?? undefined;
+const candidate = heroImageSrc(cover?.url ?? "", mediaOrigin, Astro.site?.origin);
+const imageSrc = candidate && (!isStaticOutput || (await mediaAvailable(candidate))) ? candidate : "";
+const isPost = entry.type === "post";
+const published = isPost && entry.published_at ? new Date(entry.published_at) : null;
+const dateFormat = new Intl.DateTimeFormat(entry.lang, { dateStyle: "long" });
+const categories = (entry.terms ?? []).filter((term) => term.taxonomy === "category");
+const tags = (entry.terms ?? []).filter((term) => term.taxonomy === "tag");
+const termHref = (term: { taxonomy: string; slug: string }) => termPath({ ...term, lang: entry.lang }, langs);
+const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "${type}" on ${entry.slug}`);
+---
+<article class="tt5-singular">
+  {!isPost && imageSrc && (
+    <figure class="tt5-content tt5-featured tt5-featured-page">
+      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} priority />
+    </figure>
+  )}
+  <h1 class="tt5-content">{entry.title}</h1>
+  {isPost && imageSrc && (
+    <figure class="tt5-content tt5-featured">
+      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} priority />
+    </figure>
+  )}
+  {isPost && (published || categories.length > 0) && (
+    <p class="tt5-content tt5-byline">
+      {published && <time datetime={entry.published_at}>{dateFormat.format(published)}</time>}
+      {categories.length > 0 && (
+        <span>
+          in{" "}
+          {categories.map((term, index) => (
+            <>{index > 0 && ", "}<a href={termHref(term)}>{term.name}</a></>
+          ))}
+        </span>
+      )}
+    </p>
+  )}
+  <div class="tt5-content tt5-body">
+    <PortableText blocks={entry.body} onUnknown={onUnknown} />
+  </div>
+  {tags.length > 0 && (
+    <ul class="tt5-content tt5-tags" aria-label="Tags">
+      {tags.map((term) => (
+        <li><a href={termHref(term)} rel="tag">{term.name}</a></li>
+      ))}
+    </ul>
+  )}
+</article>

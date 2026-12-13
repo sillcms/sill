@@ -15,6 +15,9 @@ func TestAdminListsClampLimitAndOffset(t *testing.T) {
 			SELECT gen_random_uuid(), 'user-' || n || '@example.test', 'User', 'author' FROM generate_series(1, 120) AS n`,
 		`INSERT INTO redirects (id, source_path, target, status)
 			SELECT gen_random_uuid(), '/old-' || n, '/new', 301 FROM generate_series(1, 120) AS n`,
+		`INSERT INTO user_invites (id, email, role, can_publish, expires_at, email_status)
+			SELECT gen_random_uuid(), 'invite-' || n || '@example.test', 'author', true, now() + interval '7 days', 'not_sent'
+			FROM generate_series(1, 120) AS n`,
 	} {
 		if _, err := pool.Exec(t.Context(), seed); err != nil {
 			t.Fatalf("seed: %v", err)
@@ -35,7 +38,7 @@ func TestAdminListsClampLimitAndOffset(t *testing.T) {
 		}
 		return len(out.Data)
 	}
-	for _, list := range []string{"entries", "users", "redirects"} {
+	for _, list := range []string{"entries", "users", "redirects", "invites"} {
 		base := "/api/v1/admin/" + list
 		if got := count(base); got != 50 {
 			t.Errorf("%s default = %d rows, want 50", list, got)
@@ -49,6 +52,9 @@ func TestAdminListsClampLimitAndOffset(t *testing.T) {
 		if status, _ := request(t, app, http.MethodGet, base+"?offset=-1", adminToken, ""); status != http.StatusBadRequest {
 			t.Errorf("%s offset=-1 status = %d, want 400", list, status)
 		}
+	}
+	if got := count("/api/v1/admin/invites?status=pending&limit=1000"); got != 100 {
+		t.Errorf("invites status=pending limit=1000 = %d rows, want 100", got)
 	}
 }
 

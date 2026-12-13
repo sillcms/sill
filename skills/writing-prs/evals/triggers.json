@@ -1,0 +1,17 @@
+{
+  "skill": "writing-prs",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Open a pull request for this branch; it closes issue 77." },
+    { "kind": "should-trigger", "prompt": "Write the title and description for the PR that adds URL purges for CDNs without cache tags." },
+    { "kind": "should-trigger", "prompt": "PR 249's body is a log of what the agent did. Rewrite it so a reviewer gets it in a minute." },
+    { "kind": "should-trigger", "prompt": "Write the landing summary for the Devin task that built the notifications API." },
+    { "kind": "should-trigger", "prompt": "The PR title is 'feat(api): add menus'. Fix it to match this repo's style." },
+    { "kind": "should-ignore", "prompt": "Write an ADR for the notifications design.", "instead": "writing-cms-docs" },
+    { "kind": "should-ignore", "prompt": "Add doc comments to the new notifications package.", "instead": "writing-comments" },
+    { "kind": "should-ignore", "prompt": "Review PR 249 before it lands.", "instead": "reviewing-changes" },
+    { "kind": "should-ignore", "prompt": "Merge main into this branch and fix the conflicts.", "instead": "landing-branches" },
+    { "kind": "edge", "trigger": true, "prompt": "The reviewer asked for two more tests and I pushed them. Bring the PR body up to date.", "why": "updating a pull request body is named in the description, though no PR is being opened" },
+    { "kind": "edge", "trigger": false, "prompt": "Write the release notes for this week's merged pull requests.", "instead": "writing-cms-docs", "why": "release notes are documentation" },
+    { "kind": "edge", "trigger": false, "prompt": "What does PR 250 change? Summarize it for me in chat.", "why": "reading a PR is not writing one" }
+  ]
+}

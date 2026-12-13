@@ -157,4 +157,4 @@ Follow [writing-comments](../../writing-comments/SKILL.md). In short:
 ## Linting
 
 - `scripts/check.sh` runs `gofmt -s -l` and `go vet -p 1 ./...`. `go test` alone runs only a small vet subset.
-- There is no golangci-lint configuration here. `staticcheck` and govet's `shadow` analyzer are useful for a local look at the `:=` trap, but their findings are not a gate.
+- CI runs golangci-lint with `api/.golangci.yml` (the standard linters, `staticcheck` among them, plus `errorlint`) on the lines a pull request changes; see [security.md](security.md#dependencies-and-tooling). govet's `shadow` analyzer is not enabled, but it is useful for a local look at the `:=` trap.

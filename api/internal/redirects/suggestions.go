@@ -2,9 +2,12 @@ package redirects
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Suggestion is one not-found path with public URLs that may answer it.
@@ -14,21 +17,38 @@ type Suggestion struct {
 	FirstSeen        time.Time `json:"first_seen"`
 	LastSeen         time.Time `json:"last_seen"`
 	SuggestedTargets []string  `json:"suggested_targets"`
+	// Suggestions holds the same targets as SuggestedTargets, in the same
+	// order, each with the reason it was picked.
+	Suggestions []SuggestedTarget `json:"suggestions"`
 }
+
+// SuggestedTarget is a published entry URL that may answer a missing path.
+type SuggestedTarget struct {
+	Target string `json:"target"`
+	// Reason is ReasonCloseMatch when the slugs differ by a few characters,
+	// otherwise ReasonSimilarWords when they share a word.
+	Reason string `json:"reason"`
+}
+
+const (
+	ReasonCloseMatch   = "close_match"
+	ReasonSimilarWords = "similar_words"
+)
 
 const suggestionCandidateLimit = 200
 
-// Suggestions returns the most-hit not-found paths with up to three published
-// entry URLs whose slugs are nearest to each path's final segment.
+// Suggestions returns the most-hit not-found paths editors have not ignored,
+// with up to three published entry URLs whose slugs are a close match for, or
+// share a word with, each path's final segment, nearest first.
 func (s *Store) Suggestions(ctx context.Context, limit int) ([]Suggestion, error) {
 	rows, err := s.pool.Query(ctx, `SELECT path, hits, first_seen, last_seen
-		FROM not_found_log ORDER BY hits DESC, last_seen DESC, path LIMIT $1`, limit)
+		FROM not_found_log WHERE ignored_at IS NULL ORDER BY hits DESC, last_seen DESC, path LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []Suggestion{}
 	for rows.Next() {
-		suggestion := Suggestion{SuggestedTargets: []string{}}
+		suggestion := Suggestion{SuggestedTargets: []string{}, Suggestions: []SuggestedTarget{}}
 		if err := rows.Scan(&suggestion.Path, &suggestion.Hits, &suggestion.FirstSeen, &suggestion.LastSeen); err != nil {
 			rows.Close()
 			return nil, err
@@ -77,7 +97,10 @@ func (s *Store) Suggestions(ctx context.Context, limit int) ([]Suggestion, error
 		if misses[i].slug == "" {
 			continue
 		}
-		out[i].SuggestedTargets = rankSuggestedTargets(misses[i].slug, candidates[misses[i].lang], langs)
+		out[i].Suggestions = rankSuggestedTargets(misses[i].slug, candidates[misses[i].lang], langs)
+		for _, target := range out[i].Suggestions {
+			out[i].SuggestedTargets = append(out[i].SuggestedTargets, target.Target)
+		}
 	}
 	return out, nil
 }
@@ -143,19 +166,23 @@ func finalPathSegment(path string) string {
 
 type scoredTarget struct {
 	target   string
+	reason   string
 	distance int
 }
 
-func rankSuggestedTargets(slug string, candidates []EntryRef, langs []Language) []string {
+func rankSuggestedTargets(slug string, candidates []EntryRef, langs []Language) []SuggestedTarget {
 	scored := make([]scoredTarget, 0, len(candidates))
 	for _, candidate := range candidates {
 		if EntryPathReserved(candidate, langs) {
 			continue
 		}
-		scored = append(scored, scoredTarget{
-			target:   EntryPath(candidate, langs),
-			distance: editDistance(slug, strings.ToLower(candidate.Slug)),
-		})
+		candidateSlug := strings.ToLower(candidate.Slug)
+		distance := editDistance(slug, candidateSlug)
+		reason := suggestionReason(slug, candidateSlug, distance)
+		if reason == "" {
+			continue
+		}
+		scored = append(scored, scoredTarget{target: EntryPath(candidate, langs), reason: reason, distance: distance})
 	}
 	sort.SliceStable(scored, func(i, j int) bool {
 		if scored[i].distance == scored[j].distance {
@@ -163,19 +190,45 @@ func rankSuggestedTargets(slug string, candidates []EntryRef, langs []Language) 
 		}
 		return scored[i].distance < scored[j].distance
 	})
-	out := []string{}
+	out := []SuggestedTarget{}
 	seen := map[string]bool{}
 	for _, candidate := range scored {
 		if seen[candidate.target] {
 			continue
 		}
 		seen[candidate.target] = true
-		out = append(out, candidate.target)
+		out = append(out, SuggestedTarget{Target: candidate.target, Reason: candidate.reason})
 		if len(out) == 3 {
 			break
 		}
 	}
 	return out
+}
+
+// suggestionReason returns why candidate may answer slug, or "" when it is
+// neither within a third of the longer slug's length in edits nor shares a
+// word of three or more characters.
+func suggestionReason(slug, candidate string, distance int) string {
+	if distance*3 <= max(utf8.RuneCountInString(slug), utf8.RuneCountInString(candidate)) {
+		return ReasonCloseMatch
+	}
+	words := map[string]bool{}
+	for _, word := range slugWords(slug) {
+		words[word] = true
+	}
+	for _, word := range slugWords(candidate) {
+		if words[word] {
+			return ReasonSimilarWords
+		}
+	}
+	return ""
+}
+
+func slugWords(slug string) []string {
+	words := strings.FieldsFunc(slug, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	return slices.DeleteFunc(words, func(word string) bool { return utf8.RuneCountInString(word) < 3 })
 }
 
 func editDistance(a, b string) int {

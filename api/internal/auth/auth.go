@@ -64,11 +64,15 @@ const (
 	CapTermsManage       Capability = "terms:manage"
 	CapSettingsManage    Capability = "settings:manage"
 	CapWebhooksManage    Capability = "webhooks:manage"
+	CapIntegrationsRead  Capability = "integrations:read"
+	CapBackupsManage     Capability = "backups:manage"
+	CapExportsManage     Capability = "exports:manage"
 )
 
 // RoleCapabilities follows WordPress' roles: contributors write drafts,
 // authors publish their own work, editors publish everyone's work, and
-// administrators also manage users, tokens, deploys and webhooks.
+// administrators also manage users, tokens, deploys, webhooks, content
+// exports and backups.
 var RoleCapabilities = map[Role]map[Capability]bool{
 	RoleContributor: capabilitySet(
 		CapEntriesRead,
@@ -76,6 +80,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesEditOwn,
 		CapEntriesDeleteOwn,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 	),
 	RoleAuthor: capabilitySet(
 		CapEntriesRead,
@@ -84,6 +89,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesPublishOwn,
 		CapEntriesDeleteOwn,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 		CapMediaUpload,
 	),
 	RoleEditor: capabilitySet(
@@ -101,6 +107,8 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapMenusManage,
 		CapTermsManage,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
+		CapIntegrationsRead,
 	),
 	RoleAdministrator: capabilitySet(
 		CapEntriesRead,
@@ -113,6 +121,7 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapEntriesDeleteAny,
 		CapUsersManage,
 		CapTokensManageOwn,
+		CapPreferencesManageOwn,
 		CapTokensManageAny,
 		CapDeploysManage,
 		CapRedirectsManage,
@@ -122,6 +131,9 @@ var RoleCapabilities = map[Role]map[Capability]bool{
 		CapTermsManage,
 		CapSettingsManage,
 		CapWebhooksManage,
+		CapIntegrationsRead,
+		CapBackupsManage,
+		CapExportsManage,
 	),
 }
 
@@ -151,6 +163,9 @@ func (u *User) Has(c Capability) bool {
 		return false
 	}
 	if !RoleCapabilities[u.Role][c] {
+		return false
+	}
+	if u.PublishingWithdrawn && u.Role != RoleAdministrator && (c == CapEntriesPublishOwn || c == CapEntriesPublishAny) {
 		return false
 	}
 	return u.Scopes == nil || u.Scopes[c]

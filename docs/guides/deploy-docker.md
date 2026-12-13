@@ -105,6 +105,8 @@ services:
 
 The `8795` mapping is repeated because `!override` replaces the service's whole port list. Compose reads `compose.override.yaml` automatically. Recreate the containers with `docker compose --profile app up -d` after adding the file. Compose already binds `8795`, `4321` and `5442` to loopback. Do not expose PostgreSQL or the renderer publicly.
 
+TLS ends at your reverse proxy, so the proxy decides whether visitor and editor traffic gets a quantum-safe key exchange. Use a proxy whose TLS stack offers the hybrid `X25519MLKEM768` key exchange, for example a current Caddy, or nginx or HAProxy built on OpenSSL 3.5 or later. The CMS serves plain HTTP behind the proxy, and its own outbound TLS connections offer `X25519MLKEM768` by default. Keep that default: do not pin `CurvePreferences` in code or set `GODEBUG=tlsmlkem=0`, either of which turns it off.
+
 ## Check readiness
 
 After the proxy is configured, check the front door's readiness endpoint:
@@ -120,13 +122,13 @@ The second command prints a status. A CMS-generated `404` is expected before con
 
 ## Create the first administrator
 
-The `api` image does not include the `cms` operations CLI. Run it from the repository checkout on the host, where compose exposes PostgreSQL on `127.0.0.1:5442`:
+The `api` image does not include the `sill` operations CLI. Run it from the repository checkout on the host, where compose exposes PostgreSQL on `127.0.0.1:5442`:
 
 ```sh
 POSTGRES_PASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)
 cd api
 DATABASE_URL="postgres://cms:${POSTGRES_PASSWORD}@127.0.0.1:5442/cms?sslmode=disable" \
-  go run ./cmd/cms user create --email you@example.com --name "You" --role administrator
+  go run ./cmd/sill user create --email you@example.com --name "You" --role administrator
 ```
 
 The command prints a `cms_...` API token once. Store it as a secret; only its hash is stored. The token authenticates to the admin API on the private `8795` listener.
