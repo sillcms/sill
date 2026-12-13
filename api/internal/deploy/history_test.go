@@ -59,10 +59,9 @@ func TestWorkerRecordsTheFailedPageAndAFixedReason(t *testing.T) {
 		// Astro writes the error's log line straight after the unfinished page line.
 		{"error on the page line", deploy.ReasonBuildFailed, "/broken/index.html", 5 * time.Second,
 			`printf '12:00:00   ├─ /broken/index.html12:00:01 [ERROR] TypeError: Cannot read x'`},
-		// Astro's clock follows the build's locale.
-		{"dotted clock", deploy.ReasonBuildFailed, "/broken/index.html", 5 * time.Second,
+		{"dotted clock", deploy.ReasonBuildFailed, "", 5 * time.Second,
 			`printf '12.00.00   ├─ /broken/index.html12.00.01 [ERROR] TypeError: Cannot read x'`},
-		{"arabic-indic clock", deploy.ReasonBuildFailed, "/broken/index.html", 5 * time.Second,
+		{"arabic-indic clock", deploy.ReasonBuildFailed, "", 5 * time.Second,
 			`printf '١٢:٠٠:٠٠   ├─ /broken/index.html١٢:٠٠:٠١ [ERROR] TypeError: Cannot read x'`},
 		{"unknown text after the path", deploy.ReasonBuildFailed, "", 5 * time.Second,
 			`printf '12:00:00   ├─ /broken/index.html17h04 [ERROR] TypeError: Cannot read x'`},
@@ -223,9 +222,7 @@ func TestWorkerRecordsAFailureWhoseOutputIsNotText(t *testing.T) {
 	}
 }
 
-// PR #428 review: a build that exits 0 without writing its output failed with
-// an error naming the build directory, and deploys.detail stored it. The
-// column holds the fixed reason; the server log has the cause.
+// deploys.detail holds the fixed reason; the server log has the cause.
 func TestWorkerDetailHoldsNoServerPath(t *testing.T) {
 	pool := testdb.Open(t)
 	webDir, outputDir := t.TempDir(), t.TempDir()

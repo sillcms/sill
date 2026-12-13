@@ -13,9 +13,6 @@ func progressOf(lines ...string) *buildProgress {
 
 const routesBanner = "\n generating static routes \n"
 
-// PR #428 review: a prefix with one digit, or a page line printed before
-// Astro starts its routes, was taken for Astro's clock and could put a server
-// path into failed_page.
 func TestBuildProgressTakesThePageOnlyFromAstrosRouteLog(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -26,6 +23,10 @@ func TestBuildProgressTakesThePageOnlyFromAstrosRouteLog(t *testing.T) {
 		{"prerendering", []string{"\n prerendering static routes \n", "12:00:00   ├─ /a/index.html"}, "/a/index.html"},
 		{"numbered listing", []string{routesBanner, "3.  ├─ /srv/app/x.html"}, ""},
 		{"short clock", []string{routesBanner, "12   ├─ /srv/app/x.html"}, ""},
+		{"missing seconds", []string{routesBanner, "17:04   ├─ /home/site/web/index.html"}, ""},
+		{"one-digit minute", []string{routesBanner, "17:4:05   ├─ /home/site/web/index.html"}, ""},
+		{"dotted clock", []string{routesBanner, "17.04.05   ├─ /home/site/web/index.html"}, ""},
+		{"non-ascii digits", []string{routesBanner, "١٢:٠٠:٠٠   ├─ /home/site/web/index.html"}, ""},
 		{"wrong spacing", []string{routesBanner, "12:00:00 ├─ /srv/app/x.html"}, ""},
 		{"before the routes", []string{"12:00:00   ├─ /home/site/web/index.html"}, ""},
 	} {
@@ -37,8 +38,6 @@ func TestBuildProgressTakesThePageOnlyFromAstrosRouteLog(t *testing.T) {
 	}
 }
 
-// PR #428 review: a render line that only starts like a completion closed the
-// open page and lost the failed page.
 func TestBuildProgressCountsOnlyAstrosCompletions(t *testing.T) {
 	for _, tc := range []struct {
 		tail string

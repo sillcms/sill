@@ -1,10 +1,6 @@
 package deploy
 
-import (
-	"bytes"
-	"unicode"
-	"unicode/utf8"
-)
+import "bytes"
 
 // buildProgress counts the pages an Astro build writes while its output
 // streams, so a build longer than the kept output tail still counts whole.
@@ -197,10 +193,9 @@ func splitPageLine(line []byte) (prefix, rest []byte, ok bool) {
 }
 
 // isLogClock reports whether prefix is exactly what Astro's logger puts
-// before a page line: a full clock in any locale's digits and separators, and
-// the three spaces after it. Other output with a tree marker, such as a
-// numbered file listing, has no such prefix, so its paths are never taken for
-// the failed page.
+// before a page line: an HH:MM:SS clock and the three spaces after it. Other
+// output with a tree marker, such as a numbered file listing, has no such
+// prefix, so its paths are never taken for the failed page.
 func isLogClock(prefix []byte) bool {
 	clock, ok := bytes.CutSuffix(prefix, clockGap)
 	return ok && isClock(clock)
@@ -210,8 +205,8 @@ func isLogClock(prefix []byte) bool {
 // page, or "" when it is not certain. The path ends in ".html"; output the
 // page wrote while rendering, or the error of a page that failed, is written
 // straight after it, as in "/broken/index.html15:04:05 [ERROR] ...". That
-// rest is dropped when it is a clock in any locale's digits and separators,
-// and anything else makes the path uncertain.
+// rest is dropped when it is an HH:MM:SS clock, and anything else makes the
+// path uncertain.
 func pagePath(path []byte) string {
 	i := bytes.LastIndex(path, htmlSuffix)
 	if i < 0 {
@@ -224,23 +219,20 @@ func pagePath(path []byte) string {
 	return safePagePath(string(path[:end]))
 }
 
-// isClock reports whether b is a time of day such as "15:04:05", "15.04.05"
-// or the same in another script's digits.
+// isClock reports whether b has Astro's HH:MM:SS clock shape.
 func isClock(b []byte) bool {
-	if !utf8.Valid(b) {
+	if len(b) != 8 || b[2] != ':' || b[5] != ':' {
 		return false
 	}
-	digits := 0
-	for _, r := range string(b) {
-		switch {
-		case unicode.IsDigit(r):
-			digits++
-		case r == ':' || r == '.':
-		default:
+	for i, c := range b {
+		if i == 2 || i == 5 {
+			continue
+		}
+		if c < '0' || c > '9' {
 			return false
 		}
 	}
-	return digits >= 4 && digits <= 6
+	return true
 }
 
 // failedPage returns the page the build stopped on, when it is certain and
