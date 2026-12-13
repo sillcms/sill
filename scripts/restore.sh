@@ -64,6 +64,63 @@ if [[ -n "${DATABASE_URL:-}" && "$target_url" == "$DATABASE_URL" && "$force" != 
   exit 1
 fi
 
+# Same key as serverMembershipLockKey in api/internal/backups/heartbeat.go:
+# the API takes this advisory lock before joining server_heartbeats, so holding
+# it blocks new API membership until this session ends.
+server_membership_lock_key=$((0x636d735f737276))
+membership_lock_dir=""
+membership_lock_pid=""
+membership_lock_fd_open=false
+membership_lock_acquired=false
+
+release_membership_lock() {
+  if [[ "$membership_lock_fd_open" == true ]]; then
+    exec 3>&-
+    membership_lock_fd_open=false
+  fi
+  if [[ -n "$membership_lock_pid" ]]; then
+    if [[ "$membership_lock_acquired" != true ]]; then
+      kill "$membership_lock_pid" 2>/dev/null || true
+    fi
+    wait "$membership_lock_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$membership_lock_dir" ]]; then
+    rm -f "$membership_lock_dir/input" "$membership_lock_dir/psql.log"
+    rmdir "$membership_lock_dir" 2>/dev/null || true
+  fi
+}
+
+take_membership_lock() {
+  membership_lock_dir="$(mktemp -d "${TMPDIR:-/tmp}/restore-membership.XXXXXX")"
+  local fifo="$membership_lock_dir/input"
+  mkfifo "$fifo"
+  exec 3<>"$fifo"
+  membership_lock_fd_open=true
+
+  pg_url_export TARGET
+  local tag="sill-restore-$$"
+  PGAPPNAME="$tag" psql -w --no-psqlrc -qAt 3<&- <"$fifo" >"$membership_lock_dir/psql.log" 2>&1 &
+  membership_lock_pid=$!
+  printf 'SELECT pg_advisory_lock(%d);\n' "$server_membership_lock_key" >&3
+
+  local classid=$((server_membership_lock_key >> 32))
+  local objid=$((server_membership_lock_key & 4294967295))
+  local sql="SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND l.classid = $classid::oid AND l.objid = $objid::oid AND l.granted AND a.application_name = :'lock_tag'"
+  local locked=""
+  for ((i = 0; i < 100; i++)); do
+    if locked="$(printf '%s\n' "$sql" | pg_url_exec TARGET psql -w -v ON_ERROR_STOP=1 -Atq -v lock_tag="$tag" 2>/dev/null)" && [[ "$locked" == "1" ]]; then
+      membership_lock_acquired=true
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "restore: timed out waiting for the API membership lock; another backup or restore may still be running" >&2
+  return 1
+}
+
+trap release_membership_lock EXIT
+take_membership_lock
+
 heartbeat_table="$(pg_url_exec TARGET psql -w -v ON_ERROR_STOP=1 -Atqc "SELECT to_regclass('server_heartbeats')")"
 if [[ -n "$heartbeat_table" ]]; then
   fresh_heartbeats="$(pg_url_exec TARGET psql -w -v ON_ERROR_STOP=1 -Atqc "SELECT count(*) FROM server_heartbeats WHERE last_seen > now() - interval '30 seconds'")"

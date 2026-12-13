@@ -2,10 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./restore.sh", import.meta.url));
+const heartbeatSource = readFileSync(new URL("../api/internal/backups/heartbeat.go", import.meta.url), "utf8");
+const lockKeyMatch = heartbeatSource.match(/serverMembershipLockKey int64 = (0x[0-9a-f]+)/);
+if (!lockKeyMatch) throw new Error("serverMembershipLockKey not found in heartbeat.go");
+const membershipLockKey = BigInt(lockKeyMatch[1]).toString();
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -16,11 +20,26 @@ function shellQuote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function runRestore(options: { heartbeats?: string } = {}) {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(check: () => boolean, message: string) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await sleep(10);
+  }
+  throw new Error(message);
+}
+
+function makeRestoreFixture(options: { heartbeats?: string; blockRestore?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "restore-script-test-"));
   dirs.push(dir);
   const bin = join(dir, "bin");
+  const state = join(dir, "state");
   mkdirSync(bin);
+  mkdirSync(state);
   const log = join(dir, "calls.log");
   const dump = join(dir, "site.dump");
   writeFileSync(dump, "dump");
@@ -29,17 +48,48 @@ function runRestore(options: { heartbeats?: string } = {}) {
     join(bin, "psql"),
     `#!/usr/bin/env bash
 printf 'psql %s\\n' "$*" >> ${shellQuote(log)}
+state=${shellQuote(state)}
+lockdir="$state/membership-lock"
+if [[ "$*" == *"pg_locks"* ]]; then
+  if [[ -d "$lockdir" ]]; then printf '1\\n'; else printf '0\\n'; fi
+  exit 0
+fi
+if [[ "$*" == *"pg_advisory_xact_lock"* ]]; then
+  printf 'attempted\\n' > "$state/registration-attempted"
+  while ! mkdir "$lockdir" 2>/dev/null; do sleep 0.01; done
+  printf 'acquired\\n' > "$state/registration-acquired"
+  rmdir "$lockdir"
+  exit 0
+fi
 case "$*" in
-  *"pg_class"*) printf '0\\n' ;;
-  *"to_regclass"*) printf 'server_heartbeats\\n' ;;
-  *"server_heartbeats"*) printf '${options.heartbeats ?? "0"}\\n' ;;
+  *"pg_class"*) printf '0\\n'; exit 0 ;;
+  *"to_regclass"*) printf 'server_heartbeats\\n'; exit 0 ;;
+  *"server_heartbeats"*) printf '${options.heartbeats ?? "0"}\\n'; exit 0 ;;
+  *"trash_restore_marker"*) exit 0 ;;
 esac
+held=false
+cleanup() {
+  if [[ "$held" == true ]]; then rmdir "$lockdir" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+while IFS= read -r line; do
+  case "$line" in
+    *"pg_locks"*)
+      if [[ -d "$lockdir" ]]; then printf '1\\n'; else printf '0\\n'; fi
+      ;;
+    *"pg_advisory_lock(${membershipLockKey})"*)
+      while ! mkdir "$lockdir" 2>/dev/null; do sleep 0.01; done
+      held=true
+      ;;
+  esac
+done
 `,
   );
   writeFileSync(
     join(bin, "pg_restore"),
     `#!/usr/bin/env bash
 printf 'pg_restore %s\\n' "$*" >> ${shellQuote(log)}
+state=${shellQuote(state)}
 if [[ " $* " == *" --list "* ]]; then
   cat <<'TOC'
 ;
@@ -58,6 +108,10 @@ for a in "$@"; do
     --use-list=*) cp "\${a#--use-list=}" ${shellQuote(join(dir, "list-copy"))} ;;
   esac
 done
+printf 'started\\n' > "$state/pg-restore-started"
+if [[ "${options.blockRestore === true}" == true ]]; then
+  while [[ ! -f "$state/allow-restore" ]]; do sleep 0.01; done
+fi
 `,
   );
   chmodSync(join(bin, "psql"), 0o755);
@@ -66,12 +120,17 @@ done
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` };
   delete env.DATABASE_URL;
   env.RESTORE_DATABASE_URL = "postgres://cms:cms@example.com:5432/target?sslmode=disable";
-  const result = spawnSync("bash", [script, "--force", dump], { encoding: "utf8", env });
+  return { dir, state, log, dump, env, psql: join(bin, "psql") };
+}
+
+function runRestore(options: { heartbeats?: string } = {}) {
+  const fixture = makeRestoreFixture(options);
+  const result = spawnSync("bash", [script, "--force", fixture.dump], { encoding: "utf8", env: fixture.env });
   return {
-    dir,
+    dir: fixture.dir,
     status: result.status,
     output: result.stdout + result.stderr,
-    calls: existsSync(log) ? readFileSync(log, "utf8") : "",
+    calls: existsSync(fixture.log) ? readFileSync(fixture.log, "utf8") : "",
   };
 }
 
@@ -93,5 +152,45 @@ test("restores with a use-list file that leaves out the trash restore marker", (
     const list = readFileSync(listCopy, "utf8");
     expect(list).toContain("TABLE public entries");
     expect(list).not.toContain("trash_restore_marker");
+  }
+});
+
+test("holds the API membership lock while pg_restore runs", async () => {
+  const fixture = makeRestoreFixture({ blockRestore: true });
+  const restore = spawn("bash", [script, "--force", fixture.dump], { env: fixture.env });
+  const restoreExited = new Promise<number | null>((resolve, reject) => {
+    restore.once("error", reject);
+    restore.once("close", resolve);
+  });
+
+  let registration: ReturnType<typeof spawn> | undefined;
+  let registrationExited: Promise<number | null> | undefined;
+
+  try {
+    await waitFor(() => existsSync(join(fixture.state, "pg-restore-started")), "pg_restore did not start");
+    const registrationProcess = spawn(fixture.psql, [
+      "-c",
+      `SELECT pg_advisory_xact_lock(${membershipLockKey}); INSERT INTO server_heartbeats VALUES (gen_random_uuid(), 'api');`,
+    ]);
+    registration = registrationProcess;
+    registrationExited = new Promise<number | null>((resolve, reject) => {
+      registrationProcess.once("error", reject);
+      registrationProcess.once("close", resolve);
+    });
+    await waitFor(
+      () => existsSync(join(fixture.state, "registration-attempted")),
+      "the registration did not attempt the membership lock",
+    );
+    await sleep(50);
+    expect(existsSync(join(fixture.state, "registration-acquired"))).toBe(false);
+
+    writeFileSync(join(fixture.state, "allow-restore"), "");
+    expect(await restoreExited).toBe(0);
+    expect(await registrationExited).toBe(0);
+    expect(existsSync(join(fixture.state, "registration-acquired"))).toBe(true);
+  } finally {
+    writeFileSync(join(fixture.state, "allow-restore"), "");
+    if (restore.exitCode === null) restore.kill();
+    if (registration?.exitCode === null) registration.kill();
   }
 });
