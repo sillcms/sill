@@ -10,10 +10,18 @@ import (
 	"gocms/api/internal/content"
 )
 
-// entryAs reads the admin entry detail with token.
+// entryAs reads the admin entry detail as the token's user: through their
+// browser session when they have one, as the admin does, or else with token.
 func (f reviewFixture) entryAs(t *testing.T, id uuid.UUID, token string) content.Entry {
 	t.Helper()
-	status, raw := apiRequest(t, f.app, http.MethodGet, "/api/v1/admin/entries/"+id.String(), token, nil)
+	path := "/api/v1/admin/entries/" + id.String()
+	var status int
+	var raw []byte
+	if _, ok := f.sessions[token]; ok {
+		status, raw = f.sessionCall(t, http.MethodGet, path, token, nil, nil)
+	} else {
+		status, raw = apiRequest(t, f.app, http.MethodGet, path, token, nil)
+	}
 	if status != http.StatusOK {
 		t.Fatalf("get entry: %d %s", status, raw)
 	}
@@ -94,7 +102,7 @@ func TestEntryDetailReviewFlags(t *testing.T) {
 // and checks the detail flag against what approve does.
 func TestCanDecideReviewMatchesApprove(t *testing.T) {
 	f := newReviewFixture(t)
-	_, otherEditor := userToken(t, f.pool, "editor")
+	_, otherEditor := f.person(t, auth.RoleEditor)
 	for _, tc := range []struct {
 		name   string
 		submit map[string]any
@@ -126,7 +134,8 @@ func TestCanDecideReviewMatchesApprove(t *testing.T) {
 
 // TestReviewFlagsFollowTheCredential checks that each detail flag is true only
 // when the review route would accept the same token: a read-only token, or one
-// scoped without entries:edit_own, gets false and a 403 from the route.
+// scoped without entries:edit_own, gets false and a 403 from the route, and
+// approve takes no token at all, only a browser session.
 func TestReviewFlagsFollowTheCredential(t *testing.T) {
 	f := newReviewFixture(t)
 	store := auth.NewStore(f.pool)
@@ -149,7 +158,7 @@ func TestReviewFlagsFollowTheCredential(t *testing.T) {
 		{"reviewer scoped to entries:edit_any", f.editorID,
 			auth.NewToken{Name: "r", Access: auth.AccessReadWrite, Scopes: []string{read, editAny}}, "decide", false},
 		{"reviewer with a full token", f.editorID,
-			auth.NewToken{Name: "r", Access: auth.AccessReadWrite}, "decide", true},
+			auth.NewToken{Name: "r", Access: auth.AccessReadWrite}, "decide", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := f.draftPost(t, f.author)
@@ -163,12 +172,13 @@ func TestReviewFlagsFollowTheCredential(t *testing.T) {
 			got := f.entryAs(t, e.ID, token)
 			flag, method, path, body := got.CanWithdrawReview, http.MethodDelete, reviewPath(e.ID, ""), any(nil)
 			if tc.action == "decide" {
-				flag, method, path, body = got.CanDecideReview, http.MethodPost, reviewPath(e.ID, "/approve"), map[string]any{"expected_version": got.Version}
+				flag, method, path = got.CanDecideReview, http.MethodPost, reviewPath(e.ID, "/approve")
+				body = map[string]any{"expected_version": got.Version, "expected_terms_version": got.TermsVersion}
 			}
 			if flag == nil {
 				t.Fatalf("%s flag absent", tc.action)
 			}
-			status, _, raw := f.review(t, method, path, token, body)
+			status, raw := apiRequest(t, f.app, method, path, token, body)
 			if *flag != tc.want || (status == http.StatusOK) != tc.want {
 				t.Errorf("%s flag %v, route %d %s; want both %v", tc.action, *flag, status, raw, tc.want)
 			}

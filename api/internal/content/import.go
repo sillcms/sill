@@ -38,12 +38,16 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 		if err != nil {
 			return err
 		}
+		var gated bool
+		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT require_approval FROM site_settings), false)`).Scan(&gated); err != nil {
+			return err
+		}
 		tags := []string{}
 		published := []Entry{}
 		imported := make([]uuid.UUID, 0, len(items))
 		for i, item := range items {
 			in := item.Input
-			e, dropped, err := importEntryTx(ctx, tx, langs, item)
+			e, dropped, err := importEntryTx(ctx, tx, langs, item, gated)
 			if err != nil {
 				return fmt.Errorf("entry %d (%s/%s/%s): %w", i+1, in.Type, in.Lang, in.Slug, err)
 			}
@@ -86,7 +90,9 @@ func (s *Store) ImportEntries(ctx context.Context, items []ImportEntry) (coverle
 }
 
 // importEntryTx reports whether it left out a cover the media library lacks.
-func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry) (Entry, bool, error) {
+// gated is whether the site requires approval, which refuses a published
+// entry: an import cannot carry an approval.
+func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, item ImportEntry, gated bool) (Entry, bool, error) {
 	in := item.Input
 	if err := in.validate(); err != nil {
 		return Entry{}, false, err
@@ -97,6 +103,10 @@ func importEntryTx(ctx context.Context, tx pgx.Tx, langs []redirects.Language, i
 	}
 	if !ValidStatus(status) {
 		return Entry{}, false, ValidationError{Msg: "status must be draft, scheduled, published, private or trash", Field: "status"}
+	}
+	if gated && status == "published" {
+		return Entry{}, false, ValidationError{Field: "status", Msg: "the site requires approval, so a published entry cannot be imported: " +
+			"import it as a draft and review it, or turn require_approval off for the import"}
 	}
 	if status == "scheduled" {
 		if in.PublishAt == nil {

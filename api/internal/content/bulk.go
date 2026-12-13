@@ -62,7 +62,8 @@ func (s *Store) Bulk(ctx context.Context, in BulkInput, u *auth.User) ([]BulkRes
 		}
 		allowed := func(before Entry) bool { return auth.CanPublishEntry(u, before.AuthorID) }
 		apply = func(id uuid.UUID) error {
-			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, allowed)
+			// Bulk never overrides the approval gate.
+			_, err := s.setStatus(ctx, id, in.Status, in.PublishAt, u, allowed, false)
 			return err
 		}
 	case BulkAddTag:
@@ -109,6 +110,8 @@ func bulkError(ctx context.Context, id uuid.UUID, err error) string {
 		return "forbidden"
 	case errors.Is(err, ErrNotFound):
 		return "not found"
+	case errors.Is(err, ErrApprovalRequired):
+		return ErrApprovalRequired.Error()
 	case errors.Is(err, ErrConflict):
 		return ErrConflict.Error()
 	}
@@ -187,7 +190,11 @@ func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) 
 		}
 		// Terms carry their own version, as in the terms API, so adding one
 		// leaves the entry's version alone: bumping it would make open editors
-		// stale and a scheduled draft need review.
+		// stale and a scheduled draft need review. terms_version goes up
+		// instead, which outdates an approval of the old term set.
+		if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, id); err != nil {
+			return Entry{}, err
+		}
 		return before, recordChangeTx(ctx, tx, id, u, nil)
 	})
 	return err

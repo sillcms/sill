@@ -29,6 +29,7 @@ import { discardDraft, type Entry, entryKeys, publishDraft, setStatus } from '..
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
+import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
 import { shellKeys } from '../nav';
 import { createPreviewLink } from '../preview';
@@ -281,6 +282,7 @@ export function EntryEditor({
       written(saved, ended);
       // The detail read has the server's word on the round and its flags.
       if (ended) refreshReview();
+      if (saved.status === 'trash') showToast(TRASH_NOTICE);
     },
   });
 

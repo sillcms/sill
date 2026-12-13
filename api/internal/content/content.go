@@ -79,8 +79,12 @@ type Entry struct {
 	Excerpt           string          `json:"excerpt"`
 	PublishedAt       *time.Time      `json:"published_at,omitempty"`
 	PublishAt         *time.Time      `json:"publish_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         time.Time       `json:"updated_at"`
+	// TrashedAt is when the entry went into the trash, and PurgeAt when the
+	// trash purge deletes it for good; both are nil outside the trash.
+	TrashedAt *time.Time `json:"trashed_at,omitempty"`
+	PurgeAt   *time.Time `json:"purge_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
@@ -103,6 +107,9 @@ type Entry struct {
 	// one of ReviewStates.
 	ReviewState string `json:"review_state,omitempty"`
 	ReviewNote  string `json:"review_note,omitempty"`
+	// TermsVersion counts changes to the entry's terms. It is set only on admin
+	// reads of one entry, for a reviewer to send as expected_terms_version.
+	TermsVersion *int `json:"terms_version,omitempty"`
 	// ReviewSubmittedBy, CanDecideReview and CanWithdrawReview are set only by
 	// WithReview, for the admin entry detail. ReviewSubmittedBy is set while a
 	// review round is open.
@@ -266,16 +273,17 @@ func EntryEventFor(before, after Entry, deleted bool) string {
 // EntryCols lists the entries columns ScanEntry reads, in order. They are
 // unqualified, so a query using them must have entries as its only source of
 // these column names.
-const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt`
+const EntryCols = `id, type, slug, lang, translation_group, author_id, status, translation_status, source_changed, title, body, seo, published_at, publish_at, created_at, updated_at, version, cover_media_id, excerpt, trashed_at`
 
 // ScanEntry reads one row selected with EntryCols. A missing row is ErrNotFound.
 func ScanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
 	err := row.Scan(&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
 	}
+	e.PurgeAt = purgeAt(e.TrashedAt)
 	return e, err
 }
 
@@ -336,7 +344,7 @@ func (s *Store) GetPublished(ctx context.Context, typ, lang, slug string, fb Fal
 		ORDER BY lang = $1 DESC
 		LIMIT 1`, lang, typ, slug, fallbackLang).Scan(
 		&e.ID, &e.Type, &e.Slug, &e.Lang, &e.TranslationGroup, &e.AuthorID, &e.Status, &e.TranslationStatus,
-		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.Cover, &termList)
+		&e.SourceChanged, &e.Title, &e.Body, &e.SEO, &e.PublishedAt, &e.PublishAt, &e.CreatedAt, &e.UpdatedAt, &e.Version, &e.CoverMediaID, &e.Excerpt, &e.TrashedAt, &e.Cover, &termList)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, nil, nil, ErrNotFound
 	}
@@ -423,9 +431,21 @@ func (in Input) revisionNote(autosave bool) *string {
 }
 
 // recordChangeTx records who changed the entry, through which agent, and with
-// a non-nil note the note. A nil editor is an internal change and leaves the
-// last person's change shown.
+// a non-nil note the note, and counts the editor out of deciding its review. A
+// nil editor is an internal change and leaves the last person's change shown.
 func recordChangeTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
+	if editor == nil {
+		return nil
+	}
+	if err := recordUpdaterTx(ctx, tx, id, editor, note); err != nil {
+		return err
+	}
+	return recordReviewEditorTx(ctx, tx, id, editor.ID)
+}
+
+// recordUpdaterTx is recordChangeTx without counting the editor out of the
+// review.
+func recordUpdaterTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, editor *auth.User, note *string) error {
 	if editor == nil {
 		return nil
 	}
@@ -445,7 +465,7 @@ func editorID(u *auth.User) *uuid.UUID {
 // recordPublisherTx records u as who made the entry's current content live
 // and ends the entry's review round, so the next change starts from draft.
 func recordPublisherTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
-	if err := endReviewTx(ctx, tx, id, editorID(u)); err != nil {
+	if err := wentLiveTx(ctx, tx, id, editorID(u)); err != nil {
 		return err
 	}
 	if u == nil {
@@ -719,12 +739,29 @@ func (s *Store) SetStatus(ctx context.Context, id uuid.UUID, status string, requ
 // SetStatusAs publishes, schedules, unpublishes or trashes an entry. u is
 // recorded as the editor of a working draft that taking the entry off the
 // public site folds into it, and of the source change that flags its
-// translations. It does not check u's permissions.
+// translations. It does not check u's permissions. While the site requires
+// approval, publishing or scheduling an entry without an approval of its
+// current version fails with ErrApprovalRequired. Publishing an entry that is
+// already published puts nothing new live, so it needs no approval and leaves
+// the review alone.
 func (s *Store) SetStatusAs(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User) (Entry, error) {
 	if err := checkStatus(status, publishAt); err != nil {
 		return Entry{}, err
 	}
-	return s.setStatus(ctx, id, status, publishAt, u, nil)
+	return s.setStatus(ctx, id, status, publishAt, u, nil, false)
+}
+
+// PublishOverridingApproval publishes the entry as SetStatusAs does, but
+// without a current approval when the site requires one, recording u on the
+// entry's review as who overrode it. Only an administrator may; others get
+// ErrForbidden. An entry already published is left as SetStatusAs leaves it,
+// with no override recorded. The caller checks that u is at the admin in a
+// browser session.
+func (s *Store) PublishOverridingApproval(ctx context.Context, id uuid.UUID, u *auth.User) (Entry, error) {
+	if u == nil || u.Role != auth.RoleAdministrator {
+		return Entry{}, ErrForbidden
+	}
+	return s.setStatus(ctx, id, "published", nil, u, nil, true)
 }
 
 func checkStatus(status string, publishAt *time.Time) error {
@@ -741,14 +778,38 @@ func checkStatus(status string, publishAt *time.Time) error {
 }
 
 // setStatus is SetStatusAs after checkStatus, with allowed checked as write
-// checks it.
+// checks it. override publishes without a current approval, as
+// PublishOverridingApproval describes.
 func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publishAt *time.Time, u *auth.User,
-	allowed func(before Entry) bool) (Entry, error) {
+	allowed func(before Entry) bool, override bool) (Entry, error) {
 	var userID *uuid.UUID
 	if u != nil {
 		userID = &u.ID
 	}
 	return s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+		// write holds the row locked, so this is the status the change starts from.
+		var was string
+		if err := tx.QueryRow(ctx, `SELECT status FROM entries WHERE id = $1`, id).Scan(&was); err != nil {
+			return Entry{}, err
+		}
+		// Publishing an entry that is already live puts nothing new on the
+		// public site: its working draft stays a draft. The review round, its
+		// editors and its approval stay as they are.
+		republish := status == "published" && was == "published"
+		if (status == "published" || status == "scheduled") && !republish {
+			approved, err := approvalCurrentTx(ctx, tx, id)
+			if err != nil {
+				return Entry{}, err
+			}
+			if !approved && !override {
+				return Entry{}, ErrApprovalRequired
+			}
+			if !approved {
+				if err := recordOverrideTx(ctx, tx, id, u); err != nil {
+					return Entry{}, err
+				}
+			}
+		}
 		// A nil u is an internal caller, recorded as nobody rather than as
 		// whoever published or scheduled the entry last time.
 		e, err := ScanEntry(tx.QueryRow(ctx, `UPDATE entries SET status = $2,
@@ -760,15 +821,30 @@ func (s *Store) setStatus(ctx context.Context, id uuid.UUID, status string, publ
 		if err != nil {
 			return e, err
 		}
+		if republish {
+			// Still a write, so it records who made it, but the republisher
+			// does not join the round's editors.
+			if err := recordUpdaterTx(ctx, tx, id, u, nil); err != nil {
+				return e, err
+			}
+			return e, keepApprovalTx(ctx, tx, id, e.Version-1, e.Version)
+		}
 		if err := recordChangeTx(ctx, tx, id, u, nil); err != nil {
 			return e, err
 		}
 		if status == "published" {
-			return e, endReviewTx(ctx, tx, id, userID)
+			return e, wentLiveTx(ctx, tx, id, userID)
 		}
 		// Once off the public site the entry is edited in place, so pending
 		// edits join it rather than hiding in a draft nobody can publish.
-		return s.foldDraftTx(ctx, tx, e, u)
+		folded, err := s.foldDraftTx(ctx, tx, e, u)
+		if err != nil || status != "scheduled" {
+			return folded, err
+		}
+		// The approval covered the working draft that was just folded in, so
+		// it carries across both version bumps. The scheduler checks it again
+		// when it publishes.
+		return folded, keepApprovalTx(ctx, tx, id, e.Version-1, folded.Version)
 	})
 }
 
@@ -1117,12 +1193,21 @@ func checkCover(ctx context.Context, q rowQuerier, id *uuid.UUID) error {
 	return nil
 }
 
-// WithDetails adds the cover and author an admin read shows.
+// WithDetails adds the cover, author and terms version an admin read of one
+// entry shows.
 func (s *Store) WithDetails(ctx context.Context, e Entry) (Entry, error) {
 	list, err := s.listDetails(ctx, []Entry{e})
 	if err != nil {
 		return Entry{}, err
 	}
+	var termsVersion int
+	if err := s.pool.QueryRow(ctx, `SELECT terms_version FROM entries WHERE id = $1`, e.ID).Scan(&termsVersion); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Entry{}, ErrNotFound
+		}
+		return Entry{}, err
+	}
+	list[0].TermsVersion = &termsVersion
 	return list[0], nil
 }
 

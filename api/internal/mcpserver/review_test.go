@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -74,5 +75,38 @@ func TestEntryToolsOmitReviewFields(t *testing.T) {
 				t.Errorf("%s result has review fields: %s", c.tool, out)
 			}
 		}
+	}
+}
+
+// TestPublishToolsSubmitForReviewWhenApprovalRequired pins that while the
+// site requires approval, an agent's publish sends the entry for review
+// instead of making it live (https://github.com/sillcms/sill/issues/364).
+func TestPublishToolsSubmitForReviewWhenApprovalRequired(t *testing.T) {
+	server := newMCPTestServer(t)
+	agentToken, _ := createToken(t, server.auth, auth.RoleEditor)
+	session := server.connect(t, agentToken)
+	if _, err := server.pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)
+		ON CONFLICT (id) DO UPDATE SET require_approval = true`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := server.pool.Exec(context.Background(), `UPDATE site_settings SET require_approval = false`); err != nil {
+			t.Error(err)
+		}
+	})
+
+	created := toolData[content.Entry](t, callTool(t, session, "create_entry", entryArguments(uniqueSlug("mcp-gate"), "Needs approval")))
+	for range 2 {
+		got := toolData[content.Entry](t, callTool(t, session, "publish_entry", map[string]any{"id": created.ID.String()}))
+		if got.Status != "pending_review" {
+			t.Fatalf("publish_entry status = %q, want pending_review", got.Status)
+		}
+	}
+	stored, err := server.entries.ListAll(t.Context(), content.ListFilter{Q: created.Slug})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 || stored[0].Status != "draft" || stored[0].ReviewState != content.ReviewInReview {
+		t.Fatalf("stored entry = %+v, want a draft in review", stored)
 	}
 }

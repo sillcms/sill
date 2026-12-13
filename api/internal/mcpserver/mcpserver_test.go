@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"gocms/api/internal/auth"
@@ -102,6 +103,7 @@ type mcpTestServer struct {
 	auth     *auth.Store
 	entries  *content.Store
 	notifier *testdb.Notifier
+	pool     *pgxpool.Pool
 }
 
 func newMCPTestServer(t *testing.T) mcpTestServer {
@@ -125,7 +127,7 @@ func newMCPTestServer(t *testing.T) mcpTestServer {
 	})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return mcpTestServer{url: server.URL, auth: authStore, entries: entryStore, notifier: notifier}
+	return mcpTestServer{url: server.URL, auth: authStore, entries: entryStore, notifier: notifier, pool: pool}
 }
 
 func (s mcpTestServer) connect(t *testing.T, token string) *mcp.ClientSession {
