@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -342,6 +343,56 @@ func TestDraftLanguageChangeWithoutDraftTerms(t *testing.T) {
 		t.Fatalf("admin terms = %v, want the two German tags", got)
 	}
 	f.wantPublicTags(t, "while the German draft waits", c, true)
+}
+
+// Migration 00095 gives a draft saved before it in another language than its
+// entry the term set saveDraft would: the live terms in the draft's language,
+// none when the entry has none in it.
+func TestDraftTermsMigrationBackfillsLanguageChange(t *testing.T) {
+	f := newGateFixture(t)
+	withGerman, englishOnly := f.draftTermsCase(t), f.draftTermsCase(t)
+	status, raw := apiRequest(t, f.app, http.MethodPost, "/api/v1/admin/terms", f.editor,
+		map[string]any{"taxonomy": "tag", "lang": "de", "slug": "de-" + uuid.NewString()[:8], "name": "Deutsch"})
+	if status != http.StatusCreated {
+		t.Fatalf("create German tag: %d %s", status, raw)
+	}
+	de := decodeData[terms.Term](t, raw)
+	// Older data can hold a live term in another language than the entry.
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2)`, withGerman.entry.ID, de.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.requireApproval(t, true)
+	for _, c := range []draftTermsCase{withGerman, englishOnly} {
+		if status, raw := putEntry(t, f.app, f.pool, c.entry.ID, f.author,
+			map[string]any{"type": "post", "slug": c.entry.Slug, "lang": "de", "title": "Auf Deutsch"}); status != http.StatusOK {
+			t.Fatalf("save draft in German: %d %s", status, raw)
+		}
+		// The draft as saved before the migration: no term set of its own.
+		if _, err := f.pool.Exec(t.Context(), `UPDATE entry_drafts SET has_terms = false WHERE entry_id = $1`, c.entry.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(t.Context(), `DELETE FROM entry_draft_terms WHERE entry_id = $1`, c.entry.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	body, err := os.ReadFile("../db/migrations/00095_entry_draft_terms.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(body), "-- +goose Down")
+	for range 2 { // rerunnable
+		if _, err := f.pool.Exec(t.Context(), up); err != nil {
+			t.Fatalf("run migration 00095: %v", err)
+		}
+	}
+
+	if got := f.adminTermIDs(t, withGerman.entry.ID); !sameIDs(got, de.ID) {
+		t.Fatalf("terms of the German draft = %v, want only the German tag", got)
+	}
+	if got := f.adminTermIDs(t, englishOnly.entry.ID); len(got) != 0 {
+		t.Fatalf("terms of the German draft of an English-only entry = %v, want none", got)
+	}
 }
 
 // A term change holds a scheduled draft for review, as a content change does,
