@@ -73,7 +73,8 @@ queries) are in `skills/go-expert/`. Load the skill in `skills/` that fits your 
   `web/test/inline.test.ts` enforces it.
 - TypeScript: fix the type instead of suppressing the error. No `@ts-ignore`, and no `!` or `as` cast
   to silence an error; `@ts-expect-error` only in tests that prove a call must not type-check.
-  `scripts/ts-suppressions.sh` enforces the `@ts-` directives; review catches `!` and `as`.
+  `scripts/ts-suppressions.sh` enforces the `@ts-` directives; `scripts/ts-casts.sh` enforces
+  `!` and `as` (`as const` excepted).
 - `scripts/react-doctor.sh` (run by `check.sh`) fails on React Doctor errors new in `admin/` against `origin/main`.
 - Comments state only a non-obvious why (see `skills/writing-comments/`).
 - A bug fix comes with a test that fails without the fix, when the failure is deterministic. Write
@@ -92,7 +93,7 @@ This table lists the rules that have a dedicated check; the rest rely on review.
 | --- | --- | --- |
 | The public site ships no inline JavaScript or CSS except JSON-LD | `web/test/inline.test.ts`, run by `scripts/check.sh` | Test |
 | No `@ts-ignore`; `@ts-expect-error` only in tests | `scripts/ts-suppressions.sh`, run by `scripts/check.sh` | Lint |
-| No `!` or `as` cast to silence a TypeScript error | Review | Review rule |
+| No `!` or `as` cast to silence a TypeScript error | `scripts/ts-casts.sh`, run by `scripts/check.sh` | Lint |
 | No React Doctor errors new in `admin/` | `scripts/react-doctor.sh`, run by `scripts/check.sh` | Lint |
 | A pull request title ends with `(#N)` and the body closes that issue | The `linked-issue` job (Dependabot pull requests are exempt) | Lint |
 | A dependency version waits for two newer releases | `scripts/dep-settled.sh <pr>`, run by hand before merge (Dependabot pull requests only) | Review rule |

@@ -1,0 +1,172 @@
+# Assertions already on main are listed here so they do not fail scripts/ts-casts.sh; do not add new ones.
+# A line is file, assertion kind and normalized assertion text, separated by tabs.
+admin/src/api.ts	as	undefined as T
+admin/src/api.ts	as	res.json() as Promise<T>
+admin/src/editor/BodyEditor.tsx	as	editor.getJSON() as PMNode
+admin/src/editor/BodyEditor.tsx	as	editor.state.selection.$from.parent.attrs.listItem as string | null
+admin/src/editor/BodyEditor.tsx	as	e.target as HTMLElement
+admin/src/editor/BodyEditor.tsx	as	editor.getAttributes(NODE.text).level as number | null
+admin/src/editor/BodyEditor.tsx	as	editor.getAttributes(NODE.text).level as number | null
+admin/src/editor/BodyEditor.tsx	as	editor.getAttributes(MARK.link).href as string | undefined
+admin/src/editor/EntryEditor.tsx	as	entry.body as EntryFormValues['body']
+admin/src/editor/MediaPicker.test.tsx	as	((selector: string) => { asked = selector; return { focus: () => (focused = true) }; }) as ParentNode['querySelector']
+admin/src/editor/form.test.ts	as	{ id: 'e1', type: 'post', lang: 'en', slug: 'hello', title: 'Hello', translation_group: 'g1', status: 'draft', body: [], seo: { title: 'Old', robots: 'noindex', custom: 1 }, created_at: '', updated_at: '', } as unknown as Entry
+admin/src/editor/form.test.ts	as	{ id: 'e1', type: 'post', lang: 'en', slug: 'hello', title: 'Hello', translation_group: 'g1', status: 'draft', body: [], seo: { title: 'Old', robots: 'noindex', custom: 1 }, created_at: '', updated_at: '', } as unknown
+admin/src/editor/form.test.ts	as	toInput(entry, values).seo as Record<string, unknown>
+admin/src/editor/form.ts	as	entry.seo as Record<string, unknown>
+admin/src/editor/form.ts	as	seo[k] as string
+admin/src/editor/form.ts	as	entry.body as PTObject[]
+admin/src/editor/form.ts	as	entry.seo as Record<string, unknown>
+admin/src/editor/panels.tsx	as	(revision.data.body ?? []) as PTObject[]
+admin/src/entries-draft.test.ts	as	(async (url: string, init: RequestInit) => { calls.push({ url, method: init.method, ifMatch: new Headers(init.headers).get('If-Match') }); return new Response(JSON.stringify({ data: { id: 'e1', version: 5 } }), { status: 200, headers: { 'Content-Type': 'application/json' }, }); }) as typeof fetch
+admin/src/entry-save.test.ts	as	(async (url: string, init: RequestInit) => { calls.push({ url, method: init.method, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)), }); return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch
+admin/src/entry-save.test.ts	as	init.headers as Record<string, string>
+admin/src/entry-save.test.ts	as	saved as never
+admin/src/entry-save.test.ts	as	err as StaleVersionError
+admin/src/entry-save.test.ts	as	err as ApiError
+admin/src/entry-saver.test.ts	as	((url: string, init: RequestInit) => new Promise<Response>((resolve) => { open++; maxOpen = Math.max(maxOpen, open); requests.push({ url, ifMatch: (init.headers as Record<string, string>)['If-Match'], title: JSON.parse(String(init.body)).title, respond: (status, body) => { open--; resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })); }, }); })) as typeof fetch
+admin/src/entry-saver.test.ts	as	init.headers as Record<string, string>
+admin/src/main.tsx	non-null	document.getElementById('root')!
+admin/src/pt/convert.test.ts	as	schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode
+admin/src/pt/convert.test.ts	non-null	doc.content!
+admin/src/pt/convert.test.ts	as	mustAt(fromEditor(schema.nodeFromJSON(doc).toJSON()), 0).children as { _key: string; marks: string[] }[]
+admin/src/pt/convert.ts	as	order as string[]
+admin/src/pt/convert.ts	as	c as Json
+admin/src/pt/convert.ts	as	b.markDefs as Json[] | undefined
+admin/src/pt/convert.ts	as	b.children as Json[] | undefined
+admin/src/pt/convert.ts	as	span.text as string
+admin/src/pt/convert.ts	as	span.marks as string[] | undefined
+admin/src/pt/convert.ts	as	c.marks as string[] | undefined
+admin/src/pt/convert.ts	as	a.markDefs as Json[] | null
+admin/src/pt/convert.ts	as	m.attrs?.key as string | null
+admin/src/pt/convert.ts	as	m.attrs?.href as string | null
+admin/src/pt/convert.ts	as	existing._key as string
+admin/src/pt/convert.ts	as	m.attrs?.key as string
+admin/src/pt/convert.ts	as	m.attrs?.name as string
+admin/src/pt/convert.ts	as	sa?.marks as string[] | null | undefined
+admin/src/pt/convert.ts	as	sa?.key as string | null
+admin/src/pt/convert.ts	as	sa?.rest as Json
+admin/src/pt/convert.ts	as	a.emptySpan as Json
+admin/src/pt/convert.ts	as	c.marks as string[] | undefined
+admin/src/pt/convert.ts	as	def._key as string
+admin/src/pt/convert.ts	as	a.referenced as string[] | undefined
+admin/src/pt/convert.ts	as	def._key as string
+admin/src/pt/convert.ts	as	assemble(a.order, { _type: 'block', _key: created ? ((a.key as string | null) ?? keySource()) : ((a.key as string | null) ?? undefined), style: (a.style as string | null) ?? (created ? 'normal' : undefined), listItem: (a.listItem as string | null) ?? undefined, level: (a.level as number | null) ?? undefined, markDefs, children: a.hasChildren === false && children.length === 0 ? undefined : children, ...((a.rest as Json) ?? {}), }) as PTObject
+admin/src/pt/convert.ts	as	a.key as string | null
+admin/src/pt/convert.ts	as	a.key as string | null
+admin/src/pt/convert.ts	as	a.style as string | null
+admin/src/pt/convert.ts	as	a.listItem as string | null
+admin/src/pt/convert.ts	as	a.level as number | null
+admin/src/pt/convert.ts	as	a.rest as Json
+admin/src/pt/convert.ts	as	assemble(a.order, { _type: 'image', _key: (a.key as string | null) ?? (created ? keySource() : undefined), src: a.src, alt: (a.alt as string | null) ?? (created ? '' : undefined), decorative: (a.decorative as boolean | null) ?? undefined, width: a.width, height: a.height, ...((a.rest as Json) ?? {}), }) as PTObject
+admin/src/pt/convert.ts	as	a.key as string | null
+admin/src/pt/convert.ts	as	a.alt as string | null
+admin/src/pt/convert.ts	as	a.decorative as boolean | null
+admin/src/pt/convert.ts	as	a.rest as Json
+admin/src/pt/convert.ts	as	block as PTObject
+admin/src/pt/convert.ts	as	node.attrs?.block as PTObject
+admin/src/pt/diff.ts	as	c as { text?: unknown }
+admin/src/pt/extensions.ts	as	node.attrs as { style: string | null; listItem: string | null; level: number | null }
+admin/src/pt/extensions.ts	as	node.attrs.block as { _type?: unknown } | null
+admin/src/pt/extensions.ts	as	el as HTMLElement
+admin/src/pt/href.test.ts	non-null	doc.firstChild!.firstChild!
+admin/src/pt/href.test.ts	non-null	doc.firstChild!
+admin/src/pt/href.test.ts	as	doc.toJSON() as PMNode
+admin/src/pt/href.test.ts	as	schema.nodeFromJSON(toEditor(body)).toJSON() as PMNode
+admin/src/pt/href.test.ts	as	({ getAttribute: (name: string) => (name === 'href' ? href : null) }) as unknown as HTMLElement & string
+admin/src/pt/href.test.ts	as	({ getAttribute: (name: string) => (name === 'href' ? href : null) }) as unknown
+admin/src/pt/href.test.ts	as	toDOM(linkMark.create({ href: 'javascript:alert(1)' }), true) as [ string, Record<string, unknown>, ]
+admin/src/pt/href.ts	as	(block ?? {}) as Block
+admin/src/pt/href.ts	as	(c as { marks?: unknown })?.marks as unknown[] | undefined
+admin/src/pt/href.ts	as	c as { marks?: unknown }
+admin/src/pt/href.ts	as	markDefs as Def[]
+web/src/components/PortableText.astro	as	Astro.props as { blocks: PTBlock[]; onUnknown?: (type: string) => void }
+web/src/components/Seo.astro	non-null	Astro.site!
+web/src/lib/aipolicy.test.ts	as	err as Error
+web/src/lib/api/client.test.ts	as	(async (url: URL, init: RequestInit) => { calls.push({ url: url.toString(), init }); return new Response(payload === undefined ? null : JSON.stringify(payload), { status }); }) as unknown as typeof globalThis.fetch
+web/src/lib/api/client.test.ts	as	(async (url: URL, init: RequestInit) => { calls.push({ url: url.toString(), init }); return new Response(payload === undefined ? null : JSON.stringify(payload), { status }); }) as unknown
+web/src/lib/api/client.test.ts	as	mustAt(calls, 0).init.headers as Record<string, string>
+web/src/lib/api/client.test.ts	as	err as ApiError
+web/src/lib/api/client.test.ts	as	err as ApiError
+web/src/lib/api/client.test.ts	as	err as ApiError
+web/src/lib/api/client.ts	as	(options.path ?? {}) as Record<string, string>
+web/src/lib/api/client.ts	as	(options.query ?? {}) as Record<string, unknown>
+web/src/lib/api/client.ts	as	(await res.json().catch(() => undefined)) as Problem | undefined
+web/src/lib/api/client.ts	as	undefined as Success<Operation<Paths, P, M>>
+web/src/lib/api/client.ts	as	(await res.json()) as Success<Operation<Paths, P, M>>
+web/src/lib/cache-tags.ts	non-null	block.src!
+web/src/lib/cms.test.ts	as	(async (url: URL, init: RequestInit) => { calls.push({ url: url.toString(), init }); return new Response(payload === undefined ? null : JSON.stringify(payload), { status }); }) as unknown as typeof globalThis.fetch
+web/src/lib/cms.test.ts	as	(async (url: URL, init: RequestInit) => { calls.push({ url: url.toString(), init }); return new Response(payload === undefined ? null : JSON.stringify(payload), { status }); }) as unknown
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); calls.push(url.pathname + url.search); const limit = Number(url.searchParams.get("limit")); return Response.json({ data: rows.slice(0, limit), next_cursor: "page-2", counts: { en: 25 } }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); calls.push(url.pathname + url.search); const cursor = url.searchParams.get("cursor"); const data = cursor ? rows.slice(100) : rows.slice(0, 100); return Response.json({ data, next_cursor: cursor ? null : "page-2", counts: { en: 105 } }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); if (url.pathname.endsWith("/languages")) { return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }, { code: "de", url_prefix: "de", is_default: false, direction: "ltr" }] }); } const data = url.searchParams.get("lang") === "de" ? [german, english] : [english]; return Response.json({ data, next_cursor: null, counts: { en: 1, de: 2 } }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); if (url.pathname.endsWith("/languages")) return Response.json({ data: [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }] }); const cursor = url.searchParams.get("cursor"); return Response.json({ data: cursor ? rows.slice(100) : rows.slice(0, 100), next_cursor: cursor ? null : "terms-2" }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); calls.push(url.pathname + url.search); const limit = Number(url.searchParams.get("limit")); return Response.json({ data: rows.slice(0, limit), next_cursor: "page-2", counts: {}, term: { id: "term-1", taxonomy: "tag", lang: "en", slug: "news", name: "News", description: "", translation_group: "tg", count: 25 }, translations: [], }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async (input: URL | Request | string) => { const url = new URL(String(input)); calls.push(url.pathname + url.search); const cursor = url.searchParams.get("cursor"); const limit = Number(url.searchParams.get("limit")); const start = cursor ? 100 : 0; return Response.json({ data: rows.slice(start, start + limit), next_cursor: cursor ? null : "page-2", counts: {}, term: { id: "term-1", taxonomy: "tag", lang: "en", slug: "news", name: "News", description: "", translation_group: "tg", count: 105 }, translations: [], }); }) as typeof fetch
+web/src/lib/cms.test.ts	as	(async () => Response.json({ data: value })) as unknown as typeof fetch
+web/src/lib/cms.test.ts	as	(async () => Response.json({ data: value })) as unknown
+web/src/lib/cms.ts	as	(await res.json()) as T
+web/src/lib/cms.ts	as	(await res.json()) as T
+web/src/lib/cms.ts	as	(await res.json()) as { data: Entry }
+web/src/lib/feed.test.ts	non-null	posts[0]!
+web/src/lib/feed.test.ts	non-null	posts.at(-1)!
+web/src/lib/feed.ts	non-null	b.published_at!
+web/src/lib/feed.ts	non-null	a.published_at!
+web/src/lib/feed.ts	non-null	post.published_at!
+web/src/lib/llms.test.ts	non-null	langs[0]!
+web/src/lib/llms.test.ts	non-null	langs[0]!
+web/src/lib/llms.test.ts	non-null	langs[0]!
+web/src/lib/llms.test.ts	non-null	langs[0]!
+web/src/lib/markdown.test.ts	as	{ _type: "image", alt: "old shape", asset: { url: "/media/2026/01/old.png" } } as never
+web/src/lib/media.test.ts	as	(async () => new Response(null, { status: code, headers: { "content-type": type } })) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async () => new Response(null, { status: code, headers: { "content-type": type } })) as unknown
+web/src/lib/media.test.ts	as	(async () => { throw new Error("down"); }) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async () => { throw new Error("down"); }) as unknown
+web/src/lib/media.test.ts	as	(async (_: string, options?: RequestInit) => { init = options; return new Response(null, { status: 200, headers: { "content-type": "image/png" } }); }) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async (_: string, options?: RequestInit) => { init = options; return new Response(null, { status: 200, headers: { "content-type": "image/png" } }); }) as unknown
+web/src/lib/media.test.ts	as	(async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/" } })) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1/" } })) as unknown
+web/src/lib/media.test.ts	as	(async (url: string, options?: RequestInit) => { calls.push(url); expect(options?.redirect).toBe("manual"); expect(options?.signal).toBeInstanceOf(AbortSignal); return routes[url] ?? new Response(null, { status: 200, headers: { "content-type": "image/png" } }); }) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async (url: string, options?: RequestInit) => { calls.push(url); expect(options?.redirect).toBe("manual"); expect(options?.signal).toBeInstanceOf(AbortSignal); return routes[url] ?? new Response(null, { status: 200, headers: { "content-type": "image/png" } }); }) as unknown
+web/src/lib/media.test.ts	as	(async (url: string) => { calls.push(url); return new Response(null, { status: 301, headers: { location: "https://bucket.example/a.png" } }); }) as unknown as typeof fetch
+web/src/lib/media.test.ts	as	(async (url: string) => { calls.push(url); return new Response(null, { status: 301, headers: { location: "https://bucket.example/a.png" } }); }) as unknown
+web/src/lib/portabletext.ts	non-null	({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!
+web/src/lib/portabletext.ts	non-null	block.width!
+web/src/lib/portabletext.ts	non-null	block.height!
+web/src/lib/sitemap.ts	non-null	({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!
+web/src/lib/sitemap.ts	non-null	order.get(a.lang)!
+web/src/lib/sitemap.ts	non-null	order.get(b.lang)!
+web/src/lib/terms.test.ts	as	{ id: "e1" } as never
+web/src/lib/terms.ts	non-null	order.get(a.lang)!
+web/src/lib/terms.ts	non-null	order.get(b.lang)!
+web/src/lib/theme.ts	as	[1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16) / 255) as [number, number, number]
+web/src/pages/404.astro	as	(themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>
+web/src/pages/AGENTS.md.ts	non-null	site!
+web/src/pages/[...path].astro	as	Astro.props as Partial<StaticProps>
+web/src/pages/[...path].astro	as	resolution as EntryResolution
+web/src/pages/[...path].astro	non-null	entry!
+web/src/pages/[...path].astro	non-null	entry!
+web/src/pages/[...path].astro	as	resolution as BlogResolution
+web/src/pages/[...path].astro	as	resolution as TermResolution
+web/src/pages/[...path].astro	non-null	entry!
+web/src/pages/[...path].astro	non-null	entry!
+web/src/pages/[...path].astro	as	resolution as TermResolution
+web/src/pages/[...path].astro	as	(themeTemplate(theme.meta.key, context)?.component ?? fallback) as ThemeComponent<Props>
+web/src/pages/[...path].astro	non-null	entry!
+web/src/pages/[...path].astro	non-null	archiveSeo!
+web/src/pages/[...path].astro	non-null	archiveSeo!
+web/src/pages/[...path].astro	non-null	archiveSeo!
+web/src/pages/[...path].md.ts	as	props as Partial<Props>
+web/src/pages/[...path].md.ts	non-null	site!
+web/src/pages/_preview.astro	as	((entry && themeTemplate(theme.meta.key, entry.type === "post" ? { kind: "single", type: "post", slug: entry.slug } : { kind: "page", slug: entry.slug }) ?.component) ?? theme.Entry) as ThemeComponent<EntryProps>
+web/src/pages/_preview.astro	as	(themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>
+web/src/pages/_redirects.test.ts	as	[ { taxonomy: "category", slug: "news", lang: "en" }, { taxonomy: "tag", slug: "alt", lang: "fr" }, ] as Term[]
+web/src/pages/llms-full.txt.ts	non-null	site!
+web/src/pages/llms.txt.ts	non-null	site!
+web/src/pages/rss-[lang].xml.ts	as	props as Props
+web/src/pages/sitemap-[lang].xml.ts	as	props as Props
+web/src/pages/sitemap.md.ts	non-null	site!
+web/src/scripts/language-menu.ts	as	event as KeyboardEvent
+web/src/scripts/language-menu.ts	as	event as ToggleEvent
+web/test/inline.test.ts	as	JSON.parse(body) as { token: string }
+web/test/inline.test.ts	non-null	match[1]!
