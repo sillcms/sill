@@ -80,6 +80,33 @@ admin/src/pt/href.ts	as	(block ?? {}) as Block
 admin/src/pt/href.ts	as	(c as { marks?: unknown })?.marks as unknown[] | undefined
 admin/src/pt/href.ts	as	c as { marks?: unknown }
 admin/src/pt/href.ts	as	markDefs as Def[]
+scripts/agent-readiness-gate.ts	as	report as Record<string, unknown>
+scripts/agent-readiness-gate.ts	as	value.checks as Check[]
+scripts/agent-readiness-gate.ts	as	(await read(paths[0])) as { score?: { value?: number } }
+scripts/agent-readiness-path.ts	as	(await response.json()) as { data: T }
+scripts/dep-settled.ts	as	JSON.parse(run("npm", ["view", name, "time", "--json"])) as Record<string, string>
+scripts/dep-settled.ts	as	(await res.json()) as { next: string | null; results: { name: string }[] }
+scripts/dep-settled.ts	as	JSON.parse(line) as Alert
+scripts/dep-settled.ts	as	JSON.parse(run("gh", ["pr", "view", pr, "--repo", repo, "--json", "title,body,headRefName,files"])) as { title: string; body: string; headRefName: string; files: { path: string }[]; }
+scripts/link-check-seed.ts	as	(await res.json()) as { data: T }
+scripts/link-check.ts	non-null	({ amp: "&", quot: '"', "#39": "'", lt: "<", gt: ">" })[name as string]!
+scripts/link-check.ts	as	name as string
+scripts/link-check.ts	non-null	el.getAttribute("href")!
+scripts/link-check.ts	non-null	el.getAttribute("src")!
+scripts/link-check.ts	non-null	el.getAttribute("href")!
+scripts/link-check.ts	non-null	el.getAttribute("hreflang")!
+scripts/link-check.ts	non-null	m[1]!
+scripts/link-check.ts	non-null	m[1]!
+scripts/link-check.ts	non-null	m[1]!
+scripts/link-check.ts	non-null	site.read(sitemap)!
+scripts/link-check.ts	non-null	m[1]!
+scripts/link-check.ts	non-null	read(file)!
+scripts/skill-evals.test.ts	as	null as unknown as EvalFile
+scripts/skill-evals.test.ts	as	null as unknown
+scripts/skill-evals.test.ts	as	cases as Case[]
+scripts/skill-evals.ts	as	r.instead as string
+scripts/tt5-demo/seed.ts	as	(await res.json()) as { data: T }
+scripts/tt5-demo/seed.ts	as	(await res.json()) as { data: T[] | null }
 web/src/components/PortableText.astro	as	Astro.props as { blocks: PTBlock[]; onUnknown?: (type: string) => void }
 web/src/components/Seo.astro	non-null	Astro.site!
 web/src/lib/aipolicy.test.ts	as	err as Error

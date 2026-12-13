@@ -110,6 +110,14 @@ test("the script fails on the two past mistakes with the right fix in its messag
   expect(r.output).toContain("complete typed fixture (a factory) or a type guard");
 });
 
+test("the script fails on a new assertion in scripts", () => {
+  const file = "scripts/new-cast.ts";
+  const r = runInRepo({ [file]: "const parsed = input as Type;\n" });
+  expect(r.status).toBe(1);
+  expect(r.output).toContain(file);
+  expect(r.output).toContain("input as Type");
+});
+
 test("the script passes when the baseline lists the assertion", () => {
   const file = "admin/src/terms.test.ts";
   const cast = "[{ id: 't1', taxonomy: 'tag' }] as Term[]";

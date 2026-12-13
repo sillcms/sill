@@ -112,7 +112,7 @@ export function isSourceFile(file: string): boolean {
 function sourceFiles(): string[] {
   const out = execFileSync(
     "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "admin", "web"],
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "admin", "scripts", "web"],
     { encoding: "utf8" },
   );
   return out.split("\0").filter((file) => file !== "" && isSourceFile(file) && existsSync(file));
