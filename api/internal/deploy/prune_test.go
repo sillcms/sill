@@ -154,24 +154,18 @@ func TestPrunePurgeGenerationsClearsABacklogInBatches(t *testing.T) {
 
 func TestPrunePurgeGenerationsDoesNotDeadlockAnOppositeUpsert(t *testing.T) {
 	pool := testPool(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 	suffix := uuid.NewString()[:8]
-	firstWritten := "entry:deadlock-" + suffix + "-z"
+	firstWritten := "entry:deadlock-" + suffix + "-Z"
 	secondWritten := "entry:deadlock-" + suffix + "-a"
 	kept := "entry:deadlock-" + suffix + "-keep"
-	// Start from an empty heap, so writing z before a puts the rows' ctid
-	// order opposite their tag order.
-	if _, err := pool.Exec(ctx, `TRUNCATE purge_generations`); err != nil {
-		t.Fatalf("truncate purge generations: %v", err)
-	}
-	seedTags(t, pool, firstWritten)
-	seedTags(t, pool, secondWritten)
-	seedTags(t, pool, kept)
+	// The test database collation puts secondWritten before firstWritten; ctid
+	// order and the byte order uniqueTags uses put firstWritten first. A writer
+	// that does not order by tag therefore takes the pair opposite one that does.
+	// https://github.com/sillcms/sill/issues/399
 
 	// Row locks are too quick to overlap without help. The trigger makes each
 	// statement hold its rows long enough for the other to wait on them.
-	if _, err := pool.Exec(ctx, `CREATE OR REPLACE FUNCTION test_slow_purge_generation_row() RETURNS trigger
+	if _, err := pool.Exec(t.Context(), `CREATE OR REPLACE FUNCTION test_slow_purge_generation_row() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
 			PERFORM pg_sleep(0.2);
@@ -183,10 +177,10 @@ func TestPrunePurgeGenerationsDoesNotDeadlockAnOppositeUpsert(t *testing.T) {
 		$$`); err != nil {
 		t.Fatalf("create slow-row function: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `DROP TRIGGER IF EXISTS test_slow_purge_generation_row ON purge_generations`); err != nil {
+	if _, err := pool.Exec(t.Context(), `DROP TRIGGER IF EXISTS test_slow_purge_generation_row ON purge_generations`); err != nil {
 		t.Fatalf("drop old slow-row trigger: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `CREATE TRIGGER test_slow_purge_generation_row
+	if _, err := pool.Exec(t.Context(), `CREATE TRIGGER test_slow_purge_generation_row
 		BEFORE UPDATE OR DELETE ON purge_generations
 		FOR EACH ROW EXECUTE FUNCTION test_slow_purge_generation_row()`); err != nil {
 		t.Fatalf("create slow-row trigger: %v", err)
@@ -201,41 +195,61 @@ func TestPrunePurgeGenerationsDoesNotDeadlockAnOppositeUpsert(t *testing.T) {
 		}
 	})
 
-	start := make(chan struct{})
-	saveDone := make(chan error, 1)
-	pruneDone := make(chan error, 1)
-	go func() {
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			saveDone <- err
-			return
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		<-start
-		// The upsert input is reverse ctid order, so input-order and ctid-order
-		// writers lock their first rows in opposite orders.
-		if err := RecordTagsTx(ctx, tx, []string{secondWritten, firstWritten}); err != nil {
-			saveDone <- err
-			return
-		}
-		saveDone <- tx.Commit(ctx)
-	}()
-	go func() {
-		<-start
-		_, _, err := prunePurgeGenerationsBatch(ctx, pool, 1, 2)
-		pruneDone <- err
-	}()
-	close(start)
+	tests := []struct {
+		name string
+		tags []string
+	}{
+		{name: "upsert input reverse ctid order", tags: []string{secondWritten, firstWritten}},
+		{name: "upsert input in ctid order", tags: []string{firstWritten, secondWritten}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			// Start from an empty heap, so writing Z before a puts the rows' ctid
+			// order opposite their database tag order.
+			if _, err := pool.Exec(ctx, `TRUNCATE purge_generations`); err != nil {
+				t.Fatalf("truncate purge generations: %v", err)
+			}
+			seedTags(t, pool, firstWritten)
+			seedTags(t, pool, secondWritten)
+			seedTags(t, pool, kept)
 
-	saveErr, pruneErr := <-saveDone, <-pruneDone
-	if db.SQLState(saveErr) == "40P01" || db.SQLState(pruneErr) == "40P01" {
-		t.Fatalf("prune and save deadlocked: save = %v, prune = %v", saveErr, pruneErr)
-	}
-	if saveErr != nil {
-		t.Fatalf("save: %v", saveErr)
-	}
-	if pruneErr != nil {
-		t.Fatalf("prune: %v", pruneErr)
+			start := make(chan struct{})
+			saveDone := make(chan error, 1)
+			pruneDone := make(chan error, 1)
+			go func() {
+				tx, err := pool.Begin(ctx)
+				if err != nil {
+					saveDone <- err
+					return
+				}
+				defer func() { _ = tx.Rollback(ctx) }()
+				<-start
+				if err := RecordTagsTx(ctx, tx, tt.tags); err != nil {
+					saveDone <- err
+					return
+				}
+				saveDone <- tx.Commit(ctx)
+			}()
+			go func() {
+				<-start
+				_, _, err := prunePurgeGenerationsBatch(ctx, pool, 1, 2)
+				pruneDone <- err
+			}()
+			close(start)
+
+			saveErr, pruneErr := <-saveDone, <-pruneDone
+			if db.SQLState(saveErr) == "40P01" || db.SQLState(pruneErr) == "40P01" {
+				t.Fatalf("prune and save deadlocked: save = %v, prune = %v", saveErr, pruneErr)
+			}
+			if saveErr != nil {
+				t.Fatalf("save: %v", saveErr)
+			}
+			if pruneErr != nil {
+				t.Fatalf("prune: %v", pruneErr)
+			}
+		})
 	}
 }
 
