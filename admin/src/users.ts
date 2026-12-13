@@ -121,26 +121,17 @@ export const invitesQuery = (page: number) =>
     },
   });
 
-type InvitesPage = { data: Invite[]; total: number; counts: InviteCounts };
-
-// Every pending invite, for the People tab. The list endpoint has no status
-// filter and lists newest first across all states, so a pending invite can
-// sit behind any number of closed ones: page through until counts.invites
-// pending rows are in hand or the list ends.
-export async function fetchPendingInvites(signal?: AbortSignal): Promise<Invite[]> {
-  const limit = 100;
-  const pending: Invite[] = [];
-  for (let offset = 0; ; offset += limit) {
-    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-    const page = await api<InvitesPage>(`/invites?${q}`, signal ? { signal } : {});
-    pending.push(...page.data.filter((i) => i.status === 'pending'));
-    if (pending.length >= page.counts.invites || page.data.length === 0 || offset + page.data.length >= page.total) return pending;
-  }
+// No cancellation signal here: StrictMode's development remount would abort
+// the first read and start a second one. The read is bounded at 100 rows.
+// https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation
+export async function fetchPendingInvites(): Promise<{ data: Invite[]; counts: InviteCounts }> {
+  const q = new URLSearchParams({ status: 'pending', limit: '100' });
+  return api<{ data: Invite[]; counts: InviteCounts }>(`/invites?${q}`);
 }
 
 export const pendingInvitesQuery = queryOptions({
   queryKey: inviteKeys.pending(),
-  queryFn: ({ signal }) => fetchPendingInvites(signal),
+  queryFn: () => fetchPendingInvites(),
 });
 
 // Contributors cannot publish and administrators always can; the server
@@ -184,9 +175,9 @@ export const inviteLookupQuery = (token: string) =>
     gcTime: 0,
   });
 
-// The token arrives in the URL fragment (#token=...). Once read, it comes out
-// of the address bar so the live token stays out of history and history sync.
-export function clearInviteToken(win: {
+// A one-time token arrives in the URL fragment (#token=...). Once read, it comes
+// out of the address bar so the live token stays out of history and history sync.
+export function clearTokenFragment(win: {
   location: { pathname: string; search: string; hash: string };
   history: { state: unknown; replaceState: (state: unknown, unused: string, url?: string | URL | null) => void };
 }) {

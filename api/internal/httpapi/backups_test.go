@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -163,6 +164,31 @@ func TestBackupRoutesNeedTheBackupsCapability(t *testing.T) {
 	}
 }
 
+func TestEditorBrowserSessionCannotRestoreBackup(t *testing.T) {
+	env := newBackupApp(t)
+	_, _, editorSession := passwordUser(t, env.app, env.pool, auth.RoleEditor)
+
+	path := "/api/v1/admin/backups/" + uuid.NewString() + "/restore"
+	code, out := cookieCall(t, env.app, http.MethodPost, path, editorSession, `{"confirm":"anything"}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("editor session restore = %d %s, want 403", code, out)
+	}
+	var problem struct {
+		Detail             string `json:"detail"`
+		Code               string `json:"code"`
+		RequiredCapability string `json:"required_capability"`
+	}
+	if err := json.Unmarshal(out, &problem); err != nil {
+		t.Fatalf("decode restore problem %s: %v", out, err)
+	}
+	if problem.Detail != "forbidden" || problem.Code != "forbidden" || problem.RequiredCapability != string(auth.CapBackupsManage) {
+		t.Errorf("editor session restore problem = %+v, want forbidden with required_capability %s", problem, auth.CapBackupsManage)
+	}
+	if n := restoreRuns(t, env.pool); n != 0 {
+		t.Fatalf("restores queued = %d, want 0", n)
+	}
+}
+
 func TestWritesAreRefusedWhileARestoreIsFenced(t *testing.T) {
 	env := newBackupApp(t)
 	if _, err := env.pool.Exec(t.Context(), `INSERT INTO restore_drills (id, kind, status, fenced) VALUES ($1, 'restore', 'running', true)`, uuid.New()); err != nil {
@@ -270,8 +296,9 @@ func TestRestoreDrillReportsUnreadableMediaFiles(t *testing.T) {
 	if run.Status != "succeeded" || run.Result != "problems" || run.TablesChecked == 0 || run.FilesChecked != 1 || !slices.Equal(run.Problems, want) {
 		t.Fatalf("drill = %s", out)
 	}
+	scratch := "cms_drill_" + hex.EncodeToString(run.ID[:8])
 	var leftover int
-	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname LIKE 'cms_drill_%'`).Scan(&leftover); err != nil || leftover != 0 {
+	if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_database WHERE datname = $1`, scratch).Scan(&leftover); err != nil || leftover != 0 {
 		t.Fatalf("scratch databases left = %d, err %v", leftover, err)
 	}
 }

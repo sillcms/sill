@@ -1,4 +1,4 @@
-import { CalendarClock, ChevronDown, EyeOff, Lock, Send, Undo2 } from 'lucide-react';
+import { CalendarClock, ChevronDown, EyeOff, Lock, MessageSquareShare, Send, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Entry, EntryStatus } from '../entries';
 import { Button } from '../ui/Button';
@@ -18,13 +18,14 @@ export function localInput(date: Date): string {
 export type StatusChange = { status: EntryStatus; publishAt?: string };
 
 // The primary action with its menu: publish (or publish the working draft of a
-// live entry), schedule, make private, unpublish.
+// live entry), send for review, schedule, make private, unpublish.
 export function PublishButton({
   entry,
   busy,
   onPublish,
   onStatus,
   onSchedule,
+  onSendForReview,
   className,
 }: {
   entry: Entry;
@@ -32,6 +33,7 @@ export function PublishButton({
   onPublish: () => void;
   onStatus: (change: StatusChange) => void;
   onSchedule: () => void;
+  onSendForReview: () => void;
   className?: string;
 }) {
   const action = primaryAction(entry);
@@ -60,6 +62,9 @@ export function PublishButton({
             Publish now
           </MenuItem>
         )}
+        <MenuItem icon={<MessageSquareShare size={16} />} onClick={onSendForReview} sub="Ask someone to approve it first">
+          Send for review…
+        </MenuItem>
         {entry.status !== 'published' && (
           <MenuItem icon={<CalendarClock size={16} />} onClick={onSchedule} sub={entry.status === 'scheduled' ? 'Change the date' : undefined}>
             Schedule…

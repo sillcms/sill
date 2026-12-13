@@ -26,6 +26,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		d.Settings = settings.NewStore(d.Pool, &testdb.Notifier{})
 		d.Languages = languages.NewStore(d.Pool, &testdb.Notifier{})
 	})
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "fr", "de") })
 	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, name, url_prefix) VALUES ('fr', 'Français', 'fr'), ('de', 'Deutsch', 'de')
 		ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, active = true`); err != nil {
 		t.Fatal(err)

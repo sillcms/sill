@@ -32,7 +32,7 @@ skills/writing-briefs/scripts/brief.sh <template> --issue N [--pr N] \
   [--set KEY=VALUE] [--file KEY=PATH] [--allow-ref N] ...
 ```
 
-- `brief.sh` fills `{{ISSUE}}`, `{{ISSUE_TITLE}}` and `{{ACCEPTANCE_CHECKS}}` (the lines under the issue's `## Acceptance checks` heading) from `gh issue view`, `{{PR}}`, `{{HEAD_SHA}}` and `{{BRANCH}}` from `gh pr view`, and `{{RENDERED_AT}}` from the clock. Never type these.
+- `brief.sh` fills `{{ISSUE}}`, `{{ISSUE_TITLE}}` and `{{ACCEPTANCE_CHECKS}}` (the lines under the issue's `## Acceptance checks` or `## Acceptance criteria` heading) from `gh issue view`, `{{PR}}`, `{{HEAD_SHA}}` and `{{BRANCH}}` from `gh pr view`, and `{{RENDERED_AT}}` from the clock. Never type these.
 - Give every other slot with `--set KEY=VALUE`, or `--file KEY=PATH` for a multi-line value such as the findings. A `--set` cannot replace a value that came from `gh`.
 - It prints the brief on standard output and `brief sha256: <hash>` on standard error. Log the hash with the job, so you can tell later which brief went out.
 

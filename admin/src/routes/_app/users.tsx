@@ -42,8 +42,8 @@ export const Route = createFileRoute('/_app/users')({
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !canManageUsers(me.role)) return;
     if (deps.tab === 'people') void context.queryClient.query(usersQuery(deps.page)).catch(noop);
-    if (deps.tab === 'people' && deps.page === 1) void context.queryClient.query(pendingInvitesQuery).catch(noop);
-    void context.queryClient.query(invitesQuery(deps.tab === 'invites' ? deps.page : 1)).catch(noop);
+    if (deps.tab === 'people') void context.queryClient.query(pendingInvitesQuery).catch(noop);
+    if (deps.tab === 'invites') void context.queryClient.query(invitesQuery(deps.page)).catch(noop);
   },
   component: UsersPage,
 });
@@ -61,12 +61,12 @@ function UsersPage() {
     placeholderData: keepPreviousData,
     enabled: allowed && tab === 'people',
   });
-  // Page 1 carries the tab counts; the People tab lists every pending invite.
-  const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' && page === 1 });
+  // The filtered response carries the tab counts, so People never reads the unfiltered invite list.
+  const pendingQuery = useQuery({ ...pendingInvitesQuery, enabled: allowed && tab === 'people' });
   const invites = useQuery({
     ...invitesQuery(tab === 'invites' ? page : 1),
     placeholderData: keepPreviousData,
-    enabled: allowed,
+    enabled: allowed && tab === 'invites',
   });
   const [pending, setPending] = useState<{ user: UserRow; role: Role } | null>(null);
   const roleChange = useMutation({
@@ -90,8 +90,10 @@ function UsersPage() {
   }
 
   const rows = data ?? [];
-  const counts = invites.data?.counts;
-  const pendingInvites = page === 1 ? (pendingQuery.data ?? []) : [];
+  const activeCounts = tab === 'people' ? pendingQuery.data?.counts : invites.data?.counts;
+  const inactiveCounts = tab === 'people' ? invites.data?.counts : pendingQuery.data?.counts;
+  const counts = activeCounts ?? inactiveCounts;
+  const pendingInvites = page === 1 ? (pendingQuery.data?.data ?? []) : [];
   const now = new Date();
   return (
     <Page>

@@ -4,7 +4,7 @@ import { ApiError } from './api';
 import { mustAt } from './test-utils';
 import {
   acceptInvite,
-  clearInviteToken,
+  clearTokenFragment,
   fetchPendingInvites,
   inviteDeadEnd,
   inviteLookupQuery,
@@ -169,42 +169,23 @@ describe('publishingFor', () => {
 });
 
 describe('fetchPendingInvites', () => {
-  function pagedFetch(pages: { data: { id: string; status: string }[]; total: number; counts: { people: number; invites: number } }[]) {
+  test('asks once for up to 100 pending invites', async () => {
     const urls: string[] = [];
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
         urls.push(String(input));
-        const body = pages[urls.length - 1] ?? { data: [], total: 0, counts: { people: 0, invites: 0 } };
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ data: [{ id: 'pending-0', status: 'pending' }], total: 1, counts: { people: 1, invites: 1 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       },
       { preconnect: realFetch.preconnect },
     );
-    return urls;
-  }
-  const rows = (n: number, status: string, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `${status}-${from + i}`, status }));
 
-  test('finds a pending invite behind 100 newer closed ones', async () => {
-    const counts = { people: 1, invites: 1 };
-    const urls = pagedFetch([
-      { data: rows(100, 'used'), total: 101, counts },
-      { data: rows(1, 'pending'), total: 101, counts },
-    ]);
     const pending = await fetchPendingInvites();
-    expect(pending.map((i) => i.id)).toEqual(['pending-0']);
-    expect(urls).toEqual(['/api/v1/admin/invites?limit=100&offset=0', '/api/v1/admin/invites?limit=100&offset=100']);
-  });
-  test('returns all 151 pending invites', async () => {
-    const counts = { people: 1, invites: 151 };
-    pagedFetch([
-      { data: rows(100, 'pending'), total: 151, counts },
-      { data: rows(51, 'pending', 100), total: 151, counts },
-    ]);
-    expect(await fetchPendingInvites()).toHaveLength(151);
-  });
-  test('stops once every pending invite is in hand', async () => {
-    const urls = pagedFetch([{ data: [...rows(1, 'pending'), ...rows(99, 'used')], total: 500, counts: { people: 1, invites: 1 } }]);
-    expect(await fetchPendingInvites()).toHaveLength(1);
-    expect(urls).toHaveLength(1);
+    expect(pending.data.map((i) => i.id)).toEqual(['pending-0']);
+    expect(pending.counts).toEqual({ people: 1, invites: 1 });
+    expect(urls).toEqual(['/api/v1/admin/invites?status=pending&limit=100']);
   });
 });
 
@@ -216,7 +197,7 @@ describe('inviteLookupQuery', () => {
   });
 });
 
-describe('clearInviteToken', () => {
+describe('clearTokenFragment', () => {
   function fakeWindow(href: string) {
     const url = new URL(href);
     const replaced: { state: unknown; url: string | URL | null | undefined }[] = [];
@@ -235,12 +216,12 @@ describe('clearInviteToken', () => {
   }
   test('removes the token fragment from the address bar and keeps the history state', () => {
     const { win, replaced } = fakeWindow('https://admin.example/accept-invite?x=1#token=secret');
-    clearInviteToken(win);
+    clearTokenFragment(win);
     expect(replaced).toEqual([{ state: { key: 'k1' }, url: '/accept-invite?x=1' }]);
   });
   test('leaves an address with no fragment alone', () => {
     const { win, replaced } = fakeWindow('https://admin.example/accept-invite');
-    clearInviteToken(win);
+    clearTokenFragment(win);
     expect(replaced).toEqual([]);
   });
 });

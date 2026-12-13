@@ -70,6 +70,8 @@ type Group = {
   label: string;
   className?: string;
   children: ReactNode;
+  'aria-invalid'?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
 };
 
 function groupProps({
@@ -78,6 +80,8 @@ function groupProps({
   onValueChange,
   disabled,
   name,
+  'aria-invalid': invalid,
+  'aria-describedby': describedBy,
 }: Omit<Group, 'children' | 'label' | 'className'>) {
   return {
     ...(value !== undefined && { value }),
@@ -89,6 +93,8 @@ function groupProps({
     }),
     ...(disabled !== undefined && { disabled }),
     ...(name !== undefined && { name }),
+    ...(invalid !== undefined && { 'aria-invalid': invalid }),
+    ...(describedBy !== undefined && { 'aria-describedby': describedBy }),
   };
 }
 

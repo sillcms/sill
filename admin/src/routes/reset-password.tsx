@@ -1,12 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { type PasswordRequirements, passwordRequirementsQuery, resetPassword } from '../api';
 import { AuthError, AuthLayout, PasswordInput } from '../auth-ui';
 import { applyServerErrors } from '../form-errors';
+import { clearTokenFragment } from '../users';
 import { Button } from '../ui/Button';
 
 export const Route = createFileRoute('/reset-password')({
@@ -51,6 +52,7 @@ const resetFields = ['password', 'confirm'] as const;
 
 function ResetPasswordPage() {
   const [token] = useState(tokenFromHash);
+  useEffect(() => clearTokenFragment(window), []);
   const requirements = useQuery(passwordRequirementsQuery);
 
   if (requirements.isPending) {

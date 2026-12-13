@@ -60,3 +60,11 @@ test('a loaded folder lists its subfolders', () => {
   expect(html).toContain('>Team</button>');
   expect(html).not.toContain('Loading folders');
 });
+
+test('a media tile sizes to its image and file name instead of the plain button height', async () => {
+  const css = await Bun.file(new URL('./editor.css', import.meta.url)).text();
+  const at = css.indexOf('.ed-media-item {');
+  expect(at).toBeGreaterThanOrEqual(0);
+  const rule = css.slice(at, css.indexOf('}', at));
+  expect(rule).toContain('height: auto;');
+});
