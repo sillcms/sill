@@ -652,9 +652,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List an entry's terms */
+        /**
+         * List an entry's terms
+         * @description While the entry's working draft holds a term set, lists that set instead of the live terms.
+         */
         get: operations["getEntryTerms"];
-        /** Replace an entry's terms */
+        /**
+         * Replace an entry's terms
+         * @description On a published entry, while the site requires approval or its working draft already holds a term set, the set is saved to the working draft (creating it from the live entry when there is none) and goes live only when the draft is published. Otherwise it replaces the live terms. A change raises the entry's terms_version and leaves its version alone.
+         */
         put: operations["setEntryTerms"];
         post?: never;
         delete?: never;

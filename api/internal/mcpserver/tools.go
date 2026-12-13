@@ -317,7 +317,7 @@ func registerTools(server *mcp.Server, d Deps) []toolMetadata {
 			return setEntryStatus(ctx, req, d, in.ID, "draft")
 		})
 
-	addTool(server, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge.", setEntryTermsSchema, destructive,
+	addTool(server, &tools, "set_entry_terms", "Replace an entry's categories and tags. Published entries change their public term archives after the publish purge; while the site requires approval, a published entry's change waits in its working draft until the draft is published.", setEntryTermsSchema, destructive,
 		func(ctx context.Context, req *mcp.CallToolRequest, in setEntryTermsInput) ([]terms.Term, error) {
 			u, err := requireCapability(req, auth.CapEntriesEditOwn)
 			if err != nil {

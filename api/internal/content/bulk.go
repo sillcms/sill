@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/redirects"
 )
 
 // MaxBulkIDs is the most entries one bulk request may name.
@@ -162,42 +164,81 @@ func (s *Store) setAuthor(ctx context.Context, id, authorID uuid.UUID, u *auth.U
 }
 
 // addTag adds the tag termID to an entry in the tag's language. An entry that
-// already has the tag is left as it is.
+// already has the tag is left as it is. Where TermsInDraftTx says so, the tag
+// goes to the working draft and the public site is left alone.
 func (s *Store) addTag(ctx context.Context, id, termID uuid.UUID, u *auth.User) error {
 	allowed := func(before Entry) bool { return auth.CanEditEntry(u, before.AuthorID, before.Status) }
-	_, err := s.write(ctx, id, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
-		var taxonomy, lang string
-		err := tx.QueryRow(ctx, `SELECT taxonomy, lang FROM terms WHERE id = $1 FOR SHARE`, termID).Scan(&taxonomy, &lang)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && taxonomy != "tag" {
-			return Entry{}, ValidationError{Msg: "term_id does not name a tag", Field: "term_id"}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := redirects.LockAddressesTx(ctx, tx); err != nil {
+			return err
 		}
+		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
-			return Entry{}, err
+			return err
 		}
-		before, err := ScanEntry(tx.QueryRow(ctx, `SELECT `+EntryCols+` FROM entries WHERE id = $1`, id))
+		inDraft, err := TermsInDraftTx(ctx, tx, id, before.Status)
 		if err != nil {
-			return Entry{}, err
+			return err
 		}
-		if lang != before.Lang {
-			return Entry{}, ValidationError{Msg: "the tag is in another language than the entry", Field: "term_id"}
+		if !inDraft {
+			_, err := s.writeLockedTx(ctx, tx, before, u, false, allowed, false, func(tx pgx.Tx) (Entry, error) {
+				if err := checkTagTx(ctx, tx, termID, before.Lang); err != nil {
+					return Entry{}, err
+				}
+				tag, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, termID)
+				if err != nil || tag.RowsAffected() == 0 {
+					return before, err
+				}
+				return before, tagAddedTx(ctx, tx, id, u)
+			})
+			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, termID)
+		if !allowed(before) {
+			return ErrForbidden
+		}
+		lang, err := EditedLangTx(ctx, tx, id, before.Lang)
 		if err != nil {
-			return Entry{}, err
+			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return before, nil
+		if err := checkTagTx(ctx, tx, termID, lang); err != nil {
+			return err
 		}
-		// Terms carry their own version, as in the terms API, so adding one
-		// leaves the entry's version alone: bumping it would make open editors
-		// stale and a scheduled draft need review. terms_version goes up
-		// instead, which outdates an approval of the old term set.
-		if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, id); err != nil {
-			return Entry{}, err
+		ids, err := EditedTermIDsTx(ctx, tx, id, true)
+		if err != nil || slices.Contains(ids, termID) {
+			return err
 		}
-		return before, recordChangeTx(ctx, tx, id, u, nil)
+		if err := SaveDraftTermsTx(ctx, tx, id, append(ids, termID), editorID(u)); err != nil {
+			return err
+		}
+		return tagAddedTx(ctx, tx, id, u)
 	})
-	return err
+}
+
+func checkTagTx(ctx context.Context, tx pgx.Tx, termID uuid.UUID, entryLang string) error {
+	var taxonomy, lang string
+	err := tx.QueryRow(ctx, `SELECT taxonomy, lang FROM terms WHERE id = $1 FOR SHARE`, termID).Scan(&taxonomy, &lang)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && taxonomy != "tag" {
+		return ValidationError{Msg: "term_id does not name a tag", Field: "term_id"}
+	}
+	if err != nil {
+		return err
+	}
+	if lang != entryLang {
+		return ValidationError{Msg: "the tag is in another language than the entry", Field: "term_id"}
+	}
+	return nil
+}
+
+// tagAddedTx records a tag added to the entry or its working draft.
+func tagAddedTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, u *auth.User) error {
+	// Terms carry their own version, as in the terms API, so adding one
+	// leaves the entry's version alone: bumping it would make open editors
+	// stale and a scheduled draft need review. terms_version goes up
+	// instead, which outdates an approval of the old term set.
+	if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return recordChangeTx(ctx, tx, id, u, nil)
 }
 
 // Duplicate copies an entry as a new draft owned by u, outside the source's
@@ -226,9 +267,16 @@ func (s *Store) Duplicate(ctx context.Context, id uuid.UUID, u *auth.User) (Entr
 			return Entry{}, err
 		}
 		e, err := s.create(ctx, in, u, func(tx pgx.Tx, e Entry) error {
+			// The terms the admin shows for the source: its working draft's
+			// term set when the draft holds one, as with its content.
 			_, err := tx.Exec(ctx, `INSERT INTO entry_terms (entry_id, term_id)
-				SELECT $1, et.term_id FROM entry_terms et JOIN terms t ON t.id = et.term_id AND t.lang = $3
-				WHERE et.entry_id = $2`, e.ID, src.ID, e.Lang)
+				SELECT $1, et.term_id FROM (
+					SELECT term_id FROM entry_draft_terms
+					WHERE entry_id = $2 AND EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $2 AND has_terms)
+					UNION ALL
+					SELECT term_id FROM entry_terms
+					WHERE entry_id = $2 AND NOT EXISTS (SELECT 1 FROM entry_drafts WHERE entry_id = $2 AND has_terms)
+				) et JOIN terms t ON t.id = et.term_id AND t.lang = $3`, e.ID, src.ID, e.Lang)
 			return err
 		})
 		if errors.Is(err, ErrConflict) && attempt < 5 {

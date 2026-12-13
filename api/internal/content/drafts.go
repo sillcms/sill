@@ -194,6 +194,25 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 			&d.updatedAt, &d.publishAt, &d.scheduledVersion, &d.scheduledBy, &d.needsReview, &d.needsReviewReason); err != nil {
 			return Entry{}, mapErr(err)
 		}
+		// Terms are per language: a draft that changes language drops the
+		// terms of its term set in the old one, as the entry would.
+		if _, err := tx.Exec(ctx, `DELETE FROM entry_draft_terms dt USING terms t
+			WHERE dt.entry_id = $1 AND t.id = dt.term_id AND t.lang <> $2`, id, in.Lang); err != nil {
+			return Entry{}, err
+		}
+		// A draft without a term set that leaves the live language gets one,
+		// holding the live terms in its language (normally none), so term
+		// reads and writes never start from terms in the old language.
+		if _, err := tx.Exec(ctx, `WITH d AS (
+				UPDATE entry_drafts d SET has_terms = true FROM entries e
+				WHERE d.entry_id = $1 AND e.id = d.entry_id AND NOT d.has_terms AND d.lang <> e.lang
+				RETURNING d.entry_id, d.lang)
+			INSERT INTO entry_draft_terms (entry_id, term_id)
+			SELECT d.entry_id, et.term_id FROM d
+			JOIN entry_terms et ON et.entry_id = d.entry_id
+			JOIN terms t ON t.id = et.term_id AND t.lang = d.lang`, id); err != nil {
+			return Entry{}, err
+		}
 		e, err := bumpVersionTx(ctx, tx, id)
 		if err != nil {
 			return Entry{}, err
@@ -246,6 +265,9 @@ func (s *Store) publishDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		}
 		if !approved && !override {
 			return Entry{}, ErrApprovalRequired
+		}
+		if err := applyDraftTermsTx(ctx, tx, id); err != nil {
+			return Entry{}, err
 		}
 		d, ok, err := takeDraftTx(ctx, tx, id)
 		if err != nil {
@@ -309,6 +331,9 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 // content as a revision. It is used when the entry stops being public, after
 // which edits go to the entry directly.
 func (s *Store) foldDraftTx(ctx context.Context, tx pgx.Tx, e Entry, editor *auth.User) (Entry, error) {
+	if err := applyDraftTermsTx(ctx, tx, e.ID); err != nil {
+		return Entry{}, err
+	}
 	d, ok, err := takeDraftTx(ctx, tx, e.ID)
 	if err != nil || !ok {
 		return e, err

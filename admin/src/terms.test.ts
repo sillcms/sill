@@ -2,13 +2,17 @@
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'bun:test';
 import { ApiError, type Fetcher } from './api';
+import { entryKeys } from './entries';
 import {
   type AdminTerm,
+  type Term,
   addEntryTerm,
   bulkDeleteTerms,
   bulkTranslateTerms,
   createEntryTerm,
   entryTermsWrite,
+  entryTermsKey,
+  entryTermsWritten,
   fetchEveryTerm,
   isNoindex,
   mayRestoreFocus,
@@ -357,6 +361,17 @@ test('overlapping term writes on one entry keep both terms', async () => {
   const write = () => new MutationObserver(client, entryTermsWrite('e1', slow));
   await Promise.all([write().mutate({ add: 'c2' }), write().mutate({ add: 't1' }), write().mutate({ remove: 'c1' })]);
   expect(api.stored().map((t) => t.id)).toEqual(['c2', 't1']);
+});
+
+// A term write on a published entry can start a working draft, so the editor
+// must refetch the entry to enable Publish changes and show the draft.
+test('entryTermsWritten stores the terms and refetches the entry', async () => {
+  const client = new QueryClient();
+  client.setQueryData(entryKeys.detail('e1'), { id: 'e1', has_draft: false });
+  const next: Term[] = [{ ...term('t1'), taxonomy: 'tag' }];
+  await entryTermsWritten(client, 'e1', next);
+  expect(client.getQueryData(entryTermsKey('e1'))).toEqual(next);
+  expect(client.getQueryState(entryKeys.detail('e1'))?.isInvalidated).toBe(true);
 });
 
 test('selectionLanguage is the one language of the selection', () => {
