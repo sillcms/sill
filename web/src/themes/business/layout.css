@@ -168,7 +168,9 @@
   }
 
   .business-nav-desktop a,
-  .business-footer-nav a {
+  .business-nav-desktop .menu-heading,
+  .business-footer-nav a,
+  .business-footer-nav .menu-heading {
     display: block;
     border-radius: var(--radius-1);
     color: var(--color-text);
@@ -275,7 +277,8 @@
     padding-inline-start: var(--space-3);
   }
 
-  .business-nav-mobile a {
+  .business-nav-mobile a,
+  .business-nav-mobile .menu-heading {
     display: block;
     border-radius: var(--radius-1);
     color: var(--color-text);

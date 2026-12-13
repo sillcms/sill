@@ -10,14 +10,14 @@ import (
 )
 
 type fakeBreachChecker struct {
-	breached bool
-	err      error
-	calls    int
+	count int
+	err   error
+	calls int
 }
 
-func (f *fakeBreachChecker) Breached(context.Context, string) (bool, error) {
+func (f *fakeBreachChecker) Breaches(context.Context, string) (int, error) {
 	f.calls++
-	return f.breached, f.err
+	return f.count, f.err
 }
 
 func validationError(err error) (auth.ValidationError, bool) {
@@ -36,11 +36,11 @@ func TestPasswordPolicyValidationAndMinimumLength(t *testing.T) {
 		t.Fatalf("default policy = %+v, want min length %d without breach checking", policy, auth.DefaultPasswordMinLength)
 	}
 	for _, minLength := range []int{7, 129} {
-		if _, err := store.PutPasswordPolicy(ctx, minLength, false); err == nil {
+		if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: minLength}); err == nil {
 			t.Errorf("min length %d accepted", minLength)
 		}
 	}
-	if _, err := store.PutPasswordPolicy(ctx, 8, false); err != nil {
+	if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: 8, BreachCheck: false}); err != nil {
 		t.Fatalf("put min length 8: %v", err)
 	}
 	u, err := store.CreateUser(ctx, "policy@example.test", "Policy", auth.RoleAuthor)
@@ -54,7 +54,7 @@ func TestPasswordPolicyValidationAndMinimumLength(t *testing.T) {
 	if err := store.ResetPassword(ctx, token, "12345678"); err != nil {
 		t.Fatalf("eight-character password refused after lowering the minimum: %v", err)
 	}
-	if _, err := store.PutPasswordPolicy(ctx, 16, false); err != nil {
+	if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: 16, BreachCheck: false}); err != nil {
 		t.Fatalf("put min length 16: %v", err)
 	}
 	token, _, err = store.CreateResetToken(ctx, u.Email)
@@ -74,9 +74,9 @@ func TestPasswordPolicyValidationAndMinimumLength(t *testing.T) {
 func TestBreachedPasswordIsRefusedWithoutSpendingToken(t *testing.T) {
 	ctx, pool := testPool(t)
 	store := auth.NewStore(pool)
-	checker := &fakeBreachChecker{breached: true}
+	checker := &fakeBreachChecker{count: 3}
 	store.SetPasswordBreachChecker(checker)
-	if _, err := store.PutPasswordPolicy(ctx, 12, true); err != nil {
+	if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: 12, BreachCheck: true}); err != nil {
 		t.Fatalf("enable breach check: %v", err)
 	}
 	u, err := store.CreateUser(ctx, "breached@example.test", "Breached", auth.RoleAuthor)
@@ -94,7 +94,7 @@ func TestBreachedPasswordIsRefusedWithoutSpendingToken(t *testing.T) {
 	if checker.calls != 1 {
 		t.Fatalf("breach checker calls = %d, want 1", checker.calls)
 	}
-	checker.breached = false
+	checker.count = 0
 	if err := store.ResetPassword(ctx, token, "a clean password"); err != nil {
 		t.Fatalf("same token after a refused password: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestBreachCheckFailureRefusesReset(t *testing.T) {
 	store := auth.NewStore(pool)
 	wantErr := errors.New("corpus unavailable")
 	store.SetPasswordBreachChecker(&fakeBreachChecker{err: wantErr})
-	if _, err := store.PutPasswordPolicy(ctx, 12, true); err != nil {
+	if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: 12, BreachCheck: true}); err != nil {
 		t.Fatalf("enable breach check: %v", err)
 	}
 	u, err := store.CreateUser(ctx, "unavailable@example.test", "Unavailable", auth.RoleAuthor)
@@ -129,7 +129,7 @@ func TestInvalidResetTokenDoesNotReachBreachChecker(t *testing.T) {
 	store := auth.NewStore(pool)
 	checker := &fakeBreachChecker{}
 	store.SetPasswordBreachChecker(checker)
-	if _, err := store.PutPasswordPolicy(ctx, 12, true); err != nil {
+	if _, err := store.PutPasswordPolicy(ctx, auth.PasswordPolicyInput{MinLength: 12, BreachCheck: true}); err != nil {
 		t.Fatalf("enable breach check: %v", err)
 	}
 	for name, token := range map[string]string{

@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List published entries */
+        /**
+         * List published entries
+         * @description Lists the entries published in lang. When the type's language fallback is default, the list and counts also hold the default language's published entries that have no published translation in lang; those keep their own lang and url.
+         */
         get: operations["listEntries"];
         put?: never;
         post?: never;
@@ -28,7 +31,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one published entry */
+        /**
+         * Read one published entry
+         * @description When lang has no published entry with this slug and the type's language fallback is default, returns the default language's entry with this slug, provided lang has no published translation of it. Its lang and url are the default language's.
+         */
         get: operations["getEntry"];
         put?: never;
         post?: never;
@@ -204,10 +210,35 @@ export interface components {
             /** Format: uri */
             url: string;
             title: string;
-            /** @description Portable Text blocks. Image block src values are absolute URLs. */
+            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them. */
             body: Record<string, never>[];
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
+            /** @description The editor's summary of the entry; empty when none was written. */
+            excerpt: string;
+            /** @description The entry's cover image, or null when it has none. */
+            cover: {
+                /** Format: uuid */
+                id: string;
+                /**
+                 * Format: uri
+                 * @description Absolute URL of the image.
+                 */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                /** @description Alt text in the entry's language, falling back to the media item's own alt text. */
+                alt: string;
+                /** @description Blurhash of the image, for a placeholder shown until it loads. Absent for files other than opaque JPEG and PNG. */
+                blurhash?: string;
+                /** @description Dominant colour of the image as #rrggbb. Absent when blurhash is. */
+                dominant_color?: string;
+                /** @description Across, from 0 at the left to 1 at the right, of the point to keep in view when a theme crops the image. Absent, with focal_y, when it is the centre. */
+                focal_x?: number;
+                /** @description Down, from 0 at the top to 1 at the bottom. Absent when focal_x is. */
+                focal_y?: number;
+            } | null;
             /** Format: date-time */
             published_at: string | null;
             /** Format: date-time */
@@ -234,6 +265,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -277,6 +310,11 @@ export interface components {
             parent_id?: string;
             position: number;
             label: string;
+            /**
+             * @description A heading has no href
+             * @enum {string}
+             */
+            kind?: "entry" | "url" | "heading";
             /** Format: uuid */
             entry_id?: string;
             url?: string;
@@ -310,12 +348,15 @@ export interface components {
             }[];
         };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */
@@ -324,6 +365,10 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
         };
         TermTranslation: {
             /** Format: uuid */
@@ -332,6 +377,8 @@ export interface components {
             slug: string;
             /** Format: int64 */
             count: number;
+            /** @description The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate */
+            robots: string;
         };
         TermArchivePage: {
             data: components["schemas"]["PublicEntry"][];
@@ -339,6 +386,13 @@ export interface components {
             next_cursor: string | null;
             term: components["schemas"]["CountedTerm"];
             translations: components["schemas"]["TermTranslation"][];
+        };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
         };
     };
     responses: {
@@ -411,6 +465,8 @@ export interface operations {
                 limit?: components["parameters"]["LimitQuery"];
                 /** @description Opaque cursor from the previous response's next_cursor field */
                 cursor?: components["parameters"]["CursorQuery"];
+                /** @description When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query. */
+                resolve_media?: boolean;
             };
             header?: never;
             path?: never;

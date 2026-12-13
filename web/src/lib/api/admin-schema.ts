@@ -4,6 +4,106 @@
  */
 
 export interface paths {
+    "/api/v1/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site health checks
+         * @description Runs four checks: database (a ping within 1 s), cache (a ping to the Redis page cache server; ok for the in-memory cache or with PAGE_CACHE=off), jobs (problem when a background job was discarded in the last 24 hours, warning when one has waited more than 10 minutes) and sitemap (in static mode, warning when the oldest unpublished content change has waited more than 30 minutes for a successful deploy; always ok in server mode). Messages are fixed text and never carry error details. Requires entries:read.
+         */
+        get: operations["getAdminHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sitemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sitemap status
+         * @description Returns the sitemap index address under SITE_URL, the number of pages the sitemaps list (one blog index per active language, published entries in active languages and the term archives with published entries, less noindex entries and archives by their own robots value or their type's default) and, in static mode, when the last successful static build finished. The count is cached for up to a minute. Requires entries:read.
+         */
+        get: operations["getSitemapStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/metrics/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Posts published, this period against the one before
+         * @description Counts posts published in the last `days` days and in the `days` days before them, in total and for every active language. Requires entries:read.
+         */
+        get: operations["getPublishingSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * First-run setup checklist
+         * @description Six steps in a fixed order: site_address (the site address setting is set), languages (a default language and at least one more active language, or the checklist was dismissed), two_step (the signed-in user has an authenticator app or a passkey), invite (another active user or a pending invite), analytics (the analytics integration is connected) and first_post (a published post). Every item is site-wide except two_step. link is the admin path of the screen that does the step, or null while no admin screen does it yet. complete is true when every item is done; dismissed is true once an administrator hid the checklist. Requires entries:read.
+         */
+        get: operations["getSetupChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/setup/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide the setup checklist for the site
+         * @description Sets dismissed for every user and returns the checklist. Dismissing again keeps the first time. Requires settings:manage (administrators).
+         */
+        post: operations["dismissSetupChecklist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-protected-resource": {
         parameters: {
             query?: never;
@@ -86,11 +186,51 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent publish history */
+        /** Deploy history, newest first */
         get: operations["listDeploys"];
         put?: never;
         /** Publish the site now */
         post: operations["triggerDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run visitors see
+         * @description live is the newest succeeded publish or republish; latest_failed is the newest failed run that started after it.
+         */
+        get: operations["getLiveDeploy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/deploys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One deploy run
+         * @description A non-numeric or unknown id is a 404.
+         */
+        get: operations["getDeploy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -106,7 +246,7 @@ export interface paths {
         };
         /**
          * List entries visible to the caller
-         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type or status, a q over 200 characters or a translation_group that is not a UUID or a scheduled_change that is not boolean is a 422.
+         * @description Authors and contributors see only their own entries. Filters combine with AND; an unknown lang, type, status or sort, a q over 200 characters, a review_state that is not one of its values, a translation_group, assignee, author or tag that is not a UUID, a scheduled_change or imported_html that is not boolean, or a malformed date or month is a 422.
          */
         get: operations["listEntries"];
         put?: never;
@@ -155,6 +295,46 @@ export interface paths {
          * @description The entry's translation group is spanned deliberately. Languages without an entry are included as not_started. For an entry the caller cannot access, only lang and entry_exists are returned.
          */
         get: operations["listEntryTranslations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/translation/up-to-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a translation as up to date with its source
+         * @description Clears source_changed and keeps translation_status. Bumps the entry version and returns it in the ETag; an entry whose flag is already clear is returned unchanged. Needs permission to edit the entry. An entry in the default language is a source, not a translation: 422. Does not take If-Match.
+         */
+        post: operations["markTranslationUpToDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/translation/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paragraph progress and changed places in the source for a translation
+         * @description Aligns the translation's blocks (its working draft included) with the default-language entry's blocks by position. A source text block counts as translated when the translation's block at the same position is a text block with text that is not empty and not a copy of the source's. The source is read with its working draft, as the side-by-side pane shows it. title_changed, seo_changed, excerpt_changed, cover_changed and changed_blocks compare the source recorded when the translation was created, set to done or marked up to date with the source now; changed_blocks is null when no source was recorded. Needs access to the entry and to its source entry (403 otherwise). No default-language entry in the group: 422.
+         */
+        get: operations["getTranslationProgress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -217,6 +397,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/entries/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run one action on up to 100 entries
+         * @description Each entry is checked and written in its own transaction, so a refused entry does not stop the others. status uses the rule of POST /entries/{id}/status and needs entries:publish_own or entries:publish_any; add_tag needs entries:edit_own or entries:edit_any and edit access to each entry; set_author needs entries:edit_any, or the whole request is 403.
+         */
+        post: operations["bulkEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate an entry as a new draft
+         * @description Needs entries:create, entries:read and access to the source. Copies the type, language, title with " (copy)" added (the title is shortened to fit the 500-byte limit), body, SEO, cover, excerpt and terms; for a published entry with a working draft it copies the draft. The copy is a draft owned by the caller, outside the source's translation group, with the first free slug of <slug>-copy, <slug>-copy-2, <slug>-copy-3 and so on.
+         */
+        post: operations["duplicateEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/status": {
         parameters: {
             query?: never;
@@ -228,9 +448,197 @@ export interface paths {
         put?: never;
         /**
          * Publish, schedule or unpublish an entry
-         * @description Bumps the entry version; does not take If-Match.
+         * @description Bumps the entry version; does not take If-Match. Publishing or scheduling: While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval for the scheduler, which checks it again and leaves a due entry scheduled without one.
          */
         post: operations["setEntryStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an entry's editor, reviewer and due date
+         * @description Replaces the whole assignment: a field left out or null is cleared. Needs permission to edit the entry, and each assignee must be a user who may edit it (422 otherwise). Setting, changing or clearing the reviewer of an entry with an open review round (in review, changes requested or approved) returns it to draft, drops the decision and records who did it on the review.
+         */
+        put: operations["assignEntry"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/assignees/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a user from an entry's editor and reviewer roles
+         * @description Returns the remaining assignment. 404 when the user is neither the entry's editor nor its reviewer. Needs permission to edit the entry. Removing the reviewer of an entry with an open review round returns it to draft, drops the decision and records who did it on the review.
+         */
+        delete: operations["unassignEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an entry for review
+         * @description Opens a review round on the entry, or on a published entry's working draft, replacing any earlier one. Needs permission to edit the entry. A given reviewer_id becomes the assignment's reviewer and must be a user who may edit the entry (422 on reviewer_id otherwise, and nothing changes).
+         */
+        post: operations["submitEntryForReview"];
+        /**
+         * Withdraw an entry from review
+         * @description Returns the entry to draft. Only the user who submitted the round, while they can still reach the entry, or a user with entries:edit_any may (403 otherwise). 409 when no round is open.
+         */
+        delete: operations["withdrawEntryReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an entry in review
+         * @description Approves the entry at expected_version and its terms at expected_terms_version, the values the reviewer read (version and terms_version on GET /entries/{id}); both must be current (409 otherwise). Needs a browser session cookie: a personal API token or an OAuth token gets 403, because an approval opens the public site while require_approval is on. The assigned reviewer may, or with none assigned any user with entries:edit_any, as long as they can still edit the entry; the user who submitted the round never may, nor anyone who saved the entry, its working draft or its terms since it last went live (403). 409 when no round is open or changes were requested. A later save to the entry or change to its terms reports the approval as approval_outdated until someone approves again. While require_approval is on, publishing needs a current approval.
+         */
+        post: operations["approveEntryReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/request-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request changes to an entry in review
+         * @description Sends the entry back to its submitter with a required note (422 without one). Who may is as for approve (403 otherwise); 409 when no round is open or changes were already requested.
+         */
+        post: operations["requestEntryChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an entry's review comment threads
+         * @description Threads oldest first, each with its newest 100 comments at most, oldest first, and comment_count for the whole thread. Needs access to the entry (403 otherwise). state is open or resolved as stored, except that an open thread reports text_changed when its block no longer contains the quote in the current draft, and outdated when the block is gone.
+         */
+        get: operations["listEntryReviewThreads"];
+        put?: never;
+        /**
+         * Open a review comment thread on an entry
+         * @description Anchors a thread to quoted text in one body block and adds its first comment. Needs permission to edit the entry (403 otherwise). A bad anchor (a missing field, a block_id over 200 characters, or offsets outside 0 <= start <= end <= 2147483647) or a body that is empty or over 5,000 characters is a 422 and stores nothing.
+         */
+        post: operations["createEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply in a review comment thread
+         * @description Adds a comment and returns the thread. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry; 422 on body as for opening a thread.
+         */
+        post: operations["replyToEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve a review comment thread
+         * @description Marks the thread resolved and records who resolved it. Needs permission to edit the entry (403 otherwise); 404 when the thread is not on the entry.
+         */
+        post: operations["resolveEntryReviewThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/review/threads/{threadId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen a resolved review comment thread
+         * @description Marks the thread open again. Errors are as for resolve.
+         */
+        post: operations["reopenEntryReviewThread"];
         delete?: never;
         options?: never;
         head?: never;
@@ -264,15 +672,84 @@ export interface paths {
         };
         /**
          * List media
-         * @description limit outside 1..100 is rejected with 400 rather than clamped.
+         * @description limit above 100 is clamped to 100. total and total_bytes count every file that matches the filters, not just this page.
          */
         get: operations["listMedia"];
         put?: never;
         /**
          * Upload a file
-         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF.
+         * @description Accepts JPEG, PNG, GIF, WebP, AVIF and PDF. The stored filename is a lowercase slug of the uploaded name with the extension of the detected type, e.g. Winter Soup (1).JPG becomes winter-soup-1.jpg.
          */
         post: operations["uploadMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List media folders
+         * @description Lists the folders directly under parent_id, ordered by name. limit above 100 is clamped to 100.
+         */
+        get: operations["listMediaFolders"];
+        put?: never;
+        /**
+         * Create a media folder
+         * @description Folder names are unique among siblings, ignoring case. parent_id null or omitted creates a top-level folder.
+         */
+        post: operations["createMediaFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/media/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a media folder with its breadcrumb */
+        get: operations["getMediaFolder"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an empty media folder
+         * @description Returns 409 while the folder holds files, pending uploads or subfolders.
+         */
+        delete: operations["deleteMediaFolder"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename or move a media folder
+         * @description parent_id null moves the folder to the top level; omitted keeps its parent. A folder cannot move into itself or its subfolders.
+         */
+        patch: operations["updateMediaFolder"];
+        trace?: never;
+    };
+    "/api/v1/admin/media/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move files into a folder
+         * @description Moves up to 100 files at once. folder_id null moves them to the library root. Every file must exist and be one the caller may manage, or nothing moves.
+         */
+        post: operations["moveMedia"];
         delete?: never;
         options?: never;
         head?: never;
@@ -313,6 +790,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/media/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries that use a file
+         * @description Entries that show the file as their cover, in their body or as their share image, in their live row or their saved draft, most recently changed first, at most 50. slot is the first of cover, body and share image that applies. Only entries the caller may open are listed; hidden counts the other entries that use the file.
+         */
+        get: operations["getMediaUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/media/{id}/translations/{lang}": {
         parameters: {
             query?: never;
@@ -344,7 +841,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read one file with its uploader's name */
+        get: operations["getMedia"];
         put?: never;
         post?: never;
         /** Delete media */
@@ -352,8 +850,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change default-language alt text or caption
-         * @description Updates the default-language text kept on the media row. At least one of alt or caption is required.
+         * Change default-language alt text, caption, folder or focal point
+         * @description Updates the default-language text kept on the media row, the file's folder, its focal point, or any of them. At least one of alt, caption, folder_id or focal_point is required.
          */
         patch: operations["updateMediaText"];
         trace?: never;
@@ -403,7 +901,31 @@ export interface paths {
         get?: never;
         /** Create or replace a whole nested menu */
         put: operations["putMenu"];
-        post?: never;
+        /**
+         * Create a whole nested menu
+         * @description Refuses with 409 when the location already has a menu in this language, so a create never replaces one.
+         */
+        post: operations["createMenu"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/menus/{location}/{lang}/copy-from/{source_lang}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a menu as a copy of the same location in another language
+         * @description Entry links point at the entry's translation in lang when one exists and keep the source entry otherwise.
+         */
+        post: operations["copyMenu"];
         delete?: never;
         options?: never;
         head?: never;
@@ -417,8 +939,213 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Top 100 not-found paths by hits */
+        /** Not-found paths by hits, filtered */
         get: operations["listNotFound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Not-found paths matching the list filters as CSV */
+        get: operations["exportNotFound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark every logged not-found path seen */
+        post: operations["markNotFoundSeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore up to 100 not-found paths */
+        post: operations["ignoreNotFoundPaths"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/not-found/{path}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore one not-found path */
+        post: operations["ignoreNotFound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home pipeline counts: drafts, overdue, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         */
+        get: operations["adminPipelineCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/me/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work waiting on the caller: overdue drafts, due this week and missing alt text
+         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
+         */
+        get: operations["adminMyAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sidebar counts: pages, posts, assigned to me and open comments
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. Callers without entries:edit_any count only their own entries, as the entry list shows them.
+         */
+        get: operations["adminShellCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Site name, address and enabled languages for the admin shell
+         * @description Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.
+         */
+        get: operations["adminSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Command palette search across entries, media and settings
+         * @description Matches q as a case-insensitive substring: entry title or slug, media filename, alt text or caption, and settings field labels and names. One language is searched, the default when lang is omitted. limit and offset page each group separately. A group the caller's role cannot open is an empty array: media needs media:upload, settings needs settings:manage, and entries follow the entry list's own-entries rule.
+         */
+        get: operations["adminShellSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the public site is in maintenance mode
+         * @description Readable by every role, unlike GET /settings.
+         */
+        get: operations["adminMaintenanceState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Redirect total and new not-found count for the admin tabs */
+        get: operations["redirectTabCounts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -438,6 +1165,66 @@ export interface paths {
         put?: never;
         /** Set a new password with a one-time reset token */
         post: operations["resetPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/password-reset/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a password reset link to the account with this address, if there is one
+         * @description Answers 202 whether or not the email has an account, and does the same work either way, so it cannot be used to find out who has one. A queued job looks the address up and mails a single-use link that expires in an hour. Limited per client IP and per email address.
+         */
+        post: operations["requestPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/password-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a candidate password against the password policy as the user types
+         * @description Reports every rule the password breaks. The breach lookup runs only when the policy enables it and the length is acceptable; when the breach service cannot be reached, breach_checked is false and the check does not fail. Nothing is stored.
+         */
+        post: operations["checkPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change my password; signs out my other sessions
+         * @description Needs a browser session cookie. Checks the current password with the same per-user limit as other reauthentication, then sets the new one, signs out every other session and removes the user's OAuth codes and tokens, personal API tokens, passkeys and any outstanding reset link. The calling session stays signed in.
+         */
+        put: operations["changePassword"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -496,6 +1283,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/redirects/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export redirects as CSV */
+        get: operations["exportRedirects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test which redirect a path gets */
+        post: operations["testRedirect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import redirects from CSV */
+        post: operations["importRedirects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/redirects/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create many redirects */
+        post: operations["bulkCreateRedirects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/redirects/{id}": {
         parameters: {
             query?: never;
@@ -521,13 +1376,182 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user */
+        /** The signed-in user's profile */
         get: operations["getSession"];
         put?: never;
         /** Sign in with email and password; sets the session cookie */
         post: operations["login"];
         /** Sign out; ends the session and clears the cookie */
         delete: operations["logout"];
+        options?: never;
+        head?: never;
+        /** Change the signed-in user's name, display name, time zone or theme; omitted fields stay as they are */
+        patch: operations["updateProfile"];
+        trace?: never;
+    };
+    "/api/v1/admin/session/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Make an uploaded JPEG, PNG, GIF, WebP or AVIF image the profile photo */
+        put: operations["setAvatar"];
+        post?: never;
+        /** Remove the profile photo; the media item stays in the library */
+        delete: operations["removeAvatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete the signed-in user's own account after checking the password (401 when wrong, rate limited like other reauthentication); refused for the last administrator. Needs the browser session cookie; API and OAuth tokens get 403 */
+        delete: operations["leaveSite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/email-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pending email change, expired or not */
+        get: operations["getEmailChange"];
+        put?: never;
+        /** Start an email change: mails a confirmation link to the new address and a notice to the old one; replaces any pending change. Needs the browser session cookie; API and OAuth tokens get 403 */
+        post: operations["requestEmailChange"];
+        /** Cancel the pending email change; its link stops working. Needs the browser session cookie */
+        delete: operations["cancelEmailChange"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/email-change/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a new confirmation link, which replaces the earlier one and restarts the expiry. Needs the browser session cookie */
+        post: operations["resendEmailChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/email-change/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm an email change with the token from the link; works signed out */
+        post: operations["confirmEmailChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Page cache clear status
+         * @description Reports when the site cache was last cleared manually from the admin and by whom, whether CDN purging is configured and turned on, and the latest deploy run. Requires settings:manage.
+         */
+        get: operations["getCacheStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear all cached public pages
+         * @description Publishes the site tag through the debounced deploy pipeline inside a transaction and records who pressed it. Requires settings:manage. Rate-limited to once a minute.
+         */
+        post: operations["clearCache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn CDN purging on or off
+         * @description Stores whether publishes purge the CDN. The CDN URL and credentials stay in CDN_PURGE_* and are never read or written here. Queues no deploy: the flag changes no page. Requires settings:manage.
+         */
+        put: operations["setCDNPurge"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cache/cdn/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the CDN purge connection
+         * @description Sends one purge request for a tag or URL no page carries, with the configured credentials, and reports ok or an error class. Never returns the token, the URL or the CDN's response. Requires settings:manage. Rate-limited to once a minute.
+         */
+        post: operations["testCDNConnection"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -544,9 +1568,346 @@ export interface paths {
         get: operations["getSettings"];
         /**
          * Replace site settings
-         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected.
+         * @description Replaces every setting; a language missing from languages loses its values. An unknown key is rejected. Send the updated_at from the last read to refuse the save with 409 when the settings changed since. Turning require_approval from true to false needs a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 and nothing is saved. Turning it on, omitting it or sending the stored value works with any credential that has settings:manage.
          */
         put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List languages
+         * @description Every language, inactive ones included, default first.
+         */
+        get: operations["listLanguages"];
+        put?: never;
+        /**
+         * Add a language
+         * @description A new language is never the default. Its URL prefix must be a lower-case language tag that no other language and no default-language page uses, trashed pages and unpublished draft slugs included, and not a fixed first segment such as api, tag or blog.
+         */
+        post: operations["createLanguage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/languages/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a language
+         * @description Changes the fields that are sent. The default language cannot be switched off, given a URL prefix or unset; setting is_default on another language moves the default there and gives the previous default its lower-cased code as URL prefix. Every change purges the public site.
+         */
+        patch: operations["updateLanguage"];
+        trace?: never;
+    };
+    "/api/v1/admin/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Translation groups with every language's state
+         * @description Lists translation groups that have an entry outside the trash, most recently edited first (working drafts included), each with every active language's state, so one request fills an overview page. Filters combine with AND. A type other than post or page, a missing that is not an active language or a source_changed that is not boolean is a 422.
+         */
+        get: operations["translationOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/translations/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Translation progress per language
+         * @description Counts entries outside the trash by translation_status for every language, default first. total is the number of translation groups; not_started is the groups the language has no entry in.
+         */
+        get: operations["translationSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List backups
+         * @description Backups newest first: kind (manual, scheduled or pre_restore), status, size and expires_at, the time the file is kept until. Needs backups:manage (administrators).
+         */
+        get: operations["listBackups"];
+        put?: never;
+        /**
+         * Back up now
+         * @description Queues a manual database backup and returns it with status queued. 409 when a backup is already queued or running, or when pg_dump cannot run on the API server. Needs backups:manage (administrators).
+         */
+        post: operations["createBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Backup status
+         * @description Last successful backup, next scheduled run (null when BACKUP_INTERVAL is off), retention, backup storage use, the last restore drill and any restore in progress. problem says why backups cannot run on this server, or is empty. Needs backups:manage (administrators).
+         */
+        get: operations["backupStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/drills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List restore drills and restores
+         * @description Drills and restores newest first; kind narrows the list. Needs backups:manage (administrators).
+         */
+        get: operations["listRestoreRuns"];
+        put?: never;
+        /**
+         * Run a restore drill now
+         * @description Queues a drill of backup_id, or of the newest downloadable backup when the body is empty. The drill restores the backup into a scratch database, compares every table's row count with the backup and checks that each live media file can be read; problems lists what did not match. Needs backups:manage (administrators).
+         */
+        post: operations["createRestoreDrill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/drills/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a restore drill or restore
+         * @description Poll this for drill and restore progress: stage, progress (0 to 100), status and result. Needs backups:manage (administrators).
+         */
+        get: operations["getRestoreRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a backup
+         * @description Poll this for backup progress. Needs backups:manage (administrators).
+         */
+        get: operations["getBackup"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a backup
+         * @description Deletes the backup and its file. 409 while the backup, or a drill or restore using it, is queued or running. Needs backups:manage (administrators).
+         */
+        delete: operations["deleteBackup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a backup
+         * @description The pg_dump custom-format file. 409 before the backup succeeded, 410 once its file expired or was deleted. Needs backups:manage (administrators).
+         */
+        get: operations["downloadBackup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/{id}/restore-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a restore
+         * @description Changes nothing. can_restore is false while problems is not empty: the backup did not finish or expired, its schema differs from the site's, pg_dump cannot run, another restore is queued or running, or another API server is running (its heartbeat is under 30 seconds old). impact counts what was created, edited and published after the backup, which the restore undoes. confirm_phrase is the text the restore request must carry. Needs backups:manage (administrators).
+         */
+        get: operations["previewRestore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/backups/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a backup over the site
+         * @description Queues a restore. confirm must equal the preview's confirm_phrase (422 otherwise), and the preview must show no problems (409 otherwise); force skips only the check for other running API servers, which the job repeats before it starts. The job turns on maintenance mode, stops writes (every API write answers 503 and the other job queues pause until the restore ends), signs everyone out, backs up the current site (kind pre_restore), restores the backup in one transaction, signs everyone out again and puts maintenance mode back as it was. Backups, drills and restores run one at a time across all servers. Backup history and the job queue are kept. Media files are not restored. Needs backups:manage (administrators) and a browser session: an API or OAuth token, or a session request that also sends an Authorization header, gets 403 before the body is read and no restore starts.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Integration directory with connection status
+         * @description Every provider the CMS can connect to, in display order, with its last known status: connected, attention or not_connected (no status stored). stale is true when a connected or attention status was never checked or was last checked more than 24 hours ago. status and category filter items; counts always cover every provider, so a filter that matches nothing returns an empty items array with the full counts. Status only: no credentials or tokens. Needs integrations:read (editors and administrators).
+         */
+        get: operations["integrationDirectory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export run history
+         * @description Export runs, newest first. Needs exports:manage (administrators).
+         */
+        get: operations["listExports"];
+        put?: never;
+        /**
+         * Start a content export
+         * @description Counts the matching entries per type and per language, records the run and queues the export job in one transaction. Trashed entries are never exported; drafts and private entries only with include_drafts. json writes JSON lines in the format `sill entries import` reads. wxr writes WordPress eXtended RSS 1.2: entry bodies as HTML, categories and tags as wp:term, authors as wp:author (no email addresses), SEO fields as Yoast post meta, and dates in the site time zone and GMT. include_media makes the file a zip of the entries (export.xml, or entries.jsonl and media.jsonl), the media files those entries use (covers, body images, share images) under media/, and manifest.json with each file's size and SHA-256; in WXR those media are attachment items. 422 when nothing matches. Needs exports:manage (administrators).
+         */
+        post: operations["startExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/exports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One export run with its status and progress */
+        get: operations["getExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/exports/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a finished export
+         * @description The export file as an attachment. 409 until the run has succeeded, 410 once it has expired. Needs exports:manage (administrators).
+         */
+        get: operations["downloadExport"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -561,11 +1922,74 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List categories and tags */
+        /**
+         * List categories and tags
+         * @description Ordered by taxonomy, language, position and name. total counts every term that matches the filters.
+         */
         get: operations["listTerms"];
         put?: never;
         /** Create a category or tag */
         post: operations["createTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the manual order of terms
+         * @description Each term's position becomes its index in term_ids. The terms must share one taxonomy and language. Unlisted terms keep their position and can tie with listed ones, so send every term of the list being ordered. The public site does not use the order.
+         */
+        post: operations["moveTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete several terms
+         * @description Deletes every listed term or, when an id is unknown, none. Each deleted term's archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
+         */
+        post: operations["bulkDeleteTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/bulk-translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create translations of several terms
+         * @description Creates a term in lang, in the same translation group, for each listed term whose group has no term in lang yet. Taxonomy, slug, name, description and SEO are copied. Each listed term's translation in lang, created or existing, gets its parent's translation in lang as parent when one exists and it has none yet. Returns only the created terms.
+         */
+        post: operations["bulkTranslateTerms"];
         delete?: never;
         options?: never;
         head?: never;
@@ -579,15 +2003,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Get a term */
+        get: operations["getTerm"];
         /**
          * Update a term
-         * @description Language and taxonomy cannot change while entries or child terms use the term.
+         * @description Language and taxonomy cannot change while entries or child terms use the term. When the archive address changes, a 301 redirect from the old address, and from each `page/N/` address the archive has, is recorded in the same transaction and returned as `redirect` (null when the address is unchanged or another redirect already owns the old address). Without `redirects:manage`, a redirect someone else owns at the new address fails the update with 422. A redirect pattern matching the new address fails it for every caller.
          */
         put: operations["updateTerm"];
         post?: never;
-        /** Delete a term */
+        /**
+         * Delete a term
+         * @description Deletes the term. Its archive address, its page/1/ alias and each page/N/ it had get a 301 redirect to the blog index of its language; redirects others manage at those addresses are kept, and a redirect that would close a loop is skipped.
+         */
         delete: operations["deleteTerm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/terms/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge a term into another
+         * @description Moves every entry from the term `id` to the kept term `into_id`, records 301 redirects from the merged term's archive address and each of its `page/N/` addresses to the kept term's, and deletes the merged term. Its translations join the kept term's translation group in each language the group has no term for yet; the rest keep their own group. Its child terms take its parent. Both terms must use the same taxonomy and language.
+         */
+        post: operations["mergeTerm"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -659,6 +2107,133 @@ export interface paths {
         delete: operations["revokeToken"];
         options?: never;
         head?: never;
+        /** Rename one of the caller's tokens */
+        patch: operations["renameToken"];
+        trace?: never;
+    };
+    "/api/v1/admin/tokens/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace one of the caller's tokens with a new secret
+         * @description Revokes the token and creates its replacement in one transaction. The replacement keeps the name, access and scopes and has a new id; a token with an expiry gets its original lifetime again from now. Scoped tokens are refused. A retry with the same Idempotency-Key gets 409 instead of a second rotation.
+         */
+        post: operations["rotateToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List invites, newest first, with the People and Invites tab counts */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite a person by email with a role and Can publish
+         * @description With send_email (the default) a mail job issues and emails the link. With send_email false the link is issued now and returned once as link.
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an invite so its link stops working */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email a new link with a new expiry; the previous link stops working */
+        post: operations["resendInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a new copyable link without emailing it; the previous link stops working */
+        post: operations["newInviteLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invite/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the invite a link's token belongs to */
+        post: operations["lookupInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invite/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create the invitee's account from an invite link */
+        post: operations["acceptInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -669,7 +2244,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List users */
+        /**
+         * List users
+         * @description Callers with users:manage get the user directory (DirectoryUser rows ordered by email). Everyone else gets a people search (Person rows ordered by name): active users only, q matches the name only, and status is ignored.
+         */
         get: operations["listUsers"];
         put?: never;
         /** Create a user */
@@ -694,7 +2272,11 @@ export interface paths {
         delete: operations["deleteUser"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a user's role, publishing permission or both in one save
+         * @description A role change signs the user out of the admin. can_publish only narrows a role: it cannot be turned on for a contributor or off for an administrator. Losing publishing moves the user's scheduled entries back to draft.
+         */
+        patch: operations["updateUser"];
         trace?: never;
     };
     "/api/v1/admin/users/{id}/role": {
@@ -707,6 +2289,80 @@ export interface paths {
         get?: never;
         /** Change a user's role */
         put: operations["setUserRole"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate a user
+         * @description Stops the user from signing in and ends every session, API token and OAuth grant they hold, in one transaction. Their entries and media stay; scheduled entries go back to draft. The last active administrator cannot be deactivated (422).
+         */
+        post: operations["deactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a deactivated user sign in again
+         * @description Revoked sessions and tokens stay revoked.
+         */
+        post: operations["reactivateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Email the user a password reset link */
+        post: operations["sendUserPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every user's tokens with their owners */
+        get: operations["listAllTokens"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -812,7 +2468,7 @@ export interface paths {
         put?: never;
         /**
          * Publish an entry's working draft
-         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Copies the working draft into the live entry, deletes the draft, keeps the replaced content as a revision, bumps the version and queues a deploy. A slug change records the same redirect as a published move. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms.
          */
         post: operations["publishEntryDraft"];
         delete?: never;
@@ -832,7 +2488,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule or reschedule an entry draft change
-         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft.
+         * @description Schedules the published entry's working draft to go live at publish_at (RFC 3339, in the future). Calling it again reschedules the same draft and accepts the entry's current version. Scheduling changes only admin metadata: the public site keeps serving the live entry until the scheduler applies the draft, when a deploy is queued. At apply time the scheduling user's capabilities are checked again; if the entry version changed, the user can no longer publish, or the change conflicts, the scheduler marks draft_needs_review instead of applying it. Needs the publish capability for the entry. 404 when the entry has no working draft. While the require_approval setting is on, 409 with code approval_required unless the entry's review is approved at its current version and terms. Scheduling keeps a current approval; the scheduler checks it again and marks the draft needs_review with reason "approval required" without one.
          */
         post: operations["scheduleEntryDraft"];
         /**
@@ -840,6 +2496,50 @@ export interface paths {
          * @description Cancels the working draft's scheduled publication and keeps the draft itself. Needs the publish capability for the entry. 404 when the entry has no working draft or the draft is not scheduled.
          */
         delete: operations["cancelEntryDraftSchedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/preview-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an entry's preview share links, newest first
+         * @description Needs entries:read and access to the entry. Tokens are not returned; they are shown only when a link is created.
+         */
+        get: operations["listPreviewLinks"];
+        put?: never;
+        /**
+         * Create a preview share link for an entry
+         * @description Needs the right to publish the entry (entries:publish_own on own entries, entries:publish_any otherwise), or to be its author and able to edit it, so a contributor may create a link for their own draft. The link shows the entry's working copy, unpublished draft included, to anyone who has it, until it expires or is turned off.
+         */
+        post: operations["createPreviewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/entries/{id}/preview-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Turn a preview share link off
+         * @description Needs entries:edit_own and access to the entry. The link stays listed with status revoked; turning it off again keeps the first revoked_at.
+         */
+        delete: operations["revokePreviewLink"];
         options?: never;
         head?: never;
         patch?: never;
@@ -874,6 +2574,63 @@ export interface paths {
         };
         /** Readiness probe */
         get: operations["readiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether single sign-on is configured, and the provider's name for the sign-in button */
+        get: operations["getOIDCProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start a single sign-on: sets the cms_oidc_binding cookie and redirects to the provider
+         * @description A browser navigation, not an API call. The sign-in state is single-use, bound to this browser through the cookie and valid for 10 minutes; the provider request carries S256 PKCE and a nonce.
+         */
+        get: operations["startOIDCSignIn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider's redirect back: verifies the sign-in and starts a session
+         * @description Redirects to the return target on success, to ADMIN_URL/login?sso=two_factor when two-step verification is pending, and to ADMIN_URL/login?sso=<reason> on failure. Reasons: expired, failed, cancelled, rate_limited, locked, email_unverified, domain_not_allowed, not_invited, not_linked, two_factor_setup_required, account_unavailable.
+         */
+        get: operations["finishOIDCSignIn"];
         put?: never;
         post?: never;
         delete?: never;
@@ -966,6 +2723,78 @@ export interface paths {
         post?: never;
         /** Sign out one session of the signed-in user */
         delete: operations["deleteSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's notifications
+         * @description Newest first. unread_count is the user's total of unread notifications, whatever the page; the shell bell can read it with limit=1.
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mark the signed-in user's notifications read
+         * @description Send ids (at most 100) or all: true. Ids of notifications that belong to someone else are ignored. Answers the unread count left.
+         */
+        patch: operations["markNotificationsRead"];
+        trace?: never;
+    };
+    "/api/v1/admin/me/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's notification preferences
+         * @description A user who has saved none gets email on, every event on and no quiet hours.
+         */
+        get: operations["getMyNotificationPreferences"];
+        /**
+         * Replace the signed-in user's notification preferences
+         * @description Replaces every preference: an omitted field gets its default, and an event left out of events stays on. Email held by quiet hours goes out when they end; queued email is dropped once email_enabled is false.
+         */
+        put: operations["putMyNotificationPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the signed-in user's admin preferences
+         * @description A user who has saved none gets an empty admin_locale and an empty home_sections list.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Replace the signed-in user's admin preferences
+         * @description Replaces every preference; an omitted field is reset. An unknown key is rejected.
+         */
+        put: operations["putMyPreferences"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1128,6 +2957,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/security/oidc-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the single sign-on provider and policy */
+        get: operations["getOIDCPolicy"];
+        /** Replace the single sign-on policy */
+        put: operations["putOIDCPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/security/two-factor-policy": {
         parameters: {
             query?: never;
@@ -1153,7 +3000,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read password policy */
+        /**
+         * Read password policy; users without settings.manage get a summary
+         * @description Administrators (settings.manage) get the full policy. Every other signed-in user gets PasswordPolicySummary, so a password form can say what will be accepted.
+         */
         get: operations["getPasswordPolicy"];
         /** Replace password policy */
         put: operations["putPasswordPolicy"];
@@ -1168,6 +3018,276 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SetupChecklist: {
+            items: {
+                /** @enum {string} */
+                key: "site_address" | "languages" | "two_step" | "invite" | "analytics" | "first_post";
+                done: boolean;
+                /** @description Admin path of the screen that does the step, such as /entries, or null while no admin screen does it yet. */
+                link: string | null;
+            }[];
+            complete: boolean;
+            dismissed: boolean;
+        };
+        HealthCheck: {
+            /** @enum {string} */
+            key: "database" | "cache" | "jobs" | "sitemap";
+            /** @enum {string} */
+            status: "ok" | "warning" | "problem";
+            message: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        HealthReport: {
+            checks: components["schemas"]["HealthCheck"][];
+        };
+        SitemapStatus: {
+            /** Format: uri */
+            url: string;
+            page_count: number;
+            /**
+             * Format: date-time
+             * @description When the last successful deploy finished; null in server mode or before the first one.
+             */
+            last_built_at: string | null;
+        };
+        PeriodCount: {
+            current: number;
+            previous: number;
+        };
+        PublishingSummary: {
+            days: number;
+            total: components["schemas"]["PeriodCount"];
+            languages: {
+                lang: string;
+                current: number;
+                previous: number;
+            }[];
+        };
+        AdminLanguage: {
+            code: string;
+            /** @description Display name */
+            name: string;
+            /** @description Empty for the default language */
+            url_prefix: string;
+            is_default: boolean;
+            active: boolean;
+            /** @enum {string} */
+            direction: "ltr" | "rtl";
+        };
+        LanguageInput: {
+            /** @description Language tag such as de or pt-BR */
+            code: string;
+            name: string;
+            /** @description Defaults to the lower-cased code */
+            url_prefix?: string;
+            /**
+             * @default ltr
+             * @enum {string}
+             */
+            direction: "ltr" | "rtl";
+            /** @default true */
+            active: boolean;
+        };
+        LanguageUpdate: {
+            name?: string;
+            url_prefix?: string;
+            /** @enum {string} */
+            direction?: "ltr" | "rtl";
+            active?: boolean;
+            /** @description Only true is accepted on a language that is not the default */
+            is_default?: boolean;
+        };
+        Integration: {
+            provider: string;
+            name: string;
+            /** @enum {string} */
+            category: "analytics" | "messaging" | "translation";
+            description: string;
+            /** @enum {string} */
+            status: "connected" | "attention" | "not_connected";
+            /** @description One line on the connection's state; empty when not connected */
+            summary: string;
+            /** Format: date-time */
+            last_checked_at: string | null;
+            stale: boolean;
+        };
+        ExportInput: {
+            /** @enum {string} */
+            format: "json" | "wxr";
+            /** @description Empty means every type */
+            types?: ("post" | "page")[];
+            /** @description Language codes; empty means every language */
+            langs?: string[];
+            include_drafts?: boolean;
+            /** @description Make the file a zip that also holds the media files the exported entries use and a manifest of their SHA-256 digests */
+            include_media?: boolean;
+        };
+        ExportRun: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            format: "json" | "wxr";
+            filters: {
+                /** @description Empty means every type */
+                types: ("post" | "page")[];
+                /** @description Language codes; empty means every language */
+                langs: string[];
+                include_drafts: boolean;
+                include_media: boolean;
+            };
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** @description Matching entries when the run was created */
+            total: number;
+            /** @description Matching entries per type and per language when the run was created */
+            counts: {
+                types: {
+                    [key: string]: number;
+                };
+                languages: {
+                    [key: string]: number;
+                };
+            };
+            /** @description Entries written so far */
+            progress: number;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description Why the last attempt failed; empty when none did */
+            error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** @description Succeeded and not yet expired */
+            downloadable: boolean;
+        };
+        Backup: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "manual" | "scheduled" | "pre_restore";
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed";
+            progress: number;
+            /** Format: int64 */
+            size_bytes: number;
+            /**
+             * Format: int64
+             * @description Newest applied migration when the backup was taken
+             */
+            schema_version: number;
+            /** @description Why a failed backup failed, such as backup storage is full */
+            error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /**
+             * Format: date-time
+             * @description The file is kept until then
+             */
+            expires_at: string | null;
+            downloadable: boolean;
+        };
+        RestoreRun: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "drill" | "restore";
+            /** Format: uuid */
+            backup_id: string | null;
+            /** Format: uuid */
+            pre_restore_backup_id: string | null;
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** @enum {string} */
+            result: "" | "passed" | "problems" | "failed";
+            stage: string;
+            progress: number;
+            tables_checked: number;
+            files_checked: number;
+            problems: components["schemas"]["RestoreProblem"][];
+            error: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        RestoreProblem: {
+            /** @enum {string} */
+            kind: "table" | "schema" | "file";
+            subject: string;
+            detail: string;
+        };
+        BackupStatus: {
+            problem: string;
+            last_backup: components["schemas"]["Backup"] | null;
+            /** Format: date-time */
+            next_run_at: string | null;
+            /** Format: int64 */
+            interval_seconds: number;
+            retention_days: number;
+            storage: {
+                /** Format: int64 */
+                used_bytes: number;
+                files: number;
+                /** Format: int64 */
+                free_bytes: number | null;
+            };
+            last_drill: components["schemas"]["RestoreRun"] | null;
+            restore: components["schemas"]["RestoreRun"] | null;
+        };
+        RestorePreview: {
+            backup: components["schemas"]["Backup"];
+            can_restore: boolean;
+            problems: string[];
+            confirm_phrase: string;
+            impact: {
+                /** Format: date-time */
+                since: string;
+                entries_created: number;
+                entries_updated: number;
+                entries_published: number;
+                media_uploaded: number;
+            };
+            last_drill: components["schemas"]["RestoreRun"] | null;
+            steps: string[];
+        };
+        IntegrationDirectory: {
+            items: components["schemas"]["Integration"][];
+            /** @description Providers per status, before filtering */
+            counts: {
+                connected: number;
+                attention: number;
+                not_connected: number;
+                total: number;
+            };
+        };
+        LanguageProgress: {
+            lang: string;
+            total: number;
+            not_started: number;
+            in_progress: number;
+            needs_review: number;
+            done: number;
+            /** @description Entries whose source changed since they were last saved */
+            source_changed: number;
+        };
         Language: {
             code: string;
             url_prefix: string;
@@ -1206,6 +3326,16 @@ export interface components {
             published_at?: string;
             /** Format: date-time */
             publish_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry went into the trash. Absent outside the trash.
+             */
+            trashed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the entry is deleted for good: trashed_at plus 30 days. Absent outside the trash.
+             */
+            purge_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -1224,7 +3354,7 @@ export interface components {
              * @enum {string}
              */
             translation_status: "in_progress" | "needs_review" | "done";
-            /** @description True when the default-language source entry's title, body or SEO changed and this language version has not since been explicitly marked done. */
+            /** @description True when the default-language source entry's title, body, SEO, excerpt or cover changed and this language version has not since been explicitly marked done. */
             source_changed: boolean;
             /**
              * Format: date-time
@@ -1233,8 +3363,109 @@ export interface components {
             draft_publish_at?: string;
             /** @description Admin reads only, present when true: the scheduled draft cannot be applied until it is rescheduled. */
             draft_needs_review?: boolean;
+            /** @description Admin reads only, present when not zero: how many importedHtml blocks the body holds. The public site never shows them, so each one waits for an editor to rewrite it. */
+            imported_html_count?: number;
+            /**
+             * @description Admin lists filtered by publish_from and publish_to only: new for a scheduled entry, change for a live entry whose working draft is scheduled.
+             * @enum {string}
+             */
+            scheduled_kind?: "new" | "change";
             /** @description Admin reads only, present with draft_needs_review when the reason is known: a version conflict, lost publish capability or a change that conflicts with existing content. */
             draft_needs_review_reason?: string;
+            /**
+             * Format: uuid
+             * @description The media item used as the cover image; absent when the entry has none.
+             */
+            cover_media_id?: string;
+            /** @description Short summary for lists and previews; empty when not set. */
+            excerpt: string;
+            /** @description Admin reads only, present when the entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
+            /** @description Admin reads only, present when the entry has an author. */
+            author?: {
+                /** Format: uuid */
+                id: string;
+                /** @description The author's display name, or their name when they have not set one. */
+                name: string;
+                /** @description Site path of the author's profile photo; absent when they have none. */
+                avatar_url?: string;
+            };
+            /**
+             * Format: uuid
+             * @description Admin list reads only, present when the entry has an assigned editor.
+             */
+            editor_id?: string;
+            /** @description Admin list reads only, the assigned editor's display name. */
+            editor_name?: string;
+            /**
+             * Format: uuid
+             * @description Admin list reads and the admin entry detail, present when the entry has an assigned reviewer.
+             */
+            reviewer_id?: string;
+            /** @description Admin list reads and the admin entry detail, the assigned reviewer's display name. */
+            reviewer_name?: string;
+            /**
+             * Format: date-time
+             * @description Admin list reads only, present when the entry's assignment has a due date.
+             */
+            due_at?: string;
+            /**
+             * @description Admin reads only. approval_outdated is an approval of an earlier version of the entry. Public routes never return it.
+             * @enum {string}
+             */
+            review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            /** @description Admin reads only, present when the review round has a note: the submitter's note, or the reviewer's when changes were requested. */
+            review_note?: string;
+            /** @description Admin reads of one entry only (GET /entries/{id} and the entry a create or save returns): counts changes to the entry's terms. A reviewer sends it to approve as expected_terms_version. */
+            terms_version?: number;
+            /**
+             * Format: uuid
+             * @description Admin entry detail only, present while a review round is open: the user who sent the entry for review.
+             */
+            review_submitted_by?: string;
+            /** @description Admin entry detail only: whether the signed-in user may approve the entry now. It follows the check POST /api/v1/admin/entries/{id}/review/approve runs, so it is false for a user who edited the entry since it last went live, and false for an API or OAuth token because approve needs a browser session, even though that token may still request changes; approving also needs expected_version and expected_terms_version to match the entry. */
+            can_decide_review?: boolean;
+            /** @description Admin entry detail only: whether the signed-in user may withdraw the open review round now. It follows the check DELETE /api/v1/admin/entries/{id}/review runs. */
+            can_withdraw_review?: boolean;
+            /** @description Admin entry list only, the entry's tags by name; absent when it has none. */
+            tags?: components["schemas"]["TermSummary"][];
+            /** @description Admin entry list and detail only, the note left on the latest save; absent when that save had none. */
+            revision_note?: string;
+            /** @description Admin entry list and detail only, who last changed the entry; absent for entries nobody has changed since this was recorded. */
+            updated_by?: {
+                /**
+                 * Format: uuid
+                 * @description null once the user is deleted
+                 */
+                id: string | null;
+                /** @description The user's display name, or their name when they have not set one. */
+                name: string;
+                /** @description The API token or OAuth app the change was made with; absent for a change made in the admin. */
+                agent?: string;
+                /** @description Site path of the user's profile photo; absent when they have none. */
+                avatar_url?: string;
+            };
+            /** @description Admin entry detail only, who created the entry; absent when unknown. */
+            created_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last made the entry's content live; absent when unknown or never published. */
+            published_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the entry; present while its status is scheduled. */
+            scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who last saved the working draft; present with draft_updated_at. */
+            draft_updated_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, who scheduled the working draft; present with draft_publish_at. */
+            draft_scheduled_by?: components["schemas"]["EntryActor"];
+            /** @description Admin entry detail only, how many revisions the entry keeps. */
+            revision_count?: number;
         };
         EntryInput: {
             /** @enum {string} */
@@ -1253,9 +3484,178 @@ export interface components {
              * @enum {string}
              */
             translation_status?: "in_progress" | "needs_review" | "done";
+            /**
+             * Format: uuid
+             * @description A live uploaded image to use as the cover. Omitted keeps the current cover; null removes it. Like the other content fields, a change to a published entry goes to its working draft.
+             */
+            cover_media_id?: string | null;
+            /** @description Omitted keeps the current excerpt; an empty string clears it. */
+            excerpt?: string;
+            /**
+             * Format: uuid
+             * @description Assigns the entry to this user. Omitted keeps the current author (the creator, on create). Naming anyone other than the current author needs entries:edit_any, otherwise the request is refused with 403. Takes effect at once, also on a published entry.
+             */
+            author_id?: string;
+            /** @description What this save changed, shown on the entry list. A save without it clears the previous note; an autosave keeps it. */
+            revision_note?: string;
+        };
+        Assignment: {
+            /** Format: uuid */
+            entry_id: string;
+            /** Format: uuid */
+            editor_id: string | null;
+            editor_name: string | null;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: date-time */
+            due_at: string | null;
+            /**
+             * Format: uuid
+             * @description The user who last set the assignment
+             */
+            assigned_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        Review: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @enum {string} */
+            review_state: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+            review_note: string;
+            /** Format: uuid */
+            reviewer_id: string | null;
+            reviewer_name: string | null;
+            /** Format: uuid */
+            submitted_by: string | null;
+            /** Format: date-time */
+            submitted_at: string | null;
+            /**
+             * Format: uuid
+             * @description Who last approved or requested changes
+             */
+            decided_by: string | null;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** @description The entry version the approval covers */
+            approved_version: number | null;
+            /**
+             * Format: uuid
+             * @description Who ended the last round: withdrew it, removed the reviewer or published the entry
+             */
+            reset_by: string | null;
+            /** Format: date-time */
+            reset_at: string | null;
+            /**
+             * Format: uuid
+             * @description The administrator who last published the entry without a current approval; cleared when the entry is sent for review
+             */
+            overridden_by: string | null;
+            /** Format: date-time */
+            overridden_at: string | null;
+            /** @description The entry's current version */
+            version: number;
+            /** @description Counts changes to the entry's terms; approve expects it as expected_terms_version */
+            terms_version: number;
+        };
+        ThreadAnchor: {
+            /** @description The _key of a body block */
+            block_id: string;
+            quote: string;
+            /** @description Offset of the quote in the block's text, as the editor counts it */
+            start: number;
+            /** @description Not less than start */
+            end: number;
+        };
+        ReviewThreadInput: {
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @description Plain text */
+            body: string;
+        };
+        ReviewComment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            author_id: string | null;
+            author_name: string | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ReviewThread: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            anchor: components["schemas"]["ThreadAnchor"];
+            /** @enum {string} */
+            state: "open" | "resolved" | "text_changed" | "outdated";
+            /** Format: uuid */
+            created_by: string | null;
+            created_by_name: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            resolved_by: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** @description All the thread's comments, including any that comments leaves out */
+            comment_count: number;
+            /** @description The thread's newest 100 comments at most, oldest first */
+            comments: components["schemas"]["ReviewComment"][];
+        };
+        ReviewInput: {
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            note?: string;
+        };
+        AssignmentInput: {
+            /** Format: uuid */
+            editor_id?: string | null;
+            /** Format: uuid */
+            reviewer_id?: string | null;
+            /** Format: date-time */
+            due_at?: string | null;
+        };
+        TranslationAlignment: {
+            /**
+             * Format: uuid
+             * @description The default-language entry in the translation group.
+             */
+            source_entry_id: string;
+            /** @description The source entry's version now. */
+            source_version: number;
+            /** @description The source's text blocks. */
+            paragraphs_total: number;
+            /** @description Source text blocks whose block at the same position in the translation is a text block with text that is not empty and not a copy of the source's. */
+            paragraphs_translated: number;
+            /** @description The source version the translation was last brought up to date with; null when none was recorded. */
+            recorded_source_version: number | null;
+            /** @description The source title differs from the recorded one; false when none was recorded. */
+            title_changed: boolean;
+            /** @description The source SEO fields differ from the recorded ones; false when none was recorded. */
+            seo_changed: boolean;
+            /** @description The source excerpt differs from the recorded one; false when none was recorded. */
+            excerpt_changed: boolean;
+            /** @description The source cover differs from the recorded one; false when none was recorded. */
+            cover_changed: boolean;
+            /** @description Places where the source body differs from the recorded one; null when none was recorded. */
+            changed_blocks: {
+                /** @enum {string} */
+                change: "changed" | "added" | "removed";
+                /** @description Position in the current source body; absent for removed. */
+                index?: number;
+                /** @description Position in the recorded source body; absent for added. */
+                recorded_index?: number;
+            }[] | null;
         };
         TranslationProgress: {
             lang: string;
+            /** @description The language's display name. */
+            name: string;
             /** @description True when an entry exists in this language, including one the caller cannot access. */
             entry_exists: boolean;
             /**
@@ -1263,6 +3663,35 @@ export interface components {
              * @description Present when an entry exists in this language and the caller may access it.
              */
             entry_id?: string;
+            /** @description Present with entry_id; a published entry's working draft title when it has one. */
+            title?: string;
+            /**
+             * @description The entry's publication status; present with entry_id.
+             * @enum {string}
+             */
+            status?: "draft" | "scheduled" | "published" | "private" | "trash";
+            /**
+             * Format: date-time
+             * @description Present with entry_id; the later of the entry's and its working draft's update time.
+             */
+            updated_at?: string;
+            /** @description Present with entry_id: the user who last edited the working draft, else who made the latest recorded content change, else the author. */
+            translator?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /**
+             * Format: date-time
+             * @description Present when source_changed: when the latest source change that flagged this entry was made. Absent for a translation flagged before the server recorded flagging changes, until the source changes again.
+             */
+            source_changed_at?: string;
+            /** @description Present when source_changed: the user who made that source change; absent when it had no user, or when source_changed_at is absent. */
+            source_changed_by?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
             /**
              * @description Present for languages without an entry and entries the caller may access; omitted for an inaccessible entry.
              * @enum {string}
@@ -1270,6 +3699,17 @@ export interface components {
             translation_status?: "not_started" | "in_progress" | "needs_review" | "done";
             /** @description Present with translation_status; omitted for an inaccessible entry. */
             source_changed?: boolean;
+        };
+        TranslationGroupOverview: {
+            /** Format: uuid */
+            translation_group: string;
+            /**
+             * @description The default-language entry's type, or the oldest entry's when the group has none.
+             * @enum {string}
+             */
+            type: "post" | "page";
+            /** @description Every active language, default first. */
+            languages: components["schemas"]["TranslationProgress"][];
         };
         Translation: {
             lang: string;
@@ -1290,6 +3730,22 @@ export interface components {
             author_id?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Display name, or name, of the user whose save replaced this version; empty when unknown. */
+            author_name: string;
+            /** @description The note left on the save that replaced this version; empty when it had none. */
+            note: string;
+            /**
+             * @description agent when that save used an API token or OAuth app.
+             * @enum {string}
+             */
+            actor_type: "person" | "agent";
+        };
+        /** @description A user who changed an entry. */
+        EntryActor: {
+            /** Format: uuid */
+            id: string | null;
+            /** @description The user's display name, or their name when they have not set one. */
+            name: string;
         };
         TermSummary: {
             /** Format: uuid */
@@ -1303,6 +3759,8 @@ export interface components {
         TermSeo: {
             title?: string;
             description?: string;
+            /** @description Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap */
+            robots?: string;
         };
         Term: {
             /** Format: uuid */
@@ -1323,9 +3781,33 @@ export interface components {
             updated_at: string;
             seo: components["schemas"]["TermSeo"];
         };
+        TermDetail: components["schemas"]["Term"] & {
+            search_appearance: components["schemas"]["TermSearchAppearance"];
+        };
+        /** @description Which search fields the term sets itself; a title or description it leaves blank uses the archive templates */
+        TermSearchAppearance: {
+            own_title: boolean;
+            own_description: boolean;
+            /** @description The term's own seo.robots contains noindex; the taxonomy default is not included */
+            noindex: boolean;
+        };
         CountedTerm: components["schemas"]["Term"] & {
             /** Format: int64 */
             count: number;
+        };
+        AdminTerm: components["schemas"]["Term"] & {
+            position: number;
+            /**
+             * Format: int64
+             * @description Entries in the term's language that are not in the trash
+             */
+            entry_count: number;
+            /** @description Languages of the term's translation group, its own included */
+            languages: string[];
+            search_appearance: components["schemas"]["TermSearchAppearance"];
+        };
+        TermIDsInput: {
+            term_ids: string[];
         };
         TermInput: {
             /** @enum {string} */
@@ -1340,7 +3822,17 @@ export interface components {
             parent_id?: string;
             seo?: components["schemas"]["TermSeo"];
         };
-        /** @description Exactly one of entry_id or url is set */
+        TermRedirect: {
+            source_path: string;
+            target: string;
+        };
+        TermMergeResult: {
+            term: components["schemas"]["Term"];
+            /** Format: int64 */
+            entries_moved: number;
+            redirect: components["schemas"]["TermRedirect"] | null;
+        };
+        /** @description An entry item sets entry_id (none once the entry is deleted), a url item sets url, a heading sets neither */
         MenuItem: {
             /** Format: uuid */
             id?: string;
@@ -1348,12 +3840,25 @@ export interface components {
             parent_id?: string;
             position: number;
             label: string;
+            /**
+             * @description Optional on input: inferred from entry_id or url, and heading when neither is set
+             * @enum {string}
+             */
+            kind?: "entry" | "url" | "heading";
             /** Format: uuid */
             entry_id?: string;
             url?: string;
             new_tab: boolean;
-            /** @description Resolved link; set on read */
+            /** @description Resolved link; set when a single menu is read, saved or copied, not in the menu list */
             href?: string;
+            /** @description The linked entry; set when a single menu is read, saved or copied, not in the menu list */
+            entry?: {
+                title: string;
+                status: string;
+                lang: string;
+            };
+            /** @description An entry item whose entry was deleted; set when a single menu is read, saved or copied, not in the menu list */
+            entry_deleted?: boolean;
             children: components["schemas"]["MenuItem"][];
         };
         /** @description id and timestamps are absent for an unknown public menu */
@@ -1363,6 +3868,8 @@ export interface components {
             location: string;
             lang: string;
             name: string;
+            /** @description Help text for the location */
+            description?: string;
             items: components["schemas"]["MenuItem"][];
             /** Format: date-time */
             created_at?: string;
@@ -1372,6 +3879,7 @@ export interface components {
         /** @description At most 3 levels and 200 items */
         MenuInput: {
             name: string;
+            description?: string;
             items: components["schemas"]["MenuItem"][];
         };
         Redirect: {
@@ -1381,10 +3889,95 @@ export interface components {
             target: string;
             /** @enum {integer} */
             status: 301 | 302 | 307 | 410 | 451;
+            /** @enum {string} */
+            match_kind: "exact" | "pattern";
+            /** @description A pattern's :name parameters in source order, then splat for a final /* */
+            params: string[];
+            /**
+             * Format: uuid
+             * @description Set when an entry's URL change created the redirect and no editor has changed it since
+             */
+            entry_id: string | null;
+            /** Format: uuid */
+            created_by: string | null;
+            created_by_name: string | null;
+            /**
+             * Format: int64
+             * @description Times the front door served it in the last 30 days
+             */
+            hits_30d: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        RedirectSaved: {
+            data: components["schemas"]["Redirect"];
+            check: components["schemas"]["RedirectTestResult"];
+        };
+        RedirectTotals: {
+            /**
+             * Format: int64
+             * @description Redirects matching the filter
+             */
+            total: number;
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            exact: number;
+            /** Format: int64 */
+            pattern: number;
+        };
+        RedirectTestInput: {
+            path: string;
+            rule?: components["schemas"]["RedirectInput"];
+            /**
+             * Format: uuid
+             * @description The redirect rule replaces; omit to test rule as a new redirect
+             */
+            rule_id?: string | null;
+        };
+        RedirectHop: {
+            path: string;
+            rule: components["schemas"]["Redirect"];
+            target: string;
+        };
+        RedirectTargetEntry: {
+            /** Format: uuid */
+            id: string;
+            type: string;
+            lang: string;
+            slug: string;
+            status: string;
+            published: boolean;
+        };
+        RedirectTestResult: {
+            path: string;
+            /** @description The rule that wins for path */
+            rule: components["schemas"]["Redirect"] | null;
+            /** @description The winning rule's target with path's parameters filled in */
+            target?: string;
+            chain: components["schemas"]["RedirectHop"][];
+            loop: boolean;
+            /** @description Site path the chain ends on; empty when it ends off the site, on 410 or 451, or in a loop */
+            destination: string;
+            target_entry: components["schemas"]["RedirectTargetEntry"] | null;
+        };
+        RedirectRowResult: {
+            row: number;
+            source_path: string;
+            target: string;
+            status: number;
+            /** @enum {string} */
+            result: "ready" | "created" | "exists" | "invalid";
+            error?: string;
+            field?: string;
+            /** Format: uuid */
+            id?: string;
+        };
+        RedirectBulkInput: {
+            redirects: components["schemas"]["RedirectInput"][];
+            dry_run?: boolean;
         };
         RedirectInput: {
             source_path: string;
@@ -1402,15 +3995,60 @@ export interface components {
             /** Format: date-time */
             last_seen: string;
             suggested_targets: string[];
+            /** @description The suggested targets in the same order, each with the reason it was picked */
+            suggestions: components["schemas"]["SuggestedTarget"][];
         };
         NotFound: {
             path: string;
             /** Format: int64 */
             hits: number;
+            /**
+             * Format: int64
+             * @description Hits in the last 30 UTC days
+             */
+            hits_30d: number;
             /** Format: date-time */
             first_seen: string;
             /** Format: date-time */
             last_seen: string;
+            /** @description Latest http(s) referrer without query or fragment; empty when none was sent */
+            referrer: string;
+            /** @description True while only crawlers have requested the path */
+            bot: boolean;
+            /** Format: date-time */
+            ignored_at: string | null;
+            /**
+             * Format: date-time
+             * @description Null while the path is new
+             */
+            seen_at: string | null;
+        };
+        RedirectTabCounts: {
+            /** Format: int64 */
+            redirects: number;
+            /**
+             * Format: int64
+             * @description Unseen not-found paths that are neither ignored nor crawler-only
+             */
+            not_found_new: number;
+        };
+        SuggestedTarget: {
+            target: string;
+            /** @enum {string} */
+            reason: "close_match" | "similar_words";
+        };
+        MediaUse: {
+            /** Format: uuid */
+            entry_id: string;
+            title: string;
+            type: string;
+            lang: string;
+            /** @enum {string} */
+            status: "draft" | "scheduled" | "published" | "private" | "trash";
+            /** @enum {string} */
+            slot: "cover" | "body" | "share image";
+            /** Format: date-time */
+            updated_at: string;
         };
         Media: {
             /** Format: uuid */
@@ -1429,6 +4067,40 @@ export interface components {
             created_at: string;
             url: string;
             caption: string;
+            /** Format: uuid */
+            folder_id: string | null;
+            /** @description Across, from 0 at the left to 1 at the right, of the point kept in view when the image is cropped. Null with focal_y means the centre. */
+            focal_x: number | null;
+            /** @description Down, from 0 at the top to 1 at the bottom. Null with focal_x means the centre. */
+            focal_y: number | null;
+        };
+        MediaDetail: components["schemas"]["Media"] & {
+            /** @description The uploader's display name, or account name when none is set. Null when the uploader was deleted. */
+            uploaded_by_name: string | null;
+        };
+        /** @description file_count and folder_count cover direct children only; file_count counts live files. */
+        MediaFolder: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            parent_id: string | null;
+            /** Format: int64 */
+            file_count: number;
+            /** Format: int64 */
+            folder_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MediaFolderDetail: components["schemas"]["MediaFolder"] & {
+            /** @description The path from the library root, this folder last. */
+            breadcrumb: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         MediaText: {
             lang: string;
@@ -1451,18 +4123,55 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
             id: number;
-            status: string;
-            detail: string;
+            /**
+             * @description unknown marks runs recorded before kinds were.
+             * @enum {string}
+             */
+            kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
-            finished_at?: string;
+            finished_at: string | null;
+            /** Format: int64 */
+            duration_ms: number | null;
+            /** @description Pages the static build wrote; null while running, after a failed build, or when no static build ran. */
+            pages_total: number | null;
+            /** @description Pages the static build finished, also on failure; null when no static build ran. */
+            pages_done: number | null;
+            /** @description The page path the failed build was rendering, or empty. */
+            failed_page: string;
+            /** @description Empty unless the run failed. */
+            failure_reason: string;
+        };
+        DeployLiveState: {
+            live: components["schemas"]["Deploy"] | null;
+            latest_failed: components["schemas"]["Deploy"] | null;
         };
         /** @enum {string} */
         Role: "contributor" | "author" | "editor" | "administrator";
+        DirectoryUser: components["schemas"]["User"] & {
+            /** @description Whether the user can publish now: their role allows it and publishing was not withdrawn */
+            can_publish: boolean;
+            /** Format: date-time */
+            deactivated_at: string | null;
+            /**
+             * Format: date-time
+             * @description Latest admin session activity or successful sign-in
+             */
+            last_active_at: string | null;
+        };
+        Person: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            role: components["schemas"]["Role"];
+        };
         User: {
             /** Format: uuid */
             id: string;
@@ -1475,22 +4184,245 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        Profile: components["schemas"]["User"] & {
+            display_name: string;
+            /** @description IANA time zone; empty means the browser's */
+            time_zone: string;
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** Format: uuid */
+            avatar_media_id: string | null;
+            avatar_url: string | null;
+            /** @description The identity provider that owns the email address, which is then read-only; null when the CMS manages it */
+            email_managed_by: string | null;
+            /** @description True when the password policy's change_every_days is set and the user's password is older than that. A reminder only; sign-in never depends on it. Always false for a user without a password. */
+            password_change_due: boolean;
+            /** @description Whole days since the password was set; null unless password_change_due is true */
+            password_age_days: number | null;
+        };
+        ProfileInput: {
+            name?: string;
+            display_name?: string;
+            time_zone?: string;
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+        };
+        EmailChange: {
+            /** Format: email */
+            new_email: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        PreviewLink: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            entry_id: string;
+            /** Format: uuid */
+            created_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            open_count: number;
+            /** Format: date-time */
+            last_opened_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+        };
+        CreatedPreviewLink: components["schemas"]["PreviewLink"] & {
+            /** @description Plaintext pv_ token, shown only once */
+            token: string;
+            /**
+             * Format: uri
+             * @description The preview page on the public site
+             */
+            url: string;
+        };
         Token: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             user_id: string;
             name: string;
+            /** @description The token's scheme prefix, such as cms_ */
+            token_prefix: string;
+            /** @description Last four characters of the token; empty for tokens created before they were recorded */
+            token_last4: string;
+            access: components["schemas"]["TokenAccess"];
+            /** @description Capabilities the token is limited to; null for every capability of the owner's role */
+            scopes: string[] | null;
             /** Format: date-time */
             last_used_at?: string;
             /** Format: date-time */
             expires_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** @description True while the token expires within seven days */
+            expires_soon: boolean;
+        };
+        /**
+         * @description read allows only GET and HEAD requests and read-only MCP tools. Defaults to read_write
+         * @enum {string}
+         */
+        TokenAccess: "read" | "read_write";
+        OwnedToken: components["schemas"]["Token"] & {
+            owner_name: string;
+            /** Format: email */
+            owner_email: string;
         };
         CreatedToken: components["schemas"]["Token"] & {
             /** @description Plaintext cms_ token, shown only once */
             token: string;
+        };
+        PipelineCounts: {
+            lang: string;
+            drafts: number;
+            overdue: number;
+            scheduled: number;
+            published_this_week: number;
+        };
+        AssignedEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            due_at: string;
+        };
+        MyAssignments: {
+            overdue_drafts: components["schemas"]["AssignedEntry"][];
+            due_this_week: components["schemas"]["AssignedEntry"][];
+            missing_alt: {
+                count: number;
+                items: {
+                    /** Format: uuid */
+                    media_id: string;
+                    filename: string;
+                    url: string;
+                    /** Format: uuid */
+                    entry_id: string;
+                    entry_title: string;
+                    entry_lang: string;
+                }[];
+            };
+        };
+        AdminShellCounts: {
+            lang: string;
+            pages: number;
+            posts: number;
+            /** @description Always null until the CMS stores editorial assignments */
+            assigned_to_me: number | null;
+            /** @description Always null until the CMS stores comments */
+            open_comments: number | null;
+        };
+        AdminSite: {
+            name: string;
+            /** @description Empty when the site address is not set */
+            site_url: string;
+            /** @description Every active language, the default language first */
+            languages: {
+                code: string;
+                name: string;
+                /** @enum {string} */
+                direction: "ltr" | "rtl";
+            }[];
+        };
+        AdminShellSearch: {
+            lang: string;
+            entries: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                type: "post" | "page";
+                lang: string;
+                slug: string;
+                title: string;
+                status: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            media: components["schemas"]["Media"][];
+            settings: {
+                /** @description Field name in GET /settings */
+                key: string;
+                label: string;
+            }[];
+        };
+        /** @description An invitation; it never carries a token */
+        Invite: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            role: components["schemas"]["Role"];
+            can_publish: boolean;
+            note: string;
+            /** Format: uuid */
+            invited_by: string | null;
+            /** @description Empty when the inviter's account was deleted */
+            invited_by_name: string;
+            /** @enum {string} */
+            status: "pending" | "expired" | "used" | "revoked";
+            /** @enum {string} */
+            email_status: "queued" | "sent" | "failed" | "not_sent";
+            /**
+             * Format: date-time
+             * @description When the latest email went out; null when none did
+             */
+            sent_at: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            used_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        IssuedInvite: components["schemas"]["Invite"] & {
+            /** @description <ADMIN_URL>/accept-invite#token=…; present only when the link was issued by this request */
+            link?: string;
+        };
+        InviteInput: {
+            /** Format: email */
+            email: string;
+            role: components["schemas"]["Role"];
+            /** @default true */
+            can_publish: boolean;
+            note?: string;
+            /** @default 7 */
+            expires_in_days: number;
+            /** @default true */
+            send_email: boolean;
+        };
+        InviteCounts: {
+            /**
+             * Format: int64
+             * @description Active users
+             */
+            people: number;
+            /**
+             * Format: int64
+             * @description Pending invites
+             */
+            invites: number;
+        };
+        InviteDetails: {
+            email: string;
+            role: components["schemas"]["Role"];
+            can_publish: boolean;
+            invited_by_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @enum {string} */
+            state: "pending";
         };
         /** @description RFC 9457 problem details */
         Problem: {
@@ -1509,15 +4441,26 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required";
+            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "precondition_required" | "gone" | "approval_required";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
                 field: string;
                 message: string;
+                /** @description JSON path of the invalid value in an entry body, such as body[2].images[0].src */
+                path?: string;
+                /** @description _type of the invalid entry body block; omitted when the block has none */
+                block_type?: string;
             }[];
             /** @description The entry's current version; set when code is stale_version */
             current_version?: number;
+            /** @description The role capability the caller lacks, such as media:upload; set on a 403 from a route's capability check */
+            required_capability?: string;
+            /**
+             * @description Why an invite link is gone; set when code is gone
+             * @enum {string}
+             */
+            state?: "expired" | "used" | "revoked";
         };
         Webhook: {
             /** Format: uuid */
@@ -1543,17 +4486,23 @@ export interface components {
         SeoTypeTemplates: {
             title?: string;
             description?: string;
+            /** @description Mark pages of this type noindex and leave them out of the sitemap. An entry's own robots value overrides it. */
+            noindex?: boolean;
         };
-        /** @description Archive SEO templates. The only variables are %title% (the term name), %description% (its description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term SEO text overrides the taxonomy template, which overrides these site defaults. */
+        /** @description SEO defaults per type. The only template variables are %title% (the term name or entry title), %description% (the term description or the entry's own SEO description) and %site% (the language's site name). Any other lowercase %name% token is rejected. Per-term or per-entry SEO text overrides the type template. The site-wide title and description apply to category and tag archives only. */
         SeoTemplates: {
             title?: string;
             description?: string;
             category?: components["schemas"]["SeoTypeTemplates"];
             tag?: components["schemas"]["SeoTypeTemplates"];
+            post?: components["schemas"]["SeoTypeTemplates"];
+            page?: components["schemas"]["SeoTypeTemplates"];
         };
         SiteLanguageSettings: {
             site_name?: string;
             tagline?: string;
+            /** @description Meta description for pages in this language that have none of their own or from a template */
+            description?: string;
             /**
              * Format: uuid
              * @description Published entry in the same language served at the language root; null uses the page with slug home
@@ -1561,8 +4510,34 @@ export interface components {
             home_entry_id?: string | null;
         };
         SiteSettings: {
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Language served without a URL prefix; read-only */
             default_language: string;
+            /** @description Site address as an http(s) origin. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url: string;
+            /** @description When true the front door answers page requests with 503 and Retry-After */
+            maintenance_mode: boolean;
+            /** @description Served verbatim at /robots.txt; empty keeps the generated file */
+            robots_txt: string;
+            /** @description When false, due scheduled entries and scheduled changes wait until it is turned back on */
+            scheduled_publishing: boolean;
+            /** @description When true, no entry or working draft goes live without an approved review of its current version, whether the admin, the API, the scheduler or an MCP agent publishes it */
+            require_approval: boolean;
+            /**
+             * @description Saved rendering mode override; null follows the server environment
+             * @enum {string|null}
+             */
+            render_mode: "live" | "static" | null;
+            /**
+             * @description Read-only. How the public site is served: live renders through the front door, static serves the latest static build. live while the server has no static publisher
+             * @enum {string}
+             */
+            effective_render_mode: "live" | "static";
+            language_fallback: components["schemas"]["LanguageFallback"];
             google_site_verification: string;
             bing_site_verification: string;
             /** @description IANA time zone name the admin shows and schedules times in */
@@ -1575,24 +4550,66 @@ export interface components {
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         SiteSettingsInput: {
+            /**
+             * Format: date-time
+             * @description updated_at from the settings this save was made against; the save fails with 409 if they changed since. Missing or null skips the check
+             */
+            updated_at?: string | null;
+            /**
+             * Format: uuid
+             * @description Live image in the media library used as og:image for entries without their own; null for none
+             */
+            default_share_image_id?: string | null;
             /** @description Content of the google-site-verification meta tag; empty clears it */
             google_site_verification?: string;
             /** @description Content of the msvalidate.01 meta tag; empty clears it */
             bing_site_verification?: string;
             /** @description IANA time zone name such as Europe/Berlin; empty or missing means UTC */
             timezone?: string;
+            /** @description http(s) origin such as https://example.com, without a path. Informational for now: stored and returned only; SITE_URL stays the public address */
+            site_url?: string;
+            /** @description Missing means false */
+            maintenance_mode?: boolean;
+            /** @description Full robots.txt text; empty keeps the generated file */
+            robots_txt?: string;
+            /** @description Missing means true */
+            scheduled_publishing?: boolean;
+            /** @description Missing keeps the current value */
+            require_approval?: boolean;
+            /**
+             * @description live or static; null or missing follows the server environment. static needs the static publisher. A change of the effective mode is logged with the administrator who made it
+             * @enum {string|null}
+             */
+            render_mode?: "live" | "static" | null;
+            /** @description Per content type: hide or default. A missing or empty rule means hide */
+            language_fallback?: {
+                /** @enum {string} */
+                post?: "" | "hide" | "default";
+                /** @enum {string} */
+                page?: "" | "hide" | "default";
+            };
             languages?: {
                 [key: string]: components["schemas"]["SiteLanguageSettings"];
             };
             seo_templates?: components["schemas"]["SeoTemplates"];
         };
+        /** @description What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version */
+        LanguageFallback: {
+            /** @enum {string} */
+            post: "hide" | "default";
+            /** @enum {string} */
+            page: "hide" | "default";
+        };
         PublicSiteSettings: {
+            /** @description Site path of the default share image; absent when none is set or the media item is gone */
+            default_share_image?: string;
             google_site_verification?: string;
             bing_site_verification?: string;
             languages: {
                 [key: string]: {
                     site_name?: string;
                     tagline?: string;
+                    description?: string;
                     /** @description Set only when the chosen entry is published */
                     home?: {
                         /** @enum {string} */
@@ -1601,6 +4618,10 @@ export interface components {
                     };
                 };
             };
+            site_url?: string;
+            maintenance_mode?: boolean;
+            robots_txt?: string;
+            language_fallback?: components["schemas"]["LanguageFallback"];
             seo_templates: components["schemas"]["SeoTemplates"];
         };
         AdminSession: {
@@ -1700,6 +4721,41 @@ export interface components {
             uri: string;
             recovery_codes: string[];
         };
+        OIDCProvider: {
+            enabled: boolean;
+            /** @description Provider name for the sign-in button; empty when single sign-on is off. */
+            name: string;
+        };
+        OIDCPolicyInput: {
+            /** @description Email domains that may sign in; empty allows any. */
+            allowed_domains: string[];
+            /**
+             * @description Role of accounts created at their first sign-in.
+             * @enum {string}
+             */
+            default_role: "editor" | "author" | "contributor";
+            /** @description Only existing accounts may sign in; none are created. */
+            invite_only: boolean;
+            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            link_verified_email: boolean;
+        };
+        OIDCSettings: {
+            /** @description Provider name from the server configuration; empty when single sign-on is off. */
+            provider: string;
+            /** @description Email domains that may sign in; empty allows any. */
+            allowed_domains: string[];
+            /**
+             * @description Role of accounts created at their first sign-in.
+             * @enum {string}
+             */
+            default_role: "editor" | "author" | "contributor";
+            /** @description Only existing accounts may sign in; none are created. */
+            invite_only: boolean;
+            /** @description A verified provider email may sign in to an existing account with that email. Turn on only for a provider that owns the domain's mailboxes. */
+            link_verified_email: boolean;
+            /** Format: date-time */
+            updated_at: string;
+        };
         TwoFactorPolicy: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
             /** Format: date-time */
@@ -1707,6 +4763,54 @@ export interface components {
         };
         TwoFactorPolicyInput: {
             required_roles: ("administrator" | "editor" | "author" | "contributor")[];
+        };
+        Notification: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            event: "token.expiring";
+            title: string;
+            body: string;
+            /** @description Admin path the notification points at, such as /tokens; may be empty */
+            link: string;
+            /** Format: date-time */
+            read_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        NotificationPage: {
+            items: components["schemas"]["Notification"][];
+            unread_count: number;
+        };
+        MarkNotificationsRead: {
+            ids?: string[];
+            all?: boolean;
+        };
+        NotificationPreferences: {
+            /** @description Whether to email notifications at all; defaults to true */
+            email_enabled?: boolean;
+            /** @description Whether each event may send email. A response lists every event. */
+            events?: {
+                "token.expiring"?: boolean;
+            };
+            quiet_hours?: components["schemas"]["QuietHours"] | null;
+        };
+        /** @description Email is held from start until end, local times in time_zone. A window that ends before it starts runs past midnight. */
+        QuietHours: {
+            start: string;
+            end: string;
+            /** @description IANA time zone; defaults to UTC */
+            time_zone?: string;
+        };
+        UserPreferences: {
+            /** @description Admin interface language tag such as en or he; empty means the admin default */
+            admin_locale?: string;
+            /** @description Home sections in display order; ids are unique */
+            home_sections?: components["schemas"]["HomeSection"][];
+        };
+        HomeSection: {
+            id: string;
+            visible: boolean;
         };
         SessionPolicy: {
             /** @description Seconds without a request after which a session ends */
@@ -1729,11 +4833,39 @@ export interface components {
             /** @description Maximum length in characters accepted by the server */
             max_length: number;
         };
+        PasswordCheck: {
+            /** @description True when the password breaks no rule that was checked */
+            ok: boolean;
+            failures: {
+                /** @enum {string} */
+                code: "too_short" | "too_long" | "contains_name" | "breached";
+                message: string;
+            }[];
+            /** @description False when the policy does not check breaches, the length failed, or the breach service could not be reached */
+            breach_checked: boolean;
+            /** @description Times the password appears in the Pwned Passwords corpus; present only when breach_checked is true */
+            breach_count?: number;
+        };
+        /** @description What any signed-in user may read about the password policy; lockout and scheduled-change settings are left out */
+        PasswordPolicySummary: {
+            min_length: number;
+            max_length: number;
+            breach_check: boolean;
+            block_site_name: boolean;
+        };
         PasswordPolicy: {
             /** @description Minimum length in characters for a new password */
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days: number;
             /** Format: date-time */
             updated_at: string;
         };
@@ -1742,9 +4874,69 @@ export interface components {
             min_length: number;
             /** @description When true, new passwords are checked against the Pwned Passwords breach corpus using k-anonymity */
             breach_check: boolean;
+            /** @description When true, new passwords may not contain the site's name in any language, the user's name or a word of it, or the local part of their email (names under four characters are ignored) */
+            block_site_name?: boolean;
+            /** @description Failed password sign-ins for one email from one client (an IPv4 address or an IPv6 /64), since its last success from that client, that hold back further sign-ins from it with 429; other clients can still sign in. 0 turns lockout off, otherwise 3 to 100. Unknown emails lock the same way */
+            lockout_attempts?: number;
+            /** @description How far back failed sign-ins count toward lockout; 1 to 1440 when lockout is on */
+            lockout_minutes?: number;
+            /** @description Scheduled password change interval in days; 0 turns it off. A reminder only: once the password is older, the session reports password_change_due; sign-in is never blocked */
+            change_every_days?: number;
+        };
+        CacheClearActor: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: email */
+            email: string;
+        };
+        CacheStatus: {
+            /**
+             * Format: date-time
+             * @description When the site cache was last cleared manually, or null if never cleared
+             */
+            last_cleared_at: string | null;
+            /** @description The administrator who last cleared the site cache, or null if never cleared or the user was deleted */
+            last_cleared_by: components["schemas"]["CacheClearActor"] | null;
+            cdn: components["schemas"]["CDNStatus"];
+        };
+        CDNStatus: {
+            /** @description CDN_PURGE_URL is set and PUBLISHERS includes cdn */
+            configured: boolean;
+            /** @description Publishes purge the CDN; on until an administrator turns it off */
+            enabled: boolean;
+            /** @description The latest deploy run, which carries the CDN purge, or null before the first */
+            last_purge: components["schemas"]["PurgeResult"] | null;
+        };
+        PurgeResult: {
+            /** @enum {string} */
+            status: "running" | "succeeded" | "failed";
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        CDNTestResult: {
+            ok: boolean;
+            /**
+             * @description Why the test failed; absent when ok
+             * @enum {string}
+             */
+            error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
         };
     };
     responses: {
+        /** @description The user as the directory shows them */
+        DirectoryUser: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    data: components["schemas"]["DirectoryUser"];
+                };
+            };
+        };
         /** @description Malformed request, such as invalid JSON or an invalid id */
         BadRequest: {
             headers: {
@@ -1859,6 +5051,135 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAdminHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["HealthReport"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSitemapStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SitemapStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPublishingSummary: {
+        parameters: {
+            query?: {
+                /** @description Length of each period in days, 1 to 90. */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PublishingSummary"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    dismissSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed; the caller's checklist */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SetupChecklist"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getOAuthProtectedResourceMetadata: {
         parameters: {
             query?: never;
@@ -2054,7 +5375,11 @@ export interface operations {
     };
     listDeploys: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2072,6 +5397,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
@@ -2103,6 +5429,59 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getLiveDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DeployLiveState"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDeploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Deploy"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listEntries: {
         parameters: {
             query?: {
@@ -2118,6 +5497,28 @@ export interface operations {
                 translation_group?: string;
                 /** @description true lists only entries whose working draft is scheduled to go live; false excludes them */
                 scheduled_change?: boolean;
+                /** @description true lists only entries whose body holds an importedHtml block left by an import; false excludes them */
+                imported_html?: boolean;
+                /** @description Lists only entries whose editor or reviewer is this user; a value that is not a UUID is a 422 */
+                assignee?: string;
+                /** @description Lists only entries in this review state; any other value is a 422 */
+                review_state?: "draft" | "in_review" | "changes_requested" | "approved" | "approval_outdated";
+                /** @description Lists only this author's entries; a value that is not a UUID is a 422 */
+                author?: string;
+                /** @description Lists only entries with this tag or category; a value that is not a UUID is a 422 */
+                tag?: string;
+                /** @description Lists entries last edited on or after this UTC day (YYYY-MM-DD) */
+                updated_from?: string;
+                /** @description Lists entries last edited on or before this UTC day (YYYY-MM-DD) */
+                updated_to?: string;
+                /** @description Lists entries published, or scheduled to publish, in this UTC month (YYYY-MM) */
+                publish_month?: string;
+                /** @description With publish_to, lists scheduled entries that publish in the window and live entries whose working draft is scheduled in it; each row carries scheduled_kind. Inclusive RFC 3339 time */
+                publish_from?: string;
+                /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
+                publish_to?: string;
+                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
+                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
             };
             header?: never;
             path?: never;
@@ -2133,6 +5534,43 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"][];
+                        /**
+                         * Format: int64
+                         * @description Entries matching every filter, across all pages
+                         */
+                        total: number;
+                        /** @description Entries per status, with every filter applied except status; every status is present */
+                        status_counts: {
+                            /** Format: int64 */
+                            draft: number;
+                            /** Format: int64 */
+                            scheduled: number;
+                            /** Format: int64 */
+                            published: number;
+                            /** Format: int64 */
+                            private: number;
+                            /** Format: int64 */
+                            trash: number;
+                        };
+                        /** @description Entries per author, with every filter applied except author, most entries first */
+                        author_counts: {
+                            /**
+                             * Format: uuid
+                             * @description null for entries whose author was deleted
+                             */
+                            id: string | null;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
+                        /** @description Entries per tag, with every filter applied except tag, most entries first; at most the 100 most used tags */
+                        tag_counts: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            /** Format: int64 */
+                            count: number;
+                        }[];
                     };
                 };
             };
@@ -2321,6 +5759,66 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    markTranslationUpToDate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getTranslationProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationAlignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listRevisions: {
         parameters: {
             query?: never;
@@ -2340,6 +5838,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Revision"][];
+                        /** @description How many revisions the entry keeps. */
+                        total: number;
                     };
                 };
             };
@@ -2412,6 +5912,98 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    bulkEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** @enum {string} */
+                    action: "status" | "add_tag" | "set_author";
+                    /**
+                     * @description With action status. While require_approval is on, publishing or scheduling an entry needs a current approval, with no override; a refused entry's result has ok false and error "approval required".
+                     * @enum {string}
+                     */
+                    status?: "draft" | "scheduled" | "published" | "private" | "trash";
+                    /**
+                     * Format: date-time
+                     * @description With action status scheduled.
+                     */
+                    publish_at?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action add_tag: a tag in each entry's language.
+                     */
+                    term_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description With action set_author: an active user who may edit entries.
+                     */
+                    author_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description One result per id, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: {
+                            /** Format: uuid */
+                            id: string;
+                            ok: boolean;
+                            /** @description Why this entry was refused, e.g. forbidden or not found. */
+                            error?: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    duplicateEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setEntryStatus: {
         parameters: {
             query?: never;
@@ -2428,6 +6020,8 @@ export interface operations {
                     status: "draft" | "scheduled" | "published" | "private" | "trash";
                     /** Format: date-time */
                     publish_at?: string;
+                    /** @description With status published, publish without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by. Administrators signed in with a browser session cookie only: a personal API token or an OAuth token gets 403 whatever its role. 422 with any other status. On an entry that is already published nothing goes live, so no override is recorded and the review round is left as it is. */
+                    override_approval?: boolean;
                 };
             };
         };
@@ -2447,7 +6041,375 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    assignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unassignEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Assignment"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    submitEntryForReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    withdrawEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    approveEntryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expected_version: number;
+                    expected_terms_version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestEntryChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    note: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Review"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEntryReviewThreads: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewThreadInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    replyToEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resolveEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reopenEntryReviewThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ReviewThread"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -2470,6 +6432,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -2493,6 +6457,8 @@ export interface operations {
             content: {
                 "application/json": {
                     term_ids: string[];
+                    /** @description The version from the read this write is based on. When set and the terms changed since, the write is refused with 409 */
+                    version?: string;
                 };
             };
         };
@@ -2505,6 +6471,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Term"][];
+                        /** @description Names this set of terms; a PUT sends it back as version */
+                        version: string;
                     };
                 };
             };
@@ -2512,6 +6480,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -2523,6 +6492,18 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
                 lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the filename, alt text or caption in lang; % and _ match themselves. Longer than 200 characters, invalid UTF-8 or NUL is a 422. */
+                q?: string;
+                /** @description A folder id lists the files directly in that folder; root lists the files in no folder. Omitted lists the whole library. */
+                folder_id?: string;
+                /** @description image lists image files only; document lists every other file. Omitted lists both. */
+                type?: "image" | "document";
+                /** @description true lists only images whose alt text in lang is empty. */
+                missing_alt?: boolean;
+                /** @description true lists only files that no entry or saved draft uses as its cover, in its body or as its share image. */
+                unused?: boolean;
+                /** @description newest (the default) and oldest order by upload time, name by file name and size by size, largest first. Any other value is a 422. */
+                sort?: "newest" | "oldest" | "name" | "size";
             };
             header?: never;
             path?: never;
@@ -2537,13 +6518,21 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Media"][];
+                        data: (components["schemas"]["Media"] & {
+                            /** @description Entries whose live row or saved draft uses the file, each counted once. */
+                            use_count: number;
+                        })[];
+                        /** Format: int64 */
+                        total: number;
+                        /** Format: int64 */
+                        total_bytes: number;
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -2563,6 +6552,11 @@ export interface operations {
                     file: string;
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description The folder to upload into; omitted uploads to the library root.
+                     */
+                    folder_id?: string;
                 };
             };
         };
@@ -2586,6 +6580,203 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listMediaFolders: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                /** @description A folder id lists its subfolders; omitted or root lists the top-level folders. */
+                parent_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolder"][];
+                        /** Format: int64 */
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateMediaFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    /** Format: uuid */
+                    parent_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaFolderDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    /** Format: uuid */
+                    folder_id: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     createSignedUpload: {
         parameters: {
             query?: never;
@@ -2603,6 +6794,8 @@ export interface operations {
                     content_type: string;
                     /** Format: int64 */
                     size: number;
+                    /** Format: uuid */
+                    folder_id?: string | null;
                 };
             };
         };
@@ -2655,6 +6848,37 @@ export interface operations {
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
             501: components["responses"]["NotImplemented"];
+        };
+    };
+    getMediaUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaUse"][];
+                        /** @description Entries that use the file but the caller may not open. */
+                        hidden: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
         };
     };
     getMediaTranslation: {
@@ -2725,6 +6949,35 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MediaDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     deleteMedia: {
         parameters: {
             query?: never;
@@ -2765,6 +7018,16 @@ export interface operations {
                 "application/json": {
                     alt?: string;
                     caption?: string;
+                    /**
+                     * Format: uuid
+                     * @description Moves the file into this folder; null moves it to the library root.
+                     */
+                    folder_id?: string | null;
+                    /** @description The point kept in view when the image is cropped; null resets it to the centre. */
+                    focal_point?: {
+                        x: number;
+                        y: number;
+                    } | null;
                 };
             };
         };
@@ -2901,7 +7164,271 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    createMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    copyMenu: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location: components["parameters"]["LocationPath"];
+                lang: components["parameters"]["LangPath"];
+                source_lang: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Menu"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listNotFound: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring of the path */
+                q?: string;
+                /** @description Only paths with at least this many hits */
+                min_hits?: number;
+                /** @description Only paths last seen on or after this UTC date */
+                from?: string;
+                /** @description Only paths last seen on or before this UTC date */
+                to?: string;
+                /** @description Only paths no editor has marked seen */
+                new?: boolean;
+                /** @description List ignored paths instead of the others */
+                ignored?: boolean;
+                /** @description Include paths only crawlers requested */
+                bots?: boolean;
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotFound"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportNotFound: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring of the path */
+                q?: string;
+                /** @description Only paths with at least this many hits */
+                min_hits?: number;
+                /** @description Only paths last seen on or after this UTC date */
+                from?: string;
+                /** @description Only paths last seen on or before this UTC date */
+                to?: string;
+                /** @description Only paths no editor has marked seen */
+                new?: boolean;
+                /** @description List ignored paths instead of the others */
+                ignored?: boolean;
+                /** @description Include paths only crawlers requested */
+                bots?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV with columns path, hits, hits_30d, first_seen, last_seen, referrer, bot, ignored_at, seen_at */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    markNotFoundSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    ignoreNotFoundPaths: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /**
+                             * Format: int64
+                             * @description How many of the paths were in the log
+                             */
+                            ignored: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    ignoreNotFound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The logged path, escaped as one segment (/old/ is %2Fold%2F) */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminPipelineCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PipelineCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMyAssignments: {
         parameters: {
             query?: never;
             header?: never;
@@ -2917,7 +7444,145 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["NotFound"][];
+                        data: components["schemas"]["MyAssignments"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminShellCounts: {
+        parameters: {
+            query?: {
+                lang?: components["parameters"]["LangQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminShellCounts"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminSite"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminShellSearch: {
+        parameters: {
+            query: {
+                q: string;
+                lang?: components["parameters"]["LangQuery"];
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminShellSearch"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminMaintenanceState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            maintenance_mode: boolean;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    redirectTabCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectTabCounts"];
                     };
                 };
             };
@@ -2960,6 +7625,113 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    requestPasswordReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted; an email follows only if the address has an active account */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PasswordCheck"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                    /** @description Must satisfy the active password policy; minLength here is the lowest configurable minimum */
+                    new_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getPasswordRequirements: {
         parameters: {
             query?: never;
@@ -2989,6 +7761,11 @@ export interface operations {
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
+                /** @description Case-insensitive substring of source_path or target */
+                q?: string;
+                match?: "exact" | "pattern";
+                /** @description Redirect status */
+                type?: 301 | 302 | 307 | 410 | 451;
             };
             header?: never;
             path?: never;
@@ -3004,12 +7781,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Redirect"][];
+                        totals: components["schemas"]["RedirectTotals"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3035,9 +7814,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        data: components["schemas"]["Redirect"];
-                    };
+                    "application/json": components["schemas"]["RedirectSaved"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -3077,6 +7854,124 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    exportRedirects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description source_path,target,status rows under a header row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testRedirect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedirectTestInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectTestResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    importRedirects: {
+        parameters: {
+            query?: {
+                /** @description true checks the rows without saving them */
+                dry_run?: "true";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectRowResult"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkCreateRedirects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedirectBulkInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RedirectRowResult"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     updateRedirect: {
         parameters: {
             query?: never;
@@ -3098,9 +7993,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        data: components["schemas"]["Redirect"];
-                    };
+                    "application/json": components["schemas"]["RedirectSaved"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -3153,7 +8046,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["User"];
+                        data: components["schemas"]["Profile"];
                     };
                 };
             };
@@ -3231,6 +8124,412 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    updateProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Profile"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    media_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Profile"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Profile"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    leaveSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account deleted; the session cookie is cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEmailChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailChange"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    requestEmailChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    new_email: string;
+                    current_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Pending; confirmation link queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailChange"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was stored or queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelEmailChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resendEmailChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Confirmation link queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailChange"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was stored or queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmEmailChange: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Email changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["User"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description The link has expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getCacheStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    clearCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cache clear queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setCDNPurge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CacheStatus"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    testCDNConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test finished */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CDNTestResult"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getSettings: {
         parameters: {
             query?: never;
@@ -3282,15 +8581,14 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
-    listTerms: {
+    listLanguages: {
         parameters: {
             query?: {
-                taxonomy?: components["parameters"]["TaxonomyQuery"];
-                lang?: components["parameters"]["LangQuery"];
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -3308,7 +8606,679 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"][];
+                        data: components["schemas"]["AdminLanguage"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createLanguage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LanguageInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminLanguage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LanguageUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminLanguage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    translationOverview: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                type?: components["parameters"]["TypeQuery"];
+                /** @description Language code: lists only groups with no entry outside the trash in this language */
+                missing?: string;
+                /** @description true lists only groups with a translation whose source changed; false excludes them */
+                source_changed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TranslationGroupOverview"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    translationSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LanguageProgress"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listBackups: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Backup"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createBackup: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Backup"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    backupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BackupStatus"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listRestoreRuns: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+                kind?: "drill" | "restore";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RestoreRun"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createRestoreDrill: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    backup_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RestoreRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRestoreRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RestoreRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Backup"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    downloadBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The backup file has expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    previewRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RestorePreview"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm: string;
+                    /** @description Restore even while other API servers are running. Their writes in the moments before the restore starts can be lost. */
+                    force?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RestoreRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    integrationDirectory: {
+        parameters: {
+            query?: {
+                status?: "connected" | "attention" | "not_connected";
+                category?: "analytics" | "messaging" | "translation";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IntegrationDirectory"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listExports: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ExportRun"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ExportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ExportRun"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    downloadExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JSON lines with one entry per line, a WXR file, or with include_media a zip of either plus the media files and manifest.json */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                    "application/zip": string;
+                    "application/xml": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The export has expired and its file is gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listTerms: {
+        parameters: {
+            query?: {
+                taxonomy?: components["parameters"]["TaxonomyQuery"];
+                lang?: components["parameters"]["LangQuery"];
+                /** @description Case-insensitive substring of the name or slug */
+                q?: string;
+                /** @description When true, only terms with no entries */
+                unused?: boolean;
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdminTerm"][];
+                        /** Format: int64 */
+                        total: number;
                     };
                 };
             };
@@ -3342,7 +9312,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["TermDetail"];
                     };
                 };
             };
@@ -3351,6 +9321,124 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    moveTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkDeleteTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermIDsInput"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkTranslateTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    term_ids: string[];
+                    lang: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Term"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TermDetail"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3376,7 +9464,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["Term"];
+                        data: components["schemas"]["TermDetail"];
+                        redirect: components["schemas"]["TermRedirect"] | null;
                     };
                 };
             };
@@ -3412,6 +9501,43 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    mergeTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    into_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["TermMergeResult"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3501,6 +9627,9 @@ export interface operations {
                     name?: string;
                     /** Format: date-time */
                     expires_at?: string;
+                    access?: components["schemas"]["TokenAccess"];
+                    /** @description Capabilities the token may use, each one the caller's role has. Omit for every capability of the role. A scoped token is refused on routes no capability covers */
+                    scopes?: string[];
                 };
             };
         };
@@ -3549,9 +9678,81 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    listUsers: {
+    renameToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Token"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    rotateToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; the plaintext token is returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedToken"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listInvites: {
         parameters: {
             query?: {
+                /** @description Lists only invites in this state; omit for every invite */
+                status?: "pending" | "expired" | "used" | "revoked";
                 /** @description Page size; values above 100 are clamped to 100 */
                 limit?: components["parameters"]["Limit"];
                 offset?: components["parameters"]["Offset"];
@@ -3569,13 +9770,304 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["User"][];
+                        data: components["schemas"]["Invite"][];
+                        /** Format: int64 */
+                        total: number;
+                        counts: components["schemas"]["InviteCounts"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IssuedInvite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resendInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default 7 */
+                    expires_in_days?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Invite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    newInviteLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default 7 */
+                    expires_in_days?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["IssuedInvite"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    lookupInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["InviteDetails"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The invite expired, was used or was revoked; state says which */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any non-empty value; a cross-site form cannot set it */
+                "X-CMS-CSRF": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    name: string;
+                    /** @description Must satisfy the active password policy, breach check included */
+                    password: string;
+                    /** @description Admin language tag such as en or he */
+                    language?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["User"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The invite expired, was used or was revoked; state says which */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring of the name or email (name only in the people search) */
+                q?: string;
+                role?: components["schemas"]["Role"];
+                /** @description Directory only; omit for both */
+                status?: "active" | "deactivated";
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DirectoryUser"][] | components["schemas"]["Person"][];
+                        /** Format: int64 */
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3645,6 +10137,33 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    updateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    role?: components["schemas"]["Role"];
+                    can_publish?: boolean;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     setUserRole: {
         parameters: {
             query?: never;
@@ -3679,6 +10198,110 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reactivateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["DirectoryUser"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendUserPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The email is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Email delivery is not configured; nothing was queued */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAllTokens: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OwnedToken"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -3877,7 +10500,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Publish the draft without a current approval while require_approval is on, recording the caller on the entry's review as overridden_by before the draft is applied. Administrators signed in with a browser session cookie only: others, and any personal API token or OAuth token, get 403. */
+                    override_approval?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -3953,6 +10583,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
@@ -3978,6 +10609,112 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Entry"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listPreviewLinks: {
+        parameters: {
+            query?: {
+                /** @description Default 50, at most 100 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createPreviewLink: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description In the future and at most 30 days ahead; defaults to 7 days from now
+                     */
+                    expires_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created; the token and URL are returned only here */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CreatedPreviewLink"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokePreviewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["PreviewLink"];
                     };
                 };
             };
@@ -4073,6 +10810,79 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    getOIDCProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCProvider"];
+                    };
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startOIDCSignIn: {
+        parameters: {
+            query?: {
+                /** @description Where to go after signing in: a path starting with / (not //, no backslash), resolved against ADMIN_URL, or an absolute http(s) URL on ADMIN_URL's origin or OIDC_RETURN_ORIGINS. Defaults to /. */
+                redirect?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    finishOIDCSignIn: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the next page of the sign-in */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     beginPasskeyLogin: {
@@ -4247,6 +11057,181 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                /** @description Only unread notifications */
+                unread?: boolean;
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotificationPage"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    markNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkNotificationsRead"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            unread_count: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotificationPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotificationPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["UserPreferences"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -4679,6 +11664,62 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getOIDCPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCSettings"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putOIDCPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OIDCPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OIDCSettings"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getTwoFactorPolicy: {
         parameters: {
             query?: never;
@@ -4751,7 +11792,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["PasswordPolicy"];
+                        data: components["schemas"]["PasswordPolicy"] | components["schemas"]["PasswordPolicySummary"];
                     };
                 };
             };

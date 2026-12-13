@@ -22,7 +22,14 @@ func registerSettingsRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		s, err := d.Settings.Put(c.Context(), in)
+		// Turning Require approval off opens the publish gate, so like approve
+		// it is a person's act at the admin: a token or an agent gets 403
+		// (https://github.com/sillcms/sill/issues/430).
+		if _, err := sessionCookieUser(c); err != nil {
+			in.RefuseApprovalOff = err
+		}
+		u, _ := auth.UserFromContext(c)
+		s, err := d.Settings.Put(c.Context(), u.ID, in)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,182 @@
+// Package email delivers plain-text mail through SMTP, or writes it to the
+// log in development.
+package email
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	netmail "net/mail"
+	"net/smtp"
+	"strings"
+	"time"
+
+	"gocms/api/internal/logging"
+)
+
+// Message is one plain-text email to one recipient.
+type Message struct {
+	To      string
+	Subject string
+	Text    string
+}
+
+// sendTimeout bounds a whole SMTP conversation when the caller's context
+// has no earlier deadline.
+const sendTimeout = 30 * time.Second
+
+// SMTP sends mail through one SMTP server. With ImplicitTLS it speaks TLS
+// from the first byte (usually port 465); otherwise it requires STARTTLS,
+// except on a loopback host such as a local Mailpit, because mail carries
+// sign-in and reset links even when no password is sent.
+type SMTP struct {
+	Addr        string
+	Username    string
+	Password    logging.Secret
+	From        string
+	ImplicitTLS bool
+
+	// dial replaces the plain TCP dial in tests.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *SMTP) Send(ctx context.Context, m Message) error {
+	from, err := netmail.ParseAddress(s.From)
+	if err != nil {
+		return fmt.Errorf("parse sender: %w", err)
+	}
+	raw, err := Format(s.From, m, time.Now())
+	if err != nil {
+		return err
+	}
+	host, _, err := net.SplitHostPort(s.Addr)
+	if err != nil {
+		return fmt.Errorf("smtp address: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	var conn net.Conn
+	if s.ImplicitTLS {
+		d := &tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
+		conn, err = d.DialContext(ctx, "tcp", s.Addr)
+	} else {
+		dial := s.dial
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
+		conn, err = dial(ctx, "tcp", s.Addr)
+	}
+	if err != nil {
+		return fmt.Errorf("smtp dial: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(deadline); err != nil {
+			return fmt.Errorf("smtp deadline: %w", err)
+		}
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("smtp hello: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+	if !s.ImplicitTLS {
+		if ok, _ := c.Extension("STARTTLS"); ok {
+			if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+				return fmt.Errorf("smtp starttls: %w", err)
+			}
+		} else if !isLoopback(host) {
+			return errors.New("smtp server does not offer STARTTLS")
+		}
+	}
+	if s.Username != "" {
+		if err := c.Auth(smtp.PlainAuth("", s.Username, string(s.Password), host)); err != nil {
+			return fmt.Errorf("smtp auth: %w", err)
+		}
+	}
+	if err := c.Mail(from.Address); err != nil {
+		return fmt.Errorf("smtp mail from: %w", err)
+	}
+	if err := c.Rcpt(m.To); err != nil {
+		return fmt.Errorf("smtp rcpt: %w", err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		return fmt.Errorf("smtp data: %w", err)
+	}
+	if _, err := w.Write(raw); err != nil {
+		return fmt.Errorf("smtp write: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("smtp data end: %w", err)
+	}
+	// The server has accepted the message; a failed QUIT must not cause a
+	// retry that delivers it again.
+	_ = c.Quit()
+	return nil
+}
+
+// Log writes each message, body included, to the log instead of sending it.
+// It is for development only: bodies can hold sign-in and reset links.
+type Log struct{}
+
+func (Log) Send(ctx context.Context, m Message) error {
+	slog.InfoContext(ctx, "email logged", "event", "email.logged", "to", m.To, "subject", m.Subject, "text", m.Text)
+	return nil
+}
+
+// Format renders m as an RFC 5322 message with CRLF line endings. It rejects
+// a recipient that is not a single bare address and a subject with a line
+// break, either of which could add headers.
+func Format(from string, m Message, now time.Time) ([]byte, error) {
+	to, err := netmail.ParseAddress(m.To)
+	if err != nil || to.Address != m.To {
+		return nil, errors.New("recipient must be a single email address")
+	}
+	if strings.ContainsAny(m.Subject, "\r\n") || strings.ContainsAny(from, "\r\n") {
+		return nil, errors.New("headers must not contain line breaks")
+	}
+	sender, err := netmail.ParseAddress(from)
+	if err != nil {
+		return nil, fmt.Errorf("parse sender: %w", err)
+	}
+	id := make([]byte, 16)
+	_, _ = rand.Read(id) // crypto/rand.Read never returns an error
+	domain := sender.Address[strings.LastIndexByte(sender.Address, '@')+1:]
+
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "From: %s\r\n", sender.String())
+	fmt.Fprintf(&b, "To: %s\r\n", m.To)
+	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", m.Subject))
+	fmt.Fprintf(&b, "Date: %s\r\n", now.Format(time.RFC1123Z))
+	fmt.Fprintf(&b, "Message-ID: <%s@%s>\r\n", hex.EncodeToString(id), domain)
+	b.WriteString("MIME-Version: 1.0\r\n")
+	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	qp := quotedprintable.NewWriter(&b)
+	text := strings.ReplaceAll(strings.ReplaceAll(m.Text, "\r\n", "\n"), "\n", "\r\n")
+	if _, err := qp.Write([]byte(text)); err != nil {
+		return nil, err
+	}
+	if err := qp.Close(); err != nil {
+		return nil, err
+	}
+	b.WriteString("\r\n")
+	return b.Bytes(), nil
+}

@@ -2,7 +2,7 @@
 # service renders server mode, so both get the same values from here.
 x-site-env: &site-env
   SITE_URL: ${SITE_URL:-http://localhost:8080}
-  SITE_NAME: ${SITE_NAME:-Go CMS}
+  SITE_NAME: ${SITE_NAME:-Sill}
   SITE_DESCRIPTION: ${SITE_DESCRIPTION:-}
   SITE_LOGO_URL: ${SITE_LOGO_URL:-}
   SITE_NOINDEX: ${SITE_NOINDEX:-}
@@ -67,6 +67,7 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       PAGE_CACHE: ${PAGE_CACHE:-memory}
       PAGE_CACHE_MAX_MB: ${PAGE_CACHE_MAX_MB:-256}
+      PAGE_CACHE_REDIS_URL: ${PAGE_CACHE_REDIS_URL:-}
       PUBLISHERS: ${PUBLISHERS:-cache}
       DEPLOY_DEBOUNCE: ${DEPLOY_DEBOUNCE:-30s}
       DEPLOY_HOOK_URL: ${DEPLOY_HOOK_URL:-}
@@ -81,10 +82,14 @@ services:
       MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:-}
       MEDIA_S3_PATH_STYLE: ${MEDIA_S3_PATH_STYLE:-false}
       MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
+      BACKUP_INTERVAL: ${BACKUP_INTERVAL:-}
+      BACKUP_RETENTION: ${BACKUP_RETENTION:-}
       # Static builds run in this container and read media from its own front door.
       CMS_MEDIA_URL: http://127.0.0.1:8080
     volumes:
       - media:/data/media
+      - backups:/data/backups
+      - exports:/var/lib/cms/exports
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8795}:8795"
       - "${SITE_HOST_PORT:-8080}:8080"
@@ -103,6 +108,7 @@ services:
         <<: *site-env
         CMS_MEDIA_URL: http://api:8080
         MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:-}
+        MEDIA_S3_PREFIX: ${MEDIA_S3_PREFIX:-}
     depends_on:
       api:
         condition: service_healthy
@@ -115,4 +121,6 @@ services:
 volumes:
   pgdata:
   media:
+  backups:
+  exports:
   s3-test:

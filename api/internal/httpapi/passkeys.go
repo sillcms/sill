@@ -47,7 +47,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if len(c.Body()) == 0 {
 			return auth.ValidationError{Msg: "credential is required", Field: "credential"}
 		}
-		userID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), reauthenticationMetadata(c, d))
+		userID, passkeyID, err := d.Auth.FinishPasskeyLogin(c.Context(), c.Body(), loginMetadata(c, d))
 		if errors.Is(err, auth.ErrPasskeyLoginLimited) {
 			return tooManyTwoFactorAttempts(c)
 		}
@@ -55,9 +55,9 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 			return passkeyHTTPError(err)
 		}
 		perUser.Reset(userID.String())
-		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, reauthenticationMetadata(c, d))
+		result, err := d.Auth.CompletePasskeyLogin(c.Context(), userID, passkeyID, loginMetadata(c, d))
 		if err != nil {
-			return err
+			return passkeyHTTPError(err)
 		}
 		setSessionCookie(c, d, result.SessionToken, result.ExpiresAt)
 		auth.ExpireLegacySessionCookie(c, secureSessionCookie(c, d))
@@ -103,7 +103,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
 			return err
 		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,7 @@ func registerPasskeyRoutes(app *fiber.App, d Deps) {
 		if err := allowReauthentication(c, d, perUser, u.ID); err != nil {
 			return err
 		}
-		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, reauthenticationMetadata(c, d))
+		ok, err := d.Auth.VerifyPassword(c.Context(), u.ID, in.Password, loginMetadata(c, d))
 		if err != nil {
 			return err
 		}
@@ -247,7 +247,7 @@ func passkeyHTTPError(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrPasskeyChallenge):
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey challenge invalid, used or expired")
-	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned):
+	case errors.Is(err, auth.ErrPasskeyVerification), errors.Is(err, auth.ErrPasskeyCloned), errors.Is(err, auth.ErrInvalidCredentials):
 		return fiber.NewError(fiber.StatusUnauthorized, "passkey verification failed")
 	case errors.Is(err, auth.ErrPasskeyDuplicate):
 		return fiber.NewError(fiber.StatusConflict, "passkey already registered")

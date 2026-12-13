@@ -1,0 +1,17 @@
+{
+  "skill": "go-expert",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Add a DELETE /api/menus/:id endpoint in api/internal/menus that returns 404 when the menu does not exist." },
+    { "kind": "should-trigger", "prompt": "Write a goose migration that adds a nullable published_at column to the terms table." },
+    { "kind": "should-trigger", "prompt": "Add a River worker in api/ that deletes preview tokens older than a day, and a test for it." },
+    { "kind": "should-trigger", "prompt": "The redirects handler wraps pgx.ErrNoRows with fmt.Errorf and then compares with ==. Fix the error check." },
+    { "kind": "should-trigger", "prompt": "Review the error handling in api/internal/webhooks: are any errors swallowed or leaked to clients?" },
+    { "kind": "should-ignore", "prompt": "Add a column sort toggle to the posts table in the admin app.", "instead": "tanstack-admin" },
+    { "kind": "should-ignore", "prompt": "Add an /archive page to the Astro public site that lists posts by month.", "instead": "building-cms-site" },
+    { "kind": "should-ignore", "prompt": "Rewrite the README's quick start so a new contributor can run the stack in five minutes.", "instead": "writing-cms-docs" },
+    { "kind": "should-ignore", "prompt": "Benchmark the front-door page cache lookup and cut its allocations per request.", "instead": "go-performance" },
+    { "kind": "edge", "trigger": true, "prompt": "Why does go vet complain about a copied sync.Mutex in api/internal/sitecache?", "why": "a vet report on Go code in api/ is general Go work, not performance or version work" },
+    { "kind": "edge", "trigger": false, "prompt": "What does the go line in api/go.mod let us use, and can we drop our pointer helper for new(expr)?", "instead": "modern-go", "why": "a Go version capability question belongs to modern-go" },
+    { "kind": "edge", "trigger": false, "prompt": "Write the pull request description for the branch that adds tag filters to the content API.", "instead": "writing-prs", "why": "the change is Go, but the task is prose about it" }
+  ]
+}

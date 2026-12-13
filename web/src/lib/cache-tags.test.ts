@@ -1,5 +1,19 @@
 import { expect, test } from "bun:test";
-import { cacheTagsHeader, entryCacheTags, listCacheTags, mediaCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+import { cacheTagsHeader, coverCacheTags, entryCacheTags, listCacheTags, mediaCacheTags, shareImageCacheTags, siteCacheTags, termCacheTags } from "./cache-tags";
+
+test("shareImageCacheTags tags the default share image only on pages that show it", () => {
+  const share = "/media/0f8fad5b-d9cb-469f-a165-70867728950e.png";
+  expect(shareImageCacheTags({ seo: {} }, share)).toEqual(["media:0f8fad5b-d9cb-469f-a165-70867728950e"]);
+  expect(shareImageCacheTags({ seo: { og_image: "/media/own.png" } }, share)).toEqual([]);
+  expect(shareImageCacheTags({ seo: {} }, undefined)).toEqual([]);
+  const cover = { id: "c", url: "https://example.test/media/c.png", mime: "image/png", alt: "" };
+  expect(shareImageCacheTags({ seo: {}, cover }, share)).toEqual([]);
+});
+
+test("entryCacheTags tags the cover so changing its alt text purges the page", () => {
+  const cover = { id: "c", url: "https://example.test/media/2026/12/123e4567-e89b-42d3-a456-426614174000.png", mime: "image/png", alt: "" };
+  expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en", cover })).toContain("media:123e4567-e89b-42d3-a456-426614174000");
+});
 
 test("entryCacheTags follows the front-door contract", () => {
   expect(entryCacheTags({ id: "entry-1", translation_group: "group-1", lang: "en" })).toEqual([
@@ -48,4 +62,15 @@ test("termCacheTags covers the term, its translations and the post list", () => 
     "lang:de",
     "site",
   ]);
+});
+
+test("coverCacheTags tags each listed cover so a focal point edit purges the list", () => {
+  const cover = (id: string) => ({ id, url: `https://example.test/media/2026/12/${id}.webp`, mime: "image/webp", alt: "" });
+  const a = "123e4567-e89b-42d3-a456-426614174000";
+  const b = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  expect(coverCacheTags([{ cover: cover(a) }, {}, { cover: null }, { cover: cover(b) }, { cover: cover(a) }])).toEqual([
+    `media:${a}`,
+    `media:${b}`,
+  ]);
+  expect(coverCacheTags([])).toEqual([]);
 });

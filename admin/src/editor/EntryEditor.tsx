@@ -1,26 +1,113 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  Eye,
+  History,
+  Languages,
+  Loader,
+  MessageSquare,
+  MessageSquareShare,
+  MessageSquareX,
+  MoreHorizontal,
+  PanelRight,
+  Save,
+  Search,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
-import { ApiError } from '../api';
+import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
-import { type Entry, entryKeys } from '../entries';
+import { discardDraft, type Entry, entryKeys, publishDraft, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
+import { TRASH_NOTICE } from '../entry-list';
+import { formatTime } from '../format';
+import { shellKeys } from '../nav';
+import { createPreviewLink } from '../preview';
+import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
+import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
-import { BodyEditor } from './BodyEditor';
-import { Dialog } from './Dialog';
+import { showToast } from '../toast';
+import { Button, IconButton } from '../ui/Button';
+import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
+import { Dialog } from '../ui/Overlay';
+import { BodyEditor, type BodyEditorHandle } from './BodyEditor';
+import { NO_KEY, sameSelection } from './comments';
+import { NewCommentDialog } from './CommentsPanel';
+import { Details } from './Details';
 import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput } from './form';
-import { LanguagePanel, PublishingPanel, RevisionsPanel, SeoPanel } from './panels';
+import { type OutlineHeading, sameOutline } from './outline';
+import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
+import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
+import { type PanelTab, SidePanel } from './SidePanel';
+import {
+  afterWrite,
+  CHANGED_ELSEWHERE,
+  canPickTags,
+  canPublish,
+  canSchedule,
+  entryStage,
+  nextAnnouncement,
+  notSavedText,
+  reviewActions,
+  reviewBadge,
+  saveStateText,
+  statusWriteEndsReview,
+} from './view';
+import './editor.css';
 
-export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fresh?: Entry) => void }) {
+const PHONE = '(max-width: 767px)';
+const PANEL_KEY = 'sill.editor.panel';
+
+// Thrown when an action that needs the saved state finds edits it could not save.
+class NotSaved extends Error {}
+
+const failText = (err: unknown) => (err instanceof NotSaved ? err.message : errorText(err));
+
+export function EntryEditor({
+  entry,
+  onReload,
+  embedded = false,
+}: {
+  entry: Entry;
+  onReload: (fresh?: Entry) => void;
+  // Inside another layout (side by side with a translation source) the panel starts closed.
+  embedded?: boolean;
+}) {
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
+  const session = useQuery(sessionQuery);
+  const publisher = session.data ? canPublish(entry, session.data) : false;
   const [conflict, setConflict] = useState(false);
+  // flush() checks for a conflict after awaiting a save, before a re-render
+  // could hand it the new state, so the saver writes this ref too.
+  const conflictRef = useRef(false);
   const [status, setStatusLine] = useState('');
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
   const [changes, setChanges] = useState(0);
+  const [outline, setOutline] = useState<OutlineHeading[]>([]);
+  const [scheduling, setScheduling] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(() => !embedded && localStorage.getItem(PANEL_KEY) !== 'closed');
+  const [sheet, setSheet] = useState(false);
+  const [tab, setTab] = useState<PanelTab>('seo');
+  const bodyEditorRef = useRef<BodyEditorHandle>(null);
+  const [sending, setSending] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
+  const [activeThread, setActiveThread] = useState<string | null>(null);
+  const [announcement, setAnnouncementText] = useState('');
+  const setAnnouncement = useCallback((text: string) => setAnnouncementText((prev) => nextAnnouncement(prev, text)), []);
+  const threads = useQuery(threadsQuery(entry.id));
+  const marks = useMemo(() => (threads.data?.items ?? []).filter((t) => t.state === 'open'), [threads.data]);
 
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
@@ -33,6 +120,8 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
     setValue,
     getValues,
     reset,
+    resetField,
+    trigger,
     watch,
     formState: { errors, isDirty },
   } = form;
@@ -50,9 +139,11 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
 
   const [saving, setSaving] = useState(false);
   // The saver lives as long as the editor and outlives it by one flush, so it
-  // reaches this render's entry through a ref.
+  // reaches the latest committed entry through a ref.
   const entryRef = useRef(entry);
-  entryRef.current = entry;
+  useEffect(() => {
+    entryRef.current = entry;
+  }, [entry]);
   // The saver holds the version this editor last wrote or loaded. A background
   // refetch of the entry must not move it, or a save would overwrite someone
   // else's change.
@@ -68,18 +159,29 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
       onSaved: (saved, autosave, values) => {
         written(saved);
         if (!autosave) void queryClient.invalidateQueries({ queryKey: entryKeys.revisions(saved.id) });
+        // Thread states and an approval follow the saved draft.
+        void queryClient.invalidateQueries({ queryKey: entryKeys.threads(saved.id) });
+        if (entryRef.current.review_state === 'approved') refreshReview();
         // The sent values become the saved state; text typed during the request
         // stays dirty and goes with the next save.
         reset(values, { keepValues: true });
-        setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${new Date().toLocaleTimeString()}.`);
+        // A sent status is now stored; left in the form it would go out with
+        // every later save.
+        if (values.translation_status && getValues('translation_status') === values.translation_status) {
+          resetField('translation_status', { defaultValue: '' });
+        }
+        setAutosaveFailed(false);
+        setStatusLine(`${autosave ? 'Autosaved' : 'Saved with a revision'} at ${formatTime(new Date())}.`);
       },
       onError: (err, autosave) => {
         if (err instanceof StaleVersionError) {
+          conflictRef.current = true;
           setConflict(true);
           return;
         }
         if (autosave) {
-          setStatusLine(`Autosave failed: ${err instanceof ApiError ? err.message : 'could not reach the server.'} Press Ctrl+S to see why.`);
+          setAutosaveFailed(true);
+          setStatusLine(`Autosave failed: ${errorText(err)} Press Ctrl+S to see why.`);
           return;
         }
         setStatusLine('Not saved.');
@@ -89,9 +191,14 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
     }),
   );
 
-  function written(saved: Entry) {
+  function written(saved: Entry, endedReview = false) {
     saver.version = saved.version;
-    queryClient.setQueryData(entryKeys.detail(saved.id), saved);
+    queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
+    void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+  }
+
+  function refreshReview() {
+    void queryClient.invalidateQueries({ queryKey: entryKeys.detail(entry.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
   }
 
@@ -100,20 +207,206 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
   // Ctrl/Cmd+S or the button while a save is in flight joins the saver's
   // queue: it goes after that save, with the version that save returns.
   const saveNow = handleSubmit(() => saver.save(false));
-  const saveNowRef = useRef(saveNow);
-  saveNowRef.current = saveNow;
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (!conflict) void saveNowRef.current();
-      }
+  const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (!conflict) void saveNow();
     }
+  });
+  useEffect(() => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [conflict]);
+  }, []);
+
+  // Publishing and preview act on the stored entry, so edits are saved first,
+  // and a save that did not land stops the action. Resolves with the version
+  // the server now holds, for routes that take it as If-Match.
+  async function flush(): Promise<number | undefined> {
+    if (conflictRef.current) throw new NotSaved(CHANGED_ELSEWHERE);
+    if (!(await trigger())) throw new NotSaved('Fix the marked fields first.');
+    if (form.formState.isDirty || saving) {
+      const result = await saver.save(true);
+      if (!result.ok) throw new NotSaved(notSavedText(result.error));
+    }
+    if (conflictRef.current) throw new NotSaved(CHANGED_ELSEWHERE);
+    return saver.version;
+  }
+
+  function heldVersion(version: number | undefined): number {
+    if (version === undefined) throw new NotSaved('This server does not track entry versions; reload and try again.');
+    return version;
+  }
 
   const unsaved = isDirty || saving;
+  const preview = useMutation({
+    mutationFn: async () => {
+      await flush();
+      return createPreviewLink(entry.id);
+    },
+    meta: { errorToast: false },
+  });
+
+  function openPreview() {
+    // Opened now, inside the click, so a popup blocker lets it through; the
+    // address follows once the link exists.
+    const win = window.open('', '_blank');
+    preview.mutate(undefined, {
+      onSuccess: (link) => {
+        if (win) {
+          win.opener = null;
+          win.location.href = link.url;
+        } else window.open(link.url, '_blank', 'noopener');
+      },
+      onError: (err) => {
+        win?.close();
+        showToast(
+          err instanceof ApiError && err.status === 403
+            ? "You can preview this entry if you can publish it, or if it's your own draft."
+            : `Preview failed: ${failText(err)}`,
+        );
+      },
+    });
+  }
+
+  const publish = useMutation({
+    mutationFn: async (change: StatusChange | 'draft') => {
+      const version = await flush();
+      if (change === 'draft') return publishDraft(entry.id, heldVersion(version));
+      return setStatus(entry.id, change.status, change.publishAt);
+    },
+    meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
+    onSuccess: (saved, change) => {
+      setScheduling(false);
+      void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
+      const ended = statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
+      written(saved, ended);
+      // The detail read has the server's word on the round and its flags.
+      if (ended) refreshReview();
+      if (saved.status === 'trash') showToast(TRASH_NOTICE);
+    },
+  });
+
+  const discard = useMutation({
+    mutationFn: async () => discardDraft(entry.id, heldVersion(saver.version)),
+    meta: { errorMessage: (err) => `Draft not discarded: ${failText(err)}` },
+    onSuccess: (fresh) => {
+      // The list shows the draft marker, which the discard just removed.
+      void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      reload(fresh);
+    },
+  });
+
+  function primary() {
+    publish.mutate(entry.status === 'published' ? 'draft' : { status: 'published' });
+  }
+
+  // The reviewer reviews the stored entry, so edits are saved before the
+  // dialog opens.
+  async function startReview() {
+    try {
+      await flush();
+      setSending(true);
+    } catch (err) {
+      showToast(`Not sent for review: ${failText(err)}`);
+    }
+  }
+
+  async function sendForReview(values: SendValues) {
+    await submitReview(entry.id, {
+      ...(values.reviewer_id && { reviewer_id: values.reviewer_id }),
+      ...(values.note.trim() && { note: values.note }),
+    });
+    setSending(false);
+    setAnnouncement('Sent for review.');
+    refreshReview();
+  }
+
+  async function sendChanges(note: string) {
+    await requestChanges(entry.id, note);
+    setRequesting(false);
+    setAnnouncement('Changes requested.');
+    refreshReview();
+  }
+
+  const approve = useMutation({
+    mutationFn: async () => {
+      const version = heldVersion(await flush());
+      return approveReview(entry.id, version, entry.terms_version);
+    },
+    meta: { errorToast: false },
+    onSuccess: () => {
+      setAnnouncement('Approved.');
+      refreshReview();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        showToast('This entry changed after you opened it. Reload to see the latest version, then approve.', {
+          label: 'Reload',
+          onClick: () => reload(),
+        });
+      } else if (err instanceof ApiError && err.status === 403) {
+        showToast('You may not approve this round of review.');
+      } else showToast(`Not approved: ${failText(err)}`);
+    },
+  });
+
+  const withdraw = useMutation({
+    mutationFn: () => withdrawReview(entry.id),
+    meta: { errorMessage: (err) => `Not withdrawn: ${errorText(err)}` },
+    onSuccess: () => {
+      setAnnouncement('Withdrawn from review.');
+      refreshReview();
+    },
+  });
+
+  // A thread's anchor names its block by the saved _key and quotes the saved
+  // text, so pending edits are saved first.
+  async function startComment() {
+    const before = bodyEditorRef.current?.commentAnchor();
+    if (!before?.ok) return;
+    try {
+      await flush();
+    } catch (err) {
+      showToast(`Not saved: ${failText(err)}`);
+      return;
+    }
+    // Typing or a new selection while the save ran would quote other text.
+    const result = bodyEditorRef.current?.commentAnchor();
+    if (!result?.ok || !sameSelection(before.anchor, result.anchor)) {
+      showToast('The selection changed while your edits were saving. Select the text again and press Comment.');
+      return;
+    }
+    const { index, quote, start, end } = result.anchor;
+    let key = result.anchor.key;
+    if (key === null) {
+      const stored = getValues('body')[index]?._key;
+      key = typeof stored === 'string' ? stored : null;
+      if (key !== null) bodyEditorRef.current?.pinKey(index, key);
+    }
+    if (key === null) {
+      showToast(NO_KEY);
+      return;
+    }
+    setCommentDraft({ block_id: key, quote, start, end });
+  }
+
+  async function postComment(body: string) {
+    if (!commentDraft) return;
+    const thread = await openThread(entry.id, commentDraft, body);
+    setCommentDraft(null);
+    setActiveThread(thread.id);
+    setAnnouncement(`Comment posted on “${thread.anchor.quote}”.`);
+    void queryClient.invalidateQueries({ queryKey: entryKeys.threads(entry.id) });
+    showPanel('comments');
+  }
+
+  function selectThread(thread: ReviewThread) {
+    setActiveThread(thread.id);
+    // The phone sheet covers the body.
+    setSheet(false);
+    if (!bodyEditorRef.current?.selectAnchor(thread.anchor)) setAnnouncement('That text is no longer in the body.');
+  }
+
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => unsaved && next.pathname !== current.pathname,
     enableBeforeUnload: () => unsaved,
@@ -126,117 +419,368 @@ export function EntryEditor({ entry, onReload }: { entry: Entry; onReload: (fres
     onReload(fresh);
   }
 
+  function showPanel(next: PanelTab) {
+    setTab(next);
+    if (window.matchMedia(PHONE).matches) setSheet(true);
+    else togglePanel(true);
+  }
+
+  function togglePanel(open: boolean) {
+    localStorage.setItem(PANEL_KEY, open ? 'open' : 'closed');
+    setPanelOpen(open);
+  }
+
   const title = watch('title');
   const body = watch('body');
+  const stage = entryStage(entry.status);
+  const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned });
+  const saveIcon = conflict || autosaveFailed ? <CircleAlert size={14} aria-hidden /> : saving ? <Loader size={14} aria-hidden /> : isDirty ? <Circle size={8} fill="currentColor" aria-hidden /> : <Check size={14} aria-hidden />;
+  const backTo = entry.type === 'page' ? 'page' : 'post';
+  const stageBadge = <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
+  const review = reviewBadge(entry.review_state);
+  const reviewBadgeEl = review && (
+    <span className="ed-review">
+      <span className={`ui-stage ui-stage-${review.tone}`}>{review.label}</span>
+      {entry.reviewer_name && <span className="ed-review-who">{entry.reviewer_name}</span>}
+    </span>
+  );
+  const actions = reviewActions(entry, publisher);
+
+  const moreMenu = (
+    <Menu
+      label="Entry actions"
+      trigger={
+        <IconButton label={`More actions for this ${entry.type}`} bordered className="ed-more-btn">
+          <MoreHorizontal size={16} aria-hidden />
+        </IconButton>
+      }
+    >
+      <MenuItem icon={<Save size={16} />} shortcut="⌘S" onClick={() => void saveNow()} disabled={conflict}>
+        Save a revision
+      </MenuItem>
+      <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
+        Preview
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem icon={<Search size={16} />} onClick={() => showPanel('seo')}>
+        SEO
+      </MenuItem>
+      <MenuItem icon={<History size={16} />} onClick={() => showPanel('history')}>
+        History
+      </MenuItem>
+      <MenuItem icon={<MessageSquare size={16} />} onClick={() => showPanel('comments')}>
+        Comments
+      </MenuItem>
+      <MenuItem icon={<Languages size={16} />} onClick={() => showPanel('language')}>
+        Language
+      </MenuItem>
+      {(actions.sendInMore || actions.requestChanges || actions.withdraw) && <MenuSeparator />}
+      {actions.sendInMore && (
+        <MenuItem icon={<MessageSquareShare size={16} />} onClick={() => void startReview()} disabled={conflict}>
+          Send for review…
+        </MenuItem>
+      )}
+      {actions.approve && (
+        <MenuItem icon={<CircleCheck size={16} />} onClick={() => approve.mutate()} disabled={approve.isPending || conflict}>
+          Approve
+        </MenuItem>
+      )}
+      {actions.requestChanges && (
+        <MenuItem icon={<MessageSquareX size={16} />} onClick={() => setRequesting(true)}>
+          Request changes…
+        </MenuItem>
+      )}
+      {actions.withdraw && (
+        <MenuItem icon={<Undo2 size={16} />} onClick={() => withdraw.mutate()} disabled={withdraw.isPending}>
+          Withdraw from review
+        </MenuItem>
+      )}
+      {entry.has_draft && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            icon={<Undo2 size={16} />}
+            sub="Back to the live version"
+            disabled={discard.isPending}
+            onClick={() => {
+              if (window.confirm('Discard the changes saved since this entry was published?')) discard.mutate();
+            }}
+          >
+            Discard draft changes
+          </MenuItem>
+        </>
+      )}
+      {entry.status !== 'trash' && (
+        <>
+          <MenuSeparator />
+          <MenuItem icon={<Trash2 size={16} />} danger onClick={() => publish.mutate({ status: 'trash' })} disabled={publish.isPending}>
+            Move to trash
+          </MenuItem>
+        </>
+      )}
+    </Menu>
+  );
 
   return (
     <FormProvider {...form}>
-      <div className="editor-layout">
-        <form className="entry-form" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
-          <p>
-            <Link to="/entries">← All entries</Link>
-          </p>
-          <h1 id="entry-heading" className="visually-hidden">
-            Edit {entry.type}
-          </h1>
-          <div role="alert" id="entry-error" className="form-error">
-            {errors.root?.server?.message}
-          </div>
-
-          <label htmlFor="title">Title</label>
-          <input
-            id="title"
-            className="title-input"
-            {...register('title', {
-              onChange: (e) => {
-                const next = slugify(e.target.value);
-                if (slugFollows && next) setValue('slug', next, { shouldDirty: true });
-              },
-            })}
-            aria-invalid={errors.title ? true : undefined}
-            aria-describedby={errors.title ? 'title-error' : undefined}
-          />
-          {errors.title && (
-            <p id="title-error" className="form-error">
-              {errors.title.message}
-            </p>
-          )}
-
-          <label htmlFor="slug">Slug</label>
-          <input
-            id="slug"
-            {...register('slug', { onChange: () => setSlugFollows(false) })}
-            aria-invalid={errors.slug ? true : undefined}
-            aria-describedby={`slug-help${errors.slug ? ' slug-error' : ''}`}
-          />
-          <p id="slug-help" className="hint">
-            {slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
-          </p>
-          {errors.slug && (
-            <p id="slug-error" className="form-error">
-              {errors.slug.message}
-            </p>
-          )}
-
-          <span id="body-label" className="label">
-            Body
-          </span>
-          {errors.body && (
-            <p id="body-error" className="form-error">
-              {errors.body.message}
-            </p>
-          )}
-          <BodyEditor
-            initial={entry.body as EntryFormValues['body']}
-            labelledBy="body-label"
-            onChange={(next) => setValue('body', next, { shouldDirty: true })}
-          />
-
-          <div className="save-bar">
-            <button type="submit" disabled={conflict} aria-busy={saving} aria-keyshortcuts="Control+S Meta+S">
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-            <span aria-live="polite" className="hint">
-              {saving ? 'Saving…' : isDirty ? 'Unsaved changes.' : status}
+      <PageSlot name="lead">
+        <div className="ed-phone-lead">
+          <Link to="/entries" search={{ type: backTo }} className="ui-ib" aria-label={`Back to ${backTo}s`}>
+            <ChevronLeft size={20} aria-hidden />
+          </Link>
+          <span className="ed-phone-title">
+            <span className="ed-phone-name">{title || 'Untitled'}</span>
+            <span className="ed-save ed-save-xs">
+              {saveIcon}
+              <span className="ed-save-text">{saveText}</span>
             </span>
-            {!versioned && (
-              <span className="hint">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</span>
+          </span>
+        </div>
+      </PageSlot>
+      <PageSlot name="crumb">
+        <span className="ed-crumb-stage">
+          {stageBadge}
+          {reviewBadgeEl}
+        </span>
+      </PageSlot>
+      <PageSlot name="status">
+        <span className="ed-save ed-save-top" title={status || saveText} data-tone={conflict || autosaveFailed ? 'err' : undefined}>
+          {saveIcon}
+          <span className="ed-save-text">{saveText}</span>
+        </span>
+      </PageSlot>
+      <PageSlot name="action">
+        <Button className="ed-top-preview" onClick={openPreview} disabled={conflict || preview.isPending} aria-busy={preview.isPending}>
+          <Eye size={16} aria-hidden />
+          <span className="ed-top-label">Preview</span>
+        </Button>
+        {actions.decideButtons && (
+          <>
+            <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
+              Request changes
+            </Button>
+            <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} disabled={approve.isPending || conflict} aria-busy={approve.isPending}>
+              <CircleCheck size={16} aria-hidden />
+              Approve
+            </Button>
+          </>
+        )}
+        {publisher ? (
+          <PublishButton
+            className="ed-top-publish"
+            entry={entry}
+            busy={publish.isPending || conflict}
+            onPublish={primary}
+            onStatus={(change) => publish.mutate(change)}
+            onSchedule={() => setScheduling(true)}
+            onSendForReview={() => void startReview()}
+          />
+        ) : (
+          <Button variant="primary" className="ed-top-publish" onClick={() => void startReview()} disabled={conflict}>
+            <MessageSquareShare size={16} aria-hidden />
+            Send for review
+          </Button>
+        )}
+        <span className="ed-phone-stage">
+          {stageBadge}
+          {reviewBadgeEl}
+        </span>
+        {moreMenu}
+        {!panelOpen && (
+          <IconButton label="Show side panel" className="ed-panel-open" onClick={() => togglePanel(true)}>
+            <PanelRight size={16} aria-hidden />
+          </IconButton>
+        )}
+      </PageSlot>
+
+      <div className="ed" data-panel={panelOpen ? 'open' : 'closed'} data-embedded={embedded || undefined}>
+        <form className="ed-main" onSubmit={saveNow} noValidate aria-labelledby="entry-heading">
+          <div className="ed-doc">
+            <h1 id="entry-heading" className="visually-hidden">
+              Edit {entry.type}
+            </h1>
+            <div role="alert" id="entry-error" className="ed-error">
+              {errors.root?.server?.message}
+            </div>
+            {entry.review_state === 'changes_requested' && entry.review_note && (
+              <section className="ed-review-note" aria-labelledby="review-note-title">
+                <h2 id="review-note-title">Changes requested{entry.reviewer_name ? ` by ${entry.reviewer_name}` : ''}</h2>
+                <p>{entry.review_note}</p>
+              </section>
             )}
+            <textarea
+              id="title"
+              className="ed-title"
+              rows={1}
+              placeholder="Title"
+              aria-label="Title"
+              {...register('title', {
+                onChange: (e) => {
+                  const next = slugify(e.target.value);
+                  if (slugFollows && next) setValue('slug', next, { shouldDirty: true });
+                },
+              })}
+              // A title is one line; Enter moves on to the body.
+              onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  document.querySelector<HTMLElement>('.ed .pt-editor')?.focus();
+                }
+              }}
+              aria-invalid={errors.title ? true : undefined}
+              aria-describedby={errors.title ? 'title-error' : undefined}
+            />
+            {errors.title && (
+              <p id="title-error" className="ed-error">
+                {errors.title.message}
+              </p>
+            )}
+            <Details
+              entry={entry}
+              slugHelp={slugFollows ? 'Follows the title until you edit it.' : 'Part of the page address.'}
+              onSlugEdit={() => setSlugFollows(false)}
+              onSchedule={publisher && canSchedule(entry) ? () => setScheduling(true) : undefined}
+              canPickTags={session.data ? canPickTags(session.data.role) : false}
+            />
+            <hr className="ed-hr" />
+            <span id="body-label" className="visually-hidden">
+              Body
+            </span>
+            {errors.body && (
+              <p id="body-error" className="ed-error">
+                {errors.body.message}
+              </p>
+            )}
+            <BodyEditor
+              ref={bodyEditorRef}
+              initial={entry.body as EntryFormValues['body']}
+              labelledBy="body-label"
+              onChange={(next) => setValue('body', next, { shouldDirty: true })}
+              onOutlineChange={(next) => setOutline((prev) => (sameOutline(prev, next) ? prev : next))}
+              marks={marks}
+              activeMark={activeThread}
+              onComment={() => void startComment()}
+              onMarkSelect={(id) => {
+                setActiveThread(id);
+                showPanel('comments');
+              }}
+            />
+            <p className="visually-hidden" aria-live="polite">
+              {saving ? 'Saving…' : isDirty ? '' : status}
+            </p>
+            <p className="visually-hidden" aria-live="polite">
+              {announcement}
+            </p>
+            {!versioned && <p className="ed-muted ed-note">Autosave is off until the server tracks entry versions. Ctrl+S (⌘S) saves.</p>}
           </div>
-          <p className="hint">No preview yet: the CMS has no signed preview links.</p>
         </form>
 
-        <aside className="side-panels" aria-label="Entry settings">
-          <PublishingPanel key={`${entry.status}:${entry.publish_at ?? ''}`} entry={entry} onWritten={written} />
-          <SeoPanel entry={entry} defaultTitle={title} />
-          <LanguagePanel entry={entry} />
-          <RevisionsPanel entry={entry} current={{ title, body }} dirty={isDirty} onRestored={(fresh) => reload(fresh)} />
-        </aside>
+        <SidePanel
+          entry={entry}
+          tab={tab}
+          onTab={setTab}
+          sheet={sheet}
+          onClose={() => {
+            setSheet(false);
+            if (!window.matchMedia(PHONE).matches) togglePanel(false);
+          }}
+          title={title}
+          body={body}
+          dirty={isDirty}
+          outline={outline}
+          onOutlineSelect={(pos) => bodyEditorRef.current?.focusAt(pos)}
+          onRestored={(fresh) => reload(fresh)}
+          activeThread={activeThread}
+          onThreadSelect={selectThread}
+          onAnnounce={setAnnouncement}
+        />
+
+        <div className="ed-phone-bar">
+          <Button size="lg" onClick={openPreview} disabled={conflict || preview.isPending}>
+            <Eye size={16} aria-hidden />
+            Preview
+          </Button>
+          {publisher ? (
+            <Button
+              size="lg"
+              variant="primary"
+              className="ed-phone-primary"
+              onClick={primary}
+              disabled={publish.isPending || conflict || (entry.status === 'published' && !entry.has_draft)}
+            >
+              {entry.status === 'published' ? 'Publish changes' : entry.status === 'scheduled' ? 'Publish now' : 'Publish'}
+            </Button>
+          ) : (
+            <Button size="lg" variant="primary" className="ed-phone-primary" onClick={() => void startReview()} disabled={conflict}>
+              Send for review
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Dialog open={conflict} role="alertdialog" title="Changed elsewhere" onClose={() => undefined}>
+      {publisher && (
+        <ScheduleDialog
+          key={`${entry.publish_at ?? ''}:${String(scheduling)}`}
+          open={scheduling}
+          onOpenChange={setScheduling}
+          entry={entry}
+          busy={publish.isPending}
+          onSchedule={(publishAt) => publish.mutate({ status: 'scheduled', publishAt })}
+        />
+      )}
+
+      <SendForReviewDialog
+        open={sending}
+        onOpenChange={setSending}
+        current={entry.reviewer_id && entry.reviewer_name ? { id: entry.reviewer_id, name: entry.reviewer_name } : null}
+        onSend={sendForReview}
+      />
+      <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
+      <NewCommentDialog
+        quote={commentDraft?.quote ?? null}
+        onOpenChange={(open) => {
+          if (!open) setCommentDraft(null);
+        }}
+        onPost={postComment}
+      />
+
+      <Dialog
+        open={conflict}
+        onOpenChange={() => undefined}
+        size="sm"
+        role="alertdialog"
+        title="Changed elsewhere"
+        footer={
+          <Button variant="primary" onClick={() => reload()}>
+            Reload their version
+          </Button>
+        }
+      >
         <p>
           Someone else saved this entry, in another tab or as another editor, after you opened it. Your changes were not
           saved and nothing was overwritten.
         </p>
         <p>Reload to see their version. Copy anything of yours you want to keep first.</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => reload()}>
-            Reload their version
-          </button>
-        </div>
       </Dialog>
 
-      <Dialog open={blocker.status === 'blocked'} role="alertdialog" title="Leave without saving?" onClose={() => blocker.reset?.()}>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        size="sm"
+        role="alertdialog"
+        title="Leave without saving?"
+        footer={
+          <>
+            <Button variant="primary" onClick={() => blocker.reset?.()}>
+              Stay
+            </Button>
+            <Button onClick={() => blocker.proceed?.()}>Leave</Button>
+          </>
+        }
+      >
         <p>{saving ? 'A save is still running.' : 'You have changes that are not saved yet.'}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => blocker.reset?.()}>
-            Stay
-          </button>
-          <button type="button" className="secondary" onClick={() => blocker.proceed?.()}>
-            Leave
-          </button>
-        </div>
       </Dialog>
     </FormProvider>
   );

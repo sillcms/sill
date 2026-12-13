@@ -128,13 +128,13 @@ func TestUserAndTokenRoutes(t *testing.T) {
 		return resp
 	}
 
-	resp := request(http.MethodGet, "/api/v1/admin/users", authorToken, nil)
+	body, _ := json.Marshal(map[string]string{"email": "created@example.com", "name": "Created", "role": "editor"})
+	resp := request(http.MethodPost, "/api/v1/admin/users", authorToken, body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != fiber.StatusForbidden {
 		t.Fatalf("author manage users: got status %d, want %d", resp.StatusCode, fiber.StatusForbidden)
 	}
 
-	body, _ := json.Marshal(map[string]string{"email": "created@example.com", "name": "Created", "role": "editor"})
 	resp = request(http.MethodPost, "/api/v1/admin/users", adminToken, body)
 	createdBody, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()

@@ -13,24 +13,40 @@ export type User = {
 export type FieldProblem = { field: string; message: string };
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly field?: string,
-    readonly errors: FieldProblem[] = [],
-    readonly problem: Record<string, unknown> = {},
-  ) {
+  readonly status: number;
+  readonly field: string | undefined;
+  readonly errors: FieldProblem[];
+  readonly problem: Record<string, unknown>;
+
+  constructor(status: number, message: string, field?: string, errors: FieldProblem[] = [], problem: Record<string, unknown> = {}) {
     super(message);
+    this.status = status;
+    this.field = field;
+    this.errors = errors;
+    this.problem = problem;
   }
+}
+
+// What to tell the editor about a failed request: the Problem detail, or that
+// the request never got an answer.
+export function errorText(err: unknown): string {
+  return err instanceof ApiError ? err.message : 'Could not reach the server.';
 }
 
 // Every request sends X-CMS-CSRF: the API refuses cookie-authenticated
 // writes without it.
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api/v1/admin${path}`, {
+export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+export async function api<T>(path: string, init: RequestInit = {}, fetcher: Fetcher = fetch): Promise<T> {
+  const res = await fetcher(`/api/v1/admin${path}`, {
     ...init,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-CMS-CSRF': '1', ...init.headers },
+    // A FormData body needs the browser to write its multipart boundary.
+    headers: {
+      ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      'X-CMS-CSRF': '1',
+      ...init.headers,
+    },
   });
   if (!res.ok) {
     let detail = 'Something went wrong. Please try again.';
@@ -51,9 +67,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type Profile = components['schemas']['Profile'];
+
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
-  queryFn: async () => (await api<{ data: User }>('/session')).data,
+  queryFn: async () => (await api<{ data: Profile }>('/session')).data,
   retry: false,
   staleTime: 60_000,
 });
@@ -64,15 +82,41 @@ export const passwordRequirementsQuery = queryOptions({
   staleTime: 60_000,
 });
 
-export function login(email: string, password: string) {
-  return api<{ data: User }>('/session', {
+export type TwoFactorChallenge = components['schemas']['TwoFactorChallenge'];
+export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
+export type LoginResult = { user: User } | { challenge: TwoFactorChallenge };
+
+// A 202 means the password was right but the account needs a second step; the
+// cookie it sets is a pending session that only the two-step endpoints accept.
+export async function login(email: string, password: string): Promise<LoginResult> {
+  const { data } = await api<{ data: User | TwoFactorChallenge }>('/session', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
+  });
+  return 'two_factor_required' in data ? { challenge: data } : { user: data };
+}
+
+export function completeTwoFactorLogin(code: string, recovery: boolean) {
+  return api<{ data: User }>('/session/two-factor', {
+    method: 'POST',
+    body: JSON.stringify(recovery ? { recovery_code: code } : { code }),
   }).then((r) => r.data);
 }
 
-export function logout() {
-  return api<void>('/session', { method: 'DELETE' });
+export function startTwoFactorEnrollment(password: string) {
+  return api<{ data: TwoFactorEnrollment }>('/security/two-factor', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  }).then((r) => r.data);
+}
+
+// A 401 means the cookie session is already gone, which is the state sign-out asks for.
+export async function logout() {
+  try {
+    await api<void>('/session', { method: 'DELETE' });
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401)) throw err;
+  }
 }
 
 export function resetPassword(token: string, password: string) {

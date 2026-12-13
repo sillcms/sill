@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Go CMS public content API",
+    "title": "Sill public content API",
     "version": "1.0.0",
     "description": "Read-only published content API. All routes are open, anonymous and safe to cache."
   },
@@ -36,6 +36,16 @@
           },
           {
             "$ref": "#/components/parameters/CursorQuery"
+          },
+          {
+            "name": "resolve_media",
+            "in": "query",
+            "required": false,
+            "description": "When true, body image blocks get the media library's alt text, caption, blurhash and dominant colour, as on the single-entry route. The static export sets it; other list readers leave it off and skip the media query.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -55,7 +65,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "description": "Lists the entries published in lang. When the type's language fallback is default, the list and counts also hold the default language's published entries that have no published translation in lang; those keep their own lang and url."
       }
     },
     "/entries/{type}/{lang}/{slug}": {
@@ -107,7 +118,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "description": "When lang has no published entry with this slug and the type's language fallback is default, returns the default language's entry with this slug, provided lang has no published translation of it. Its lang and url are the default language's."
       }
     },
     "/languages": {
@@ -749,6 +761,8 @@
           "title",
           "body",
           "seo",
+          "excerpt",
+          "cover",
           "published_at",
           "updated_at",
           "translations",
@@ -784,11 +798,68 @@
             "items": {
               "type": "object"
             },
-            "description": "Portable Text blocks. Image block src values are absolute URLs."
+            "description": "Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them."
           },
           "seo": {
             "type": "object",
             "description": "SEO metadata. og_image is an absolute URL when present."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "The editor's summary of the entry; empty when none was written."
+          },
+          "cover": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The entry's cover image, or null when it has none.",
+            "required": [
+              "id",
+              "url",
+              "mime",
+              "alt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "description": "Absolute URL of the image."
+              },
+              "mime": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "alt": {
+                "type": "string",
+                "description": "Alt text in the entry's language, falling back to the media item's own alt text."
+              },
+              "blurhash": {
+                "type": "string",
+                "description": "Blurhash of the image, for a placeholder shown until it loads. Absent for files other than opaque JPEG and PNG."
+              },
+              "dominant_color": {
+                "type": "string",
+                "description": "Dominant colour of the image as #rrggbb. Absent when blurhash is."
+              },
+              "focal_x": {
+                "type": "number",
+                "description": "Across, from 0 at the left to 1 at the right, of the point to keep in view when a theme crops the image. Absent, with focal_y, when it is the centre."
+              },
+              "focal_y": {
+                "type": "number",
+                "description": "Down, from 0 at the top to 1 at the bottom. Absent when focal_x is."
+              }
+            }
           },
           "published_at": {
             "type": [
@@ -872,6 +943,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "robots": {
+            "type": "string",
+            "description": "Robots meta content for the archive, such as noindex; a noindex archive is left out of the sitemap"
           }
         },
         "description": "Term SEO metadata; title and description override the matching archive template"
@@ -1015,6 +1090,15 @@
           "label": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "entry",
+              "url",
+              "heading"
+            ],
+            "description": "A heading has no href"
+          },
           "entry_id": {
             "type": "string",
             "format": "uuid"
@@ -1118,6 +1202,10 @@
           "languages"
         ],
         "properties": {
+          "default_share_image": {
+            "type": "string",
+            "description": "Site path of the default share image; absent when none is set or the media item is gone"
+          },
           "google_site_verification": {
             "type": "string"
           },
@@ -1133,6 +1221,9 @@
                   "type": "string"
                 },
                 "tagline": {
+                  "type": "string"
+                },
+                "description": {
                   "type": "string"
                 },
                 "home": {
@@ -1157,6 +1248,18 @@
                 }
               }
             }
+          },
+          "site_url": {
+            "type": "string"
+          },
+          "maintenance_mode": {
+            "type": "boolean"
+          },
+          "robots_txt": {
+            "type": "string"
+          },
+          "language_fallback": {
+            "$ref": "#/components/schemas/LanguageFallback"
           }
         }
       },
@@ -1166,7 +1269,8 @@
           "id",
           "lang",
           "slug",
-          "count"
+          "count",
+          "robots"
         ],
         "properties": {
           "id": {
@@ -1182,6 +1286,10 @@
           "count": {
             "type": "integer",
             "format": "int64"
+          },
+          "robots": {
+            "type": "string",
+            "description": "The translation term's own seo.robots (empty when unset); with the taxonomy noindex default it decides whether the archive is offered as an hreflang alternate"
           }
         }
       },
@@ -1215,6 +1323,30 @@
             "items": {
               "$ref": "#/components/schemas/TermTranslation"
             }
+          }
+        }
+      },
+      "LanguageFallback": {
+        "type": "object",
+        "description": "What a language shows, per content type, for an entry with no published translation in it: hide answers 404 and leaves it out of lists; default shows the default language's version",
+        "required": [
+          "post",
+          "page"
+        ],
+        "properties": {
+          "post": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "hide",
+              "default"
+            ]
           }
         }
       }

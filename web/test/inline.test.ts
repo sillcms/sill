@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 
 const webRoot = new URL("..", import.meta.url).pathname;
 const apiPrefix = "/api/public/v1";
+const beaconURL = "https://cms.inline-guard.test/api/public/v1/not-found";
 
 const languages = [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }];
 const entries = [
@@ -85,6 +86,17 @@ function mockCMS(): Server {
     if (path === `${apiPrefix}/terms`) return json(res, { data: [], next_cursor: null });
     if (path.startsWith(`${apiPrefix}/menus/`)) return json(res, { error: "not found" }, 404);
     if (path === `${apiPrefix}/redirects`) return json(res, { data: [] });
+    if (path === `${apiPrefix}/preview` && req.method === "POST") {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        const { token } = JSON.parse(body) as { token: string };
+        if (token === "pv_draft") return json(res, { data: { ...entries[0], title: "Fixture draft" } });
+        if (token === "pv_expired") return json(res, { error: "gone" }, 410);
+        return json(res, { error: "not found" }, 404);
+      });
+      return;
+    }
     return json(res, { error: "not found" }, 404);
   });
 }
@@ -145,6 +157,7 @@ async function build(output: "server" | "static", outDir: string, apiURL: string
       CMS_API_URL: apiURL,
       CMS_MEDIA_URL: apiURL,
       SITE_URL: "https://inline-guard.test/",
+      NOT_FOUND_BEACON_URL: beaconURL,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -224,21 +237,48 @@ test("server-rendered and statically built pages contain no inline JavaScript or
     stdio: ["ignore", "pipe", "pipe"],
   });
   let serverHTML = "";
+  let serverNotFoundHTML = "";
   let speculationRules: string | null = null;
+  const previews: { token: string; status: number; cacheControl: string | null; html: string }[] = [];
   try {
     await waitForServer(`http://127.0.0.1:${port}/`, renderer);
     const response = await fetch(`http://127.0.0.1:${port}/`);
     serverHTML = await response.text();
     speculationRules = response.headers.get("speculation-rules");
+    serverNotFoundHTML = await (await fetch(`http://127.0.0.1:${port}/no-such-page/`)).text();
+    for (const token of ["pv_draft", "pv_expired", "pv_unknown"]) {
+      const preview = await fetch(`http://127.0.0.1:${port}/preview/${token}/`);
+      previews.push({
+        token,
+        status: preview.status,
+        cacheControl: preview.headers.get("cache-control"),
+        html: await preview.text(),
+      });
+    }
   } finally {
     renderer.kill();
   }
 
+  expect(previews.map(({ token, status, cacheControl }) => [token, status, cacheControl])).toEqual([
+    ["pv_draft", 200, "private, no-store"],
+    ["pv_expired", 410, "private, no-store"],
+    ["pv_unknown", 404, "private, no-store"],
+  ]);
+  expect(previews[0]?.html).toContain("Fixture draft");
+  expect(previews[1]?.html).toContain("This preview link has expired");
+
   const problems = inlineHTMLProblems(serverHTML, "server /");
+  problems.push(...inlineHTMLProblems(serverNotFoundHTML, "server 404"));
+  for (const preview of previews) problems.push(...inlineHTMLProblems(preview.html, `server /preview/${preview.token}/`));
   for (const file of walkFiles(staticOut, ".html")) {
     const label = `static ${relative(staticOut, file).split(sep).join("/")}`;
     problems.push(...inlineHTMLProblems(readFileSync(file, "utf8"), label));
   }
   expect(problems).toEqual([]);
   expect(speculationRules).toBe('"/speculationrules.json"');
+  // The front door logs server-rendered 404s itself; only the static export reports them.
+  expect(serverNotFoundHTML).toContain("Page not found");
+  expect(serverNotFoundHTML).not.toContain("data-not-found-beacon");
+  expect(readFileSync(join(staticOut, "404.html"), "utf8")).toContain(`<meta name="not-found-beacon" content="${beaconURL}" data-not-found-beacon>`);
+  expect(walkFiles(staticOut, ".js").some((file) => readFileSync(file, "utf8").includes("sendBeacon"))).toBe(true);
 }, 120_000);

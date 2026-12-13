@@ -1,0 +1,17 @@
+{
+  "skill": "writing-comments",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Write Go doc comments for the exported functions in api/internal/purgeurls." },
+    { "kind": "should-trigger", "prompt": "The comments in api/internal/idempotency narrate what the code does. Rewrite them to say only the why." },
+    { "kind": "should-trigger", "prompt": "Add a comment explaining why the deploy notifier is called inside the transaction in content.Store.write." },
+    { "kind": "should-trigger", "prompt": "Are the comments in web/src/lib/api.ts worth keeping? Cut or fix them." },
+    { "kind": "should-trigger", "prompt": "Write the package comment for api/internal/sitecache." },
+    { "kind": "should-ignore", "prompt": "Update docs/guides/deploy.md for the new restore guard.", "instead": "writing-cms-docs" },
+    { "kind": "should-ignore", "prompt": "Write the PR description for the comment cleanup branch.", "instead": "writing-prs" },
+    { "kind": "should-ignore", "prompt": "Reply to the reviewer's comment on PR 250 explaining why the finding is not a bug." },
+    { "kind": "should-ignore", "prompt": "Add a comments feature to blog posts so visitors can reply.", "why": "user comments, not code comments" },
+    { "kind": "edge", "trigger": true, "prompt": "Fix the off-by-one in the redirects limit clamp; the code there has a misleading comment too.", "why": "comments edited in passing while fixing a bug are in scope" },
+    { "kind": "edge", "trigger": false, "prompt": "Write the README for the scripts/ folder.", "instead": "writing-cms-docs", "why": "a README is documentation, not a code comment" },
+    { "kind": "edge", "trigger": true, "prompt": "Should this TODO in api/internal/media/resize.go stay in the code?", "why": "deciding whether a comment belongs is comment work" }
+  ]
+}

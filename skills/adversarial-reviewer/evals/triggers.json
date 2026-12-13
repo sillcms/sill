@@ -1,0 +1,17 @@
+{
+  "skill": "adversarial-reviewer",
+  "cases": [
+    { "kind": "should-trigger", "prompt": "Do an adversarial review of the restore command change on this branch." },
+    { "kind": "should-trigger", "prompt": "Hunt for bugs in the idempotency middleware diff. Assume it is broken and prove where." },
+    { "kind": "should-trigger", "prompt": "Tear this change apart before I submit it: what input or race makes it fail?" },
+    { "kind": "should-trigger", "prompt": "I just finished the purge-by-URL change. Stress-test it for failure modes before I hand it in." },
+    { "kind": "should-trigger", "prompt": "Deep bug hunt on PR 213, the image resize endpoint: unsafe assumptions, missing limits, crashes." },
+    { "kind": "should-ignore", "prompt": "Review PR 247 before it lands.", "instead": "reviewing-changes" },
+    { "kind": "should-ignore", "prompt": "Compare the Devin and Codex solutions to issue 65 and pick one.", "instead": "judging-alternatives" },
+    { "kind": "should-ignore", "prompt": "Rename the variables in api/internal/menus so they read better.", "why": "style, not defects" },
+    { "kind": "should-ignore", "prompt": "Add a test that the redirects endpoint rejects //evil.example targets.", "instead": "go-expert" },
+    { "kind": "edge", "trigger": true, "prompt": "Be harsh with this diff. I don't want a normal review, I want the bugs.", "why": "an explicit request for a harsher-than-normal hunt" },
+    { "kind": "edge", "trigger": false, "prompt": "Give the notifications branch the usual pre-landing review; be thorough.", "instead": "reviewing-changes", "why": "thorough is not adversarial; ordinary pre-landing review" },
+    { "kind": "edge", "trigger": false, "prompt": "Users report the admin logs them out every ten minutes. Find out why and fix it.", "instead": "triaging-bugs", "why": "a reported bug to reproduce and fix, not a change to review" }
+  ]
+}

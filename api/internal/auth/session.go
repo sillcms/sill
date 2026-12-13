@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"gocms/api/internal/db"
 )
 
@@ -28,7 +29,11 @@ const (
 
 var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInvalidResetToken  = errors.New("invalid or expired reset token")
+	// ErrAccountLocked means the password policy's lockout is holding back
+	// sign-ins for the email. Unknown emails lock the same way, so it does
+	// not reveal whether an account exists.
+	ErrAccountLocked     = errors.New("too many failed sign-ins")
+	ErrInvalidResetToken = errors.New("invalid or expired reset token")
 )
 
 // Session is the database state of one signed-in browser session. RefreshedToken
@@ -52,6 +57,10 @@ type Session struct {
 // LoginMetadata is request metadata recorded on a session or login attempt.
 type LoginMetadata struct {
 	IPAddress string
+	// ClientKey groups addresses one client controls (sitecache.ClientKey: the
+	// IPv6 /64). The password lockout counts failures per email and ClientKey.
+	// Empty means IPAddress.
+	ClientKey string
 	UserAgent string
 }
 
@@ -122,9 +131,16 @@ func validHex64(s string) bool {
 
 func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
 	in.IPAddress = strings.TrimSpace(in.IPAddress)
+	in.ClientKey = strings.TrimSpace(in.ClientKey)
 	in.UserAgent = strings.TrimSpace(in.UserAgent)
 	if utf8.RuneCountInString(in.IPAddress) > 100 {
 		in.IPAddress = string([]rune(in.IPAddress)[:100])
+	}
+	if in.ClientKey == "" {
+		in.ClientKey = in.IPAddress
+	}
+	if utf8.RuneCountInString(in.ClientKey) > 100 {
+		in.ClientKey = string([]rune(in.ClientKey)[:100])
 	}
 	if utf8.RuneCountInString(in.UserAgent) > 512 {
 		in.UserAgent = string([]rune(in.UserAgent)[:512])
@@ -137,17 +153,39 @@ func cleanLoginMetadata(in LoginMetadata) LoginMetadata {
 // session store. It returns the session's plaintext token, which only the
 // cookie holds; the table stores its hash.
 func (s *Store) Login(ctx context.Context, email, password string, meta LoginMetadata) (LoginResult, error) {
+	res, err := s.login(ctx, email, password, meta)
+	if errors.Is(err, errPasswordHashChanged) {
+		// Another login with the same password may have upgraded the legacy hash
+		// first, so the password is checked again against the stored hash.
+		res, err = s.login(ctx, email, password, meta)
+	}
+	if errors.Is(err, errPasswordHashChanged) {
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	return res, err
+}
+
+var errPasswordHashChanged = errors.New("password hash changed during login")
+
+func (s *Store) login(ctx context.Context, email, password string, meta LoginMetadata) (LoginResult, error) {
 	email = normalizeEmail(email)
 	meta = cleanLoginMetadata(meta)
 	var hash *string
 	var u User
 	var role string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE email = $1`,
-		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &hash)
+		email).Scan(&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return LoginResult{}, err
 	}
 	u.Role = Role(role)
+	locked, err := lockedOut(ctx, s.pool, email, meta.ClientKey)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if locked {
+		return LoginResult{}, ErrAccountLocked
+	}
 	if !verifyLoginPassword(password, hash) {
 		var userID *uuid.UUID
 		if hash != nil {
@@ -185,32 +223,18 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 				return outcome{}, err
 			}
 			if tag.RowsAffected() == 0 {
-				return outcome{}, ErrInvalidCredentials
+				return outcome{}, errPasswordHashChanged
 			}
 		}
-		if err := deleteExpiredSessions(ctx, tx, u.ID); err != nil {
+		state, secondFactor, err := s.secondFactorState(ctx, tx, u)
+		if err != nil {
 			return outcome{}, err
 		}
-		var totpEnabled, roleRequired bool
-		if s.totpCipher != nil {
-			if err := tx.QueryRow(ctx, `SELECT
-				EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
-				EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
-				u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
-				return outcome{}, err
-			}
+		proof := signInProof{passwordHash: *hash}
+		if upgradedHash != "" {
+			proof.passwordHash = upgradedHash
 		}
-		state := "verified"
-		secondFactor := ""
-		switch {
-		case totpEnabled:
-			state = "pending_verification"
-			secondFactor = SecondFactorVerification
-		case roleRequired:
-			state = "pending_enrollment"
-			secondFactor = SecondFactorEnrollment
-		}
-		expiresAt, err := insertLoginSession(ctx, tx, u.ID, tokenHash, meta, state)
+		expiresAt, err := insertLoginSession(ctx, tx, u.ID, proof, tokenHash, meta, state)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -227,6 +251,28 @@ func (s *Store) Login(ctx context.Context, email, password string, meta LoginMet
 	return LoginResult{SessionToken: plaintext, User: u, ExpiresAt: out.expiresAt, SecondFactor: out.state}, nil
 }
 
+// secondFactorState returns the session state a sign-in for u starts in and
+// the second factor it still needs: verification when u has two-step
+// verification on, enrollment when u's role requires it, or neither.
+func (s *Store) secondFactorState(ctx context.Context, tx pgx.Tx, u User) (state, secondFactor string, err error) {
+	var totpEnabled, roleRequired bool
+	if s.totpCipher != nil {
+		if err := tx.QueryRow(ctx, `SELECT
+			EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled),
+			EXISTS (SELECT 1 FROM two_factor_policy p WHERE p.id = true AND $2 = ANY (p.required_roles))`,
+			u.ID, string(u.Role)).Scan(&totpEnabled, &roleRequired); err != nil {
+			return "", "", err
+		}
+	}
+	switch {
+	case totpEnabled:
+		return "pending_verification", SecondFactorVerification, nil
+	case roleRequired:
+		return "pending_enrollment", SecondFactorEnrollment, nil
+	}
+	return "verified", "", nil
+}
+
 func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `DELETE FROM admin_sessions s USING session_policy p
 		WHERE s.user_id = $1
@@ -236,15 +282,54 @@ func deleteExpiredSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID) err
 	return err
 }
 
-func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+// signInProof is what a sign-in verified before its transaction began: the
+// password hash the password matched, or the passkey that signed the assertion.
+// At most one is set; neither is set for a single sign-on, which the identity
+// provider vouched for.
+type signInProof struct {
+	passwordHash string
+	passkeyID    uuid.UUID
+}
+
+// insertLoginSession must run before a sign-in's transaction takes any other
+// lock, apart from one on the same user row (a password hash upgrade, or single
+// sign-on finding or linking the account). It takes a share lock on the user's row,
+// which waits out a password change, reset or deactivation in flight (see
+// revokeSignIns and DeactivateUser). A later statement then checks, against
+// what that change committed, that the user is still active and that proof
+// still holds, so a sign-in verified with the old password or a revoked
+// passkey cannot leave a session behind the change's deletes.
+func insertLoginSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, proof signInProof, tokenHash [32]byte, meta LoginMetadata, state string) (time.Time, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return time.Time{}, err
+	}
+	var valid bool
+	err := tx.QueryRow(ctx, `SELECT deactivated_at IS NULL
+			AND ($2 = '' OR password_hash = $2)
+			AND ($3 = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (
+				SELECT 1 FROM passkey_credentials WHERE id = $3 AND user_id = $1))
+		FROM users WHERE id = $1`, userID, proof.passwordHash, proof.passkeyID).Scan(&valid)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !valid {
+		return time.Time{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := deleteExpiredSessions(ctx, tx, userID); err != nil {
+		return time.Time{}, err
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return time.Time{}, err
+	}
 	var expiresAt time.Time
-	err := tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
+	err = tx.QueryRow(ctx, `INSERT INTO admin_sessions (id, user_id, token_hash, expires_at, ip_address, user_agent, second_factor_state)
 		SELECT $1, $2, $3,
 			CASE WHEN $6 = 'verified' THEN now() + make_interval(secs => p.absolute_seconds)
 				ELSE now() + make_interval(secs => $7) END,
 			$4, $5, $6
 		FROM session_policy p
-		RETURNING expires_at`, uuid.New(), userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
+		RETURNING expires_at`, id, userID, tokenHash[:], meta.IPAddress, meta.UserAgent, state,
 		secondFactorPendingLifetime.Seconds()).Scan(&expiresAt)
 	return expiresAt, err
 }
@@ -258,8 +343,12 @@ func (s *Store) recordLogin(ctx context.Context, userID *uuid.UUID, email string
 }
 
 func recordLogin(ctx context.Context, ex execer, userID *uuid.UUID, email string, success bool, method string, meta LoginMetadata) error {
-	_, err := ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, user_agent, method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, uuid.New(), userID, email, success, meta.IPAddress, meta.UserAgent, method)
+	id, err := db.NewID()
+	if err != nil {
+		return err
+	}
+	_, err = ex.Exec(ctx, `INSERT INTO login_history (id, user_id, email, success, ip_address, client_key, user_agent, method)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, userID, email, success, meta.IPAddress, meta.ClientKey, meta.UserAgent, method)
 	return err
 }
 
@@ -270,7 +359,7 @@ const activeSessionWhere = `
 
 const sessionUserCols = `s.id, s.user_id, s.created_at, s.last_seen_at, s.expires_at,
 		s.ip_address, s.user_agent, s.token_created_at, s.token_hash,
-		u.id, u.email, u.name, u.role, u.created_at, u.updated_at`
+		u.id, u.email, u.name, u.role, u.created_at, u.updated_at, NOT u.can_publish`
 
 func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var sess Session
@@ -280,7 +369,7 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn)
 	copy(sess.tokenHash[:], tokenHash)
 	u.Role = Role(role)
 	return sess, u, tokenCreatedAt, err
@@ -335,7 +424,7 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 	var tokenHash []byte
 	err := row.Scan(&sess.ID, &sess.UserID, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt,
 		&sess.IPAddress, &sess.UserAgent, &tokenCreatedAt, &tokenHash,
-		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &sealed)
+		&u.ID, &u.Email, &u.Name, &role, &u.CreatedAt, &u.UpdatedAt, &u.PublishingWithdrawn, &sealed)
 	copy(sess.tokenHash[:], tokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrInvalidToken
@@ -544,41 +633,59 @@ func (s *Store) CreateResetToken(ctx context.Context, email string) (string, Use
 	if err != nil {
 		return "", User{}, err
 	}
-	plaintext, err := randomHex()
-	if err != nil {
-		return "", User{}, err
-	}
-	hash := HashToken(plaintext)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, u.ID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
-			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, uuid.New(), u.ID, hash[:], ResetTokenLifetime.Seconds())
-		return err
-	})
+	plaintext, err := issueResetToken(ctx, s.pool, u.ID)
 	if err != nil {
 		return "", User{}, err
 	}
 	return plaintext, u, nil
 }
 
+func issueResetToken(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) (string, error) {
+	plaintext, err := randomHex()
+	if err != nil {
+		return "", err
+	}
+	hash := HashToken(plaintext)
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		// A reset link is a way in, so it is issued under the same lock as the
+		// others: a password change or reset in flight removes it (revokeSignIns).
+		if err := holdSignIns(ctx, tx, userID, Credential{}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM password_reset_tokens WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		id, err := db.NewID()
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+			VALUES ($1, $2, $3, now() + make_interval(secs => $4))`, id, userID, hash[:], ResetTokenLifetime.Seconds())
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return plaintext, nil
+}
+
 // ResetPassword spends a reset token, sets the new password and revokes every
-// session, OAuth grant and passkey of the user.
+// session of the user and every other way in (see revokeSignIns).
 func (s *Store) ResetPassword(ctx context.Context, token, password string) error {
 	if !validHex64(token) {
 		return ErrInvalidResetToken
 	}
 	tokenHash := HashToken(token)
-	var live bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM password_reset_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())`, tokenHash[:]).Scan(&live); err != nil {
-		return err
-	}
-	if !live {
+	var owner PasswordOwner
+	err := s.pool.QueryRow(ctx, `SELECT u.name, u.email FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()`, tokenHash[:]).Scan(&owner.Name, &owner.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrInvalidResetToken
 	}
-	if err := s.validateNewPassword(ctx, password); err != nil {
+	if err != nil {
+		return err
+	}
+	if err := s.validateNewPassword(ctx, password, owner); err != nil {
 		return err
 	}
 	hashed, err := hashPassword(password)
@@ -586,32 +693,34 @@ func (s *Store) ResetPassword(ctx context.Context, token, password string) error
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The user's row is locked before the token's, the order issueResetToken
+		// takes them in, so a reset racing a new link cannot deadlock.
 		var userID uuid.UUID
-		err := tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
-			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
-			RETURNING user_id`, tokenHash[:]).Scan(&userID)
+		err := tx.QueryRow(ctx, `SELECT u.id FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+			WHERE t.token_hash = $1 FOR NO KEY UPDATE OF u`, tokenHash[:]).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidResetToken
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, userID, hashed); err != nil {
+		err = tx.QueryRow(ctx, `UPDATE password_reset_tokens SET used_at = now()
+			WHERE token_hash = $1 AND user_id = $2 AND used_at IS NULL AND expires_at > now()
+			RETURNING user_id`, tokenHash[:], userID).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidResetToken
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now() WHERE id = $1`, userID, hashed); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM admin_sessions WHERE user_id = $1`, userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_access_tokens WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM oauth_refresh_tokens WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		// Someone who briefly knew the old password could have added a passkey.
-		if _, err := tx.Exec(ctx, `DELETE FROM passkey_credentials WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
-		return nil
+		// Someone who briefly knew the old password could have added a passkey,
+		// an API token or an OAuth grant.
+		return revokeSignIns(ctx, tx, userID)
 	})
 }
