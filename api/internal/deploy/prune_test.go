@@ -212,7 +212,9 @@ func TestPrunePurgeGenerationsDoesNotDeadlockAnOppositeUpsert(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		<-start
-		if err := RecordTagsTx(ctx, tx, []string{firstWritten, secondWritten}); err != nil {
+		// The upsert input is reverse ctid order, so input-order and ctid-order
+		// writers lock their first rows in opposite orders.
+		if err := RecordTagsTx(ctx, tx, []string{secondWritten, firstWritten}); err != nil {
 			saveDone <- err
 			return
 		}
