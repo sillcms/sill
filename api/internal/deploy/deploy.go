@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -302,8 +301,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	}
 	status, detail, reason, page := "succeeded", "", "", ""
 	if publishErr != nil {
-		status, detail = "failed", dbText(publishErr.Error())
+		// An error chain can name server paths, so detail holds the fixed
+		// reason too; the "deploy failed" log line below has the cause.
 		reason, page = failureOf(publishErr)
+		status, detail = "failed", reason
 	}
 	// The job context may have expired with the build; the outcome is still recorded.
 	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
@@ -489,10 +490,4 @@ func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) erro
 		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
 	}
 	return nil
-}
-
-// dbText makes s storable in a PostgreSQL text column, which refuses NUL
-// bytes and invalid UTF-8.
-func dbText(s string) string {
-	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }

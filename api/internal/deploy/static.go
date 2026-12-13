@@ -137,8 +137,7 @@ func (p *StaticPublisher) Publish(ctx context.Context, event PublishEvent) error
 		removeErr := os.RemoveAll(buildDir)
 		base := staticBuildFailure(runErr, buildCtx.Err(), timeout)
 		// Build output can hold paths, hosts, invalid UTF-8 and NUL bytes, so
-		// it goes to the server log only, never into the error that
-		// deploys.detail stores.
+		// it goes to the server log only, never into the returned error.
 		slog.ErrorContext(ctx, "static build output", "event", "deploy.build_output", "err", base, "output", output.String())
 		if removeErr != nil {
 			base = errors.Join(base, fmt.Errorf("remove partial static build: %w", removeErr))

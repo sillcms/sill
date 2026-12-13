@@ -18,7 +18,7 @@ const (
 )
 
 // Run is one deploys row as the admin API shows it. It never carries the
-// detail column, which holds the raw error text.
+// detail column, which older rows filled with raw error text.
 type Run struct {
 	ID            int64      `json:"id"`
 	Kind          string     `json:"kind"`

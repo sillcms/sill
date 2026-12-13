@@ -80,6 +80,7 @@ func TestWorkerRecordsTheFailedPageAndAFixedReason(t *testing.T) {
 			webDir, outputDir := t.TempDir(), t.TempDir()
 			script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
+echo ' generating static routes '
 printf '  ├─ /ok/index.html (+2ms) \n'
 `+tc.failLine+`
 printf '\n[ERROR] Cannot read x in /home/site/web/src/pages/[...slug].astro (CMS_API_URL=%s)\n' "$CMS_API_URL" >&2
@@ -175,6 +176,7 @@ func TestWorkerCountsPagesInterruptedByRenderOutput(t *testing.T) {
 	webDir, outputDir := t.TempDir(), t.TempDir()
 	script := writeStaticBuildScript(t, webDir, `
 mkdir -p "$ASTRO_OUT_DIR"
+echo ' generating static routes '
 printf '12:00:00   ├─ /a/index.html'
 printf '[cms] image unreachable: /media/x.jpg\n' >&2
 printf ' (+3ms) \n'
@@ -218,5 +220,21 @@ func TestWorkerRecordsAFailureWhoseOutputIsNotText(t *testing.T) {
 				t.Fatalf("run = %+v, want a failed build", run)
 			}
 		})
+	}
+}
+
+// PR #428 review: a build that exits 0 without writing its output failed with
+// an error naming the build directory, and deploys.detail stored it. The
+// column holds the fixed reason; the server log has the cause.
+func TestWorkerDetailHoldsNoServerPath(t *testing.T) {
+	pool := testdb.Open(t)
+	webDir, outputDir := t.TempDir(), t.TempDir()
+	script := writeStaticBuildScript(t, webDir, `echo ' generating static routes '`)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Second}, staticTestPublisher(pool, outputDir, webDir, script))
+	if err := worker.Work(t.Context(), staticJob("content_changed")); err == nil {
+		t.Fatal("Work succeeded, want the missing-output failure")
+	}
+	if _, detail := onlyDeploy(t, pool); detail != deploy.ReasonBuildFailed {
+		t.Fatalf("detail = %q, want %q", detail, deploy.ReasonBuildFailed)
 	}
 }

@@ -22,6 +22,10 @@ type buildProgress struct {
 	open bool
 	// started is the open page's path, or "" when it was not certain.
 	started string
+	// routes is set once Astro has announced its static routes; a page line
+	// printed before that, such as a listing from another build step, is not
+	// Astro's.
+	routes bool
 }
 
 // maxProgressLine bounds the line kept while it streams; a longer line holds
@@ -30,11 +34,16 @@ const maxProgressLine = 8 << 10
 
 var (
 	pageMarkers = [][]byte{[]byte("├─ "), []byte("└─ ")}
-	notWritten  = []byte("file not created")
+	notWritten  = []byte("(file not created, response body was empty)")
 	// Astro ends a page line with its render time, or with "(cached)" or
 	// "(restored)" when an incremental build skipped the page.
-	pageFinished = [][]byte{[]byte("(+"), []byte("(cached)"), []byte("(restored)")}
-	htmlSuffix   = []byte(".html")
+	pageSkipped = [][]byte{[]byte("(cached)"), []byte("(restored)")}
+	htmlSuffix  = []byte(".html")
+	// Astro's logger writes its clock, a space, then the page line's two-space
+	// indent before the tree marker.
+	clockGap = []byte("   ")
+	// Astro announces its pages with one of these banners.
+	routeBanners = [][]byte{[]byte("generating static routes"), []byte("prerendering static routes")}
 )
 
 func (p *buildProgress) Write(b []byte) (int, error) {
@@ -80,6 +89,10 @@ func (p *buildProgress) endLine() {
 }
 
 func (p *buildProgress) parse(line []byte) {
+	if isRouteBanner(bytes.TrimSpace(line)) {
+		p.routes = true
+		return
+	}
 	prefix, rest, ok := splitPageLine(line)
 	if !ok {
 		// A line of its own that completes the open page, after output the
@@ -99,25 +112,77 @@ func (p *buildProgress) parse(line []byte) {
 	}
 	p.open = true
 	p.started = ""
-	if isLogClock(prefix) {
+	if p.routes && isLogClock(prefix) {
 		p.started = pagePath(path)
 	}
 }
 
 func (p *buildProgress) complete(tail []byte) {
 	p.open, p.started = false, ""
-	if !bytes.Contains(tail, notWritten) {
+	if !bytes.HasSuffix(tail, notWritten) {
 		p.done++
 	}
 }
 
-func isPageFinished(b []byte) bool {
-	for _, f := range pageFinished {
-		if bytes.HasPrefix(b, f) {
+func isRouteBanner(b []byte) bool {
+	for _, banner := range routeBanners {
+		if bytes.Equal(b, banner) {
 			return true
 		}
 	}
 	return false
+}
+
+// isPageFinished reports whether b, trimmed, is all of Astro's completion of a
+// page: "(cached)", "(restored)", or the render time such as "(+12ms)",
+// "(+1.23s)" or "(+1m 5s)", optionally followed by the note that the file was
+// not created. Render output that only starts like one does not close the page.
+func isPageFinished(b []byte) bool {
+	for _, skipped := range pageSkipped {
+		if bytes.Equal(b, skipped) {
+			return true
+		}
+	}
+	rest, ok := bytes.CutPrefix(b, []byte("(+"))
+	if !ok {
+		return false
+	}
+	stat, rest, ok := bytes.Cut(rest, []byte(")"))
+	if !ok || !isRenderTime(stat) {
+		return false
+	}
+	if len(rest) == 0 {
+		return true
+	}
+	note, ok := bytes.CutPrefix(rest, []byte(" "))
+	return ok && bytes.Equal(note, notWritten)
+}
+
+// isRenderTime reports whether b is a render time as Astro prints it: "12ms",
+// "1.23s" or "1m 5s".
+func isRenderTime(b []byte) bool {
+	if n, ok := bytes.CutSuffix(b, []byte("ms")); ok {
+		return isDigits(n)
+	}
+	if mins, secs, ok := bytes.Cut(b, []byte("m ")); ok {
+		secs, ok = bytes.CutSuffix(secs, []byte("s"))
+		return ok && isDigits(mins) && isDigits(secs)
+	}
+	secs, ok := bytes.CutSuffix(b, []byte("s"))
+	if !ok {
+		return false
+	}
+	whole, frac, ok := bytes.Cut(secs, []byte("."))
+	return ok && isDigits(whole) && len(frac) == 2 && isDigits(frac)
+}
+
+func isDigits(b []byte) bool {
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(b) > 0
 }
 
 // splitPageLine splits a page line at its tree marker into what comes before
@@ -131,22 +196,14 @@ func splitPageLine(line []byte) (prefix, rest []byte, ok bool) {
 	return nil, nil, false
 }
 
-// isLogClock reports whether prefix is the timestamp Astro's logger puts
-// before a page line, in any locale's digits and separators. Other output
-// with a tree marker, such as a file listing, has no such prefix, so its
-// paths are never taken for the failed page.
+// isLogClock reports whether prefix is exactly what Astro's logger puts
+// before a page line: a full clock in any locale's digits and separators, and
+// the three spaces after it. Other output with a tree marker, such as a
+// numbered file listing, has no such prefix, so its paths are never taken for
+// the failed page.
 func isLogClock(prefix []byte) bool {
-	digits := 0
-	for _, r := range string(prefix) {
-		switch {
-		case unicode.IsDigit(r):
-			digits++
-		case r == ' ' || r == '.' || r == ':' || r == ' ' || r == ' ':
-		default:
-			return false
-		}
-	}
-	return digits > 0
+	clock, ok := bytes.CutSuffix(prefix, clockGap)
+	return ok && isClock(clock)
 }
 
 // pagePath returns the page path in path, Astro's output file name for the
