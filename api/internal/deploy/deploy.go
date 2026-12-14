@@ -3,23 +3,19 @@
 // Flow: a write that touches published content records its tags in
 // pending_publish_tags, bumps their durable purge generations and inserts a
 // debounced unique River job in the same transaction. The worker atomically
-// drains the pending tags and runs every
-// configured publisher. The cache publisher broadcasts purges over PostgreSQL
-// NOTIFY, the static publisher rebuilds the static site, and the webhook
-// publisher keeps the old signed deploy-hook POST for external exports and CI.
-// If more tags arrive while a run is in flight, the job snoozes and runs once more.
+// drains the pending tags and runs every configured publisher. The cache
+// publisher broadcasts purges over PostgreSQL NOTIFY, the static publisher
+// rebuilds the static site, the hook store queues each deploy-hook delivery
+// as its own retrying job, and the CDN purge driver drops the same tags at
+// the CDN. If more tags arrive while a run is in flight, the job snoozes and
+// runs once more.
 package deploy
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -29,8 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
-
-	"gocms/api/internal/botauth"
 )
 
 type StaticDeployArgs struct {
@@ -62,10 +56,7 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 }
 
 type Settings struct {
-	HookURL    string
-	HookSecret string
-	Debounce   time.Duration
-	Signer     *botauth.Signer
+	Debounce time.Duration
 }
 
 // PurgeGeneration is the durable generation at which a tag was last purged.
@@ -126,7 +117,7 @@ type staticMode struct {
 	err    error
 }
 
-// Publisher is implemented by the cache, webhook, static and CDN purge drivers.
+// Publisher is implemented by the cache, static, deploy-hook and CDN purge drivers.
 type Publisher interface {
 	Publish(ctx context.Context, event PublishEvent) error
 }
@@ -135,9 +126,6 @@ type Publisher interface {
 type PublisherFunc func(context.Context, PublishEvent) error
 
 func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { return f(ctx, event) }
-
-// ErrHookNotConfigured is safe to show to API callers.
-var ErrHookNotConfigured = errors.New("deploy hook is not configured")
 
 // PublicChangeNotifier is told, inside the writing transaction, which publish
 // tags a write changed. Every store that can change the public site takes one,
@@ -481,64 +469,4 @@ func uniqueTags(tags []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// WebhookPublisher keeps the static-export/CI deploy hook as one publisher.
-type WebhookPublisher struct {
-	settings Settings
-	http     *http.Client
-}
-
-func NewWebhookPublisher(s Settings) *WebhookPublisher {
-	return &WebhookPublisher{settings: s, http: &http.Client{Timeout: 30 * time.Second}}
-}
-
-func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
-	if event.PathsOnly() {
-		return nil
-	}
-	return withReason(ReasonHookFailed, p.publish(ctx, event))
-}
-
-func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) error {
-	if p.settings.HookURL == "" {
-		return ErrHookNotConfigured
-	}
-	tags := uniqueTags(event.Tags)
-	if tags == nil {
-		tags = []string{}
-	}
-	body, _ := json.Marshal(map[string]any{
-		"event":      "site.content_changed",
-		"reason":     event.Reason,
-		"changed_at": event.ChangedAt.UTC().Format(time.RFC3339Nano),
-		"tags":       tags,
-	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.settings.HookURL, bytes.NewReader(body))
-	if err != nil {
-		// The parse error quotes the URL, which carries a secret.
-		return errors.New("deploy hook: invalid hook URL")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if p.settings.HookSecret != "" {
-		SignHook(req, p.settings.HookSecret, body, time.Now())
-	}
-	if p.settings.Signer != nil {
-		p.settings.Signer.SignRequest(req)
-	}
-	resp, err := p.http.Do(req)
-	if err != nil {
-		// Hook URLs carry their secret in the path: never log or store the URL.
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = uerr.Err
-		}
-		return fmt.Errorf("deploy hook: %w", err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
-	}
-	return nil
 }

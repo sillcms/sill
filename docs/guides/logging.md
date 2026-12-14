@@ -48,7 +48,8 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `event` | Level | When |
 | --- | --- | --- |
 | `request.failed` | error | A request ended in an internal error; the cause is logged, never sent to the client |
-| `deploy.succeeded` / `deploy.failed` | info / error | A publish run finished; a failed webhook or static build shows here |
+| `deploy.succeeded` / `deploy.failed` | info / error | A publish run finished |
+| `deploy.hook_succeeded` / `deploy.hook_failed` | info / error | A deploy hook delivery finished; the hook is named, never its URL |
 | `deploy.queue_failed` | error | The initial static build could not be queued |
 | `cache.purge_listener_stopped` | error | The front door stopped hearing purges, so cached pages may go stale |
 | `cache.redirect_reload_failed` | warn | The redirect or site settings cache could not reload |
@@ -57,7 +58,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
 
-The database URL, the deploy hook URL and secret, the bot signing key and the S3 secret access key are typed `logging.Secret` and print as `[redacted]` in any log record.
+The database URL, deploy hook URLs and their signing secret, the bot signing key and the S3 secret access key are typed `logging.Secret` and print as `[redacted]` in any log record.
 
 ## OpenTelemetry export
 

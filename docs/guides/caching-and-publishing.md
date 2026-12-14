@@ -93,8 +93,8 @@ carries the same date.
 With `CMS_SIGNING_KEY` set, the front door serves the CMS's public Ed25519 key at
 `/.well-known/http-message-signatures-directory` in both live and static mode. The key id is the
 public JWK's RFC 7638 thumbprint; the private seed is never served. Without the variable the URL is
-a 404 and no outgoing request is signed. Webhook publish requests carry two HMACs made with
-`DEPLOY_HOOK_SECRET`: `X-CMS-Signature` over the body, and `X-CMS-Timestamp-Signature` over
+a 404 and no outgoing request is signed. Deploy hook requests carry two HMACs made with
+`DEPLOY_HOOK_SECRET` when it is set: `X-CMS-Signature` over the body, and `X-CMS-Timestamp-Signature` over
 `<X-CMS-Timestamp>.<body>`. A receiver should check the second and refuse old timestamps, because the
 body-only signature can be replayed. When the key is configured, requests also carry RFC 9421 Web Bot
 Auth headers. Those
@@ -158,13 +158,17 @@ When the debounce settles, the worker atomically drains all pending tags and run
 `PUBLISHERS` (comma-separated, default `cache`):
 
 - `cache`: broadcasts those tags as page-cache purges through PostgreSQL NOTIFY.
-- `webhook`: sends the existing signed static-export POST to `DEPLOY_HOOK_URL`; the JSON body now
-  includes a `"tags"` array in addition to `event`, `reason` and `changed_at`. Add it as
-  `PUBLISHERS=cache,webhook` when an external static export or CI build should also run.
 - `static`: rebuilds the whole Astro site with `OUTPUT=static` and atomically switches
   `STATIC_OUTPUT_DIR/current` after a successful build. It ignores individual tags because every
   publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
 - `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
+
+Deploy hooks are configured separately as `DEPLOY_HOOKS=name=url,...`; the legacy single
+`DEPLOY_HOOK_URL` is the hook named `default`. An enabled hook whose admin setting is `publish`
+runs in that publish. Each run is its own retrying job, POSTs the same JSON body (`event`,
+`reason`, `changed_at` and `tags`) and appears in deploy history as kind `hook`. `webhook` remains
+accepted in `PUBLISHERS` so existing configurations start, but hook delivery no longer depends on
+it; new configurations can omit it.
 
 Failures retry with backoff, drained tags are restored for the retry, every run is logged in
 `deploys`, and the job runs again when new tags arrive while it is working.

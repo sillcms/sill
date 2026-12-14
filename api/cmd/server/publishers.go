@@ -17,7 +17,7 @@ import (
 	"gocms/api/internal/storage"
 )
 
-func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settings, staticActive func(context.Context) (bool, error)) []deploy.Publisher {
+func newPublishers(cfg config.Config, pool *pgxpool.Pool, staticActive func(context.Context) (bool, error), hookStore *deploy.HookStore) []deploy.Publisher {
 	publishers := make([]deploy.Publisher, 0, len(cfg.Publishers)+1)
 	// The redirect cache is invalidated by cache-purge notifications even when
 	// page caching is off or the cache publisher is not configured.
@@ -28,7 +28,8 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 		}
 		switch name {
 		case "webhook":
-			publishers = append(publishers, deploy.NewWebhookPublisher(settings))
+			// webhook is a compatibility-only publisher name; delivery comes
+			// from the hook store below, not from a publisher of this name.
 		case "static":
 			publishers = append(publishers, &deploy.StaticPublisher{
 				Pool: pool, OutputDir: cfg.StaticOutputDir, WebDir: cfg.WebDir,
@@ -36,6 +37,9 @@ func newPublishers(cfg config.Config, pool *pgxpool.Pool, settings deploy.Settin
 				APIURL: cfg.CMSAPIURL, Active: staticActive,
 			})
 		}
+	}
+	if hookStore != nil && len(cfg.DeployHooks) > 0 {
+		publishers = append(publishers, hookStore)
 	}
 	if slices.Contains(cfg.Publishers, "cdn") {
 		// Last, so the CDN refetches only after a static build has switched over.

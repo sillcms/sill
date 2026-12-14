@@ -114,15 +114,15 @@ func main() {
 			fatal("bot auth signer", err)
 		}
 	}
-	settings := deploy.Settings{HookURL: string(cfg.DeployHookURL), HookSecret: string(cfg.DeployHookSecret), Debounce: cfg.DeployDebounce, Signer: signer}
-	// The deploy worker starts with jobs.Start, after settingsStore is set.
+	settings := deploy.Settings{Debounce: cfg.DeployDebounce}
+	// The hook store needs the River client so each delivery job and its deploy
+	// row commit together; the deploy worker is registered after both exist.
 	var settingsStore *sitesettings.Store
-	publishers := newPublishers(cfg, pool, settings, func(ctx context.Context) (bool, error) {
+	staticActive := func(ctx context.Context) (bool, error) {
 		mode, err := settingsStore.RenderMode(ctx)
 		return mode == sitesettings.RenderStatic, err
-	})
+	}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
 	river.AddWorker(workers, deploy.NewPruneWorker(pool))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
@@ -163,6 +163,14 @@ func main() {
 	if err != nil {
 		fatal("river", err)
 	}
+	hookConfigs := make([]deploy.HookConfig, 0, len(cfg.DeployHooks))
+	for _, hook := range cfg.DeployHooks {
+		hookConfigs = append(hookConfigs, deploy.HookConfig{Name: hook.Name, URL: string(hook.URL)})
+	}
+	hookStore := deploy.NewHookStore(pool, jobs, hookConfigs)
+	publishers := newPublishers(cfg, pool, staticActive, hookStore)
+	river.AddWorker(workers, deploy.NewWorker(pool, settings, publishers...))
+	river.AddWorker(workers, deploy.NewHookWorker(pool, hookConfigs, string(cfg.DeployHookSecret), signer))
 	if mailer != nil {
 		notificationStore.SetEmailJobs(jobs)
 	}
@@ -348,6 +356,7 @@ func main() {
 		TwoFactorEnabled: cfg.TwoFactorEnabled,
 		PasskeysEnabled:  cfg.PasskeysEnabled,
 		Deploys:          notifier,
+		DeployHooks:      hookStore,
 		SiteURL:          cfg.SiteURL,
 		Media:            mediaStore,
 		MediaMaxBytes:    int64(cfg.MediaMaxMB) << 20,

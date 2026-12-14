@@ -462,6 +462,146 @@
         }
       }
     },
+    "/api/v1/admin/deploy-hooks": {
+      "get": {
+        "operationId": "listDeployHooks",
+        "summary": "Configured deploy hooks",
+        "description": "Lists the hooks named in server configuration. url is masked; the full URL is never stored in the database or returned.",
+        "tags": ["deploys"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeployHook"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deploy-hooks/{name}": {
+      "patch": {
+        "operationId": "updateDeployHook",
+        "summary": "Turn a deploy hook on or off, or choose when it runs",
+        "description": "Omitted fields keep their values. runs is publish for automatic delivery on publish, or manual for manual runs only. A name missing from server configuration is a 404.",
+        "tags": ["deploys"],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployHookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DeployHook"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deploy-hooks/{name}/run": {
+      "post": {
+        "operationId": "runDeployHook",
+        "summary": "Queue one manual deploy hook run",
+        "description": "Queues one retrying delivery of an enabled hook. A disabled hook is a 409; a name missing from server configuration is a 404.",
+        "tags": ["deploys"],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Hook run queued"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/deploys": {
       "get": {
         "operationId": "listDeploys",
@@ -15574,6 +15714,17 @@
           "failure_reason": {
             "type": "string",
             "description": "Empty unless the run failed."
+          },
+          "hook_name": {
+            "type": "string",
+            "description": "The configured hook name for a hook run, or empty."
+          },
+          "http_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The hook endpoint's final HTTP status for a hook run; null when no response arrived or the run is not a hook."
           }
         },
         "required": [
@@ -15586,8 +15737,66 @@
           "pages_total",
           "pages_done",
           "failed_page",
-          "failure_reason"
+          "failure_reason",
+          "hook_name",
+          "http_status"
         ]
+      },
+      "DeployHook": {
+        "type": "object",
+        "description": "One deploy hook named in server configuration. url is masked; the full URL is a secret and is never stored in the database.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The masked configured URL: the final path segment is hidden except its last four characters, and userinfo and the query never appear."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "manual"
+            ],
+            "description": "publish also delivers the hook on every publish; manual delivers it only from its run action."
+          },
+          "last_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Deploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "enabled",
+          "runs",
+          "last_run"
+        ]
+      },
+      "DeployHookInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "runs": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "manual"
+            ]
+          }
+        }
       },
       "DeployLiveState": {
         "type": "object",
