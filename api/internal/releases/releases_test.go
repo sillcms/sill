@@ -251,6 +251,73 @@ func TestAddEntryChecksTheEditRightWhenThePinCommits(t *testing.T) {
 	}
 }
 
+func TestRemoveEntryChecksTheEditRightUnderTheEntryLock(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	otherAuthor := testdb.User(t, f.pool, "author")
+	entry, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "remove-race-" + uuid.NewString()[:8], Lang: "en", Title: "Remove race"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Race", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+
+	reassigning, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reassigning.Rollback(t.Context()) }()
+	if _, err := reassigning.Exec(t.Context(), `UPDATE entries SET author_id = $2 WHERE id = $1`, entry.ID, otherAuthor); err != nil {
+		t.Fatal(err)
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- f.store.RemoveEntry(t.Context(), release.ID, entry.ID, author) }()
+
+	// The removal must wait for the reassignment's entry lock before reading the author.
+	deadline := time.Now().Add(5 * time.Second)
+	waiting := false
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-removed:
+			t.Fatalf("remove finished while the reassignment held the entry lock: %v", err)
+		default:
+		}
+		var count int
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+				AND query LIKE '%SELECT author_id, status FROM entries WHERE id = $1 FOR UPDATE%'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count > 0 {
+			waiting = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !waiting {
+		t.Fatal("remove did not wait for the entry lock")
+	}
+	if err := reassigning.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-removed; !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("remove after losing the edit right error = %v, want forbidden", err)
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM release_entries WHERE release_id = $1 AND entry_id = $2`, release.ID, entry.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("release entries after the refused removal = %d, want 1", count)
+	}
+}
+
 func TestTermChangeAfterPinIsStale(t *testing.T) {
 	f := newReleaseFixture(t)
 	termStore := terms.NewStore(f.pool, f.notify)

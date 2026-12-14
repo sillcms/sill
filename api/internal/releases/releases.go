@@ -366,7 +366,7 @@ func (s *Store) RemoveEntry(ctx context.Context, releaseID, entryID uuid.UUID, u
 		}
 		var authorID *uuid.UUID
 		var entryStatus string
-		err = tx.QueryRow(ctx, `SELECT author_id, status FROM entries WHERE id = $1`, entryID).Scan(&authorID, &entryStatus)
+		err = tx.QueryRow(ctx, `SELECT author_id, status FROM entries WHERE id = $1 FOR UPDATE`, entryID).Scan(&authorID, &entryStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return content.ErrNotFound
 		}
