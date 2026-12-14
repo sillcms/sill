@@ -23,6 +23,7 @@ The seed lives in `scripts/vs.ts`. Change both together.
 - Take names from an ARIA snapshot (`vs drive snapshot --path <file>`) when a recipe's name no longer matches. A modal dialog hides the page behind it from the accessibility tree, so a dialog's buttons are found by name alone.
 - Search boxes apply their text on Enter or when they lose focus. Follow `fill` with `press --key Enter`.
 - Check the public site through the front door with `vs drive http`, never through the Astro port: redirects and the page cache live in the front door.
+- The verification API enables two-step sign-in and passkeys for the throwaway localhost admin; the production defaults stay off.
 - A recipe that changes the baseline undoes the change in its last step, or says that it doesn't. `vs down && vs up` restores the baseline.
 
 ## Proof and skip reporting
@@ -52,6 +53,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 - [Terms](terms.md): categories and tags, create, merge.
 - [Menus](menus.md): create, add items, copy to a language, delete.
 - [Users](users.md): roles, role changes, who may see the screen.
+- [Account security](account-security.md): authenticator-app enrollment, recovery codes, passkeys.
 - [Cache](cache.md): the page cache and clearing it.
 - [Redirects](redirects.md): redirects, the front door, the 404 log.
 

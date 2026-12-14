@@ -4913,14 +4913,42 @@ export interface components {
         PasskeyCreationOptions: {
             /** @description WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings */
             publicKey: {
+                /** @description Base64url-encoded challenge */
                 challenge?: string;
-                rp?: Record<string, never>;
-                user?: Record<string, never>;
-                pubKeyCredParams?: Record<string, never>[];
+                rp?: {
+                    id: string;
+                    name: string;
+                };
+                user?: {
+                    /** @description Base64url-encoded user handle */
+                    id: string;
+                    name: string;
+                    displayName: string;
+                };
+                pubKeyCredParams?: {
+                    /** @constant */
+                    type: "public-key";
+                    alg: number;
+                }[];
                 timeout?: number;
-                excludeCredentials?: Record<string, never>[];
-                authenticatorSelection?: Record<string, never>;
-                attestation?: string;
+                excludeCredentials?: {
+                    /** @constant */
+                    type: "public-key";
+                    /** @description Base64url-encoded credential ID */
+                    id: string;
+                    transports?: string[];
+                }[];
+                authenticatorSelection?: {
+                    /** @enum {string} */
+                    authenticatorAttachment?: "platform" | "cross-platform";
+                    requireResidentKey?: boolean;
+                    /** @enum {string} */
+                    residentKey?: "discouraged" | "preferred" | "required";
+                    /** @enum {string} */
+                    userVerification?: "required" | "preferred" | "discouraged";
+                };
+                /** @enum {string} */
+                attestation?: "none" | "indirect" | "direct" | "enterprise";
             };
         };
         PasskeyAssertionOptions: {
@@ -4938,7 +4966,19 @@ export interface components {
             rawId: string;
             /** @constant */
             type: "public-key";
-            response: Record<string, never>;
+            response: {
+                /** @description Base64url-encoded attestation object, during registration */
+                attestationObject?: string;
+                /** @description Base64url-encoded collected client data */
+                clientDataJSON: string;
+                transports?: string[];
+                /** @description Base64url-encoded authenticator data, during sign-in */
+                authenticatorData?: string;
+                /** @description Base64url-encoded assertion signature, during sign-in */
+                signature?: string;
+                /** @description Base64url-encoded user handle, during sign-in */
+                userHandle?: string;
+            };
             clientExtensionResults?: Record<string, never>;
         };
         TwoFactorChallenge: {

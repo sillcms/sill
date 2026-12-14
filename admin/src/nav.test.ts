@@ -101,6 +101,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings', undefined)).toEqual([{ label: 'Settings' }]);
+    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Account security' }]);
   });
 
   test('a detail page links back to its section', () => {

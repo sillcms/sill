@@ -101,6 +101,7 @@ export function activeItem(groups: readonly NavGroup[], pathname: string, type: 
 
 const PATH_LABELS: Record<string, string> = {
   'settings/languages': 'Languages',
+  'account/security': 'Account security',
 };
 
 const SECTION_LABELS: Record<string, string> = {

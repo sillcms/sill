@@ -250,7 +250,8 @@ cmd_up() {
   set -- $(free_ports 5)
   [ "$#" -eq 5 ] || die "could not allocate five local ports"
   local api_url="http://127.0.0.1:$1" site_url="http://127.0.0.1:$2" renderer_url="http://127.0.0.1:$3"
-  local admin_url="http://127.0.0.1:$4"
+  # localhost, not an IP: WebAuthn relying-party IDs are domain names.
+  local admin_url="http://localhost:$4"
   api_port=$1 site_port=$2 renderer_port=$3 admin_port=$4 cdp_port=$5
 
   # Job control gives each server below its own process group, so down can stop the whole group.
@@ -263,6 +264,7 @@ cmd_up() {
     export SITE_LISTEN_ADDR="127.0.0.1:${site_url##*:}" RENDER_ORIGIN_URL="$renderer_url" SITE_URL="$site_url"
     export ADMIN_URL="$admin_url" MEDIA_DRIVER=local MEDIA_DIR="$stack/media" BACKUP_DIR="$stack/backups"
     export EXPORT_DIR="$stack/exports" PUBLISHERS=cache PAGE_CACHE=memory DEPLOY_DEBOUNCE=1s LOG_FORMAT=text
+    export TWO_FACTOR_ENABLED=true PASSKEYS_ENABLED=true WEBAUTHN_RP_ID=localhost WEBAUTHN_ORIGINS="$admin_url"
     exec ./server
   ) </dev/null >"$stack/api.log" 2>&1 &
   api_pid=$!
