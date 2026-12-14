@@ -3359,7 +3359,22 @@ export interface components {
                 entries_created: number;
                 /** @description Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated */
                 entries_skipped: number;
-                /** @description WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types */
+                /** @description WordPress navigation menus created in the import language */
+                menus_created: number;
+                /** @description Navigation menus whose WordPress-ID map row already had a Sill target; they are never duplicated */
+                menus_skipped: number;
+                menu_items_created: number;
+                /** @description Navigation items in menus whose WordPress-ID map row already had a Sill target */
+                menu_items_skipped: number;
+                /** @description Navigation items the import could not represent, with a safe reason that does not include the item target URL */
+                menu_item_errors: {
+                    /** @description The menu item's WordPress post ID */
+                    source_id: string;
+                    /** @description The WordPress menu slug */
+                    menu: string;
+                    reason: string;
+                }[];
+                /** @description WXR items outside this migration's posts, pages, media and menu scope, such as revisions and custom post types */
                 objects_skipped: number;
             };
             /** @description Why the last attempt failed; empty when none did */

@@ -119,21 +119,34 @@ type MediaItemError struct {
 	Reason   string `json:"reason"`
 }
 
+// MenuItemError is one navigation item the import skipped. Reason is safe to
+// show to an administrator and never carries the item's target URL.
+type MenuItemError struct {
+	SourceID string `json:"source_id"`
+	Menu     string `json:"menu"`
+	Reason   string `json:"reason"`
+}
+
 // ImportReport is what a finished import wrote. EntriesSkipped counts objects
 // the run skipped because their WordPress-ID map row already had a Sill
 // target; they are never imported a second time.
 type ImportReport struct {
-	UsersCreated    int               `json:"users_created"`
-	UsersExisting   int               `json:"users_existing"`
-	AccountFollowUp []AccountFollowUp `json:"account_follow_up"`
-	TermsCreated    int               `json:"terms_created"`
-	TermsSkipped    int               `json:"terms_skipped"`
-	MediaCreated    int               `json:"media_created"`
-	MediaSkipped    int               `json:"media_skipped"`
-	MediaErrors     []MediaItemError  `json:"media_errors"`
-	EntriesCreated  int               `json:"entries_created"`
-	EntriesSkipped  int               `json:"entries_skipped"`
-	ObjectsSkipped  int               `json:"objects_skipped"`
+	UsersCreated     int               `json:"users_created"`
+	UsersExisting    int               `json:"users_existing"`
+	AccountFollowUp  []AccountFollowUp `json:"account_follow_up"`
+	TermsCreated     int               `json:"terms_created"`
+	TermsSkipped     int               `json:"terms_skipped"`
+	MediaCreated     int               `json:"media_created"`
+	MediaSkipped     int               `json:"media_skipped"`
+	MediaErrors      []MediaItemError  `json:"media_errors"`
+	EntriesCreated   int               `json:"entries_created"`
+	EntriesSkipped   int               `json:"entries_skipped"`
+	MenusCreated     int               `json:"menus_created"`
+	MenusSkipped     int               `json:"menus_skipped"`
+	MenuItemsCreated int               `json:"menu_items_created"`
+	MenuItemsSkipped int               `json:"menu_items_skipped"`
+	MenuItemErrors   []MenuItemError   `json:"menu_item_errors"`
+	ObjectsSkipped   int               `json:"objects_skipped"`
 }
 
 // ObjectIdentity is one stable WordPress object key inside one source. Kind

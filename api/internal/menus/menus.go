@@ -186,40 +186,67 @@ func (s *Store) Create(ctx context.Context, location, lang string, in Input) (Me
 	return s.save(ctx, location, lang, in, false)
 }
 
-func (s *Store) save(ctx context.Context, location, lang string, in Input, replace bool) (Menu, error) {
-	if err := validateLocation(location); err != nil {
+// CreateTx is Create inside the caller's transaction, so an import can commit
+// the menu atomically with the source-ID map rows that own it and its items.
+// Its site publish notification is recorded in the same transaction. The
+// returned items are not resolved with entry details or hrefs; callers that
+// need the admin representation read the menu after the transaction commits.
+func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, location, lang string, in Input) (Menu, error) {
+	if err := validateMenuInput(location, lang, in); err != nil {
 		return Menu{}, err
 	}
-	if strings.TrimSpace(lang) == "" {
-		return Menu{}, ValidationError{Msg: "lang is required", Field: "lang"}
+	m, err := createMenuTx(ctx, tx, location, lang, in, false)
+	if err != nil {
+		return Menu{}, mapErr(err)
 	}
-	if err := in.validate(); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		return Menu{}, fmt.Errorf("queue publish: %w", err)
+	}
+	return m, nil
+}
+
+func validateMenuInput(location, lang string, in Input) error {
+	if err := validateLocation(location); err != nil {
+		return err
+	}
+	if strings.TrimSpace(lang) == "" {
+		return ValidationError{Msg: "lang is required", Field: "lang"}
+	}
+	return in.validate()
+}
+
+func createMenuTx(ctx context.Context, tx pgx.Tx, location, lang string, in Input, replace bool) (Menu, error) {
+	upsert := `ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()`
+	if !replace {
+		upsert = ""
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Menu{}, err
+	}
+	m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
+		VALUES ($1, $2, $3, $4, $5) `+upsert+`
+		RETURNING `+menuCols, id, location, lang, in.Name, in.Description))
+	if err != nil {
+		return m, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM menu_items WHERE menu_id = $1`, m.ID); err != nil {
+		return m, err
+	}
+	items, err := insertItems(ctx, tx, m.ID, nil, in.Items)
+	if err != nil {
+		return m, err
+	}
+	m.Items = items
+	return m, nil
+}
+
+func (s *Store) save(ctx context.Context, location, lang string, in Input, replace bool) (Menu, error) {
+	if err := validateMenuInput(location, lang, in); err != nil {
 		return Menu{}, err
 	}
 	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
-		upsert := `ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()`
-		if !replace {
-			upsert = ""
-		}
-		id, err := db.NewID()
-		if err != nil {
-			return Menu{}, err
-		}
-		m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
-			VALUES ($1, $2, $3, $4, $5) `+upsert+`
-			RETURNING `+menuCols, id, location, lang, in.Name, in.Description))
-		if err != nil {
-			return m, err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM menu_items WHERE menu_id = $1`, m.ID); err != nil {
-			return m, err
-		}
-		items, err := insertItems(ctx, tx, m.ID, nil, in.Items)
-		if err != nil {
-			return m, err
-		}
-		m.Items = items
-		return m, nil
+		return createMenuTx(ctx, tx, location, lang, in, replace)
 	})
 	if err != nil {
 		return m, err

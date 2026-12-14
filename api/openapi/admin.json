@@ -12786,6 +12786,11 @@
               "media_errors",
               "entries_created",
               "entries_skipped",
+              "menus_created",
+              "menus_skipped",
+              "menu_items_created",
+              "menu_items_skipped",
+              "menu_item_errors",
               "objects_skipped"
             ],
             "properties": {
@@ -12865,9 +12870,49 @@
                 "type": "integer",
                 "description": "Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated"
               },
+              "menus_created": {
+                "type": "integer",
+                "description": "WordPress navigation menus created in the import language"
+              },
+              "menus_skipped": {
+                "type": "integer",
+                "description": "Navigation menus whose WordPress-ID map row already had a Sill target; they are never duplicated"
+              },
+              "menu_items_created": {
+                "type": "integer"
+              },
+              "menu_items_skipped": {
+                "type": "integer",
+                "description": "Navigation items in menus whose WordPress-ID map row already had a Sill target"
+              },
+              "menu_item_errors": {
+                "type": "array",
+                "description": "Navigation items the import could not represent, with a safe reason that does not include the item target URL",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "menu",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The menu item's WordPress post ID"
+                    },
+                    "menu": {
+                      "type": "string",
+                      "description": "The WordPress menu slug"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
               "objects_skipped": {
                 "type": "integer",
-                "description": "WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types"
+                "description": "WXR items outside this migration's posts, pages, media and menu scope, such as revisions and custom post types"
               }
             }
           },

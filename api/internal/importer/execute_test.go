@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/gutenberg"
 	"gocms/api/internal/media"
+	"gocms/api/internal/menus"
 	"gocms/api/internal/storage"
 	termspkg "gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
@@ -48,7 +50,7 @@ func unavailableTestMediaFetcher() *mediaFetcher {
 }
 
 func newExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, notify *testdb.Notifier) *ExecuteWorker {
-	w := NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify), media.NewStore(pool, driver, notify), 10<<20)
+	w := NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify), menus.NewStore(pool, notify), media.NewStore(pool, driver, notify), 10<<20)
 	w.fetcher = unavailableTestMediaFetcher()
 	return w
 }
@@ -132,6 +134,59 @@ func wxrTestPost(id int, content, meta string) string {
 	<wp:post_type>post</wp:post_type>
 	%s
 </item>`, id, content, id, id, meta)
+}
+
+func wxrTestPage(id int, slug string) string {
+	return fmt.Sprintf(`<item>
+	<title>Page %d</title>
+	<content:encoded><![CDATA[<p>Page %d</p>]]></content:encoded>
+	<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-07 10:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-07 10:00:00</wp:post_modified_gmt>
+	<wp:post_name>%s</wp:post_name>
+	<wp:status>publish</wp:status>
+	<wp:post_type>page</wp:post_type>
+</item>`, id, id, id, slug)
+}
+
+func wxrTestMenuTerm(id int, slug, name string) string {
+	return fmt.Sprintf(`<wp:term>
+	<wp:term_id>%d</wp:term_id>
+	<wp:term_taxonomy>nav_menu</wp:term_taxonomy>
+	<wp:term_slug>%s</wp:term_slug>
+	<wp:term_name>%s</wp:term_name>
+</wp:term>`, id, slug, name)
+}
+
+func wxrTestMenuItem(id int, menuSlug, title string, order, parent int, itemType, object, objectID, itemURL, target string) string {
+	meta := wxrMeta("_menu_item_type", itemType) + wxrMeta("_menu_item_menu_item_parent", fmt.Sprint(parent))
+	if object != "" {
+		meta += wxrMeta("_menu_item_object", object)
+	}
+	if objectID != "" {
+		meta += wxrMeta("_menu_item_object_id", objectID)
+	}
+	if itemURL != "" {
+		meta += wxrMeta("_menu_item_url", itemURL)
+	}
+	if target != "" {
+		meta += wxrMeta("_menu_item_target", target)
+	}
+	return fmt.Sprintf(`<item>
+	<title>%s</title>
+	<content:encoded><![CDATA[]]></content:encoded>
+	<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-09 10:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-09 10:00:00</wp:post_modified_gmt>
+	<wp:post_name>menu-item-%d</wp:post_name>
+	<wp:status>publish</wp:status>
+	<wp:post_type>nav_menu_item</wp:post_type>
+	<wp:menu_order>%d</wp:menu_order>
+	<category domain="nav_menu" nicename="%s">%s</category>
+	%s
+</item>`, title, id, id, order, menuSlug, menuSlug, meta)
 }
 
 func wxrMeta(key, value string) string {
@@ -576,6 +631,176 @@ func TestExecuteWorkerRetrySkipsImportedObjectsWithoutDuplicatingThem(t *testing
 	}
 	if done.Error != "" {
 		t.Fatalf("successful retry kept an error: %q", done.Error)
+	}
+}
+
+func TestExecuteWorkerImportsNavigationMenus(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	wxr := wxrTestDocument(
+		wxrTestMenuTerm(901, "main-menu", "Main Menu"),
+		wxrTestMenuTerm(902, "footer-menu", "Footer Menu"),
+		wxrTestPage(201, "about"),
+		wxrTestPost(101, `<p>Post target</p>`, ""),
+		// The export order is deliberately not menu order.
+		wxrTestMenuItem(804, "main-menu", "External Docs", 4, 0, "custom", "", "", "https://example.com/docs?lang=en", "_blank"),
+		wxrTestMenuItem(803, "main-menu", "Grandchild Link", 3, 802, "custom", "", "", "https://example.com/inside", ""),
+		wxrTestMenuItem(802, "main-menu", "Post Child", 2, 801, "post_type", "post", "101", "", ""),
+		wxrTestMenuItem(801, "main-menu", "About Us", 1, 0, "post_type", "page", "201", "", ""),
+		wxrTestMenuItem(805, "main-menu", "News Category", 5, 0, "taxonomy", "category", "11", "", ""),
+		wxrTestMenuItem(806, "footer-menu", "Footer External", 1, 0, "custom", "", "", "https://example.org/footer", ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	notify := &testdb.Notifier{}
+	if err := runExecuteJob(t, pool, driver, notify, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success despite the unsupported taxonomy item", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.MenusCreated != 2 || report.MenuItemsCreated != 5 || len(report.MenuItemErrors) != 1 {
+		t.Fatalf("menu report = %+v, want two menus, five items and one item error", report)
+	}
+	itemErr := report.MenuItemErrors[0]
+	if itemErr.SourceID != "805" || itemErr.Menu != "main-menu" || itemErr.Reason != "taxonomy menu items are not supported" {
+		t.Fatalf("unsupported menu item error = %+v", itemErr)
+	}
+	if report.EntriesCreated != 2 {
+		t.Fatalf("entries created = %d, want the page and post", report.EntriesCreated)
+	}
+
+	var mainMenuID, footerMenuID uuid.UUID
+	var mainMenuName, footerMenuName string
+	if err := pool.QueryRow(t.Context(), `SELECT id, name FROM menus WHERE location = 'main-menu'`).Scan(&mainMenuID, &mainMenuName); err != nil {
+		t.Fatalf("read main menu: %v", err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT id, name FROM menus WHERE location = 'footer-menu'`).Scan(&footerMenuID, &footerMenuName); err != nil {
+		t.Fatalf("read footer menu: %v", err)
+	}
+	if mainMenuName != "Main Menu" || footerMenuName != "Footer Menu" {
+		t.Fatalf("menu names = %q and %q", mainMenuName, footerMenuName)
+	}
+
+	var pageTarget, postTarget uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT target_id FROM wordpress_import_map WHERE kind = 'page' AND source_id = '201'`).Scan(&pageTarget); err != nil {
+		t.Fatalf("read page target: %v", err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT target_id FROM wordpress_import_map WHERE kind = 'post' AND source_id = '101'`).Scan(&postTarget); err != nil {
+		t.Fatalf("read post target: %v", err)
+	}
+	menuStore := menus.NewStore(pool, notify)
+	main, err := menuStore.Get(t.Context(), mainMenuID)
+	if err != nil {
+		t.Fatalf("get main menu: %v", err)
+	}
+	if len(main.Items) != 2 || main.Items[0].Label != "About Us" || main.Items[1].Label != "External Docs" {
+		t.Fatalf("root items = %+v, want About Us before External Docs", main.Items)
+	}
+	about := main.Items[0]
+	if about.Kind != menus.KindEntry || about.EntryID == nil || *about.EntryID != pageTarget || about.URL != nil {
+		t.Fatalf("about item = %+v, want the imported page target %s", about, pageTarget)
+	}
+	if len(about.Children) != 1 || about.Children[0].Label != "Post Child" {
+		t.Fatalf("about children = %+v, want Post Child", about.Children)
+	}
+	child := about.Children[0]
+	if child.Kind != menus.KindEntry || child.EntryID == nil || *child.EntryID != postTarget {
+		t.Fatalf("post child = %+v, want the imported post target %s", child, postTarget)
+	}
+	if len(child.Children) != 1 || child.Children[0].Label != "Grandchild Link" {
+		t.Fatalf("post child children = %+v, want Grandchild Link", child.Children)
+	}
+	grandchild := child.Children[0]
+	if grandchild.Kind != menus.KindURL || grandchild.URL == nil || *grandchild.URL != "https://example.com/inside" {
+		t.Fatalf("grandchild = %+v, want its external URL", grandchild)
+	}
+	external := main.Items[1]
+	if external.Kind != menus.KindURL || external.URL == nil || *external.URL != "https://example.com/docs?lang=en" || !external.NewTab {
+		t.Fatalf("external item = %+v, want label, URL and new-tab flag preserved", external)
+	}
+	if about.Position != 0 || external.Position != 1 || child.Position != 0 || grandchild.Position != 0 {
+		t.Fatalf("positions = about %d external %d child %d grandchild %d", about.Position, external.Position, child.Position, grandchild.Position)
+	}
+
+	if n := tableCount(t, pool, "menu_items"); n != 5 {
+		t.Fatalf("menu item rows = %d, want 5", n)
+	}
+	var targetedItems int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM wordpress_import_map WHERE kind = 'menu_item' AND target_id IS NOT NULL`).Scan(&targetedItems); err != nil {
+		t.Fatal(err)
+	}
+	if targetedItems != 5 {
+		t.Fatalf("targeted menu item map rows = %d, want 5", targetedItems)
+	}
+	var skippedType, skippedReason string
+	if err := pool.QueryRow(t.Context(), `SELECT target_type, error FROM wordpress_import_map WHERE kind = 'menu_item' AND source_id = '805'`).Scan(&skippedType, &skippedReason); err != nil {
+		t.Fatalf("read unsupported item map row: %v", err)
+	}
+	if skippedType != "skipped" || skippedReason != itemErr.Reason {
+		t.Fatalf("unsupported item map row = %q error %q", skippedType, skippedReason)
+	}
+	if !slices.Contains(notify.Tags(), "site") {
+		t.Fatalf("notifier tags = %v, want the site tag", notify.Tags())
+	}
+	var pendingSite bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pending_publish_tags WHERE tag = 'site')`).Scan(&pendingSite); err != nil {
+		t.Fatal(err)
+	}
+	if !pendingSite {
+		t.Fatal("menu import committed without its deploy notification tag")
+	}
+}
+
+func TestExecuteWorkerResumeSkipsImportedMenus(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	wxr := wxrTestDocument(
+		wxrTestMenuTerm(901, "main-menu", "Main Menu"),
+		wxrTestPage(201, "about"),
+		wxrTestMenuItem(801, "main-menu", "About Us", 1, 0, "post_type", "page", "201", "", ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	notify := &testdb.Notifier{}
+	w := newExecuteWorker(pool, driver, notify)
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	if menuCount, itemCount := tableCount(t, pool, "menus"), tableCount(t, pool, "menu_items"); menuCount != 1 || itemCount != 1 {
+		t.Fatalf("first import wrote %d menus and %d items, want one each", menuCount, itemCount)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs SET status = 'failed', finished_at = NULL WHERE id = $1`, run.ID); err != nil {
+		t.Fatalf("mark run failed for resume: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_checkpoints SET elements_done = 0, state = '{}' WHERE run_id = $1`, run.ID); err != nil {
+		t.Fatalf("age checkpoint for resume: %v", err)
+	}
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("resumed execute job: %v", err)
+	}
+	if menuCount, itemCount := tableCount(t, pool, "menus"), tableCount(t, pool, "menu_items"); menuCount != 1 || itemCount != 1 {
+		t.Fatalf("resume left %d menus and %d items, want one each", menuCount, itemCount)
+	}
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get resumed run: %v", err)
+	}
+	if got.ImportReport == nil || got.ImportReport.MenusSkipped != 1 || got.ImportReport.MenuItemsSkipped != 1 ||
+		got.ImportReport.MenusCreated != 0 || got.ImportReport.MenuItemsCreated != 0 {
+		t.Fatalf("resumed menu report = %+v, want the existing menu and item skipped", got.ImportReport)
 	}
 }
 
