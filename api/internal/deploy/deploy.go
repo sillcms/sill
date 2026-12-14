@@ -36,9 +36,14 @@ import (
 type StaticDeployArgs struct {
 	Reason string   `json:"reason"`
 	Tags   []string `json:"tags,omitempty"`
-	// AddressPurge is the only argument in the uniqueness key, so full
-	// publishes absorb one another and address purges absorb one another,
-	// but neither kind absorbs the other.
+	// RunKind is the deploy history kind the worker records; empty derives it from Reason.
+	RunKind string `json:"run_kind,omitempty"`
+	// RetryOf identifies the run this publish retries. It joins AddressPurge in
+	// the uniqueness key, so repeat retries of that run deduplicate.
+	RetryOf int64 `json:"retry_of,omitempty" river:"unique"`
+	// AddressPurge and RetryOf are the only arguments in the uniqueness key, so
+	// ordinary full publishes absorb one another, retries absorb only retries of
+	// the same run, and address purges absorb one another.
 	AddressPurge bool `json:"address_purge" river:"unique"`
 }
 
@@ -274,7 +279,17 @@ func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, err
 
 // Trigger queues a publish now (the admin "Deploy" button).
 func (n *Notifier) Trigger(ctx context.Context) error {
-	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)
+	return n.trigger(ctx, 0, KindRepublish)
+}
+
+// Retry queues a publish now whose run is recorded as kind, either publish or
+// republish, and marks it as a retry of runID.
+func (n *Notifier) Retry(ctx context.Context, runID int64, kind string) error {
+	return n.trigger(ctx, runID, kind)
+}
+
+func (n *Notifier) trigger(ctx context.Context, runID int64, kind string) error {
+	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual", RunKind: kind, RetryOf: runID}, nil)
 	return err
 }
 
@@ -325,6 +340,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 	kind := KindPublish
 	if job.Args.Reason == "manual" {
 		kind = KindRepublish
+	}
+	if job.Args.RunKind != "" {
+		kind = job.Args.RunKind
 	}
 	var deployID int64
 	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind) VALUES ('running', $1, $2) RETURNING id`,

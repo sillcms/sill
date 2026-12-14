@@ -187,6 +187,7 @@ POST /api/v1/admin/entries/:id/review/threads 2
 POST /api/v1/admin/entries/:id/review/threads/:threadId/comments 2
 POST /api/v1/admin/entries/:id/review/threads/:threadId/resolve 2
 POST /api/v1/admin/entries/:id/review/threads/:threadId/reopen 2
+POST /api/v1/admin/deploys/:id/retry 3
 POST /api/v1/admin/deploys 4
 POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2

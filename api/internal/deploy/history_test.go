@@ -235,3 +235,22 @@ func TestWorkerDetailHoldsNoServerPath(t *testing.T) {
 		t.Fatalf("detail = %q, want %q", detail, deploy.ReasonBuildFailed)
 	}
 }
+
+func TestWorkerRecordsTheQueuedRunKind(t *testing.T) {
+	for _, kind := range []string{deploy.KindPublish, deploy.KindRepublish} {
+		t.Run(kind, func(t *testing.T) {
+			pool := testdb.Open(t)
+			worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Second}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error {
+				return nil
+			}))
+			job := staticJob("manual")
+			job.Args.RunKind = kind
+			if err := worker.Work(t.Context(), job); err != nil {
+				t.Fatalf("Work: %v", err)
+			}
+			if run := lastRun(t, pool); run.Kind != kind {
+				t.Fatalf("run kind = %q, want %q", run.Kind, kind)
+			}
+		})
+	}
+}
