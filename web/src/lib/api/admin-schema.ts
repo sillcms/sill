@@ -1992,7 +1992,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3359,7 +3359,32 @@ export interface components {
                 entries_created: number;
                 /** @description Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated */
                 entries_skipped: number;
-                /** @description WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types */
+                /** @description WordPress navigation menus created in the import language */
+                menus_created: number;
+                /** @description Navigation menus not created because they were already imported or their location already had a menu */
+                menus_skipped: number;
+                /** @description Navigation menus the import skipped because their location already had a menu; the existing menu and its items are unchanged */
+                menu_errors: {
+                    /** @description The WordPress menu term ID */
+                    source_id: string;
+                    /** @description The WordPress menu slug */
+                    menu: string;
+                    /** @description The Sill menu location that already had a menu */
+                    location: string;
+                    reason: string;
+                }[];
+                menu_items_created: number;
+                /** @description Navigation items not created because their menu was already imported or skipped */
+                menu_items_skipped: number;
+                /** @description Navigation items the import could not represent, with a safe reason that does not include the item target URL */
+                menu_item_errors: {
+                    /** @description The menu item's WordPress post ID */
+                    source_id: string;
+                    /** @description The WordPress menu slug */
+                    menu: string;
+                    reason: string;
+                }[];
+                /** @description WXR items outside this migration's posts, pages, media and menu scope, such as revisions and custom post types */
                 objects_skipped: number;
             };
             /** @description Why the last attempt failed; empty when none did */

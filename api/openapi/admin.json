@@ -7463,7 +7463,7 @@
       "post": {
         "operationId": "startWordPressImport",
         "summary": "Import the content of a scanned WordPress export",
-        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
+        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
         "tags": [
           "imports"
         ],
@@ -12786,6 +12786,12 @@
               "media_errors",
               "entries_created",
               "entries_skipped",
+              "menus_created",
+              "menus_skipped",
+              "menu_errors",
+              "menu_items_created",
+              "menu_items_skipped",
+              "menu_item_errors",
               "objects_skipped"
             ],
             "properties": {
@@ -12865,9 +12871,79 @@
                 "type": "integer",
                 "description": "Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated"
               },
+              "menus_created": {
+                "type": "integer",
+                "description": "WordPress navigation menus created in the import language"
+              },
+              "menus_skipped": {
+                "type": "integer",
+                "description": "Navigation menus not created because they were already imported or their location already had a menu"
+              },
+              "menu_errors": {
+                "type": "array",
+                "description": "Navigation menus the import skipped because their location already had a menu; the existing menu and its items are unchanged",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "menu",
+                    "location",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The WordPress menu term ID"
+                    },
+                    "menu": {
+                      "type": "string",
+                      "description": "The WordPress menu slug"
+                    },
+                    "location": {
+                      "type": "string",
+                      "description": "The Sill menu location that already had a menu"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "menu_items_created": {
+                "type": "integer"
+              },
+              "menu_items_skipped": {
+                "type": "integer",
+                "description": "Navigation items not created because their menu was already imported or skipped"
+              },
+              "menu_item_errors": {
+                "type": "array",
+                "description": "Navigation items the import could not represent, with a safe reason that does not include the item target URL",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "menu",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The menu item's WordPress post ID"
+                    },
+                    "menu": {
+                      "type": "string",
+                      "description": "The WordPress menu slug"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
               "objects_skipped": {
                 "type": "integer",
-                "description": "WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types"
+                "description": "WXR items outside this migration's posts, pages, media and menu scope, such as revisions and custom post types"
               }
             }
           },

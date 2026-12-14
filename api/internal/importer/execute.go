@@ -26,6 +26,7 @@ import (
 	"gocms/api/internal/db"
 	"gocms/api/internal/gutenberg"
 	"gocms/api/internal/media"
+	"gocms/api/internal/menus"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 	termspkg "gocms/api/internal/terms"
@@ -42,16 +43,17 @@ type ExecuteWorker struct {
 	auth          *auth.Store
 	content       *content.Store
 	terms         *termspkg.Store
+	menus         *menus.Store
 	media         *media.Store
 	mediaMaxBytes int64
 	fetcher       *mediaFetcher
 }
 
-func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store, mediaStore *media.Store, mediaMaxBytes int64) *ExecuteWorker {
+func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store, menuStore *menus.Store, mediaStore *media.Store, mediaMaxBytes int64) *ExecuteWorker {
 	if mediaMaxBytes <= 0 {
 		mediaMaxBytes = 10 << 20
 	}
-	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore, media: mediaStore, mediaMaxBytes: mediaMaxBytes, fetcher: newMediaFetcher()}
+	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore, menus: menuStore, media: mediaStore, mediaMaxBytes: mediaMaxBytes, fetcher: newMediaFetcher()}
 }
 
 func (w *ExecuteWorker) Timeout(*river.Job[ExecuteArgs]) time.Duration { return 30 * time.Minute }
@@ -88,6 +90,7 @@ type importUnit struct {
 	author *importAuthor
 	term   *importTerm
 	item   *wxrItem
+	menu   *importMenu
 }
 
 type importMediaTarget struct {
@@ -104,6 +107,7 @@ type importReferences struct {
 	authorTargets    map[string]uuid.UUID
 	termKeys         map[string]string
 	termTargets      map[string]uuid.UUID
+	entryTargets     map[string]uuid.UUID
 	mediaTargets     map[string]importMediaTarget
 	mediaSourceByURL map[string]string
 	uploadedBy       *uuid.UUID
@@ -214,14 +218,14 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	return nil
 }
 
-// hydrateImportTargets restores the in-memory author, term and media
-// references a resumed run needs for entries after its checkpoint. The
+// hydrateImportTargets restores the in-memory author, term, media and entry
+// references a resumed run needs for entries and menus after its checkpoint. The
 // checkpoint skips the objects already committed, so their processing
 // functions never run again.
 func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef string, refs *importReferences) error {
 	rows, err := w.pool.Query(ctx, `SELECT m.kind, m.source_id, m.target_id, media.storage_key, media.width, media.height, media.mime
 		FROM wordpress_import_map m LEFT JOIN media ON media.id = m.target_id
-		WHERE m.source_ref = $1 AND m.kind IN ('author', 'term', 'media') AND m.target_id IS NOT NULL`, sourceRef)
+		WHERE m.source_ref = $1 AND m.kind IN ('author', 'term', 'post', 'page', 'media') AND m.target_id IS NOT NULL`, sourceRef)
 	if err != nil {
 		return err
 	}
@@ -241,6 +245,8 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 			if key, ok := refs.termKeys[sourceID]; ok {
 				refs.termTargets[key] = targetID
 			}
+		case "post", "page":
+			refs.entryTargets[entryRefKey(kind, sourceID)] = targetID
 		case "media":
 			if storageKey != nil {
 				target := importMediaTarget{id: targetID, src: "/media/" + *storageKey}
@@ -258,7 +264,7 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -279,12 +285,18 @@ func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UU
 	if state.report.MediaErrors == nil {
 		state.report.MediaErrors = []MediaItemError{}
 	}
+	if state.report.MenuErrors == nil {
+		state.report.MenuErrors = []MenuError{}
+	}
+	if state.report.MenuItemErrors == nil {
+		state.report.MenuItemErrors = []MenuItemError{}
+	}
 	return state, nil
 }
 
 // saveExecuteCheckpointTx stores only the report in state; the checkpoint
 // row's elements_done is the authoritative position in the deterministic
-// author/term/entry order.
+// author/term/media/entry/menu order.
 func saveExecuteCheckpointTx(ctx context.Context, tx pgx.Tx, runID uuid.UUID, phase string, state *executeState) error {
 	raw, err := json.Marshal(state.report)
 	if err != nil {
@@ -343,7 +355,7 @@ func parseWXRImportDocument(r io.Reader) (wxrImportDocument, error) {
 				return doc, err
 			}
 			// Scan counts comments and page-builder metadata. The content import
-			// needs only the two attachment keys, so keeping the rest would only
+			// needs only the attachment and menu keys, so keeping the rest would only
 			// multiply parse memory.
 			item.meta = importMeta(item.meta)
 			item.comments = nil
@@ -382,8 +394,11 @@ func parseWXRImportDocument(r io.Reader) (wxrImportDocument, error) {
 
 func importMeta(meta map[string]string) map[string]string {
 	out := map[string]string{}
-	for _, key := range []string{"_thumbnail_id", "_wp_attachment_image_alt"} {
-		if value := meta[key]; value != "" {
+	for key, value := range meta {
+		if value == "" {
+			continue
+		}
+		if key == "_thumbnail_id" || key == "_wp_attachment_image_alt" || strings.HasPrefix(key, "_menu_item_") {
 			out[key] = value
 		}
 	}
@@ -400,6 +415,7 @@ func prepareImportUnits(doc wxrImportDocument, lang string) ([]importUnit, *impo
 		authorTargets:    map[string]uuid.UUID{},
 		termKeys:         map[string]string{},
 		termTargets:      map[string]uuid.UUID{},
+		entryTargets:     map[string]uuid.UUID{},
 		mediaTargets:     map[string]importMediaTarget{},
 		mediaSourceByURL: map[string]string{},
 	}
@@ -518,6 +534,10 @@ func prepareImportUnits(doc wxrImportDocument, lang string) ([]importUnit, *impo
 			units = append(units, importUnit{phase: "entries", item: &doc.items[i]})
 		}
 	}
+	importMenus := collectImportMenus(doc)
+	for i := range importMenus {
+		units = append(units, importUnit{phase: "menus", menu: &importMenus[i]})
+	}
 	return units, refs
 }
 
@@ -616,7 +636,7 @@ func importableWXRMedia(item *wxrItem) bool {
 func skippedImportObjects(doc wxrImportDocument) int {
 	count := 0
 	for i := range doc.items {
-		if !importableWXRItem(&doc.items[i]) && !importableWXRMedia(&doc.items[i]) {
+		if !importableWXRItem(&doc.items[i]) && !importableWXRMedia(&doc.items[i]) && !importableWXRMenuItem(&doc.items[i]) {
 			count++
 		}
 	}
@@ -630,6 +650,8 @@ func (w *ExecuteWorker) processUnit(ctx context.Context, tx pgx.Tx, runID uuid.U
 		return w.processAuthor(ctx, tx, runID, sourceRef, unit.author, state, refs)
 	case "terms":
 		return w.processTerm(ctx, tx, runID, sourceRef, unit.term, state, refs)
+	case "menus":
+		return w.processMenu(ctx, tx, runID, sourceRef, unit.menu, state, refs)
 	default:
 		return w.processEntry(ctx, tx, runID, sourceRef, unit.item, state, refs)
 	}
@@ -965,6 +987,7 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 		return err
 	}
 	if targetID != nil {
+		refs.entryTargets[entryRefKey(kind, postID)] = *targetID
 		state.report.EntriesSkipped++
 		return nil
 	}
@@ -1078,6 +1101,7 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 			return err
 		}
 	}
+	refs.entryTargets[entryRefKey(kind, postID)] = entry.ID
 	state.report.EntriesCreated++
 	return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &entry.ID, "entry")
 }

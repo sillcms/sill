@@ -30,7 +30,7 @@ The WXR importer is built in slices. Before relying on a slice, read its issue a
 | WXR scan, run checkpoints and WordPress-ID map | Shipped with [#468](https://github.com/sillcms/sill/issues/468) |
 | Posts, pages, authors, categories and tags | Shipped with [#469](https://github.com/sillcms/sill/issues/469) |
 | Media fetching and attachment relationships | Shipped with [#470](https://github.com/sillcms/sill/issues/470) |
-| Navigation menus | Not merged; check [#471](https://github.com/sillcms/sill/issues/471) |
+| Navigation menus | Shipped with [#471](https://github.com/sillcms/sill/issues/471) |
 | Permalink preservation and 301 redirects | Not merged; check [#472](https://github.com/sillcms/sill/issues/472) |
 
 A pull request that lands any of #470, #471 or #472 updates its row and its step in this skill in the same pull request.
@@ -138,7 +138,7 @@ For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` a
 
 `WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
 
-Then start the content import from the finished scan. It imports authors, categories, tags, media attachments, posts and pages, and answers `202` with a new import run:
+Then start the content import from the finished scan. It imports authors, categories, tags, media attachments, posts, pages and navigation menus, and answers `202` with a new import run:
 
 ```sh
 curl -sS -X POST \
@@ -153,6 +153,10 @@ Attachments are fetched only from public HTTP and HTTPS addresses, and every red
 An attachment that cannot be fetched (unavailable, oversized, unsupported or not on a public address), or whose alt text or caption is too long, does not stop the import. When the run succeeds, `data.import_report.media_errors` lists each one by `source_id` and `reason`; a `failed` run shows them only after a retry completes. An image that could not be imported stays in its entry as an HTML block that still points at the WordPress host, so it breaks once the old site is gone.
 
 The importer cannot attach a failed file to entries it has already imported: `/retry` answers `409` once a run has succeeded, and a later import of the same export fetches the failed attachments again but skips the entries that already exist. For each listed attachment, upload the file in the media library and replace the image in each entry that uses it. Compare `media_errors` with the scan report before treating media migration as complete.
+
+Each WordPress `nav_menu` term becomes a Sill menu in the site's default language, even when it has no items. Its Sill location is the WordPress menu slug normalized to a Sill slug (lowercase, other characters turned into hyphens, at most 100 bytes), not the theme location such as `primary` or `footer`: when you port the theme, map its menu locations to these slugs. Item order and parent-child structure carry over. Only published menu items with a WordPress ID are read; draft, pending, trash and auto-draft items are dropped without a report. Items for imported posts and pages link those entries, and custom links with a valid site path or HTTP(S) URL keep their label and URL.
+
+These items are skipped and listed in `data.import_report.menu_item_errors` by `source_id`, `menu` and `reason`, without stopping the run: taxonomy, custom-post-type and archive items; items whose post or page was not imported; custom links with an empty or invalid URL; items too deep or too numerous for Sill's menu limits; and every item under a skipped parent, so one skipped item can remove a whole branch. When a menu already exists at the same location in that language, whether an editor made it or an earlier WordPress menu took the same slug, the import leaves it unchanged, skips the WordPress menu and its items, and lists it in `data.import_report.menu_errors` by `source_id`, `menu`, `location` and `reason`. The import records that decision, so a retry or a later import of the same export skips the menu again: build it by hand in the admin, using the WordPress menu as the reference.
 
 WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site. For the other slices, use the command or endpoint their documentation names. Compare any per-item errors with the scan report before treating the import as complete.
 
@@ -202,7 +206,7 @@ Compare:
 - for posts and pages, each `total` minus that response's `status_counts.trash` with the scan report's `posts` and `pages` (the scan leaves out WordPress trash and auto-drafts, while the unfiltered admin list includes Sill trash);
 - the category and tag `total` fields with `categories` and `tags` separately;
 - the media `total` field with `media`;
-- the number of objects in the menus response's `data` array with `menus`. These can differ for a correct import: Sill keeps one menu per location and language, while the scan counts WordPress `nav_menu` terms. Report a difference rather than treating it as a failure until the menu import (#471) defines the mapping.
+- the increase in objects in the menus response's `data` array with `data.import_report.menus_created`, and `menus_created` plus `menus_skipped` with `menus`. The scan and the import count menus differently: the scan also counts a menu referenced only by draft or pending items, or by items with no WordPress ID, which the import does not read; the import also creates a menu for a `nav_menu` term with no slug, or for items that name a menu without a slug, which the scan does not count. Any other difference needs an explanation, and every entry in `menu_errors` is a menu the site does not have yet.
 
 Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, covering both the kept and redirect partitions when both are nonzero; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path and query exactly, including the path's trailing slash:
 
