@@ -3,6 +3,8 @@ import { Image as ImageIcon } from 'lucide-react';
 import { Link, useMatch, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useController, useFormContext } from 'react-hook-form';
+import { sessionQuery } from '../api';
+import { can } from '../capabilities';
 import {
   type Entry,
   entryKeys,
@@ -38,7 +40,11 @@ export function SeoPanel({ entry, defaultTitle }: { entry: Entry; defaultTitle: 
     setValue,
     formState: { errors },
   } = useFormContext<EntryFormValues>();
-  const settings = useQuery(settingsQuery);
+  const session = useQuery(sessionQuery);
+  const settings = useQuery({
+    ...settingsQuery,
+    enabled: session.data ? can(session.data.role, 'settings:manage') : false,
+  });
   const site = useQuery(siteQuery);
   const [picking, setPicking] = useState(false);
   const tagline = settings.data?.languages[entry.lang]?.tagline ?? '';
