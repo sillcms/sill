@@ -2,7 +2,10 @@ package deploy
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +56,26 @@ func TestMaskHookURL(t *testing.T) {
 		}
 		if len(raw) > 4 && got == raw {
 			t.Errorf("maskHookURL(%q) returned the full URL", raw)
+		}
+	}
+}
+
+func TestPostDeployHookMalformedRedirectOmitsHookURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://"+r.Host+r.URL.RequestURI()+"#%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+	target := server.URL + "/synthetic-hook-secret?token=synthetic-query-secret"
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	_, err := postDeployHook(t.Context(), client, target, "", nil, []byte("{}"))
+	if err == nil {
+		t.Fatal("malformed redirect returned no error")
+	}
+	for _, fragment := range []string{target, "synthetic-hook-secret", "synthetic-query-secret"} {
+		if strings.Contains(err.Error(), fragment) {
+			t.Fatal("hook request error exposes its credential-bearing URL")
 		}
 	}
 }

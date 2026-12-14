@@ -423,11 +423,7 @@ func postDeployHook(ctx context.Context, client *http.Client, target, secret str
 	resp, err := client.Do(req)
 	if err != nil {
 		// Hook URLs carry their secret in the path: never log or store the URL.
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = uerr.Err
-		}
-		return 0, fmt.Errorf("deploy hook: %w", err)
+		return 0, errors.New("deploy hook: request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
