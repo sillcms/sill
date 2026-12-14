@@ -23,7 +23,7 @@ This skill covers the WXR route. Direct WordPress database access is a separate 
 
 ## Importer status
 
-The WXR importer is built in slices. At the time this skill was written, only the scan slice had merged. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
+The WXR importer is built in slices. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
 
 | Slice | Status to check |
 | --- | --- |
@@ -148,7 +148,11 @@ curl -sS -X POST \
 
 Save that run's `data.id` as `IMPORT_RUN_ID`; starting the import again for the same scan returns the same run. Poll `GET /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID` until `data.status` is `succeeded` or `failed`. After a failure, `POST /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID/retry` resumes from the checkpoint without duplicating imported objects or downloading completed attachments again.
 
-Attachments are fetched only from public HTTP and HTTPS addresses, and every redirect target is checked by the same rule. Imported files become Sill media and usable image references become local `/media/` URLs in covers and entry bodies. An unavailable, oversized, unsupported or non-public attachment does not stop the import: read `data.import_report.media_errors` for its WordPress ID and safe reason, fix the source file or accept the loss, and compare those errors with the scan report before treating media migration as complete.
+Attachments are fetched only from public HTTP and HTTPS addresses, and every redirect target is checked by the same rule. Each imported file becomes Sill media: a post's featured image becomes its cover, and an image in an entry body gets a local `/media/` URL when it is an image whose dimensions are known. Links to other files, such as PDFs, keep their WordPress address.
+
+An attachment that cannot be fetched (unavailable, oversized, unsupported or not on a public address), or whose alt text or caption is too long, does not stop the import. When the run succeeds, `data.import_report.media_errors` lists each one by `source_id` and `reason`; a `failed` run shows them only after a retry completes. An image that could not be imported stays in its entry as an HTML block that still points at the WordPress host, so it breaks once the old site is gone.
+
+The importer cannot attach a failed file to entries it has already imported: `/retry` answers `409` once a run has succeeded, and a later import of the same export fetches the failed attachments again but skips the entries that already exist. For each listed attachment, upload the file in the media library and replace the image in each entry that uses it. Compare `media_errors` with the scan report before treating media migration as complete.
 
 WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site. For the other slices, use the command or endpoint their documentation names. Compare any per-item errors with the scan report before treating the import as complete.
 
