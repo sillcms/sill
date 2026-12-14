@@ -41,6 +41,14 @@ function reviewTone(state: NonNullable<Entry['review_state']>): BadgeTone {
   }
 }
 
+function cardBadge(entry: Entry): { tone: BadgeTone; label: string } {
+  const state = entry.review_state ?? 'draft';
+  if (entry.status === 'published' && state === 'draft') {
+    return entry.has_draft ? { tone: 'info', label: 'Draft changes' } : { tone: 'ok', label: 'Published' };
+  }
+  return { tone: reviewTone(state), label: REVIEW_LABELS[state] };
+}
+
 function BoardPage() {
   const queryClient = useQueryClient();
   const draft = useQuery(entryListQuery(boardDraftFilters()));
@@ -193,7 +201,7 @@ function BoardCard({
   onDragEnd: () => void;
   onMove: () => void;
 }) {
-  const state = entry.review_state ?? 'draft';
+  const badge = cardBadge(entry);
   return (
     <article
       className={cx('bd-card', movable && 'bd-card-movable', dragging && 'bd-card-dragging')}
@@ -222,7 +230,7 @@ function BoardCard({
         )}
       </header>
       <div className="bd-card-meta">
-        <Badge tone={reviewTone(state)}>{REVIEW_LABELS[state]}</Badge>
+        <Badge tone={badge.tone}>{badge.label}</Badge>
         <span className="bd-lang">{entry.lang.toUpperCase()}</span>
       </div>
       <dl className="bd-facts">
