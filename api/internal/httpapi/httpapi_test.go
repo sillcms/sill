@@ -22,6 +22,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
+	"gocms/api/internal/releases"
 	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 	"gocms/api/internal/webhooks"
@@ -51,6 +52,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	deps := httpapi.Deps{
 		Pool:         pool,
 		Store:        store,
+		Releases:     releases.NewStore(pool, store),
 		Deploys:      deploys,
 		Auth:         authStore,
 		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),

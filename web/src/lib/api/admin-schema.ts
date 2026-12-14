@@ -2651,6 +2651,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List releases, newest first
+         * @description Each row carries its entry count, how many entries are ready, status, publish time and owner. counts holds the number of releases in every status. Requires entries:read.
+         */
+        get: operations["listReleases"];
+        put?: never;
+        /**
+         * Create an open release
+         * @description The caller becomes the release owner. Requires entries:edit_own.
+         */
+        post: operations["createRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One release with its entries
+         * @description Entries carry their language, stage, kind, readiness and whether the entry changed after it was pinned. Requires entries:read.
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an open release
+         * @description Only an open release can be deleted. The entries in it are unchanged. The owner or a user who may edit any entry may delete it. Requires entries:edit_own.
+         */
+        delete: operations["deleteRelease"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a release
+         * @description The owner or a user who may edit any entry may rename it. Requires entries:edit_own.
+         */
+        patch: operations["renameRelease"];
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pin an entry in a release
+         * @description Pins the working draft of a live entry, or the entry itself before it is live. Posting the same entry to the release again re-pins its latest version. An entry can be in only one open or scheduled release. The caller must be able to edit the entry. Requires entries:edit_own.
+         */
+        post: operations["addReleaseEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/entries/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an entry from a release
+         * @description Removes only the release membership; the entry itself is unchanged. The release owner, a user who may edit any entry, or a user who may edit that entry may remove it. Requires entries:edit_own.
+         */
+        delete: operations["removeReleaseEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/releases/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish every entry in a release
+         * @description Applies every pinned entry in one transaction and queues one deploy. The caller must be able to publish every entry. When any entry is in the trash, lacks approval, changed after pinning, or an update no longer has a working draft, the call is a 409 naming those entries and nothing changes. Requires entries:publish_own.
+         */
+        post: operations["publishRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/entries/{id}/draft": {
         parameters: {
             query?: never;
@@ -5162,6 +5274,85 @@ export interface components {
              * @enum {string}
              */
             error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
+        };
+        ReleaseInput: {
+            name: string;
+        };
+        ReleaseEntryInput: {
+            /** Format: uuid */
+            entry_id: string;
+        };
+        ReleaseCounts: {
+            open: number;
+            scheduled: number;
+            publishing: number;
+            published: number;
+            failed: number;
+        };
+        Release: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Absent when the owner was deleted.
+             */
+            owner_id?: string;
+            /** @description Present when the owner still exists. */
+            owner?: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                avatar_url?: string;
+            };
+            /** @enum {string} */
+            status: "open" | "scheduled" | "publishing" | "published" | "failed";
+            /**
+             * Format: date-time
+             * @description Present when the release is scheduled.
+             */
+            publish_at?: string;
+            /** @description Present when a scheduled publish failed. */
+            failure_reason?: string;
+            entry_count: number;
+            ready_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Present on the release detail, not on the list. */
+            entries?: components["schemas"]["ReleaseEntry"][];
+        };
+        ReleaseEntry: {
+            /** Format: uuid */
+            entry_id: string;
+            /** @description The working draft title for a live entry, otherwise the entry title. */
+            title: string;
+            /** @description The working draft slug for a live entry, otherwise the entry slug. */
+            slug: string;
+            lang: string;
+            /**
+             * @description The entry's current status.
+             * @enum {string}
+             */
+            stage: "draft" | "scheduled" | "published" | "private" | "trash";
+            /**
+             * @description new for an entry that was not live when pinned; update for the working draft of a live entry.
+             * @enum {string}
+             */
+            kind: "new" | "update";
+            /** @description False when the entry is in the trash, an update no longer has a working draft, or the site requires approval the current version does not have. */
+            ready: boolean;
+            /** @description True when the entry version moved after the pin. */
+            changed_since_pin: boolean;
+            pinned_version: number;
+            /**
+             * Format: uuid
+             * @description Absent when the user who added the entry was deleted.
+             */
+            added_by?: string;
+            /** Format: date-time */
+            added_at: string;
         };
     };
     responses: {
@@ -11122,6 +11313,252 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listReleases: {
+        parameters: {
+            query?: {
+                /** @description Page size; values above 100 are clamped to 100 */
+                limit?: components["parameters"]["Limit"];
+                offset?: components["parameters"]["Offset"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"][];
+                        counts: components["schemas"]["ReleaseCounts"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createRelease: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional idempotency key for safe retries. Reusing it with the same JSON body or multipart form parts within 24 hours replays the stored status, body, Content-Type and Location; reusing it with a different body returns 422. Rate-limit headers are not copied from the original response. An unfinished request holds the key for up to 5 minutes. A response containing a one-time secret is not stored, and its retry returns 409. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    renameRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    addReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseEntryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeReleaseEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    publishRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Release"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };
     };

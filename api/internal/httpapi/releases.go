@@ -1,0 +1,126 @@
+package httpapi
+
+import (
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/releases"
+)
+
+type releaseInput struct {
+	Name string `json:"name"`
+}
+
+func registerReleaseRoutes(adm fiber.Router, d Deps) {
+	adm.Get("/releases", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		list, counts, err := d.Releases.List(c.Context(), limit, offset)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"data": list, "counts": counts})
+	})
+	adm.Post("/releases", auth.Require(auth.CapEntriesEditOwn), idempotentCreate(d), func(c fiber.Ctx) error {
+		in, err := bindBody[releaseInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Create(c.Context(), in.Name, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusCreated, release)
+	})
+	adm.Get("/releases/:id", auth.Require(auth.CapEntriesRead), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		release, err := d.Releases.Get(c.Context(), id)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+	adm.Patch("/releases/:id", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		in, err := bindBody[releaseInput](c)
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Update(c.Context(), id, in.Name, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+	adm.Delete("/releases/:id", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if err := d.Releases.Delete(c.Context(), id, u); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Post("/releases/:id/entries", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		type input struct {
+			EntryID uuid.UUID `json:"entry_id"`
+		}
+		in, err := bindBody[input](c)
+		if err != nil {
+			return err
+		}
+		if in.EntryID == uuid.Nil {
+			return releases.ValidationError{Msg: "entry_id is required", Field: "entry_id"}
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.AddEntry(c.Context(), id, in.EntryID, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+	adm.Delete("/releases/:id/entries/:entryId", auth.Require(auth.CapEntriesEditOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		entryID, err := uuidParam(c, "entryId")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		if err := d.Releases.RemoveEntry(c.Context(), id, entryID, u); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	})
+	adm.Post("/releases/:id/publish", auth.Require(auth.CapEntriesPublishOwn), func(c fiber.Ctx) error {
+		id, err := uuidParam(c, "id")
+		if err != nil {
+			return err
+		}
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Publish(c.Context(), id, u)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, release)
+	})
+}

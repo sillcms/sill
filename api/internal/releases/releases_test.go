@@ -1,0 +1,226 @@
+package releases_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/db"
+	"gocms/api/internal/releases"
+	"gocms/api/internal/testdb"
+)
+
+type releaseFixture struct {
+	store   *releases.Store
+	content *content.Store
+	pool    *pgxpool.Pool
+	editor  *auth.User
+	notify  *testdb.Notifier
+}
+
+func newReleaseFixture(t *testing.T) releaseFixture {
+	t.Helper()
+	pool := testdb.Open(t)
+	notify := &testdb.Notifier{}
+	contentStore := content.NewStore(pool, notify)
+	editor := &auth.User{ID: testdb.User(t, pool, "editor"), Role: auth.RoleEditor}
+	return releaseFixture{
+		store:   releases.NewStore(pool, contentStore),
+		content: contentStore,
+		pool:    pool,
+		editor:  editor,
+		notify:  notify,
+	}
+}
+
+func (f releaseFixture) entry(t *testing.T, slug, title string) content.Entry {
+	t.Helper()
+	entry, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: slug, Lang: "en", Title: title}, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+func TestAddEntryRepinAndSecondOpenReleaseConflict(t *testing.T) {
+	f := newReleaseFixture(t)
+	entry := f.entry(t, "repin-"+uuid.NewString()[:8], "Before")
+	first, err := f.store.Create(t.Context(), "First", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.store.Create(t.Context(), "Second", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := f.content.Save(t.Context(), entry.ID, content.Input{Type: "post", Slug: entry.Slug, Lang: "en", Title: "After"}, f.editor, content.SaveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	middle, err := f.store.Get(t.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !middle.Entries[0].ChangedSincePin {
+		t.Fatalf("entry after edit = %+v, want changed_since_pin true", middle.Entries[0])
+	}
+	repinned, err := f.store.AddEntry(t.Context(), first.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repinned.Entries[0].ChangedSincePin || repinned.Entries[0].PinnedVersion != updated.Version {
+		t.Fatalf("repinned entry = %+v, want version %d and unchanged", repinned.Entries[0], updated.Version)
+	}
+	if _, err := f.store.AddEntry(t.Context(), second.ID, entry.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("add to second release error = %v, want conflict", err)
+	}
+}
+
+func TestPublishValidationIsAtomic(t *testing.T) {
+	f := newReleaseFixture(t)
+	suffix := uuid.NewString()[:8]
+	trashed := f.entry(t, "atomic-trash-"+suffix, "Trashed")
+	kept := f.entry(t, "atomic-kept-"+suffix, "Kept")
+	release, err := f.store.Create(t.Context(), "Atomic", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []content.Entry{trashed, kept} {
+		if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.content.SetStatus(t.Context(), trashed.ID, "trash"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.notify.Reset()
+	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	var conflict content.PublishConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Trashed") {
+		t.Fatalf("publish error = %v, want a conflict naming the trashed entry", err)
+	}
+	statuses := map[uuid.UUID]string{trashed.ID: "trash", kept.ID: "draft"}
+	for id, want := range statuses {
+		entry, getErr := f.content.Get(t.Context(), id)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		if entry.Status != want {
+			t.Fatalf("entry %s status = %q, want %q", id, entry.Status, want)
+		}
+	}
+	after, err := f.store.Get(t.Context(), release.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "open" || len(f.notify.Calls()) != 0 {
+		t.Fatalf("after refused publish release status = %q notifier calls = %v", after.Status, f.notify.Calls())
+	}
+}
+
+func TestApprovalIsPartOfReadiness(t *testing.T) {
+	f := newReleaseFixture(t)
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO site_settings (id, require_approval) VALUES (true, true)
+		ON CONFLICT (id) DO UPDATE SET require_approval = true`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(context.Background(), `DELETE FROM site_settings`); err != nil {
+			t.Errorf("reset site_settings: %v", err)
+		}
+	})
+	entry := f.entry(t, "approval-"+uuid.NewString()[:8], "Needs approval")
+	release, err := f.store.Create(t.Context(), "Approval", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err = f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Entries[0].Ready {
+		t.Fatalf("unapproved entry = %+v, want ready false", release.Entries[0])
+	}
+	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("publish error = %v, want conflict", err)
+	}
+}
+
+func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	release, err := f.store.Create(t.Context(), "Before rename", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Update(t.Context(), release.ID, "Author rename", author); !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("author rename error = %v, want forbidden", err)
+	}
+	release, err = f.store.Update(t.Context(), release.ID, "After rename", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release.Name != "After rename" {
+		t.Fatalf("renamed release = %q", release.Name)
+	}
+	if err := f.store.Delete(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("author delete error = %v, want forbidden", err)
+	}
+	if err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Get(t.Context(), release.ID); !errors.Is(err, releases.ErrNotFound) {
+		t.Fatalf("get deleted release error = %v, want not found", err)
+	}
+}
+
+func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
+	f := newReleaseFixture(t)
+	suffix := uuid.NewString()[:8]
+	oldSlug := "release-old-" + suffix
+	newSlug := "release-new-" + suffix
+	page, err := f.content.Create(t.Context(), content.Input{Type: "page", Slug: oldSlug, Lang: "en", Title: "Live page"}, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.content.SetStatus(t.Context(), page.ID, "published"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.content.Save(t.Context(), page.ID, content.Input{Type: "page", Slug: newSlug, Lang: "en", Title: "Pinned page"}, f.editor, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Conflict", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AddEntry(t.Context(), release.ID, page.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.content.Create(t.Context(), content.Input{Type: "page", Slug: newSlug, Lang: "en", Title: "Conflicting page"}, f.editor); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = f.store.Publish(t.Context(), release.ID, f.editor)
+	var conflict content.PublishConflictError
+	if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Live page") || !strings.Contains(err.Error(), "conflicts with existing content") {
+		t.Fatalf("publish error = %v, want a conflict naming the page", err)
+	}
+	pageNow, getErr := f.content.Get(t.Context(), page.ID)
+	if getErr != nil {
+		t.Fatal(getErr)
+	}
+	if pageNow.Slug != oldSlug || pageNow.Title != "Live page" {
+		t.Fatalf("page after refused publish = slug %q title %q, want unchanged", pageNow.Slug, pageNow.Title)
+	}
+}

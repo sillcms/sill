@@ -1,0 +1,323 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
+	"gocms/api/internal/deploy"
+	"gocms/api/internal/httpapi"
+	"gocms/api/internal/releases"
+	"gocms/api/internal/testdb"
+)
+
+type publishCallRecorder struct {
+	inner deploy.PublicChangeNotifier
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (r *publishCallRecorder) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+	if err := r.inner.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, append([]string(nil), tags...))
+	return nil
+}
+
+func (r *publishCallRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
+}
+
+func releaseApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *publishCallRecorder) {
+	t.Helper()
+	recorder := &publishCallRecorder{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		recorder.inner = d.Deploys
+		publishStore := content.NewStore(d.Pool, recorder)
+		d.Releases = releases.NewStore(d.Pool, publishStore)
+	})
+	return app, pool, recorder
+}
+
+func releaseUser(t *testing.T, pool *pgxpool.Pool, role auth.Role) (opsCaller, *auth.User) {
+	t.Helper()
+	caller := opsUser(t, pool, string(role))
+	return caller, &auth.User{ID: caller.id, Role: role}
+}
+
+func createReleaseEntry(t *testing.T, pool *pgxpool.Pool, user *auth.User, typ, slug, title string) content.Entry {
+	t.Helper()
+	store := content.NewStore(pool, &testdb.Notifier{})
+	entry, err := store.Create(t.Context(), content.Input{Type: typ, Slug: slug, Lang: "en", Title: title}, user)
+	if err != nil {
+		t.Fatalf("create entry %s: %v", slug, err)
+	}
+	return entry
+}
+
+func releaseByPOST(t *testing.T, app *fiber.App, token, name string) releases.Release {
+	t.Helper()
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases", token, map[string]any{"name": name})
+	if status != http.StatusCreated {
+		t.Fatalf("create release = %d %s", status, raw)
+	}
+	return decodeData[releases.Release](t, raw)
+}
+
+func addToRelease(t *testing.T, app *fiber.App, token string, releaseID, entryID uuid.UUID, want int) []byte {
+	t.Helper()
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+releaseID.String()+"/entries", token, map[string]any{"entry_id": entryID})
+	if status != want {
+		t.Fatalf("add entry to release = %d %s, want %d", status, raw, want)
+	}
+	return raw
+}
+
+func getRelease(t *testing.T, app *fiber.App, token string, id uuid.UUID) releases.Release {
+	t.Helper()
+	status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases/"+id.String(), token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("get release = %d %s", status, raw)
+	}
+	return decodeData[releases.Release](t, raw)
+}
+
+func releaseEntry(entries []releases.Entry, id uuid.UUID) (releases.Entry, bool) {
+	for _, entry := range entries {
+		if entry.EntryID == id {
+			return entry, true
+		}
+	}
+	return releases.Entry{}, false
+}
+
+func TestReleaseLifecycleThroughAPI(t *testing.T) {
+	app, pool, recorder := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	suffix := uuid.NewString()[:8]
+
+	release := releaseByPOST(t, app, editor.token, "Spring launch")
+	if release.Status != "open" || release.OwnerID == nil || *release.OwnerID != editor.id {
+		t.Fatalf("created release status %q owner %v, want open owned by editor", release.Status, release.OwnerID)
+	}
+
+	post := createReleaseEntry(t, pool, editorUser, "post", "release-post-"+suffix, "Pinned post")
+	page, err := store.Create(t.Context(), content.Input{Type: "page", Slug: "release-page-" + suffix, Lang: "en", Title: "Live page"}, editorUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = store.SetStatus(t.Context(), page.ID, "published")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(t.Context(), page.ID, content.Input{Type: "page", Slug: page.Slug, Lang: "en", Title: "Pinned page"}, editorUser, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	addToRelease(t, app, editor.token, release.ID, post.ID, http.StatusOK)
+	addToRelease(t, app, editor.token, release.ID, page.ID, http.StatusOK)
+	detail := getRelease(t, app, editor.token, release.ID)
+	if len(detail.Entries) != 2 {
+		t.Fatalf("release entries = %d, want 2", len(detail.Entries))
+	}
+	postPin, ok := releaseEntry(detail.Entries, post.ID)
+	if !ok || postPin.Kind != "new" || !postPin.Ready || postPin.ChangedSincePin || postPin.Lang != "en" || postPin.Stage != "draft" {
+		t.Fatalf("post pin = %+v present %v", postPin, ok)
+	}
+	pagePin, ok := releaseEntry(detail.Entries, page.ID)
+	if !ok || pagePin.Kind != "update" || !pagePin.Ready || pagePin.ChangedSincePin || pagePin.Stage != "published" {
+		t.Fatalf("page pin = %+v present %v", pagePin, ok)
+	}
+
+	second := releaseByPOST(t, app, editor.token, "Second release")
+	raw := addToRelease(t, app, editor.token, second.ID, post.ID, http.StatusConflict)
+	if !strings.Contains(string(raw), "already in an open or scheduled release") {
+		t.Fatalf("second release conflict body = %s", raw)
+	}
+
+	if _, err := store.Save(t.Context(), page.ID, content.Input{Type: "page", Slug: page.Slug, Lang: "en", Title: "Changed after pin"}, editorUser, content.SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	detail = getRelease(t, app, editor.token, release.ID)
+	pagePin, _ = releaseEntry(detail.Entries, page.ID)
+	if !pagePin.ChangedSincePin {
+		t.Fatalf("page after draft change = %+v, want changed_since_pin true", pagePin)
+	}
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+release.ID.String()+"/publish", editor.token, nil)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "Live page") {
+		t.Fatalf("stale publish = %d %s, want 409 naming the page", status, raw)
+	}
+	postNow, err := store.Get(t.Context(), post.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageNow, err := store.Get(t.Context(), page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postNow.Status != "draft" || pageNow.Title != "Live page" {
+		t.Fatalf("after refused publish post status %q page title %q, nothing should publish", postNow.Status, pageNow.Title)
+	}
+
+	addToRelease(t, app, editor.token, release.ID, page.ID, http.StatusOK)
+	detail = getRelease(t, app, editor.token, release.ID)
+	pagePin, _ = releaseEntry(detail.Entries, page.ID)
+	if pagePin.ChangedSincePin {
+		t.Fatalf("page after re-pin = %+v, want changed_since_pin false", pagePin)
+	}
+
+	status, raw = opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+release.ID.String()+"/publish", editor.token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("publish = %d %s", status, raw)
+	}
+	published := decodeData[releases.Release](t, raw)
+	if published.Status != "published" {
+		t.Fatalf("published release status = %q", published.Status)
+	}
+	postNow, err = store.Get(t.Context(), post.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageNow, err = store.Get(t.Context(), page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postNow.Status != "published" || postNow.Title != "Pinned post" || pageNow.Title != "Changed after pin" {
+		t.Fatalf("published entries = post %q/%q page %q/%q", postNow.Status, postNow.Title, pageNow.Status, pageNow.Title)
+	}
+	if recorder.count() != 1 {
+		t.Fatalf("release publish notifier calls = %d, want 1", recorder.count())
+	}
+	var queued int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("queued static deploy jobs = %d, want 1", queued)
+	}
+}
+
+func TestReleaseAuthorPermissions(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	_, otherUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+
+	release := releaseByPOST(t, app, editor.token, "Author release")
+	own := createReleaseEntry(t, pool, authorUser, "post", "author-own-"+suffix, "Author draft")
+	foreign := createReleaseEntry(t, pool, otherUser, "post", "author-other-"+suffix, "Other draft")
+
+	addToRelease(t, app, author.token, release.ID, own.ID, http.StatusOK)
+	addToRelease(t, app, author.token, release.ID, foreign.ID, http.StatusForbidden)
+	addToRelease(t, app, editor.token, release.ID, foreign.ID, http.StatusOK)
+
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+release.ID.String()+"/publish", author.token, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("author publish with foreign entry = %d %s, want 403", status, raw)
+	}
+	store := content.NewStore(pool, &testdb.Notifier{})
+	for _, entry := range []content.Entry{own, foreign} {
+		now, err := store.Get(t.Context(), entry.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now.Status != "draft" {
+			t.Fatalf("entry %s status after forbidden publish = %q, want draft", entry.ID, now.Status)
+		}
+	}
+}
+
+func TestReleaseTrashConflictAndRemoveEntry(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	suffix := uuid.NewString()[:8]
+
+	release := releaseByPOST(t, app, editor.token, "Trash check")
+	trashed := createReleaseEntry(t, pool, editorUser, "post", "release-trash-"+suffix, "Trashed entry")
+	kept := createReleaseEntry(t, pool, editorUser, "post", "release-kept-"+suffix, "Kept entry")
+	addToRelease(t, app, editor.token, release.ID, trashed.ID, http.StatusOK)
+	addToRelease(t, app, editor.token, release.ID, kept.ID, http.StatusOK)
+
+	status, raw := opsJSON(t, app, http.MethodPost, "/api/v1/admin/entries/"+trashed.ID.String()+"/status", editor.token, map[string]any{"status": "trash"})
+	if status != http.StatusOK {
+		t.Fatalf("trash entry = %d %s", status, raw)
+	}
+	status, raw = opsJSON(t, app, http.MethodPost, "/api/v1/admin/releases/"+release.ID.String()+"/publish", editor.token, nil)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "Trashed entry") {
+		t.Fatalf("publish with trashed entry = %d %s, want 409 naming it", status, raw)
+	}
+	keptNow, err := store.Get(t.Context(), kept.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keptNow.Status != "draft" {
+		t.Fatalf("kept entry status = %q, want draft after rolled-back publish", keptNow.Status)
+	}
+
+	before, err := store.Get(t.Context(), trashed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw = opsJSON(t, app, http.MethodDelete, "/api/v1/admin/releases/"+release.ID.String()+"/entries/"+trashed.ID.String(), editor.token, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("remove entry = %d %s", status, raw)
+	}
+	detail := getRelease(t, app, editor.token, release.ID)
+	if _, present := releaseEntry(detail.Entries, trashed.ID); present {
+		t.Fatalf("removed entry still in release: %+v", detail.Entries)
+	}
+	after, err := store.Get(t.Context(), trashed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != before.Status || after.Version != before.Version || after.Title != before.Title {
+		t.Fatalf("entry changed by release removal: before %+v after %+v", before, after)
+	}
+}
+
+func TestReleaseListClampAndCounts(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	for i := range 105 {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO releases (id, name, owner_id) VALUES ($1, $2, $3)`,
+			uuid.New(), fmt.Sprintf("Release %03d", i), editor.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases?limit=500", editor.token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list releases = %d %s", status, raw)
+	}
+	var out struct {
+		Data   []releases.Release `json:"data"`
+		Counts map[string]int64   `json:"counts"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 100 {
+		t.Fatalf("list with limit=500 returned %d rows, want 100", len(out.Data))
+	}
+	if out.Counts["open"] != 105 || out.Counts["published"] != 0 {
+		t.Fatalf("counts = %+v, want 105 open and 0 published", out.Counts)
+	}
+}
