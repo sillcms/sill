@@ -18,12 +18,12 @@ The seed lives in `scripts/vs.ts`. Change both together.
 ## Driving conventions
 
 - Run `vs doctor` before the first drive and after any drive that failed.
-- Open a screen with `vs drive open <path> --as <role>`; that is the only command that switches user.
+- Open a screen with `vs drive open <path> --as <role>`; that is the only command that switches the browser's user. `vs drive save-session --as <role>` replaces the stored session that `api --as <role>` uses.
 - Find elements by role and accessible name, exactly as the recipe writes them. Never by CSS class or position, except `--nth` where a recipe says why.
 - Take names from an ARIA snapshot (`vs drive snapshot --path <file>`) when a recipe's name no longer matches. A modal dialog hides the page behind it from the accessibility tree, so a dialog's buttons are found by name alone.
 - Search boxes apply their text on Enter or when they lose focus. Follow `fill` with `press --key Enter`.
 - Check the public site through the front door with `vs drive http`, never through the Astro port: redirects and the page cache live in the front door.
-- The verification API enables two-step sign-in and passkeys for the throwaway localhost admin; the production defaults stay off.
+- `vs up` starts the API with `TWO_FACTOR_ENABLED=true` and `PASSKEYS_ENABLED=true` for the localhost admin; the production defaults stay off.
 - A recipe that changes the baseline undoes the change in its last step, or says that it doesn't. `vs down && vs up` restores the baseline.
 
 ## Proof and skip reporting

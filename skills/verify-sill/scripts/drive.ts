@@ -92,7 +92,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
   const { pos, flags } = parse(rest);
   const evidencePath = (p: string) => {
     const full = evidenceFile(run.evidence, p);
-    mkdirSync(dirname(full), { recursive: true });
+    mkdirSync(dirname(full), { recursive: true, mode: 0o700 });
     return full;
   };
 
@@ -197,7 +197,13 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
         secret = readFileSync(file, "utf8");
       }
       if (!secret) throw new Error("no setup key is visible and none was saved during enrollment");
-      await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret));
+      // The server refuses a time step it has already accepted for this account, so never fill the same step twice.
+      const stepFile = join(stackDir, "totp-last-step.txt");
+      const last = existsSync(stepFile) ? Number(readFileSync(stepFile, "utf8")) : -1;
+      if (Math.floor(Date.now() / 30_000) <= last) await page.waitForTimeout((last + 1) * 30_000 - Date.now() + 250);
+      const at = Date.now();
+      await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret, at));
+      writeFileSync(stepFile, String(Math.floor(at / 30_000)), { mode: 0o600 });
       result.ok = true;
       break;
     }
@@ -264,7 +270,8 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     }
     case "snapshot": {
       const out = evidencePath(str(flags, "path"));
-      writeFileSync(out, await page.locator("body").ariaSnapshot());
+      // Enrollment and recovery snapshots hold the throwaway account's setup key and codes.
+      writeFileSync(out, await page.locator("body").ariaSnapshot(), { mode: 0o600 });
       result.path = out;
       break;
     }
@@ -303,7 +310,7 @@ try {
   line.error = redactValue(error);
   process.exitCode = 1;
 } finally {
-  mkdirSync(run.evidence, { recursive: true });
+  mkdirSync(run.evidence, { recursive: true, mode: 0o700 });
   appendFileSync(join(run.evidence, "steps.log"), `${JSON.stringify(line)}\n`);
 }
 // Exit without closing the browser: the page stays open for the next command.
