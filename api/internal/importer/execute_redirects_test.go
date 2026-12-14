@@ -30,6 +30,39 @@ func wxrLinkedPost(id int, slug, link string) string {
 </item>`, slug, link, id, id, slug)
 }
 
+func wxrLinkedPostWithTerms(id int, slug, link string) string {
+	return fmt.Sprintf(`<item>
+	<title>%s</title>
+	<link>%s</link>
+	<content:encoded><![CDATA[<p>Post %d</p>]]></content:encoded>
+	<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-08 10:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-08 10:00:00</wp:post_modified_gmt>
+	<wp:post_name>%s</wp:post_name>
+	<wp:status>publish</wp:status>
+	<wp:post_type>post</wp:post_type>
+	<category domain="category" nicename="news">News</category>
+	<category domain="post_tag" nicename="featured">Featured</category>
+</item>`, slug, link, id, id, slug)
+}
+
+func wxrPasswordProtectedObject(id int, typ, slug, link string) string {
+	return fmt.Sprintf(`<item>
+	<title>%s</title>
+	<link>%s</link>
+	<content:encoded><![CDATA[<p>Protected %d</p>]]></content:encoded>
+	<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-08 10:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-08 10:00:00</wp:post_modified_gmt>
+	<wp:post_name>%s</wp:post_name>
+	<wp:status>publish</wp:status>
+	<wp:post_type>%s</wp:post_type>
+	<wp:post_password>secret</wp:post_password>
+</item>`, slug, link, id, id, slug, typ)
+}
+
 func wxrLinkedPage(id int, slug, link string) string {
 	return fmt.Sprintf(`<item>
 	<title>%s</title>
@@ -620,6 +653,115 @@ func TestExecuteWorkerEditedImportRedirectIsNotOverwritten(t *testing.T) {
 	if finished.ImportReport == nil || len(finished.ImportReport.PermalinkConflicts) != 1 ||
 		!strings.Contains(finished.ImportReport.PermalinkConflicts[0].Reason, "was changed") {
 		t.Fatalf("report = %+v, want an editor-change conflict", finished.ImportReport)
+	}
+}
+
+func TestExecuteWorkerPermalinkLiveArchiveCollisionIsReported(t *testing.T) {
+	s, pool, driver := newStore(t)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO languages (code, url_prefix, is_default) VALUES ('zz', 'zz', false)`); err != nil {
+		t.Fatalf("insert language: %v", err)
+	}
+	t.Cleanup(func() { testdb.RemoveLanguages(t, pool, "zz") })
+	if _, err := pool.Exec(t.Context(), `INSERT INTO site_settings (id, post_language_fallback) VALUES (true, 'default')`); err != nil {
+		t.Fatalf("enable post language fallback: %v", err)
+	}
+	parts := []string{
+		wxrCategoryDef(11, "news", ""),
+		wxrTagDef(21, "featured"),
+	}
+	for id := 1; id <= redirects.ArchivePageSize+1; id++ {
+		slug := fmt.Sprintf("post-%d", id)
+		parts = append(parts, wxrLinkedPostWithTerms(id, slug, "http://wp.example.com/blog/"+slug+"/"))
+	}
+	parts = append(parts,
+		wxrLinkedPage(101, "home-collision", "http://wp.example.com/"),
+		wxrLinkedPage(102, "blog-archive-collision", "http://wp.example.com/blog/page/2/"),
+		wxrLinkedPage(103, "category-archive-collision", "http://wp.example.com/category/news/page/2/"),
+		wxrLinkedPage(104, "tag-archive-collision", "http://wp.example.com/tag/featured/page/2/"),
+		wxrLinkedPage(105, "missing-archive-page", "http://wp.example.com/blog/page/3/"),
+		wxrLinkedPage(106, "localized-archive-collision", "http://wp.example.com/zz/blog/page/2/"),
+	)
+	_, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(parts...))
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	rows := redirectRows(t, pool)
+	liveSources := []string{"/", "/blog/page/2/", "/category/news/page/2/", "/tag/featured/page/2/", "/zz/blog/page/2/"}
+	for _, source := range liveSources {
+		if target, exists := rows[source]; exists {
+			t.Fatalf("redirect %s = %q shadows a live public page; all rows %+v", source, target, rows)
+		}
+	}
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if done.ImportReport == nil || len(done.ImportReport.PermalinkConflicts) != len(liveSources) {
+		t.Fatalf("import report = %+v, want one conflict for each live public page", done.ImportReport)
+	}
+	conflicts := map[string]bool{}
+	for _, conflict := range done.ImportReport.PermalinkConflicts {
+		conflicts[conflict.SourcePath] = true
+	}
+	for _, source := range liveSources {
+		if !conflicts[source] {
+			t.Fatalf("permalink conflicts = %+v, want source %s", done.ImportReport.PermalinkConflicts, source)
+		}
+	}
+	if rows["/blog/page/3/"] != "/missing-archive-page/" {
+		t.Fatalf("redirect rows = %+v, want the page beyond the archive redirected", rows)
+	}
+}
+
+func TestExecuteWorkerPasswordProtectedPermalinkIsAnUnavailableConflict(t *testing.T) {
+	s, pool, driver := newStore(t)
+	scan, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(
+		wxrPasswordProtectedObject(10, "post", "secret-post", "http://wp.example.com/blog/secret-post/"),
+		wxrPasswordProtectedObject(20, "page", "secret-page", "http://wp.example.com/secret-page/"),
+	))
+	scanned, err := s.Get(t.Context(), scan.ID)
+	if err != nil {
+		t.Fatalf("Get scan: %v", err)
+	}
+	if scanned.Report == nil {
+		t.Fatal("scan finished without a report")
+	}
+	byKey := map[string]PermalinkMapping{}
+	for _, mapping := range scanned.Report.Permalinks.Objects {
+		byKey[mappingKey(mapping)] = mapping
+	}
+	for _, key := range []string{"post:10", "page:20"} {
+		mapping := byKey[key]
+		if mapping.Outcome != "unavailable" || !strings.Contains(mapping.Reason, "imports as a draft") {
+			t.Fatalf("scan mapping %s = %+v, want unavailable because it imports as a draft", key, mapping)
+		}
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	if rows := redirectRows(t, pool); len(rows) != 0 {
+		t.Fatalf("redirect rows = %+v, want none for entries imported as drafts", rows)
+	}
+	done, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import: %v", err)
+	}
+	if done.ImportReport == nil || len(done.ImportReport.PermalinkConflicts) != 2 {
+		t.Fatalf("import report = %+v, want conflicts for the protected post and page", done.ImportReport)
+	}
+	conflicts := map[string]PermalinkConflict{}
+	for _, conflict := range done.ImportReport.PermalinkConflicts {
+		if !strings.Contains(conflict.Reason, "imports as a draft") {
+			t.Fatalf("conflict = %+v, want the draft outcome in its reason", conflict)
+		}
+		conflicts[conflict.SourcePath] = conflict
+	}
+	for _, key := range []string{"post:10", "page:20"} {
+		mapping := byKey[key]
+		conflict, exists := conflicts[mapping.SourcePath]
+		if !exists || conflict.Kind != mapping.Kind || conflict.SourceID != mapping.SourceID || conflict.DestinationPath != mapping.DestinationPath {
+			t.Fatalf("scan mapping = %+v, import conflicts = %+v; want the same object and paths", mapping, done.ImportReport.PermalinkConflicts)
+		}
 	}
 }
 

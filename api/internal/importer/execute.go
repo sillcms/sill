@@ -972,26 +972,102 @@ func entryPathServedTx(ctx context.Context, tx pgx.Tx, path string) (bool, error
 }
 
 func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *importReferences) (bool, error) {
+	defaultLang := ""
 	for _, language := range refs.languages {
-		if path == redirects.HomePath(language.Code, refs.languages) || path == redirects.BlogPath(language.Code, refs.languages) {
+		if language.IsDefault {
+			defaultLang = language.Code
+			break
+		}
+	}
+	for _, language := range refs.languages {
+		home := redirects.HomePath(language.Code, refs.languages)
+		blog := redirects.BlogPath(language.Code, refs.languages)
+		if path == home || path == blog {
 			return true, nil
+		}
+		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)
+		if err != nil || served {
+			return served, err
 		}
 	}
 	exists, err := entryPathServedTx(ctx, tx, path)
 	if err != nil || exists {
 		return exists, err
 	}
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM terms t
-		JOIN languages l ON l.code = t.lang AND l.active
-		WHERE $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END || t.taxonomy || '/' || t.slug || '/'
-	)`, path).Scan(&exists); err != nil || exists {
+	exists, err = termArchivePathServedTx(ctx, tx, path, refs)
+	if err != nil || exists {
 		return exists, err
 	}
 	err = tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM media WHERE $1 = '/media/' || storage_key
 	)`, path).Scan(&exists)
 	return exists, err
+}
+
+func laterArchivePageLive(page int, published int64) bool {
+	return page > 1 && int64(page) <= (published+redirects.ArchivePageSize-1)/redirects.ArchivePageSize
+}
+
+func blogArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, base, lang, defaultLang string) (bool, error) {
+	page, ok := redirects.PagedPathPage(base, path)
+	if !ok {
+		return false, nil
+	}
+	var published int64
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM entries e
+		WHERE e.status = 'published' AND e.type = 'post' AND (
+			e.lang = $1 OR ($1 <> $2 AND e.lang = $2
+				AND EXISTS (SELECT 1 FROM site_settings s WHERE s.post_language_fallback = 'default')
+				AND NOT EXISTS (SELECT 1 FROM entries t
+					WHERE t.translation_group = e.translation_group AND t.lang = $1 AND t.status = 'published'))
+		)`, lang, defaultLang).Scan(&published)
+	if err != nil {
+		return false, err
+	}
+	return laterArchivePageLive(page, published), nil
+}
+
+type publicArchiveTerm struct {
+	id  uuid.UUID
+	ref redirects.TermRef
+}
+
+func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *importReferences) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang
+		FROM terms t
+		JOIN languages l ON l.code = t.lang AND l.active`)
+	if err != nil {
+		return false, err
+	}
+	terms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (publicArchiveTerm, error) {
+		var term publicArchiveTerm
+		err := row.Scan(&term.id, &term.ref.Taxonomy, &term.ref.Slug, &term.ref.Lang)
+		return term, err
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, term := range terms {
+		base := redirects.TermPath(term.ref, refs.languages)
+		if path == base {
+			return true, nil
+		}
+		page, ok := redirects.PagedPathPage(base, path)
+		if !ok {
+			continue
+		}
+		var published int64
+		if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
+			FROM entry_terms et
+			JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
+			WHERE et.term_id = $1`, term.id, term.ref.Lang).Scan(&published); err != nil {
+			return false, err
+		}
+		if laterArchivePageLive(page, published) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type rowQuerier interface {

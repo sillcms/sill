@@ -141,7 +141,7 @@ func TestImportScanUploadLifecycle(t *testing.T) {
 	if r.UnsupportedPostTypes["portfolio"] != 1 || r.UnsupportedContent != 3 {
 		t.Fatalf("unsupported = %v / %d", r.UnsupportedPostTypes, r.UnsupportedContent)
 	}
-	if len(r.PageBuilders) != 3 || r.Permalinks.Kept != 4 || r.Permalinks.NeedRedirect != 1 {
+	if len(r.PageBuilders) != 3 || r.Permalinks.Kept != 3 || r.Permalinks.NeedRedirect != 2 {
 		t.Fatalf("builders %v permalinks %+v", r.PageBuilders, r.Permalinks)
 	}
 	if strings.Contains(strings.ToLower(string(body)), "will be converted") {

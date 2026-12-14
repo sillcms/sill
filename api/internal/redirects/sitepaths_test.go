@@ -76,6 +76,32 @@ func TestSitePathsMatchWebCases(t *testing.T) {
 	}
 }
 
+func TestPagedPathPage(t *testing.T) {
+	for _, tt := range []struct {
+		base, path string
+		page       int
+		ok         bool
+	}{
+		{base: "/blog/", path: "/blog/", page: 1, ok: true},
+		{base: "/blog/", path: "/blog/page/2/", page: 2, ok: true},
+		{base: "/de/blog/", path: "/de/blog/page/12/", page: 12, ok: true},
+		{base: "/category/news/", path: "/category/news/page/999999/", page: 999999, ok: true},
+		{base: "/blog/", path: "/blog/page/1/"},
+		{base: "/blog/", path: "/blog/page/0/"},
+		{base: "/blog/", path: "/blog/page/02/"},
+		{base: "/blog/", path: "/blog/page/x/"},
+		{base: "/blog/", path: "/blog/page/1234567/"},
+		{base: "/blog/", path: "/blog/page/2/3/"},
+		{base: "/blog/", path: "/blog/page/2"},
+		{base: "/blog/", path: "/blog/hello/"},
+	} {
+		page, ok := PagedPathPage(tt.base, tt.path)
+		if page != tt.page || ok != tt.ok {
+			t.Errorf("PagedPathPage(%q, %q) = %d, %v; want %d, %v", tt.base, tt.path, page, ok, tt.page, tt.ok)
+		}
+	}
+}
+
 func TestMarkdownMirrorPage(t *testing.T) {
 	for path, want := range map[string]string{
 		"/index.md":         "/",

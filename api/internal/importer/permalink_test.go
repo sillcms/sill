@@ -75,7 +75,7 @@ func TestScanPermalinkMappingsRepresentativeFixture(t *testing.T) {
 	}{
 		{key: "post:101", src: "/blog/hello-world/", dest: "/blog/hello-world/", out: "kept"},
 		{key: "post:102", src: "/2024/03/dated-post/", dest: "/blog/dated-post/", out: "redirect"},
-		{key: "post:104", src: "/blog/protected-post/", dest: "/blog/protected-post/", out: "kept"},
+		{key: "post:104", src: "/blog/protected-post/", dest: "/blog/protected-post/", out: "unavailable"},
 		{key: "page:201", src: "/about/", dest: "/about/", out: "kept"},
 		{key: "page:202", src: "/", dest: "/", out: "kept"},
 		{key: "category:11", src: "/category/news/", dest: "/category/news/", out: "kept"},

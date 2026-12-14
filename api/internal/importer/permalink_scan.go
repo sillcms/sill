@@ -36,12 +36,13 @@ type PermalinkMapping struct {
 }
 
 type permalinkEntry struct {
-	id     string
-	typ    string
-	slug   string
-	link   string
-	status string
-	date   *time.Time
+	id                string
+	typ               string
+	slug              string
+	link              string
+	status            string
+	date              *time.Time
+	passwordProtected bool
 }
 
 type permalinkAttachment struct {
@@ -209,12 +210,13 @@ func (d *permalinkScanData) addItem(item wxrItem) {
 			date = parseWXRDate(item.fields["post_date"])
 		}
 		entry := permalinkEntry{
-			id:     id,
-			typ:    typ,
-			slug:   item.fields["post_name"],
-			link:   item.fields["link"],
-			status: item.fields["status"],
-			date:   date,
+			id:                id,
+			typ:               typ,
+			slug:              item.fields["post_name"],
+			link:              item.fields["link"],
+			status:            item.fields["status"],
+			date:              date,
+			passwordProtected: item.fields["post_password"] != "",
 		}
 		d.entries[id] = entry
 		d.items = append(d.items, entry)
@@ -290,6 +292,12 @@ func (d *permalinkScanData) mappings(sourceRef string) []PermalinkMapping {
 func wordpressEntryMapping(entry permalinkEntry, siteHost string) PermalinkMapping {
 	sourcePath, reason := wordpressSourcePath(entry.link, siteHost)
 	destination := wordpressEntryDestinationPath(entry.typ, entry.id, entry.slug)
+	if entry.passwordProtected {
+		if reason != "" {
+			reason += "; "
+		}
+		reason += "the entry imports as a draft because Sill has no password-protected public entries"
+	}
 	outcome, outcomeReason := permalinkScanOutcome(sourcePath, destination, reason)
 	mapping := PermalinkMapping{
 		Kind:            entry.typ,

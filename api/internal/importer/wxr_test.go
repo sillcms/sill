@@ -119,8 +119,8 @@ func TestScanWXRReport(t *testing.T) {
 		t.Fatalf("scanPermalinkMappings: %v", err)
 	}
 	kept, needRedirect := permalinkEntryCounts(mappings)
-	if kept != 4 || needRedirect != 1 {
-		t.Fatalf("permalink counts = kept %d need redirect %d, want kept 4 redirect 1", kept, needRedirect)
+	if kept != 3 || needRedirect != 2 {
+		t.Fatalf("permalink counts = kept %d need redirect %d, want kept 3 redirect 2", kept, needRedirect)
 	}
 }
 

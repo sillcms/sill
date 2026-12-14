@@ -1,6 +1,9 @@
 package redirects
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // HomePath is the Go equivalent of web/src/lib/paths.ts homePath.
 func HomePath(lang string, langs []Language) string {
@@ -12,12 +15,37 @@ func BlogPath(lang string, langs []Language) string {
 	return homePath(lang, langs) + "blog/"
 }
 
+const archivePageSegment = "page/"
+
 // PagedPath is the Go equivalent of web/src/lib/pagination.ts pagedPath.
 func PagedPath(base string, page int) string {
 	if page <= 1 {
 		return base
 	}
-	return base + "page/" + strconv.Itoa(page) + "/"
+	return base + archivePageSegment + strconv.Itoa(page) + "/"
+}
+
+// PagedPathPage reports the archive page number path represents under base:
+// 1 for base itself, or n for a page/<n>/ address the public renderer resolves
+// as a later archive page. The boolean is false for every other path,
+// including the renderer's page/1/ alias.
+func PagedPathPage(base, path string) (int, bool) {
+	if path == base {
+		return 1, true
+	}
+	rest, ok := strings.CutPrefix(path, base+archivePageSegment)
+	if !ok {
+		return 0, false
+	}
+	number, ok := strings.CutSuffix(rest, "/")
+	if !ok || len(number) > 6 {
+		return 0, false
+	}
+	page, err := strconv.Atoi(number)
+	if err != nil || PagedPath(base, page) != path {
+		return 0, false
+	}
+	return page, true
 }
 
 // FeedPath is the Go equivalent of web/src/lib/feed.ts feedPath.
