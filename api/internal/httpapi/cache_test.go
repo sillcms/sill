@@ -148,6 +148,9 @@ func TestCacheClearAPI(t *testing.T) {
 		runs[1].Kind != deploy.KindCacheClear || runs[1].Status != "succeeded" {
 		t.Fatalf("deploy runs = %+v, want a succeeded publish after a succeeded cache_clear", runs)
 	}
+	if runs[1].Actor == nil || runs[1].Actor.Name != "Alice Admin" || runs[1].Summary != "Cleared the page cache" {
+		t.Fatalf("cache clear run = %+v, want Alice Admin's cache clear summary", runs[1])
+	}
 
 	// A second clear within the minute is rate-limited with 429 and Retry-After.
 	status, raw, headers := apiRequestHeader(t, app, http.MethodPost, "/api/v1/admin/cache/clear", secondAdminTok, nil, nil)

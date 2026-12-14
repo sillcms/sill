@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -17,12 +18,21 @@ const (
 	KindCacheClear = "cache_clear"
 )
 
+// RunActor is the user credited with a run, or null when the change was made
+// by the system, an unnamed write, or a user since deleted.
+type RunActor struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
 // Run is one deploys row as the admin API shows it. It never carries the
 // detail column, which older rows filled with raw error text.
 type Run struct {
 	ID            int64      `json:"id"`
 	Kind          string     `json:"kind"`
 	Status        string     `json:"status"`
+	Actor         *RunActor  `json:"actor"`
+	Summary       string     `json:"summary"`
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at"`
 	DurationMS    *int64     `json:"duration_ms"`
@@ -42,20 +52,31 @@ type LiveState struct {
 // ErrRunNotFound is returned by GetRun for an id with no row.
 var ErrRunNotFound = errors.New("deploy run not found")
 
-const runColumns = `id, kind, status, started_at, finished_at,
-	floor(extract(epoch FROM finished_at - started_at) * 1000)::bigint,
-	pages_total, pages_done, failed_page, failure_reason`
+// actorExpr falls back to the payload while a running row waits for
+// creditRunActor, so crash recovery does not show the actor as deleted or system.
+const actorExpr = `COALESCE(deploys.actor_id, (deploys.payload->>'actor_id')::uuid)`
+const runFrom = ` FROM deploys LEFT JOIN users ON users.id = ` + actorExpr
+const runColumns = `deploys.id, deploys.kind, deploys.status, ` + actorExpr + `, users.name, deploys.summary,
+	deploys.started_at, deploys.finished_at,
+	floor(extract(epoch FROM deploys.finished_at - deploys.started_at) * 1000)::bigint,
+	deploys.pages_total, deploys.pages_done, deploys.failed_page, deploys.failure_reason`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
-	err := row.Scan(&r.ID, &r.Kind, &r.Status, &r.StartedAt, &r.FinishedAt, &r.DurationMS,
+	var actorID *uuid.UUID
+	var actorName *string
+	err := row.Scan(&r.ID, &r.Kind, &r.Status, &actorID, &actorName, &r.Summary,
+		&r.StartedAt, &r.FinishedAt, &r.DurationMS,
 		&r.PagesTotal, &r.PagesDone, &r.FailedPage, &r.FailureReason)
+	if actorID != nil && actorName != nil {
+		r.Actor = &RunActor{ID: *actorID, Name: *actorName}
+	}
 	return r, err
 }
 
 // ListRuns returns runs newest first.
 func ListRuns(ctx context.Context, pool *pgxpool.Pool, limit, offset int) ([]Run, error) {
-	rows, err := pool.Query(ctx, `SELECT `+runColumns+` FROM deploys ORDER BY id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := pool.Query(ctx, `SELECT `+runColumns+runFrom+` ORDER BY deploys.id DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +94,7 @@ func ListRuns(ctx context.Context, pool *pgxpool.Pool, limit, offset int) ([]Run
 
 // GetRun returns one run, or ErrRunNotFound.
 func GetRun(ctx context.Context, pool *pgxpool.Pool, id int64) (Run, error) {
-	r, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+` FROM deploys WHERE id = $1`, id))
+	r, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+runFrom+` WHERE deploys.id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrRunNotFound
 	}
@@ -84,8 +105,8 @@ func GetRun(ctx context.Context, pool *pgxpool.Pool, id int64) (Run, error) {
 // failed run when it started after that one.
 func Live(ctx context.Context, pool *pgxpool.Pool) (LiveState, error) {
 	var state LiveState
-	live, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+` FROM deploys
-		WHERE status = 'succeeded' AND kind IN ('publish', 'republish') ORDER BY id DESC LIMIT 1`))
+	live, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+runFrom+`
+		WHERE deploys.status = 'succeeded' AND deploys.kind IN ('publish', 'republish') ORDER BY deploys.id DESC LIMIT 1`))
 	switch {
 	case err == nil:
 		state.Live = &live
@@ -96,8 +117,8 @@ func Live(ctx context.Context, pool *pgxpool.Pool) (LiveState, error) {
 	if state.Live != nil {
 		after = state.Live.ID
 	}
-	failed, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+` FROM deploys
-		WHERE status = 'failed' AND id > $1 ORDER BY id DESC LIMIT 1`, after))
+	failed, err := scanRun(pool.QueryRow(ctx, `SELECT `+runColumns+runFrom+`
+		WHERE deploys.status = 'failed' AND deploys.id > $1 ORDER BY deploys.id DESC LIMIT 1`, after))
 	switch {
 	case err == nil:
 		state.LatestFailed = &failed
@@ -109,7 +130,8 @@ func Live(ctx context.Context, pool *pgxpool.Pool) (LiveState, error) {
 
 // RecordCacheClearTx adds a finished cache_clear run in the clearing
 // transaction, so the history shows the clear only when it committed.
-func RecordCacheClearTx(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `INSERT INTO deploys (status, kind, finished_at) VALUES ('succeeded', $1, now())`, KindCacheClear)
+func RecordCacheClearTx(ctx context.Context, tx pgx.Tx, actorID uuid.UUID, summary string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO deploys (status, kind, actor_id, summary, finished_at)
+		VALUES ('succeeded', $1, $2, $3, now())`, KindCacheClear, actorID, summary)
 	return err
 }

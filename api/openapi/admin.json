@@ -15507,6 +15507,20 @@
           "expires_at"
         ]
       },
+      "DeployActor": {
+        "type": "object",
+        "description": "The user credited with the change the deploy published.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"]
+      },
       "Deploy": {
         "type": "object",
         "description": "One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log.",
@@ -15534,6 +15548,21 @@
               "succeeded",
               "failed"
             ]
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a system change, a write not named yet, or a user since deleted."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What changed in this run; empty on rows recorded before summaries were."
           },
           "started_at": {
             "type": "string",
@@ -15580,6 +15609,8 @@
           "id",
           "kind",
           "status",
+          "actor",
+          "summary",
           "started_at",
           "finished_at",
           "duration_ms",

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -59,13 +60,20 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		}
 		return c.Next()
 	}, idempotentCreate(d), func(c fiber.Ctx) error {
-		if err := d.Deploys.Trigger(c.Context()); err != nil {
+		u, _ := auth.UserFromContext(c)
+		err := pgx.BeginFunc(c.Context(), d.Pool, func(tx pgx.Tx) error {
+			return d.Deploys.TriggerTx(c.Context(), tx, deploy.Change{
+				Kind:    deploy.KindRepublish,
+				ActorID: &u.ID,
+				Summary: "Republished the site",
+			})
+		})
+		if err != nil {
 			if errors.Is(err, deploy.ErrHookNotConfigured) {
 				return fiber.NewError(fiber.StatusConflict, err.Error())
 			}
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
 		logging.FromContext(c.Context()).InfoContext(c.Context(), "deploy started", "event", "deploy.triggered", "actor_id", u.ID)
 		return c.SendStatus(fiber.StatusAccepted)
 	})
