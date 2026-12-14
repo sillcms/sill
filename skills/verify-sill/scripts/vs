@@ -229,6 +229,8 @@ cmd_up() {
   local start
   start=$(date +%s)
   mkdir -p "$stack" "$evidence"
+  # Both hold the throwaway account's session, setup key and recovery codes.
+  chmod 700 "$stack" "$evidence"
   # From here on, any failure stops what up started, drops its database and removes the stack folder.
   trap abort_up EXIT
   trap 'exit 1' INT TERM

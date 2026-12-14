@@ -1,7 +1,7 @@
 // Browser and HTTP commands for `vs drive`, run by Node (Bun's WebSocket cannot hold a CDP connection).
 // Each call attaches to the stack's long-lived Chromium, acts on its one page and detaches, so the page and
 // its session cookie carry over to the next call. Every call appends a redacted line to <evidence>/steps.log.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
 import { totpCode } from "./totp.ts";
@@ -77,7 +77,7 @@ async function session(run: Run, stackDir: string, role: string): Promise<string
     if (!complete.ok) throw new Error(`two-step sign-in as ${role}: ${complete.status}`);
     cookie = cookies(complete);
   }
-  writeFileSync(file, cookie, { mode: 0o600 });
+  writePrivate(file, cookie);
   return cookie;
 }
 
@@ -87,12 +87,23 @@ const usage =
   "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>; " +
   "totp; passkey-register --name <name>; save-session --as <role>";
 
+// A mode passed to mkdirSync or writeFileSync applies only to a new path, so set it again for one that exists.
+function privateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+function writePrivate(file: string, data: string): void {
+  writePrivate(file, data);
+  chmodSync(file, 0o600);
+}
+
 async function drive(run: Run, stackDir: string, args: string[]): Promise<Record<string, unknown>> {
   const [command, ...rest] = args;
   const { pos, flags } = parse(rest);
   const evidencePath = (p: string) => {
     const full = evidenceFile(run.evidence, p);
-    mkdirSync(dirname(full), { recursive: true, mode: 0o700 });
+    privateDir(dirname(full));
     return full;
   };
 
@@ -192,7 +203,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       let secret = "";
       if ((await shown.count()) > 0) {
         secret = (await shown.innerText()).replaceAll(/\s/g, "");
-        writeFileSync(file, secret, { mode: 0o600 });
+        writePrivate(file, secret);
       } else if (existsSync(file)) {
         secret = readFileSync(file, "utf8");
       }
@@ -203,7 +214,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       if (Math.floor(Date.now() / 30_000) <= last) await page.waitForTimeout((last + 1) * 30_000 - Date.now() + 250);
       const at = Date.now();
       await page.getByRole("textbox", { name: /^(Authenticator code|Code)$/ }).fill(totpCode(secret, at));
-      writeFileSync(stepFile, String(Math.floor(at / 30_000)), { mode: 0o600 });
+      writePrivate(stepFile, String(Math.floor(at / 30_000)));
       result.ok = true;
       break;
     }
@@ -211,7 +222,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
       const role = str(flags, "as");
       const cookie = (await context.cookies(run.admin_url)).find((c) => c.name === "cms_session");
       if (!cookie) throw new Error("the browser has no admin session cookie");
-      writeFileSync(join(stackDir, `session-${role}.txt`), `cms_session=${cookie.value}`, { mode: 0o600 });
+      writePrivate(join(stackDir, `session-${role}.txt`), `cms_session=${cookie.value}`);
       result.role = role;
       break;
     }
@@ -271,7 +282,7 @@ async function drive(run: Run, stackDir: string, args: string[]): Promise<Record
     case "snapshot": {
       const out = evidencePath(str(flags, "path"));
       // Enrollment and recovery snapshots hold the throwaway account's setup key and codes.
-      writeFileSync(out, await page.locator("body").ariaSnapshot(), { mode: 0o600 });
+      writePrivate(out, await page.locator("body").ariaSnapshot());
       result.path = out;
       break;
     }
@@ -310,7 +321,7 @@ try {
   line.error = redactValue(error);
   process.exitCode = 1;
 } finally {
-  mkdirSync(run.evidence, { recursive: true, mode: 0o700 });
+  privateDir(run.evidence);
   appendFileSync(join(run.evidence, "steps.log"), `${JSON.stringify(line)}\n`);
 }
 // Exit without closing the browser: the page stays open for the next command.
