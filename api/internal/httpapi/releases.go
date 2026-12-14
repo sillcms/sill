@@ -18,7 +18,8 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, counts, err := d.Releases.List(c.Context(), limit, offset)
+		u, _ := auth.UserFromContext(c)
+		list, counts, err := d.Releases.List(c.Context(), limit, offset, u)
 		if err != nil {
 			return err
 		}
@@ -41,7 +42,8 @@ func registerReleaseRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		release, err := d.Releases.Get(c.Context(), id)
+		u, _ := auth.UserFromContext(c)
+		release, err := d.Releases.Get(c.Context(), id, u)
 		if err != nil {
 			return err
 		}

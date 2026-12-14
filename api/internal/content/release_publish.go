@@ -17,19 +17,21 @@ import (
 	"gocms/api/internal/redirects"
 )
 
-// PinnedEntry is the content a release pinned for one entry. PinnedVersion is
-// the entry version at the pin; publishing refuses the entry after it moves.
+// PinnedEntry is the content a release pinned for one entry. PinnedVersion and
+// PinnedTermsVersion are the entry and terms versions at the pin; publishing
+// refuses the entry after either moves.
 type PinnedEntry struct {
-	EntryID       uuid.UUID
-	PinnedVersion int
-	Type          string
-	Slug          string
-	Lang          string
-	Title         string
-	Body          json.RawMessage
-	SEO           json.RawMessage
-	CoverMediaID  *uuid.UUID
-	Excerpt       string
+	EntryID            uuid.UUID
+	PinnedVersion      int
+	PinnedTermsVersion int
+	Type               string
+	Slug               string
+	Lang               string
+	Title              string
+	Body               json.RawMessage
+	SEO                json.RawMessage
+	CoverMediaID       *uuid.UUID
+	Excerpt            string
 }
 
 func (p PinnedEntry) input() Input {
@@ -98,7 +100,11 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 			}
 		}
 	}
-	blockers, err := publishBlockersTx(ctx, tx, pins, before)
+	termsVersions, err := entryTermsVersionsTx(ctx, tx, pins)
+	if err != nil {
+		return err
+	}
+	blockers, err := publishBlockersTx(ctx, tx, pins, before, termsVersions)
 	if err != nil {
 		return err
 	}
@@ -135,11 +141,33 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 	return nil
 }
 
-func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry) ([]PublishBlocker, error) {
+func entryTermsVersionsTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry) (map[uuid.UUID]int, error) {
+	ids := make([]uuid.UUID, len(pins))
+	for i, pin := range pins {
+		ids[i] = pin.EntryID
+	}
+	rows, err := tx.Query(ctx, `SELECT id, terms_version FROM entries WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	versions := make(map[uuid.UUID]int, len(ids))
+	for rows.Next() {
+		var id uuid.UUID
+		var version int
+		if err := rows.Scan(&id, &version); err != nil {
+			return nil, err
+		}
+		versions[id] = version
+	}
+	return versions, rows.Err()
+}
+
+func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, before []Entry, termsVersions map[uuid.UUID]int) ([]PublishBlocker, error) {
 	blockers := []PublishBlocker{}
 	for i, pin := range pins {
 		e := before[i]
-		if e.Version != pin.PinnedVersion {
+		if e.Version != pin.PinnedVersion || termsVersions[e.ID] != pin.PinnedTermsVersion {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "changed since it was pinned"})
 			continue
 		}

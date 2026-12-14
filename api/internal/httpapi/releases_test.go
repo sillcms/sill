@@ -107,6 +107,52 @@ func releaseEntry(entries []releases.Entry, id uuid.UUID) (releases.Entry, bool)
 	return releases.Entry{}, false
 }
 
+func TestReleaseEntriesFollowEntryVisibility(t *testing.T) {
+	app, pool, _ := releaseApp(t)
+	editor, _ := releaseUser(t, pool, auth.RoleEditor)
+	author, authorUser := releaseUser(t, pool, auth.RoleAuthor)
+	_, otherUser := releaseUser(t, pool, auth.RoleAuthor)
+	suffix := uuid.NewString()[:8]
+
+	release := releaseByPOST(t, app, editor.token, "Shared release")
+	own := createReleaseEntry(t, pool, authorUser, "post", "visible-own-"+suffix, "Visible own draft")
+	foreign := createReleaseEntry(t, pool, otherUser, "post", "visible-foreign-"+suffix, "Foreign draft")
+	addToRelease(t, app, editor.token, release.ID, own.ID, http.StatusOK)
+	addToRelease(t, app, editor.token, release.ID, foreign.ID, http.StatusOK)
+
+	detail := getRelease(t, app, author.token, release.ID)
+	if len(detail.Entries) != 1 || detail.Entries[0].EntryID != own.ID {
+		t.Fatalf("author release entries = %+v, want only their own entry %s", detail.Entries, own.ID)
+	}
+
+	status, raw := opsJSON(t, app, http.MethodGet, "/api/v1/admin/releases", author.token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list releases = %d %s", status, raw)
+	}
+	var out struct {
+		Data []releases.Release `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	listed, ok := releaseFromList(out.Data, release.ID)
+	if !ok {
+		t.Fatalf("release %s missing from list %+v", release.ID, out.Data)
+	}
+	if listed.EntryCount != 1 || listed.ReadyCount != 1 {
+		t.Fatalf("listed counts for an author = entry %d ready %d, want 1 and 1", listed.EntryCount, listed.ReadyCount)
+	}
+}
+
+func releaseFromList(list []releases.Release, id uuid.UUID) (releases.Release, bool) {
+	for _, release := range list {
+		if release.ID == id {
+			return release, true
+		}
+	}
+	return releases.Release{}, false
+}
+
 func TestReleaseLifecycleThroughAPI(t *testing.T) {
 	app, pool, recorder := releaseApp(t)
 	editor, editorUser := releaseUser(t, pool, auth.RoleEditor)

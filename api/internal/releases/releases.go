@@ -131,25 +131,28 @@ func (s *Store) Create(ctx context.Context, name string, u *auth.User) (Release,
 	if _, err := s.pool.Exec(ctx, `INSERT INTO releases (id, name, owner_id) VALUES ($1, $2, $3)`, id, name, u.ID); err != nil {
 		return Release{}, err
 	}
-	return s.Get(ctx, id)
+	return s.Get(ctx, id, u)
 }
 
-// List returns releases newest first, with entry and readiness counts, plus
-// the number of releases in each status.
-func (s *Store) List(ctx context.Context, limit, offset int) ([]Release, map[string]int64, error) {
+// List returns releases newest first, with entry and readiness counts limited
+// to entries u may see, plus the number of releases in each status. A nil u is
+// an internal caller and sees every entry.
+func (s *Store) List(ctx context.Context, limit, offset int, u *auth.User) ([]Release, map[string]int64, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	limit = min(limit, 100)
 	offset = max(offset, 0)
+	visibleAuthor := visibleAuthorID(u)
 	rows, err := s.pool.Query(ctx, `SELECT `+releaseCols+`,
-		(SELECT count(*) FROM release_entries re WHERE re.release_id = r.id),
+		(SELECT count(*) FROM release_entries re JOIN entries e ON e.id = re.entry_id
+			WHERE re.release_id = r.id AND ($3::uuid IS NULL OR e.author_id = $3)),
 		(SELECT count(*) FROM release_entries re
 			JOIN entries e ON e.id = re.entry_id
 			LEFT JOIN entry_drafts d ON d.entry_id = e.id
-			WHERE re.release_id = r.id AND `+readyEntrySQL+`)
+			WHERE re.release_id = r.id AND ($3::uuid IS NULL OR e.author_id = $3) AND `+readyEntrySQL+`)
 		FROM releases r LEFT JOIN users u ON u.id = r.owner_id
-		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset)
+		ORDER BY r.created_at DESC, r.id LIMIT $1 OFFSET $2`, limit, offset, visibleAuthor)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,14 +192,15 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]Release, map[str
 	return list, counts, countRows.Err()
 }
 
-// Get returns one release with its pinned entries.
-func (s *Store) Get(ctx context.Context, id uuid.UUID) (Release, error) {
+// Get returns one release with the pinned entries u may see. A nil u is an
+// internal caller and sees every entry.
+func (s *Store) Get(ctx context.Context, id uuid.UUID, u *auth.User) (Release, error) {
 	r, err := scanRelease(s.pool.QueryRow(ctx, `SELECT `+releaseCols+`
 		FROM releases r LEFT JOIN users u ON u.id = r.owner_id WHERE r.id = $1`, id))
 	if err != nil {
 		return Release{}, err
 	}
-	entries, err := s.entries(ctx, id)
+	entries, err := s.entries(ctx, id, visibleAuthorID(u))
 	if err != nil {
 		return Release{}, err
 	}
@@ -210,15 +214,15 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Release, error) {
 	return r, nil
 }
 
-func (s *Store) entries(ctx context.Context, releaseID uuid.UUID) ([]Entry, error) {
+func (s *Store) entries(ctx context.Context, releaseID uuid.UUID, visibleAuthor *uuid.UUID) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `SELECT re.entry_id, coalesce(d.title, e.title), coalesce(d.slug, e.slug), coalesce(d.lang, e.lang),
-		e.status, re.kind, re.pinned_version, e.version <> re.pinned_version,
+		e.status, re.kind, re.pinned_version, (e.version <> re.pinned_version OR e.terms_version <> re.pinned_terms_version),
 		`+readyEntrySQL+`, re.added_by, re.added_at
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
 		LEFT JOIN entry_drafts d ON d.entry_id = e.id
-		WHERE re.release_id = $1
-		ORDER BY re.added_at, re.entry_id`, releaseID)
+		WHERE re.release_id = $1 AND ($2::uuid IS NULL OR e.author_id = $2)
+		ORDER BY re.added_at, re.entry_id`, releaseID, visibleAuthor)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +239,14 @@ func (s *Store) entries(ctx context.Context, releaseID uuid.UUID) ([]Entry, erro
 	return entries, rows.Err()
 }
 
+func visibleAuthorID(u *auth.User) *uuid.UUID {
+	if u == nil || u.Has(auth.CapEntriesEditAny) {
+		return nil
+	}
+	id := u.ID
+	return &id
+}
+
 func canManageRelease(u *auth.User, ownerID *uuid.UUID) bool {
 	return u != nil && (u.Has(auth.CapEntriesEditAny) || ownerID != nil && *ownerID == u.ID)
 }
@@ -246,7 +258,7 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, name string, u *auth.U
 	if err != nil {
 		return Release{}, err
 	}
-	r, err := s.Get(ctx, id)
+	r, err := s.Get(ctx, id, u)
 	if err != nil {
 		return Release{}, err
 	}
@@ -256,47 +268,37 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, name string, u *auth.U
 	if _, err := s.pool.Exec(ctx, `UPDATE releases SET name = $2, updated_at = now() WHERE id = $1`, id, name); err != nil {
 		return Release{}, err
 	}
-	return s.Get(ctx, id)
+	return s.Get(ctx, id, u)
 }
 
 // Delete removes an open release. Its entries themselves are unchanged.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, u *auth.User) error {
-	r, err := s.Get(ctx, id)
-	if err != nil {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var status string
+		var ownerID *uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT status, owner_id FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &ownerID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !canManageRelease(u, ownerID) {
+			return content.ErrForbidden
+		}
+		if status != "open" {
+			return db.Conflict("only an open release can be deleted")
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM releases WHERE id = $1`, id)
 		return err
-	}
-	if !canManageRelease(u, r.OwnerID) {
-		return content.ErrForbidden
-	}
-	if r.Status != "open" {
-		return db.Conflict("only an open release can be deleted")
-	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM releases WHERE id = $1`, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // AddEntry pins entryID's current editable content in the release: the working
 // draft of a live entry, or the entry itself before it is live. Pinning the
 // same entry again replaces the pin with the latest version.
 func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *auth.User) (Release, error) {
-	entry, err := s.content.GetForEdit(ctx, entryID)
-	if err != nil {
-		return Release{}, err
-	}
-	if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
-		return Release{}, content.ErrForbidden
-	}
-	kind := "new"
-	if entry.Status == "published" {
-		kind = "update"
-	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var status string
 		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&status)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -308,13 +310,29 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 		if status != "open" && status != "scheduled" {
 			return db.Conflict("entries can be added only to an open or scheduled release")
 		}
+		entry, err := s.content.GetForEditTx(ctx, tx, entryID)
+		if err != nil {
+			return err
+		}
+		if u == nil || !auth.CanEditEntry(u, entry.AuthorID, entry.Status) {
+			return content.ErrForbidden
+		}
+		var termsVersion int
+		if err := tx.QueryRow(ctx, `SELECT terms_version FROM entries WHERE id = $1`, entryID).Scan(&termsVersion); err != nil {
+			return err
+		}
+		kind := "new"
+		if entry.Status == "published" {
+			kind = "update"
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO release_entries
-			(release_id, entry_id, kind, pinned_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			(release_id, entry_id, kind, pinned_version, pinned_terms_version, title, slug, body, seo, cover_media_id, excerpt, added_by, release_status)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			ON CONFLICT (release_id, entry_id) DO UPDATE SET kind = EXCLUDED.kind, pinned_version = EXCLUDED.pinned_version,
-				title = EXCLUDED.title, slug = EXCLUDED.slug, body = EXCLUDED.body, seo = EXCLUDED.seo,
-				cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt, release_status = EXCLUDED.release_status`,
-			releaseID, entryID, kind, entry.Version, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status)
+				pinned_terms_version = EXCLUDED.pinned_terms_version, title = EXCLUDED.title, slug = EXCLUDED.slug,
+				body = EXCLUDED.body, seo = EXCLUDED.seo, cover_media_id = EXCLUDED.cover_media_id, excerpt = EXCLUDED.excerpt,
+				release_status = EXCLUDED.release_status`,
+			releaseID, entryID, kind, entry.Version, termsVersion, entry.Title, entry.Slug, entry.Body, entry.SEO, entry.CoverMediaID, entry.Excerpt, u.ID, status)
 		if db.IsUniqueViolation(err) {
 			return db.Conflict("the entry is already in an open or scheduled release")
 		}
@@ -327,7 +345,7 @@ func (s *Store) AddEntry(ctx context.Context, releaseID, entryID uuid.UUID, u *a
 	if err != nil {
 		return Release{}, err
 	}
-	return s.Get(ctx, releaseID)
+	return s.Get(ctx, releaseID, u)
 }
 
 // RemoveEntry removes one entry from an open or scheduled release without
@@ -408,11 +426,11 @@ func (s *Store) Publish(ctx context.Context, id uuid.UUID, u *auth.User) (Releas
 	if err != nil {
 		return Release{}, err
 	}
-	return s.Get(ctx, id)
+	return s.Get(ctx, id, u)
 }
 
 func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]content.PinnedEntry, error) {
-	rows, err := tx.Query(ctx, `SELECT re.entry_id, re.pinned_version, coalesce(d.type, e.type), coalesce(d.lang, e.lang),
+	rows, err := tx.Query(ctx, `SELECT re.entry_id, re.pinned_version, re.pinned_terms_version, coalesce(d.type, e.type), coalesce(d.lang, e.lang),
 		re.title, re.slug, re.body, re.seo, re.cover_media_id, re.excerpt
 		FROM release_entries re
 		JOIN entries e ON e.id = re.entry_id
@@ -427,7 +445,7 @@ func pinnedEntriesTx(ctx context.Context, tx pgx.Tx, releaseID uuid.UUID) ([]con
 	for rows.Next() {
 		var pin content.PinnedEntry
 		var body, seo json.RawMessage
-		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt); err != nil {
+		if err := rows.Scan(&pin.EntryID, &pin.PinnedVersion, &pin.PinnedTermsVersion, &pin.Type, &pin.Lang, &pin.Title, &pin.Slug, &body, &seo, &pin.CoverMediaID, &pin.Excerpt); err != nil {
 			return nil, err
 		}
 		pin.Body, pin.SEO = body, seo

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS release_entries (
     entry_id       uuid NOT NULL REFERENCES entries (id) ON DELETE CASCADE,
     kind           text NOT NULL CHECK (kind IN ('new', 'update')),
     pinned_version integer NOT NULL,
+    pinned_terms_version integer NOT NULL,
     title          text NOT NULL,
     slug           text NOT NULL,
     body           jsonb NOT NULL,

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,6 +14,7 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/releases"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -67,7 +69,7 @@ func TestAddEntryRepinAndSecondOpenReleaseConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	middle, err := f.store.Get(t.Context(), first.ID)
+	middle, err := f.store.Get(t.Context(), first.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,7 @@ func TestPublishValidationIsAtomic(t *testing.T) {
 			t.Fatalf("entry %s status = %q, want %q", id, entry.Status, want)
 		}
 	}
-	after, err := f.store.Get(t.Context(), release.ID)
+	after, err := f.store.Get(t.Context(), release.ID, f.editor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +182,148 @@ func TestRenameAndDeleteNeedTheOwnerOrAnyEntryEditor(t *testing.T) {
 	if err := f.store.Delete(t.Context(), release.ID, f.editor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Get(t.Context(), release.ID); !errors.Is(err, releases.ErrNotFound) {
+	if _, err := f.store.Get(t.Context(), release.ID, f.editor); !errors.Is(err, releases.ErrNotFound) {
 		t.Fatalf("get deleted release error = %v, want not found", err)
+	}
+}
+
+func waitForReleaseLockWaiter(t *testing.T, pool *pgxpool.Pool, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(done) == 0 && time.Now().Before(deadline) {
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAddEntryChecksTheEditRightWhenThePinCommits(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	otherAuthor := testdb.User(t, f.pool, "author")
+	entry, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "pin-race-" + uuid.NewString()[:8], Lang: "en", Title: "Pin race"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := f.store.Create(t.Context(), "Race", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The release row lock holds the pin until after the owner change, so the race does not depend on goroutine scheduling.
+	locked, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = locked.Rollback(t.Context()) }()
+	if _, err := locked.Exec(t.Context(), `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	pinned := make(chan error, 1)
+	go func() {
+		_, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, author)
+		pinned <- err
+	}()
+	waitForReleaseLockWaiter(t, f.pool, pinned)
+	_, err = f.content.Save(t.Context(), entry.ID, content.Input{Type: entry.Type, Slug: entry.Slug, Lang: entry.Lang, Title: entry.Title, AuthorID: &otherAuthor}, f.editor, content.SaveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := locked.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-pinned; !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("pin after losing the edit right error = %v, want forbidden", err)
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM release_entries WHERE release_id = $1 AND entry_id = $2`, release.ID, entry.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("release entries after the refused pin = %d, want 0", count)
+	}
+}
+
+func TestTermChangeAfterPinIsStale(t *testing.T) {
+	f := newReleaseFixture(t)
+	termStore := terms.NewStore(f.pool, f.notify)
+	term, err := termStore.Create(t.Context(), terms.Input{Taxonomy: "tag", Lang: "en", Slug: "release-term-" + uuid.NewString()[:8], Name: "Release term"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := f.entry(t, "term-pin-"+uuid.NewString()[:8], "Term pinned")
+	release, err := f.store.Create(t.Context(), "Terms", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if err := termStore.SetEntryTerms(t.Context(), entry.ID, []uuid.UUID{term.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !detail.Entries[0].ChangedSincePin {
+		t.Fatalf("entry after a term change = %+v, want changed_since_pin true", detail.Entries[0])
+	}
+	if _, err := f.store.Publish(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("publish with terms changed since the pin error = %v, want conflict", err)
+	}
+	after, err := f.content.Get(t.Context(), entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "draft" {
+		t.Fatalf("entry status after the refused publish = %q, want draft", after.Status)
+	}
+}
+
+func TestDeleteRechecksTheReleaseUnderItsLock(t *testing.T) {
+	f := newReleaseFixture(t)
+	release, err := f.store.Create(t.Context(), "Delete race", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Keeping the publish write uncommitted forces Delete to reread the status after the commit.
+	publishing, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = publishing.Rollback(t.Context()) }()
+	if _, err := publishing.Exec(t.Context(), `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishing.Exec(t.Context(), `UPDATE releases SET status = 'published' WHERE id = $1`, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- f.store.Delete(t.Context(), release.ID, f.editor) }()
+	waitForReleaseLockWaiter(t, f.pool, deleted)
+	if err := publishing.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-deleted; !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("delete racing a committed publish error = %v, want conflict", err)
+	}
+	var exists bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM releases WHERE id = $1)`, release.ID).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
+		t.Fatal("delete removed the release after it had published")
 	}
 }
 
