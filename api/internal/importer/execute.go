@@ -264,7 +264,7 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuItemErrors: []MenuItemError{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -284,6 +284,9 @@ func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UU
 	}
 	if state.report.MediaErrors == nil {
 		state.report.MediaErrors = []MediaItemError{}
+	}
+	if state.report.MenuErrors == nil {
+		state.report.MenuErrors = []MenuError{}
 	}
 	if state.report.MenuItemErrors == nil {
 		state.report.MenuItemErrors = []MenuItemError{}

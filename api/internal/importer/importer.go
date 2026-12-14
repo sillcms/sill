@@ -119,6 +119,16 @@ type MediaItemError struct {
 	Reason   string `json:"reason"`
 }
 
+// MenuError is one navigation menu the import skipped without changing the
+// menu already at its Sill location. Reason is safe to show to an
+// administrator.
+type MenuError struct {
+	SourceID string `json:"source_id"`
+	Menu     string `json:"menu"`
+	Location string `json:"location"`
+	Reason   string `json:"reason"`
+}
+
 // MenuItemError is one navigation item the import skipped. Reason is safe to
 // show to an administrator and never carries the item's target URL.
 type MenuItemError struct {
@@ -143,6 +153,7 @@ type ImportReport struct {
 	EntriesSkipped   int               `json:"entries_skipped"`
 	MenusCreated     int               `json:"menus_created"`
 	MenusSkipped     int               `json:"menus_skipped"`
+	MenuErrors       []MenuError       `json:"menu_errors"`
 	MenuItemsCreated int               `json:"menu_items_created"`
 	MenuItemsSkipped int               `json:"menu_items_skipped"`
 	MenuItemErrors   []MenuItemError   `json:"menu_item_errors"`

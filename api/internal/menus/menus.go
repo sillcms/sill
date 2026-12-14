@@ -115,13 +115,18 @@ func NewStore(pool *pgxpool.Pool, notify deploy.PublicChangeNotifier) *Store {
 
 const menuCols = `id, location, lang, name, description, created_at, updated_at`
 
-func scanMenu(row pgx.Row) (Menu, error) {
+func scanMenuRow(row pgx.Row) (Menu, error) {
 	var m Menu
 	err := row.Scan(&m.ID, &m.Location, &m.Lang, &m.Name, &m.Description, &m.CreatedAt, &m.UpdatedAt)
+	m.Items = []Item{}
+	return m, err
+}
+
+func scanMenu(row pgx.Row) (Menu, error) {
+	m, err := scanMenuRow(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, ErrNotFound
 	}
-	m.Items = []Item{}
 	return m, err
 }
 
@@ -195,7 +200,7 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, location, lang string, 
 	if err := validateMenuInput(location, lang, in); err != nil {
 		return Menu{}, err
 	}
-	m, err := createMenuTx(ctx, tx, location, lang, in, false)
+	m, _, err := createMenuTx(ctx, tx, location, lang, in, menuConflictError)
 	if err != nil {
 		return Menu{}, mapErr(err)
 	}
@@ -203,6 +208,27 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, location, lang string, 
 		return Menu{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return m, nil
+}
+
+// CreateIfAbsentTx is Create inside the caller's transaction, except a menu
+// already at location in lang is left unchanged. The boolean is false for
+// that existing menu; no item is written and no publish notification is
+// queued because nothing changed.
+func (s *Store) CreateIfAbsentTx(ctx context.Context, tx pgx.Tx, location, lang string, in Input) (Menu, bool, error) {
+	if err := validateMenuInput(location, lang, in); err != nil {
+		return Menu{}, false, err
+	}
+	m, created, err := createMenuTx(ctx, tx, location, lang, in, menuConflictIgnore)
+	if err != nil {
+		return Menu{}, false, mapErr(err)
+	}
+	if !created {
+		return Menu{}, false, nil
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		return Menu{}, false, fmt.Errorf("queue publish: %w", err)
+	}
+	return m, true, nil
 }
 
 func validateMenuInput(location, lang string, in Input) error {
@@ -215,38 +241,59 @@ func validateMenuInput(location, lang string, in Input) error {
 	return in.validate()
 }
 
-func createMenuTx(ctx context.Context, tx pgx.Tx, location, lang string, in Input, replace bool) (Menu, error) {
-	upsert := `ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()`
-	if !replace {
-		upsert = ""
+type menuConflictMode int
+
+const (
+	menuConflictError menuConflictMode = iota
+	menuConflictReplace
+	menuConflictIgnore
+)
+
+func createMenuTx(ctx context.Context, tx pgx.Tx, location, lang string, in Input, conflict menuConflictMode) (Menu, bool, error) {
+	onConflict := ""
+	switch conflict {
+	case menuConflictReplace:
+		onConflict = `ON CONFLICT (location, lang) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = now()`
+	case menuConflictIgnore:
+		onConflict = `ON CONFLICT (location, lang) DO NOTHING`
 	}
 	id, err := db.NewID()
 	if err != nil {
-		return Menu{}, err
+		return Menu{}, false, err
 	}
-	m, err := scanMenu(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
-		VALUES ($1, $2, $3, $4, $5) `+upsert+`
+	m, err := scanMenuRow(tx.QueryRow(ctx, `INSERT INTO menus (id, location, lang, name, description)
+		VALUES ($1, $2, $3, $4, $5) `+onConflict+`
 		RETURNING `+menuCols, id, location, lang, in.Name, in.Description))
-	if err != nil {
-		return m, err
+	if errors.Is(err, pgx.ErrNoRows) && conflict == menuConflictIgnore {
+		return Menu{}, false, nil
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM menu_items WHERE menu_id = $1`, m.ID); err != nil {
-		return m, err
+	if err != nil {
+		return m, false, err
+	}
+	if conflict == menuConflictReplace {
+		if _, err := tx.Exec(ctx, `DELETE FROM menu_items WHERE menu_id = $1`, m.ID); err != nil {
+			return m, false, err
+		}
 	}
 	items, err := insertItems(ctx, tx, m.ID, nil, in.Items)
 	if err != nil {
-		return m, err
+		return m, false, err
 	}
 	m.Items = items
-	return m, nil
+	return m, true, nil
 }
 
 func (s *Store) save(ctx context.Context, location, lang string, in Input, replace bool) (Menu, error) {
 	if err := validateMenuInput(location, lang, in); err != nil {
 		return Menu{}, err
 	}
+	conflict := menuConflictError
+	if replace {
+		conflict = menuConflictReplace
+	}
 	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
-		return createMenuTx(ctx, tx, location, lang, in, replace)
+		m, _, err := createMenuTx(ctx, tx, location, lang, in, conflict)
+		return m, err
 	})
 	if err != nil {
 		return m, err

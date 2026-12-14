@@ -261,12 +261,44 @@ func markImportSkippedTx(ctx context.Context, tx pgx.Tx, runID uuid.UUID, source
 	return err
 }
 
+const menuLocationConflictReason = "a menu already exists at the location"
+
+func addMenuCollisionReport(state *executeState, menu *importMenu, location string) {
+	state.report.MenusSkipped++
+	state.report.MenuItemsSkipped += len(menu.items)
+	state.report.MenuErrors = append(state.report.MenuErrors, MenuError{
+		SourceID: menu.sourceID,
+		Menu:     menu.slug,
+		Location: location,
+		Reason:   menuLocationConflictReason,
+	})
+}
+
+func markImportMenuSkippedTx(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string, menu *importMenu) error {
+	obj := ObjectIdentity{Kind: "menu", SourceID: menu.sourceID}
+	if err := markImportSkippedTx(ctx, tx, runID, sourceRef, obj, menuLocationConflictReason); err != nil {
+		return err
+	}
+	for _, item := range menu.items {
+		itemObj := ObjectIdentity{Kind: "menu_item", SourceID: item.fields["post_id"], Hash: item.fields["post_modified_gmt"]}
+		if err := markImportSkippedTx(ctx, tx, runID, sourceRef, itemObj, menuLocationConflictReason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (w *ExecuteWorker) processMenu(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string,
 	menu *importMenu, state *executeState, refs *importReferences) error {
 	obj := ObjectIdentity{Kind: "menu", SourceID: menu.sourceID}
-	targetID, _, err := importTargetTx(ctx, tx, sourceRef, obj.Kind, obj.SourceID)
+	targetID, targetType, err := importTargetTx(ctx, tx, sourceRef, obj.Kind, obj.SourceID)
 	if err != nil {
 		return err
+	}
+	location := importMenuLocation(menu.slug, menu.sourceID)
+	if targetType == "skipped" {
+		addMenuCollisionReport(state, menu, location)
+		return markImportMenuSkippedTx(ctx, tx, runID, sourceRef, menu)
 	}
 	if targetID != nil {
 		state.report.MenusSkipped++
@@ -274,6 +306,18 @@ func (w *ExecuteWorker) processMenu(ctx context.Context, tx pgx.Tx, runID uuid.U
 		return nil
 	}
 	nodes, itemErrors := buildImportMenuTree(*menu, refs)
+	created, inserted, err := w.menus.CreateIfAbsentTx(ctx, tx, location, refs.lang, menus.Input{
+		Name:  truncateBytes(menu.name, 200),
+		Items: importMenuInputItems(nodes),
+	})
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		addMenuCollisionReport(state, menu, location)
+		return markImportMenuSkippedTx(ctx, tx, runID, sourceRef, menu)
+	}
+	state.report.MenusCreated++
 	for _, itemErr := range itemErrors {
 		state.report.MenuItemErrors = append(state.report.MenuItemErrors, itemErr)
 		itemObj := ObjectIdentity{Kind: "menu_item", SourceID: itemErr.SourceID}
@@ -281,14 +325,6 @@ func (w *ExecuteWorker) processMenu(ctx context.Context, tx pgx.Tx, runID uuid.U
 			return err
 		}
 	}
-	created, err := w.menus.CreateTx(ctx, tx, importMenuLocation(menu.slug, menu.sourceID), refs.lang, menus.Input{
-		Name:  truncateBytes(menu.name, 200),
-		Items: importMenuInputItems(nodes),
-	})
-	if err != nil {
-		return err
-	}
-	state.report.MenusCreated++
 	if err := markImportTargetTx(ctx, tx, runID, sourceRef, obj, &created.ID, "menu"); err != nil {
 		return err
 	}

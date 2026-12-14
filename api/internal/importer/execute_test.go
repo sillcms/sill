@@ -804,6 +804,199 @@ func TestExecuteWorkerResumeSkipsImportedMenus(t *testing.T) {
 	}
 }
 
+type reportMenuError struct {
+	SourceID string `json:"source_id"`
+	Menu     string `json:"menu"`
+	Location string `json:"location"`
+	Reason   string `json:"reason"`
+}
+
+func importReportMenuErrors(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) []reportMenuError {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(t.Context(), `SELECT report FROM wordpress_import_runs WHERE id = $1`, runID).Scan(&raw); err != nil {
+		t.Fatalf("read import report: %v", err)
+	}
+	var report struct {
+		MenuErrors []reportMenuError `json:"menu_errors"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("decode import report: %v", err)
+	}
+	return report.MenuErrors
+}
+
+func importMapRow(t *testing.T, pool *pgxpool.Pool, kind, sourceID string) (*uuid.UUID, string, string) {
+	t.Helper()
+	var targetID *uuid.UUID
+	var targetType, reason string
+	if err := pool.QueryRow(t.Context(), `SELECT target_id, target_type, error FROM wordpress_import_map
+		WHERE kind = $1 AND source_id = $2`, kind, sourceID).Scan(&targetID, &targetType, &reason); err != nil {
+		t.Fatalf("read %s %s map row: %v", kind, sourceID, err)
+	}
+	return targetID, targetType, reason
+}
+
+func menuSnapshot(t *testing.T, pool *pgxpool.Pool, menuID uuid.UUID) string {
+	t.Helper()
+	var menuJSON, itemsJSON string
+	if err := pool.QueryRow(t.Context(), `SELECT row_to_json(m)::text FROM menus m WHERE id = $1`, menuID).Scan(&menuJSON); err != nil {
+		t.Fatalf("snapshot menu row: %v", err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.position, i.id)::text, '[]')
+		FROM menu_items i WHERE menu_id = $1`, menuID).Scan(&itemsJSON); err != nil {
+		t.Fatalf("snapshot menu items: %v", err)
+	}
+	return menuJSON + "\n" + itemsJSON
+}
+
+func TestExecuteWorkerSkipsMenuWhenEditorMenuHasLocation(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	notify := &testdb.Notifier{}
+	menuStore := menus.NewStore(pool, notify)
+	editorURL := "/editor"
+	editorMenu, err := menuStore.Create(t.Context(), "main-menu", "en", menus.Input{
+		Name:        "Editor Menu",
+		Description: "editor-owned",
+		Items: []menus.Item{{
+			Label:  "Editor item",
+			Kind:   menus.KindURL,
+			URL:    &editorURL,
+			NewTab: true,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("create editor menu: %v", err)
+	}
+	before := menuSnapshot(t, pool, editorMenu.ID)
+	wxr := wxrTestDocument(
+		wxrTestMenuTerm(901, "main-menu", "Main Menu"),
+		wxrTestMenuItem(801, "main-menu", "Imported item", 1, 0, "custom", "", "", "https://example.com/imported", ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, notify, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.MenusCreated != 0 || report.MenusSkipped != 1 || report.MenuItemsCreated != 0 || report.MenuItemsSkipped != 1 {
+		t.Fatalf("menu report = %+v, want the colliding menu and item skipped", report)
+	}
+	menuErrors := importReportMenuErrors(t, pool, run.ID)
+	if len(menuErrors) != 1 {
+		t.Fatalf("menu errors = %+v, want one collision", menuErrors)
+	}
+	if got := menuErrors[0]; got.SourceID != "901" || got.Menu != "main-menu" || got.Location != "main-menu" ||
+		got.Reason != "a menu already exists at the location" {
+		t.Fatalf("menu error = %+v, want the WordPress menu and colliding location", got)
+	}
+	if after := menuSnapshot(t, pool, editorMenu.ID); after != before {
+		t.Fatalf("editor menu changed\nbefore: %s\nafter:  %s", before, after)
+	}
+	if menuTarget, targetType, reason := importMapRow(t, pool, "menu", "901"); menuTarget != nil || targetType != "skipped" ||
+		reason != "a menu already exists at the location" {
+		t.Fatalf("menu map row = target %v type %q error %q, want a skipped decision", menuTarget, targetType, reason)
+	}
+	if itemTarget, targetType, reason := importMapRow(t, pool, "menu_item", "801"); itemTarget != nil || targetType != "skipped" ||
+		reason != "a menu already exists at the location" {
+		t.Fatalf("menu item map row = target %v type %q error %q, want a skipped decision", itemTarget, targetType, reason)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs SET status = 'failed', finished_at = NULL WHERE id = $1`, run.ID); err != nil {
+		t.Fatalf("mark run failed for resume: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_checkpoints SET elements_done = 0, state = '{}' WHERE run_id = $1`, run.ID); err != nil {
+		t.Fatalf("age checkpoint for resume: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, notify, run); err != nil {
+		t.Fatalf("resumed execute job: %v", err)
+	}
+	if after := menuSnapshot(t, pool, editorMenu.ID); after != before {
+		t.Fatalf("resume changed the editor menu\nbefore: %s\nafter:  %s", before, after)
+	}
+	if menuErrors := importReportMenuErrors(t, pool, run.ID); len(menuErrors) != 1 || menuErrors[0].SourceID != "901" {
+		t.Fatalf("resumed menu errors = %+v, want the same skipped decision", menuErrors)
+	}
+	if n := tableCount(t, pool, "menus"); n != 1 {
+		t.Fatalf("menus = %d, want only the editor menu", n)
+	}
+	if n := tableCount(t, pool, "menu_items"); n != 1 {
+		t.Fatalf("menu items = %d, want only the editor item", n)
+	}
+}
+
+func TestExecuteWorkerSkipsSecondMenuWhenLocationsCollide(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	wxr := wxrTestDocument(
+		wxrTestMenuTerm(901, "collision-menu", "Collision Menu"),
+		wxrTestMenuTerm(902, "collision menu", "Collision Menu Copy"),
+		wxrTestMenuItem(801, "collision-menu", "First item", 1, 0, "custom", "", "", "https://example.com/first", ""),
+		wxrTestMenuItem(802, "collision menu", "Second item", 1, 0, "custom", "", "", "https://example.com/second", ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.MenusCreated != 1 || report.MenusSkipped != 1 || report.MenuItemsCreated != 1 || report.MenuItemsSkipped != 1 {
+		t.Fatalf("menu report = %+v, want one menu and item created and one of each skipped", report)
+	}
+	menuErrors := importReportMenuErrors(t, pool, run.ID)
+	if len(menuErrors) != 1 {
+		t.Fatalf("menu errors = %+v, want one collision", menuErrors)
+	}
+	if got := menuErrors[0]; got.SourceID != "902" || got.Menu != "collision menu" || got.Location != "collision-menu" ||
+		got.Reason != "a menu already exists at the location" {
+		t.Fatalf("menu error = %+v, want the second WordPress menu and normalized location", got)
+	}
+	var name string
+	if err := pool.QueryRow(t.Context(), `SELECT name FROM menus WHERE location = 'collision-menu'`).Scan(&name); err != nil {
+		t.Fatalf("read imported menu: %v", err)
+	}
+	if name != "Collision Menu" {
+		t.Fatalf("menu at collision-menu = %q, want the first source menu", name)
+	}
+	if menuTarget, targetType, _ := importMapRow(t, pool, "menu", "901"); menuTarget == nil || targetType != "menu" {
+		t.Fatalf("first menu map row = target %v type %q, want the imported menu", menuTarget, targetType)
+	}
+	if menuTarget, targetType, reason := importMapRow(t, pool, "menu", "902"); menuTarget != nil || targetType != "skipped" ||
+		reason != "a menu already exists at the location" {
+		t.Fatalf("second menu map row = target %v type %q error %q, want a skipped decision", menuTarget, targetType, reason)
+	}
+	if itemTarget, targetType, _ := importMapRow(t, pool, "menu_item", "801"); itemTarget == nil || targetType != "menu_item" {
+		t.Fatalf("first item map row = target %v type %q, want the imported item", itemTarget, targetType)
+	}
+	if itemTarget, targetType, reason := importMapRow(t, pool, "menu_item", "802"); itemTarget != nil || targetType != "skipped" ||
+		reason != "a menu already exists at the location" {
+		t.Fatalf("second item map row = target %v type %q error %q, want a skipped decision", itemTarget, targetType, reason)
+	}
+}
+
 func TestResolveImportImageUsesAttachmentIDAndSizedURL(t *testing.T) {
 	mediaID := uuid.New()
 	refs := &importReferences{
