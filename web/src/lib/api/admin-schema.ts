@@ -1992,7 +1992,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, posts and pages; Gutenberg block markup is converted to Sill content, while unsupported objects stay skipped for their own later migrations. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3346,10 +3346,20 @@ export interface components {
                 terms_created: number;
                 /** @description Terms whose WordPress-ID map row already had a Sill target */
                 terms_skipped: number;
+                /** @description Attachment files copied into the media library */
+                media_created: number;
+                /** @description Attachments whose WordPress-ID map row already had a Sill media target; they are never downloaded or duplicated */
+                media_skipped: number;
+                /** @description Attachments the import could not copy, with a safe reason that does not include the remote URL or lower-level network detail */
+                media_errors: {
+                    /** @description The attachment's WordPress post ID */
+                    source_id: string;
+                    reason: string;
+                }[];
                 entries_created: number;
                 /** @description Posts and pages whose WordPress-ID map row already had a Sill target; they are never duplicated */
                 entries_skipped: number;
-                /** @description WXR items outside this migration's posts and pages scope, such as media, menus, revisions and custom post types */
+                /** @description WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types */
                 objects_skipped: number;
             };
             /** @description Why the last attempt failed; empty when none did */

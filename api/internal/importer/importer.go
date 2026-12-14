@@ -111,6 +111,14 @@ type AccountFollowUp struct {
 	Reason   string `json:"reason"`
 }
 
+// MediaItemError is one attachment the import could not copy. Reason is safe
+// to show to an administrator; it never carries the remote URL or the lower-
+// level error, both of which can hold credentials or internal network detail.
+type MediaItemError struct {
+	SourceID string `json:"source_id"`
+	Reason   string `json:"reason"`
+}
+
 // ImportReport is what a finished import wrote. EntriesSkipped counts objects
 // the run skipped because their WordPress-ID map row already had a Sill
 // target; they are never imported a second time.
@@ -120,6 +128,9 @@ type ImportReport struct {
 	AccountFollowUp []AccountFollowUp `json:"account_follow_up"`
 	TermsCreated    int               `json:"terms_created"`
 	TermsSkipped    int               `json:"terms_skipped"`
+	MediaCreated    int               `json:"media_created"`
+	MediaSkipped    int               `json:"media_skipped"`
+	MediaErrors     []MediaItemError  `json:"media_errors"`
 	EntriesCreated  int               `json:"entries_created"`
 	EntriesSkipped  int               `json:"entries_skipped"`
 	ObjectsSkipped  int               `json:"objects_skipped"`

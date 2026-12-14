@@ -5,7 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,18 +25,41 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/gutenberg"
+	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
 	termspkg "gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func unavailableTestMediaFetcher() *mediaFetcher {
+	return &mediaFetcher{
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+		client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+		})},
+	}
+}
+
 func newExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, notify *testdb.Notifier) *ExecuteWorker {
-	return NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify))
+	w := NewExecuteWorker(pool, driver, auth.NewStore(pool), content.NewStore(pool, notify), termspkg.NewStore(pool, notify), media.NewStore(pool, driver, notify), 10<<20)
+	w.fetcher = unavailableTestMediaFetcher()
+	return w
 }
 
 func runExecuteJob(t *testing.T, pool *pgxpool.Pool, driver storage.Driver, notify *testdb.Notifier, run Run) error {
 	t.Helper()
-	w := newExecuteWorker(pool, driver, notify)
+	return runExecuteWorker(t, newExecuteWorker(pool, driver, notify), run)
+}
+
+func runExecuteWorker(t *testing.T, w *ExecuteWorker, run Run) error {
+	t.Helper()
 	return w.Work(t.Context(), &river.Job[ExecuteArgs]{
 		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: MaxAttempts},
 		Args:   ExecuteArgs{RunID: run.ID},
@@ -44,6 +76,113 @@ func scannedFixtureRun(t *testing.T, s *Store, pool *pgxpool.Pool, driver storag
 		t.Fatalf("scan job: %v", err)
 	}
 	return scan
+}
+
+func scannedWXRRun(t *testing.T, s *Store, pool *pgxpool.Pool, driver storage.Driver, userID uuid.UUID, wxr string) Run {
+	t.Helper()
+	scan, err := s.CreateWXRScan(t.Context(), userID, "site-export.xml", strings.NewReader(wxr), MaxWXRBytes)
+	if err != nil {
+		t.Fatalf("CreateWXRScan: %v", err)
+	}
+	if err := runScanJob(t, pool, driver, scan); err != nil {
+		t.Fatalf("scan job: %v", err)
+	}
+	return scan
+}
+
+func wxrTestDocument(items ...string) string {
+	return `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:wp="http://wordpress.org/export/1.2/">
+<channel>
+	<title>Example Site</title>
+	<link>http://wp.example.com</link>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>http://wp.example.com</wp:base_site_url>
+` + strings.Join(items, "\n") + `
+</channel>
+</rss>`
+}
+
+func wxrTestAttachment(id int, attachmentURL string, meta string) string {
+	return fmt.Sprintf(`<item>
+	<title>Attachment %d</title>
+	<content:encoded><![CDATA[]]></content:encoded>
+	<excerpt:encoded><![CDATA[Caption %d]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-04 08:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-04 08:00:00</wp:post_modified_gmt>
+	<wp:post_name>attachment-%d</wp:post_name>
+	<wp:status>inherit</wp:status>
+	<wp:post_type>attachment</wp:post_type>
+	<wp:attachment_url>%s</wp:attachment_url>
+	%s
+</item>`, id, id, id, id, attachmentURL, meta)
+}
+
+func wxrTestPost(id int, content, meta string) string {
+	return fmt.Sprintf(`<item>
+	<title>Post %d</title>
+	<content:encoded><![CDATA[%s]]></content:encoded>
+	<excerpt:encoded><![CDATA[]]></excerpt:encoded>
+	<wp:post_id>%d</wp:post_id>
+	<wp:post_date>2024-01-08 10:00:00</wp:post_date>
+	<wp:post_modified_gmt>2024-01-08 10:00:00</wp:post_modified_gmt>
+	<wp:post_name>post-%d</wp:post_name>
+	<wp:status>publish</wp:status>
+	<wp:post_type>post</wp:post_type>
+	%s
+</item>`, id, content, id, id, meta)
+}
+
+func wxrMeta(key, value string) string {
+	return fmt.Sprintf(`<wp:postmeta><wp:meta_key>%s</wp:meta_key><wp:meta_value>%s</wp:meta_value></wp:postmeta>`, key, value)
+}
+
+func testPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.Set(x, y, color.RGBA{R: 200, G: 20, B: 30, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode PNG: %v", err)
+	}
+	return buf.Bytes()
+}
+
+type mediaTestNetwork struct {
+	fetcher *mediaFetcher
+	hits    *atomic.Int32
+}
+
+func newMediaTestNetwork(t *testing.T, handler http.HandlerFunc) *mediaTestNetwork {
+	t.Helper()
+	hits := &atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "media.example", "public.example":
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		case "private.example":
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		case "mixed.example":
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("127.0.0.1")}, nil
+		default:
+			return nil, errors.New("no such host")
+		}
+	}
+	dialer := &net.Dialer{}
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	return &mediaTestNetwork{fetcher: newMediaFetcherWithNet(lookup, dial), hits: hits}
 }
 
 func TestStartImportRequiresScannedRunAndIsIdempotent(t *testing.T) {
@@ -437,6 +576,332 @@ func TestExecuteWorkerRetrySkipsImportedObjectsWithoutDuplicatingThem(t *testing
 	}
 	if done.Error != "" {
 		t.Fatalf("successful retry kept an error: %q", done.Error)
+	}
+}
+
+func TestResolveImportImageUsesAttachmentIDAndSizedURL(t *testing.T) {
+	mediaID := uuid.New()
+	refs := &importReferences{
+		mediaTargets: map[string]importMediaTarget{
+			"301": {id: mediaID, src: "/media/2024/01/cat.png", width: 800, height: 600, mime: "image/png"},
+		},
+		mediaSourceByURL: map[string]string{
+			"http://media.example/uploads/cat.png": "301",
+		},
+	}
+	for _, ref := range []gutenberg.ImageRef{
+		{ID: 301, URL: "http://media.example/uploads/cat-300x200.png"},
+		{URL: "http://media.example/uploads/cat-300x200.png?ver=2"},
+	} {
+		got, ok := resolveImportImage(refs, ref)
+		if !ok || got.Src != "/media/2024/01/cat.png" || got.Width != 800 || got.Height != 600 {
+			t.Errorf("resolveImportImage(%+v) = %+v, %v, want the local cat media", ref, got, ok)
+		}
+	}
+	target := refs.mediaTargets["301"]
+	target.mime = "application/pdf"
+	refs.mediaTargets["301"] = target
+	if got, ok := resolveImportImage(refs, gutenberg.ImageRef{ID: 301}); ok || got.Src != "" {
+		t.Errorf("PDF attachment resolved as an image: %+v", got)
+	}
+	target.mime = "image/avif"
+	target.width, target.height = 0, 0
+	refs.mediaTargets["301"] = target
+	if got, ok := resolveImportImage(refs, gutenberg.ImageRef{ID: 301}); ok || got.Src != "" {
+		t.Errorf("dimensionless attachment resolved as an image without dimensions: %+v", got)
+	}
+	if got, ok := resolveImportImage(refs, gutenberg.ImageRef{ID: 301, Width: 640, Height: 480}); !ok || got.Src == "" {
+		t.Errorf("dimensionless attachment with markup dimensions did not resolve: %+v, %v", got, ok)
+	}
+}
+
+func TestExecuteWorkerImportsMediaAndConnectsContent(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	pngBody := testPNG(t, 2, 1)
+	network := newMediaTestNetwork(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBody)
+	})
+	attachmentURL := "http://media.example/wp-content/uploads/2024/01/cat.png"
+	wxr := wxrTestDocument(
+		wxrTestPost(101, `<!-- wp:image --><figure class="wp-block-image"><img src="`+attachmentURL+`" alt="Cat inline"/></figure><!-- /wp:image -->`, wxrMeta("_thumbnail_id", "301")),
+		wxrTestAttachment(301, attachmentURL, wxrMeta("_wp_attachment_image_alt", "Cat alt")),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	notify := &testdb.Notifier{}
+	w := newExecuteWorker(pool, driver, notify)
+	w.fetcher = network.fetcher
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+	if hits := network.hits.Load(); hits != 1 {
+		t.Fatalf("media downloads = %d, want 1", hits)
+	}
+
+	mediaID := wordpressMediaID("http://wp.example.com", "301")
+	var storageKey, filename, mime, alt, caption string
+	var width, height int
+	var uploadedBy *uuid.UUID
+	err = pool.QueryRow(t.Context(), `SELECT storage_key, filename, mime, width, height, alt, caption, uploaded_by FROM media WHERE id = $1`, mediaID).
+		Scan(&storageKey, &filename, &mime, &width, &height, &alt, &caption, &uploadedBy)
+	if err != nil {
+		t.Fatalf("read imported media: %v", err)
+	}
+	if filename != "cat.png" || mime != "image/png" || width != 2 || height != 1 || alt != "Cat alt" || caption != "Caption 301" {
+		t.Fatalf("imported media = %q %q %dx%d alt %q caption %q", filename, mime, width, height, alt, caption)
+	}
+	if uploadedBy == nil || *uploadedBy != userID {
+		t.Fatalf("imported media uploader = %v, want the import creator %s", uploadedBy, userID)
+	}
+	var targetID uuid.UUID
+	var targetType, mapError string
+	err = pool.QueryRow(t.Context(), `SELECT target_id, target_type, error FROM wordpress_import_map
+		WHERE kind = 'media' AND source_id = '301'`).Scan(&targetID, &targetType, &mapError)
+	if err != nil {
+		t.Fatalf("read media map row: %v", err)
+	}
+	if targetID != mediaID || targetType != "media" || mapError != "" {
+		t.Fatalf("media map row = %s %q error %q, want %s media without an error", targetID, targetType, mapError, mediaID)
+	}
+
+	var coverID *uuid.UUID
+	var body json.RawMessage
+	if err := pool.QueryRow(t.Context(), `SELECT cover_media_id, body FROM entries WHERE slug = 'post-101'`).Scan(&coverID, &body); err != nil {
+		t.Fatalf("read imported post: %v", err)
+	}
+	if coverID == nil || *coverID != mediaID {
+		t.Fatalf("cover media = %v, want %s", coverID, mediaID)
+	}
+	var blocks []struct {
+		Type   string `json:"_type"`
+		Src    string `json:"src"`
+		Alt    string `json:"alt"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	}
+	if err := json.Unmarshal(body, &blocks); err != nil {
+		t.Fatalf("body is not Portable Text JSON: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].Type != "image" || blocks[0].Src != "/media/"+storageKey || blocks[0].Alt != "Cat inline" || blocks[0].Width != 2 || blocks[0].Height != 1 {
+		t.Fatalf("body blocks = %+v, want the imported local image with dimensions", blocks)
+	}
+	var referenceCount int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM media_references WHERE media_id = $1`, mediaID).Scan(&referenceCount); err != nil {
+		t.Fatal(err)
+	}
+	if referenceCount != 2 {
+		t.Fatalf("media references = %d, want cover and inline references", referenceCount)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.ImportReport == nil || got.ImportReport.MediaCreated != 1 || len(got.ImportReport.MediaErrors) != 0 {
+		t.Fatalf("import report = %+v, want one created medium and no errors", got.ImportReport)
+	}
+}
+
+func TestExecuteWorkerRecordsMediaFailuresAndContinues(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	network := newMediaTestNetwork(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/missing.png":
+			http.Error(w, "missing", http.StatusBadGateway)
+		case "/large.png":
+			_, _ = w.Write(make([]byte, 101))
+		default:
+			_, _ = w.Write([]byte("<!doctype html><script>alert(1)</script>"))
+		}
+	})
+	wxr := wxrTestDocument(
+		wxrTestAttachment(301, "http://127.0.0.1/private.png", ""),
+		wxrTestAttachment(302, "http://media.example/missing.png", ""),
+		wxrTestAttachment(303, "http://media.example/large.png", ""),
+		wxrTestAttachment(304, "http://media.example/page.html", ""),
+		wxrTestPost(101, `<p>Text without images.</p>`, ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	w := newExecuteWorker(pool, driver, &testdb.Notifier{})
+	w.fetcher = network.fetcher
+	w.mediaMaxBytes = 100
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("execute job: %v", err)
+	}
+
+	got, err := s.Get(t.Context(), run.ID)
+	if err != nil {
+		t.Fatalf("Get import run: %v", err)
+	}
+	if got.Status != "succeeded" || got.ImportReport == nil {
+		t.Fatalf("run = %q report %+v, want success despite per-item media failures", got.Status, got.ImportReport)
+	}
+	report := got.ImportReport
+	if report.EntriesCreated != 1 || report.MediaCreated != 0 || len(report.MediaErrors) != 4 {
+		t.Fatalf("report = %+v, want the entry imported and four media errors", report)
+	}
+	wantReasons := map[string]string{
+		"301": "the file host is not public",
+		"302": "could not fetch the file",
+		"303": "file is too large",
+		"304": "unsupported file type",
+	}
+	for _, item := range report.MediaErrors {
+		if want := wantReasons[item.SourceID]; item.Reason != want {
+			t.Errorf("media error %s = %q, want %q", item.SourceID, item.Reason, want)
+		}
+		if strings.Contains(item.Reason, "127.0.0.1") || strings.Contains(item.Reason, "media.example") {
+			t.Errorf("media error %s leaks the remote URL: %q", item.SourceID, item.Reason)
+		}
+	}
+	if hits := network.hits.Load(); hits != 3 {
+		t.Fatalf("media fetches = %d, want only the three public URLs fetched", hits)
+	}
+	if n := tableCount(t, pool, "media"); n != 0 {
+		t.Fatalf("media rows = %d, want no rows for failed assets", n)
+	}
+	var failedRows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM wordpress_import_map
+		WHERE kind = 'media' AND target_type = 'failed' AND error <> ''`).Scan(&failedRows); err != nil {
+		t.Fatal(err)
+	}
+	if failedRows != 4 {
+		t.Fatalf("failed media map rows = %d, want 4", failedRows)
+	}
+}
+
+func TestExecuteWorkerRetriesFailedMediaInLaterImport(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	pngBody := testPNG(t, 1, 1)
+	available := &atomic.Bool{}
+	network := newMediaTestNetwork(t, func(w http.ResponseWriter, r *http.Request) {
+		if !available.Load() {
+			http.Error(w, "missing", http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write(pngBody)
+	})
+	attachmentURL := "http://media.example/cat.png"
+	wxr := wxrTestDocument(wxrTestAttachment(301, attachmentURL, ""))
+	runImport := func() Run {
+		scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+		run, err := s.StartImport(t.Context(), userID, scan.ID)
+		if err != nil {
+			t.Fatalf("StartImport: %v", err)
+		}
+		w := newExecuteWorker(pool, driver, &testdb.Notifier{})
+		w.fetcher = network.fetcher
+		if err := runExecuteWorker(t, w, run); err != nil {
+			t.Fatalf("execute job: %v", err)
+		}
+		return run
+	}
+
+	first := runImport()
+	got, err := s.Get(t.Context(), first.ID)
+	if err != nil || got.ImportReport == nil || len(got.ImportReport.MediaErrors) != 1 {
+		t.Fatalf("first report = %+v, err %v, want one media error", got.ImportReport, err)
+	}
+	available.Store(true)
+	second := runImport()
+	got, err = s.Get(t.Context(), second.ID)
+	if err != nil || got.ImportReport == nil || got.ImportReport.MediaCreated != 1 || len(got.ImportReport.MediaErrors) != 0 {
+		t.Fatalf("second report = %+v, err %v, want the retry to import the media", got.ImportReport, err)
+	}
+	if hits := network.hits.Load(); hits != 2 {
+		t.Fatalf("media fetches = %d, want the first failure and one retry", hits)
+	}
+	if n := tableCount(t, pool, "media"); n != 1 {
+		t.Fatalf("media rows = %d, want 1", n)
+	}
+	var targetType, mapError string
+	if err := pool.QueryRow(t.Context(), `SELECT target_type, error FROM wordpress_import_map
+		WHERE kind = 'media' AND source_id = '301'`).Scan(&targetType, &mapError); err != nil {
+		t.Fatal(err)
+	}
+	if targetType != "media" || mapError != "" {
+		t.Fatalf("media map row after retry = %q error %q, want media without an error", targetType, mapError)
+	}
+}
+
+func TestExecuteWorkerDoesNotDownloadCompletedMediaAgain(t *testing.T) {
+	s, pool, driver := newStore(t)
+	userID := testdb.User(t, pool, "administrator")
+	pngBody := testPNG(t, 1, 1)
+	network := newMediaTestNetwork(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(pngBody)
+	})
+	attachmentURL := "http://media.example/cat.png"
+	wxr := wxrTestDocument(
+		wxrTestAttachment(301, attachmentURL, ""),
+		wxrTestPost(101, `<p>Text without images.</p>`, ""),
+	)
+	scan := scannedWXRRun(t, s, pool, driver, userID, wxr)
+	run, err := s.StartImport(t.Context(), userID, scan.ID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	notify := &testdb.Notifier{}
+	w := newExecuteWorker(pool, driver, notify)
+	w.fetcher = network.fetcher
+
+	item := &wxrItem{fields: map[string]string{
+		"post_id":           "301",
+		"attachment_url":    attachmentURL,
+		"post_modified_gmt": "2024-01-04 08:00:00",
+		"title":             "Cat",
+	}}
+	refs := &importReferences{
+		mediaTargets:     map[string]importMediaTarget{},
+		mediaSourceByURL: map[string]string{canonicalMediaURL(attachmentURL): "301"},
+		uploadedBy:       &userID,
+	}
+	prepared, err := w.prepareMediaUnit(t.Context(), "http://wp.example.com", item, refs)
+	if err != nil {
+		t.Fatalf("prepare media unit: %v", err)
+	}
+	if prepared.action != mediaUnitCreated {
+		t.Fatalf("prepared action = %q, want created", prepared.action)
+	}
+	if hits := network.hits.Load(); hits != 1 {
+		t.Fatalf("downloads after the simulated crashed write = %d, want 1", hits)
+	}
+
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("execute job after crashed media write: %v", err)
+	}
+	if hits := network.hits.Load(); hits != 1 {
+		t.Fatalf("downloads after import = %d, want the crashed write reused without another download", hits)
+	}
+	if n := tableCount(t, pool, "media"); n != 1 {
+		t.Fatalf("media rows after import = %d, want 1", n)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_runs SET status = 'failed', finished_at = NULL WHERE id = $1`, run.ID); err != nil {
+		t.Fatalf("mark run failed for resume: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE wordpress_import_checkpoints SET elements_done = 0, state = '{}' WHERE run_id = $1`, run.ID); err != nil {
+		t.Fatalf("age checkpoint for resume: %v", err)
+	}
+	if err := runExecuteWorker(t, w, run); err != nil {
+		t.Fatalf("resumed execute job: %v", err)
+	}
+	if hits := network.hits.Load(); hits != 1 {
+		t.Fatalf("downloads after resume = %d, want no second download", hits)
+	}
+	if n := tableCount(t, pool, "media"); n != 1 {
+		t.Fatalf("media rows after resume = %d, want 1", n)
 	}
 }
 

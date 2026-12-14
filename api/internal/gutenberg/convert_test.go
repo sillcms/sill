@@ -457,6 +457,45 @@ func TestConvertedBodyValidates(t *testing.T) {
 	}
 }
 
+func TestResolvedImageKeepsMarkupDimensionsWhenMediaHasNone(t *testing.T) {
+	res := gutenberg.Convert(`<!-- wp:image --><figure class="wp-block-image"><img src="https://old.example/photo.avif" width="640" height="480" alt="Photo"/></figure><!-- /wp:image -->`, gutenberg.Options{
+		ResolveImage: func(gutenberg.ImageRef) (gutenberg.Media, bool) {
+			return gutenberg.Media{Src: "/media/photo.avif"}, true
+		},
+	})
+	var blocks []struct {
+		Src    string `json:"src"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	}
+	if err := json.Unmarshal(res.Body, &blocks); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].Src != "/media/photo.avif" || blocks[0].Width != 640 || blocks[0].Height != 480 {
+		t.Fatalf("blocks = %+v, want the local media with the markup dimensions", blocks)
+	}
+}
+
+func TestUnresolvedImageStaysHTMLForReview(t *testing.T) {
+	res := gutenberg.Convert(`<!-- wp:image --><figure class="wp-block-image"><img src="https://old.example/missing.jpg" alt="Missing"/></figure><!-- /wp:image -->`, gutenberg.Options{
+		ResolveImage: func(gutenberg.ImageRef) (gutenberg.Media, bool) { return gutenberg.Media{}, false },
+	})
+	var blocks []struct {
+		Type string `json:"_type"`
+		HTML string `json:"html"`
+	}
+	if err := json.Unmarshal(res.Body, &blocks); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].Type != gutenberg.HTMLBlockType || !strings.Contains(blocks[0].HTML, "missing.jpg") {
+		t.Fatalf("blocks = %+v, want the unresolved image block kept as HTML", blocks)
+	}
+	entry := content.Input{Type: "post", Slug: "imported", Lang: "en", Title: "Imported", Body: res.Body}
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("Validate() = %v\nbody: %s", err, res.Body)
+	}
+}
+
 func TestParserEdgeCases(t *testing.T) {
 	tests := []struct {
 		name string

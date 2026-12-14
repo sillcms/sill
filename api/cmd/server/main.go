@@ -168,13 +168,14 @@ func main() {
 	}
 	notifier := deploy.NewNotifier(jobs, settings)
 	entryEvents := webhooks.NewNotifier(jobs, cfg.SiteURL)
+	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	river.AddWorker(workers, scheduler.NewWorker(pool, notifier).WithEntryEvents(entryEvents))
 	contentStore := content.NewStore(pool, notifier).WithEntryEvents(entryEvents)
 	river.AddWorker(workers, content.NewTrashPurgeWorker(contentStore))
 	river.AddWorker(workers, exports.NewWorker(pool, contentStore, exportDriver, cfg.SiteURL))
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier)
-	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore))
+	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, mediaStore, int64(cfg.MediaMaxMB)<<20))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -261,7 +262,6 @@ func main() {
 		}
 	}()
 
-	mediaStore := media.NewStore(pool, mediaDriver, notifier)
 	menuStore := menus.NewStore(pool, notifier)
 	siteConfig := sitecache.Config{
 		Origin:         cfg.RenderOriginURL,

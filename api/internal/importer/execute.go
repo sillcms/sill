@@ -1,13 +1,17 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"io"
 	"net/mail"
+	"net/url"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,7 +23,9 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
+	"gocms/api/internal/db"
 	"gocms/api/internal/gutenberg"
+	"gocms/api/internal/media"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 	termspkg "gocms/api/internal/terms"
@@ -31,15 +37,21 @@ import (
 // object a second time.
 type ExecuteWorker struct {
 	river.WorkerDefaults[ExecuteArgs]
-	pool    *pgxpool.Pool
-	driver  storage.Driver
-	auth    *auth.Store
-	content *content.Store
-	terms   *termspkg.Store
+	pool          *pgxpool.Pool
+	driver        storage.Driver
+	auth          *auth.Store
+	content       *content.Store
+	terms         *termspkg.Store
+	media         *media.Store
+	mediaMaxBytes int64
+	fetcher       *mediaFetcher
 }
 
-func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store) *ExecuteWorker {
-	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore}
+func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store, mediaStore *media.Store, mediaMaxBytes int64) *ExecuteWorker {
+	if mediaMaxBytes <= 0 {
+		mediaMaxBytes = 10 << 20
+	}
+	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore, media: mediaStore, mediaMaxBytes: mediaMaxBytes, fetcher: newMediaFetcher()}
 }
 
 func (w *ExecuteWorker) Timeout(*river.Job[ExecuteArgs]) time.Duration { return 30 * time.Minute }
@@ -78,12 +90,23 @@ type importUnit struct {
 	item   *wxrItem
 }
 
+type importMediaTarget struct {
+	id     uuid.UUID
+	src    string
+	width  int
+	height int
+	mime   string
+}
+
 type importReferences struct {
-	lang          string
-	authorLogins  map[string]string
-	authorTargets map[string]uuid.UUID
-	termKeys      map[string]string
-	termTargets   map[string]uuid.UUID
+	lang             string
+	authorLogins     map[string]string
+	authorTargets    map[string]uuid.UUID
+	termKeys         map[string]string
+	termTargets      map[string]uuid.UUID
+	mediaTargets     map[string]importMediaTarget
+	mediaSourceByURL map[string]string
+	uploadedBy       *uuid.UUID
 }
 
 type executeState struct {
@@ -93,10 +116,11 @@ type executeState struct {
 
 func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) error {
 	var storageKey, sourceRef string
+	var createdBy *uuid.UUID
 	err := w.pool.QueryRow(ctx, `UPDATE wordpress_import_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), error = ''
 		WHERE id = $1 AND mode = 'import' AND status <> 'succeeded'
-		RETURNING storage_key, source_ref`, job.Args.RunID).Scan(&storageKey, &sourceRef)
+		RETURNING storage_key, source_ref, created_by`, job.Args.RunID).Scan(&storageKey, &sourceRef, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -130,6 +154,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 		return w.fail(ctx, job, stageError{"could not read the site languages", errors.New("no active language")})
 	}
 	units, refs := prepareImportUnits(doc, lang)
+	refs.uploadedBy = createdBy
 	state, err := w.loadExecuteCheckpoint(ctx, job.Args.RunID)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the import checkpoint", err})
@@ -141,8 +166,21 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 		if i < state.done {
 			continue
 		}
+		var mediaResult *mediaUnitResult
+		if unit.phase == "media" {
+			mediaResult, err = w.prepareMediaUnit(ctx, sourceRef, unit.item, refs)
+			if err != nil {
+				return w.fail(ctx, job, stageError{"could not import the export file", err})
+			}
+		}
 		err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
-			if err := w.processUnit(ctx, tx, job.Args.RunID, sourceRef, unit, state, refs); err != nil {
+			var err error
+			if unit.phase == "media" {
+				err = w.commitMediaUnit(ctx, tx, job.Args.RunID, sourceRef, unit.item, mediaResult, state, refs)
+			} else {
+				err = w.processUnit(ctx, tx, job.Args.RunID, sourceRef, unit, state, refs)
+			}
+			if err != nil {
 				return err
 			}
 			state.done = i + 1
@@ -153,6 +191,17 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 		}
 	}
 	state.report.ObjectsSkipped = skippedImportObjects(doc)
+	mediaIDs := map[string]bool{}
+	for i := range doc.items {
+		if importableWXRMedia(&doc.items[i]) {
+			mediaIDs[doc.items[i].fields["post_id"]] = true
+		}
+	}
+	mediaErrors, err := loadMediaErrors(ctx, w.pool, sourceRef, mediaIDs)
+	if err != nil {
+		return w.fail(ctx, job, stageError{"could not record the import report", err})
+	}
+	state.report.MediaErrors = mediaErrors
 	report, err := json.Marshal(state.report)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not record the import report", err})
@@ -165,12 +214,14 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	return nil
 }
 
-// hydrateImportTargets restores the in-memory author and term references a
-// resumed run needs for entries after its checkpoint. The checkpoint skips the
-// objects already committed, so their processing functions never run again.
+// hydrateImportTargets restores the in-memory author, term and media
+// references a resumed run needs for entries after its checkpoint. The
+// checkpoint skips the objects already committed, so their processing
+// functions never run again.
 func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef string, refs *importReferences) error {
-	rows, err := w.pool.Query(ctx, `SELECT kind, source_id, target_id FROM wordpress_import_map
-		WHERE source_ref = $1 AND kind IN ('author', 'term') AND target_id IS NOT NULL`, sourceRef)
+	rows, err := w.pool.Query(ctx, `SELECT m.kind, m.source_id, m.target_id, media.storage_key, media.width, media.height, media.mime
+		FROM wordpress_import_map m LEFT JOIN media ON media.id = m.target_id
+		WHERE m.source_ref = $1 AND m.kind IN ('author', 'term', 'media') AND m.target_id IS NOT NULL`, sourceRef)
 	if err != nil {
 		return err
 	}
@@ -178,7 +229,9 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 	for rows.Next() {
 		var kind, sourceID string
 		var targetID uuid.UUID
-		if err := rows.Scan(&kind, &sourceID, &targetID); err != nil {
+		var storageKey, mime *string
+		var width, height *int
+		if err := rows.Scan(&kind, &sourceID, &targetID, &storageKey, &width, &height, &mime); err != nil {
 			return err
 		}
 		switch kind {
@@ -188,13 +241,24 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 			if key, ok := refs.termKeys[sourceID]; ok {
 				refs.termTargets[key] = targetID
 			}
+		case "media":
+			if storageKey != nil {
+				target := importMediaTarget{id: targetID, src: "/media/" + *storageKey}
+				if mime != nil {
+					target.mime = *mime
+				}
+				if width != nil && height != nil {
+					target.width, target.height = *width, *height
+				}
+				refs.mediaTargets[sourceID] = target
+			}
 		}
 	}
 	return rows.Err()
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -211,6 +275,9 @@ func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UU
 	}
 	if state.report.AccountFollowUp == nil {
 		state.report.AccountFollowUp = []AccountFollowUp{}
+	}
+	if state.report.MediaErrors == nil {
+		state.report.MediaErrors = []MediaItemError{}
 	}
 	return state, nil
 }
@@ -275,9 +342,10 @@ func parseWXRImportDocument(r io.Reader) (wxrImportDocument, error) {
 			if err != nil {
 				return doc, err
 			}
-			// Scan counts comments and page-builder metadata; the content import
-			// does not, so keeping them would only multiply parse memory.
-			item.meta = nil
+			// Scan counts comments and page-builder metadata. The content import
+			// needs only the two attachment keys, so keeping the rest would only
+			// multiply parse memory.
+			item.meta = importMeta(item.meta)
 			item.comments = nil
 			doc.items = append(doc.items, item)
 		case se.Name.Local == "author" && isWP(se.Name.Space):
@@ -312,8 +380,29 @@ func parseWXRImportDocument(r io.Reader) (wxrImportDocument, error) {
 	}
 }
 
+func importMeta(meta map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, key := range []string{"_thumbnail_id", "_wp_attachment_image_alt"} {
+		if value := meta[key]; value != "" {
+			out[key] = value
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func prepareImportUnits(doc wxrImportDocument, lang string) ([]importUnit, *importReferences) {
-	refs := &importReferences{lang: lang, authorLogins: map[string]string{}, authorTargets: map[string]uuid.UUID{}, termKeys: map[string]string{}, termTargets: map[string]uuid.UUID{}}
+	refs := &importReferences{
+		lang:             lang,
+		authorLogins:     map[string]string{},
+		authorTargets:    map[string]uuid.UUID{},
+		termKeys:         map[string]string{},
+		termTargets:      map[string]uuid.UUID{},
+		mediaTargets:     map[string]importMediaTarget{},
+		mediaSourceByURL: map[string]string{},
+	}
 	authors := []importAuthor{}
 	seenAuthors := map[string]bool{}
 	for _, flat := range doc.authors {
@@ -412,6 +501,19 @@ func prepareImportUnits(doc wxrImportDocument, lang string) ([]importUnit, *impo
 		units = append(units, importUnit{phase: "terms", term: &terms[i]})
 	}
 	for i := range doc.items {
+		if !importableWXRMedia(&doc.items[i]) {
+			continue
+		}
+		sourceID := doc.items[i].fields["post_id"]
+		key := canonicalMediaURL(doc.items[i].fields["attachment_url"])
+		if key != "" {
+			if _, exists := refs.mediaSourceByURL[key]; !exists {
+				refs.mediaSourceByURL[key] = sourceID
+			}
+		}
+		units = append(units, importUnit{phase: "media", item: &doc.items[i]})
+	}
+	for i := range doc.items {
 		if importableWXRItem(&doc.items[i]) {
 			units = append(units, importUnit{phase: "entries", item: &doc.items[i]})
 		}
@@ -504,10 +606,17 @@ func importableWXRItem(item *wxrItem) bool {
 	}
 }
 
+func importableWXRMedia(item *wxrItem) bool {
+	if item.fields["status"] == "auto-draft" || item.fields["status"] == "trash" {
+		return false
+	}
+	return item.fields["post_type"] == "attachment" && item.fields["post_id"] != "" && item.fields["attachment_url"] != ""
+}
+
 func skippedImportObjects(doc wxrImportDocument) int {
 	count := 0
 	for i := range doc.items {
-		if !importableWXRItem(&doc.items[i]) {
+		if !importableWXRItem(&doc.items[i]) && !importableWXRMedia(&doc.items[i]) {
 			count++
 		}
 	}
@@ -526,11 +635,19 @@ func (w *ExecuteWorker) processUnit(ctx context.Context, tx pgx.Tx, runID uuid.U
 	}
 }
 
-func importTargetTx(ctx context.Context, tx pgx.Tx, sourceRef, kind, sourceID string) (*uuid.UUID, string, error) {
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func importTarget(ctx context.Context, q rowQuerier, sourceRef, kind, sourceID string, forUpdate bool) (*uuid.UUID, string, error) {
+	lock := ""
+	if forUpdate {
+		lock = " FOR UPDATE"
+	}
 	var targetID *uuid.UUID
 	var targetType string
-	err := tx.QueryRow(ctx, `SELECT target_id, target_type FROM wordpress_import_map
-		WHERE source_ref = $1 AND kind = $2 AND source_id = $3 FOR UPDATE`, sourceRef, kind, sourceID).Scan(&targetID, &targetType)
+	err := q.QueryRow(ctx, `SELECT target_id, target_type FROM wordpress_import_map
+		WHERE source_ref = $1 AND kind = $2 AND source_id = $3`+lock, sourceRef, kind, sourceID).Scan(&targetID, &targetType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", nil
 	}
@@ -540,14 +657,219 @@ func importTargetTx(ctx context.Context, tx pgx.Tx, sourceRef, kind, sourceID st
 	return targetID, targetType, nil
 }
 
+func importTargetTx(ctx context.Context, tx pgx.Tx, sourceRef, kind, sourceID string) (*uuid.UUID, string, error) {
+	return importTarget(ctx, tx, sourceRef, kind, sourceID, true)
+}
+
 func markImportTargetTx(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string, obj ObjectIdentity, targetID *uuid.UUID, targetType string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO wordpress_import_map (source_ref, kind, source_id, target_id, target_type, hash, first_run_id, last_run_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+	_, err := tx.Exec(ctx, `INSERT INTO wordpress_import_map (source_ref, kind, source_id, target_id, target_type, hash, first_run_id, last_run_id, error)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7, '')
 		ON CONFLICT (source_ref, kind, source_id) DO UPDATE
 		SET target_id = EXCLUDED.target_id, target_type = EXCLUDED.target_type,
-			last_run_id = EXCLUDED.last_run_id, hash = EXCLUDED.hash, updated_at = now()`,
+			last_run_id = EXCLUDED.last_run_id, hash = EXCLUDED.hash, error = '', updated_at = now()`,
 		sourceRef, obj.Kind, obj.SourceID, targetID, targetType, obj.Hash, runID)
 	return err
+}
+
+func markImportFailureTx(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string, obj ObjectIdentity, reason string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO wordpress_import_map (source_ref, kind, source_id, target_id, target_type, hash, first_run_id, last_run_id, error)
+		VALUES ($1, $2, $3, NULL, 'failed', $4, $5, $5, $6)
+		ON CONFLICT (source_ref, kind, source_id) DO UPDATE
+		SET target_id = NULL, target_type = 'failed', last_run_id = EXCLUDED.last_run_id,
+			hash = EXCLUDED.hash, error = EXCLUDED.error, updated_at = now()`,
+		sourceRef, obj.Kind, obj.SourceID, obj.Hash, runID, reason)
+	return err
+}
+
+type mediaUnitAction string
+
+const (
+	mediaUnitSkipSuccess mediaUnitAction = "skip-success"
+	mediaUnitExisting    mediaUnitAction = "existing"
+	mediaUnitCreated     mediaUnitAction = "created"
+	mediaUnitFailed      mediaUnitAction = "failed"
+)
+
+type mediaUnitResult struct {
+	action  mediaUnitAction
+	target  importMediaTarget
+	failure string
+}
+
+// wordpressMediaID gives one WordPress attachment the same media id on every
+// attempt. A crash after the media write but before the map write can then
+// resume by attaching that row instead of downloading or inserting it again.
+func wordpressMediaID(sourceRef, postID string) uuid.UUID {
+	return uuid.NewSHA1(uuid.MustParse("7c53e0fb-825f-4a4a-9703-89dbf40b248f"), []byte(sourceRef+"\x00"+postID))
+}
+
+func importTargetFromMedia(item media.Item) importMediaTarget {
+	target := importMediaTarget{id: item.ID, src: item.URL, mime: item.MIME}
+	if item.Width != nil && item.Height != nil {
+		target.width, target.height = *item.Width, *item.Height
+	}
+	return target
+}
+
+func attachmentFilename(item *wxrItem) string {
+	if u, err := url.Parse(item.fields["attachment_url"]); err == nil {
+		if name := path.Base(u.Path); name != "" && name != "." && name != "/" {
+			return name
+		}
+	}
+	if title := strings.TrimSpace(item.fields["title"]); title != "" {
+		return title
+	}
+	return "wordpress-attachment-" + item.fields["post_id"]
+}
+
+func (w *ExecuteWorker) prepareMediaUnit(ctx context.Context, sourceRef string, item *wxrItem, refs *importReferences) (*mediaUnitResult, error) {
+	postID := item.fields["post_id"]
+	targetID, _, err := importTarget(ctx, w.pool, sourceRef, "media", postID, false)
+	if err != nil {
+		return nil, err
+	}
+	if targetID != nil {
+		target := refs.mediaTargets[postID]
+		return &mediaUnitResult{action: mediaUnitSkipSuccess, target: target}, nil
+	}
+	mediaID := wordpressMediaID(sourceRef, postID)
+	existing, err := w.media.Get(ctx, mediaID)
+	if err == nil {
+		return &mediaUnitResult{action: mediaUnitExisting, target: importTargetFromMedia(existing)}, nil
+	}
+	if !errors.Is(err, media.ErrNotFound) {
+		return nil, err
+	}
+	data, failure, err := w.fetcher.fetch(ctx, item.fields["attachment_url"], w.mediaMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	if failure != "" {
+		return &mediaUnitResult{action: mediaUnitFailed, failure: failure}, nil
+	}
+	created, err := w.media.CreateWithID(ctx, mediaID, attachmentFilename(item), item.meta["_wp_attachment_image_alt"], item.excerpt, nil, bytes.NewReader(data), w.mediaMaxBytes, refs.uploadedBy)
+	if err != nil && db.IsUniqueViolation(err) {
+		if existing, getErr := w.media.Get(ctx, mediaID); getErr == nil {
+			return &mediaUnitResult{action: mediaUnitExisting, target: importTargetFromMedia(existing)}, nil
+		}
+	}
+	if err != nil {
+		var validation media.ValidationError
+		if errors.As(err, &validation) {
+			return &mediaUnitResult{action: mediaUnitFailed, failure: validation.Msg}, nil
+		}
+		return nil, err
+	}
+	return &mediaUnitResult{action: mediaUnitCreated, target: importTargetFromMedia(created)}, nil
+}
+
+func (w *ExecuteWorker) commitMediaUnit(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string,
+	item *wxrItem, result *mediaUnitResult, state *executeState, refs *importReferences) error {
+	if result == nil {
+		return errors.New("media unit was not prepared")
+	}
+	postID := item.fields["post_id"]
+	obj := ObjectIdentity{Kind: "media", SourceID: postID, Hash: item.fields["post_modified_gmt"]}
+	switch result.action {
+	case mediaUnitSkipSuccess:
+		state.report.MediaSkipped++
+		if result.target.id != uuid.Nil {
+			refs.mediaTargets[postID] = result.target
+		}
+		return nil
+	case mediaUnitFailed:
+		return markImportFailureTx(ctx, tx, runID, sourceRef, obj, result.failure)
+	case mediaUnitExisting, mediaUnitCreated:
+		refs.mediaTargets[postID] = result.target
+		state.report.MediaCreated++
+		targetID := result.target.id
+		return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &targetID, "media")
+	default:
+		return errors.New("unknown media unit action")
+	}
+}
+
+func loadMediaErrors(ctx context.Context, pool *pgxpool.Pool, sourceRef string, mediaIDs map[string]bool) ([]MediaItemError, error) {
+	rows, err := pool.Query(ctx, `SELECT source_id, error FROM wordpress_import_map
+		WHERE source_ref = $1 AND kind = 'media' AND target_type = 'failed' AND error <> ''
+		ORDER BY source_id`, sourceRef)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MediaItemError{}
+	for rows.Next() {
+		var item MediaItemError
+		if err := rows.Scan(&item.SourceID, &item.Reason); err != nil {
+			return nil, err
+		}
+		if mediaIDs[item.SourceID] {
+			out = append(out, item)
+		}
+	}
+	return out, rows.Err()
+}
+
+func canonicalMediaURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
+}
+
+var wordpressSizeSuffix = regexp.MustCompile(`-\d+x\d+(\.[^./]+)$`)
+
+func mediaURLKeys(raw string) []string {
+	canonical := canonicalMediaURL(raw)
+	if canonical == "" {
+		return nil
+	}
+	keys := []string{canonical}
+	u, err := url.Parse(canonical)
+	if err != nil {
+		return keys
+	}
+	unsized := wordpressSizeSuffix.ReplaceAllString(u.Path, "$1")
+	if unsized != u.Path {
+		unsizedURL := *u
+		unsizedURL.Path = unsized
+		keys = append(keys, unsizedURL.String())
+	}
+	return keys
+}
+
+func usableImportImage(target importMediaTarget, ref gutenberg.ImageRef) bool {
+	return strings.HasPrefix(target.mime, "image/") &&
+		((target.width > 0 && target.height > 0) || (ref.Width > 0 && ref.Height > 0))
+}
+
+func resolveImportImage(refs *importReferences, ref gutenberg.ImageRef) (gutenberg.Media, bool) {
+	if ref.ID > 0 {
+		if target, ok := refs.mediaTargets[strconv.Itoa(ref.ID)]; ok && usableImportImage(target, ref) {
+			return gutenberg.Media{Src: target.src, Width: target.width, Height: target.height}, true
+		}
+	}
+	for _, key := range mediaURLKeys(ref.URL) {
+		sourceID, ok := refs.mediaSourceByURL[key]
+		if !ok {
+			continue
+		}
+		if target, ok := refs.mediaTargets[sourceID]; ok && usableImportImage(target, ref) {
+			return gutenberg.Media{Src: target.src, Width: target.width, Height: target.height}, true
+		}
+	}
+	return gutenberg.Media{}, false
 }
 
 func (w *ExecuteWorker) processAuthor(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string,
@@ -646,7 +968,9 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 		state.report.EntriesSkipped++
 		return nil
 	}
-	converted := gutenberg.Convert(item.content, gutenberg.Options{})
+	converted := gutenberg.Convert(item.content, gutenberg.Options{ResolveImage: func(ref gutenberg.ImageRef) (gutenberg.Media, bool) {
+		return resolveImportImage(refs, ref)
+	}})
 	title := strings.TrimSpace(item.fields["title"])
 	if title == "" {
 		title = "Untitled " + postID
@@ -704,17 +1028,25 @@ func (w *ExecuteWorker) processEntry(ctx context.Context, tx pgx.Tx, runID uuid.
 	if text := truncateRunes(item.excerpt, content.MaxExcerpt); text != "" {
 		excerpt = &text
 	}
+	coverMediaID := content.OptionalID{}
+	if thumbnailID := item.meta["_thumbnail_id"]; thumbnailID != "" {
+		if target, ok := refs.mediaTargets[thumbnailID]; ok && strings.HasPrefix(target.mime, "image/") {
+			id := target.id
+			coverMediaID = content.OptionalID{Set: true, ID: &id}
+		}
+	}
 	entries, _, err := w.content.ImportEntriesTx(ctx, tx, []content.ImportEntry{{
 		Input: content.Input{
-			Type:      kind,
-			Slug:      slug,
-			Lang:      refs.lang,
-			Title:     truncateBytes(title, 500),
-			Body:      converted.Body,
-			SEO:       json.RawMessage(`{}`),
-			PublishAt: publishAt,
-			Excerpt:   excerpt,
-			AuthorID:  authorID,
+			Type:         kind,
+			Slug:         slug,
+			Lang:         refs.lang,
+			Title:        truncateBytes(title, 500),
+			Body:         converted.Body,
+			SEO:          json.RawMessage(`{}`),
+			PublishAt:    publishAt,
+			Excerpt:      excerpt,
+			AuthorID:     authorID,
+			CoverMediaID: coverMediaID,
 		},
 		Status:      status,
 		PublishedAt: publishedAt,
