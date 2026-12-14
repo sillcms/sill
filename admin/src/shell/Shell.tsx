@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Forward,
@@ -56,6 +57,7 @@ import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
+  board: Columns3,
   page: FileText,
   post: Newspaper,
   image: Image,
