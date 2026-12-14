@@ -680,13 +680,20 @@ func TestExecuteWorkerPermalinkLiveArchiveCollisionIsReported(t *testing.T) {
 		wxrLinkedPage(104, "tag-archive-collision", "http://wp.example.com/tag/featured/page/2/"),
 		wxrLinkedPage(105, "missing-archive-page", "http://wp.example.com/blog/page/3/"),
 		wxrLinkedPage(106, "localized-archive-collision", "http://wp.example.com/zz/blog/page/2/"),
+		wxrLinkedPage(107, "blog-first-page-collision", "http://wp.example.com/blog/page/1/"),
+		wxrLinkedPage(108, "category-first-page-collision", "http://wp.example.com/category/news/page/1/"),
+		wxrLinkedPage(109, "tag-first-page-collision", "http://wp.example.com/tag/featured/page/1/"),
+		wxrLinkedPage(110, "localized-first-page-collision", "http://wp.example.com/zz/blog/page/1/"),
 	)
 	_, run := startPermalinkImport(t, s, pool, driver, wxrTestDocument(parts...))
 	if err := runExecuteJob(t, pool, driver, &testdb.Notifier{}, run); err != nil {
 		t.Fatalf("execute job: %v", err)
 	}
 	rows := redirectRows(t, pool)
-	liveSources := []string{"/", "/blog/page/2/", "/category/news/page/2/", "/tag/featured/page/2/", "/zz/blog/page/2/"}
+	liveSources := []string{
+		"/", "/blog/page/2/", "/category/news/page/2/", "/tag/featured/page/2/", "/zz/blog/page/2/",
+		"/blog/page/1/", "/category/news/page/1/", "/tag/featured/page/1/", "/zz/blog/page/1/",
+	}
 	for _, source := range liveSources {
 		if target, exists := rows[source]; exists {
 			t.Fatalf("redirect %s = %q shadows a live public page; all rows %+v", source, target, rows)

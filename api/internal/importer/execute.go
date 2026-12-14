@@ -982,7 +982,7 @@ func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *i
 	for _, language := range refs.languages {
 		home := redirects.HomePath(language.Code, refs.languages)
 		blog := redirects.BlogPath(language.Code, refs.languages)
-		if path == home || path == blog {
+		if path == home || path == blog || path == redirects.FirstPageAliasPath(blog) {
 			return true, nil
 		}
 		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)
@@ -1049,7 +1049,7 @@ func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *
 	}
 	for _, term := range terms {
 		base := redirects.TermPath(term.ref, refs.languages)
-		if path == base {
+		if path == base || path == redirects.FirstPageAliasPath(base) {
 			return true, nil
 		}
 		page, ok := redirects.PagedPathPage(base, path)

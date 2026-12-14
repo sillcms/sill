@@ -25,6 +25,10 @@ func PagedPath(base string, page int) string {
 	return base + archivePageSegment + strconv.Itoa(page) + "/"
 }
 
+func FirstPageAliasPath(base string) string {
+	return base + archivePageSegment + "1/"
+}
+
 // PagedPathPage reports the archive page number path represents under base:
 // 1 for base itself, or n for a page/<n>/ address the public renderer resolves
 // as a later archive page. The boolean is false for every other path,
