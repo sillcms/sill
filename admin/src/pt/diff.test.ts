@@ -78,6 +78,33 @@ test('diffBodies marks a formatting-only change and one-sided additions and remo
   expect(diffBodies([paragraph], [])).toEqual([{ op: 'del', text: 'Words' }]);
 });
 
+test('diffBodies replaces a very long paragraph as a whole block quickly', () => {
+  const beforeText = Array.from({ length: 1000 }, (_, i) => `word${i}`).join(' ');
+  const afterText = beforeText.replace('word999', 'changed');
+  const block = (text: string) => ({ _type: 'block', children: [{ _type: 'span', text }] });
+  const before = [block(beforeText), block('Ending')];
+  const after = [block('Inserted'), block(afterText), block('Ending')];
+
+  const started = performance.now();
+  const rows = diffBodies(before, after);
+  const elapsed = performance.now() - started;
+
+  expect(elapsed).toBeLessThan(50);
+  expect(rows).toEqual([
+    { op: 'add', text: 'Inserted' },
+    {
+      op: 'change',
+      before: beforeText,
+      after: afterText,
+      parts: [
+        { op: 'del', text: beforeText },
+        { op: 'add', text: afterText },
+      ],
+    },
+    { op: 'same', text: 'Ending' },
+  ]);
+});
+
 test('diffBodies pairs a changed paragraph across an inserted one', () => {
   const before = [
     { _type: 'block', children: [{ _type: 'span', text: 'The old intro closes here' }] },

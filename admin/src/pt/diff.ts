@@ -6,6 +6,8 @@ export type BodyDiffLine =
   | { op: 'same' | 'add' | 'del'; text: string }
   | { op: 'change'; before: string; after: string; parts: DiffPart[] };
 
+const MAX_WORD_DIFF_TABLE_CELLS = 500_000;
+
 // One line of plain text per block, enough to see what changed between two
 // bodies. Blocks the editor does not know show as their JSON.
 export function bodyLines(body: readonly PTObject[]): string[] {
@@ -75,9 +77,21 @@ function mergeParts(parts: readonly DiffPart[]): DiffPart[] {
 }
 
 // Word-level inline diff. Whitespace is part of the token stream, so the parts
-// joined in order reproduce the after text when deletions are skipped.
+// joined in order reproduce the after text when deletions are skipped. Inputs
+// whose LCS table would exceed MAX_WORD_DIFF_TABLE_CELLS compare as one deletion
+// followed by one addition, keeping the quadratic pass small enough not to
+// freeze the tab.
 export function diffWords(before: string, after: string): DiffPart[] {
-  return mergeParts(diffLines(tokens(before), tokens(after)));
+  if (before === after) return before === '' ? [] : [{ op: 'same', text: before }];
+  const beforeTokens = tokens(before);
+  const afterTokens = tokens(after);
+  if (beforeTokens.length * afterTokens.length > MAX_WORD_DIFF_TABLE_CELLS) {
+    return [
+      { op: 'del', text: before },
+      { op: 'add', text: after },
+    ];
+  }
+  return mergeParts(diffLines(beforeTokens, afterTokens));
 }
 
 function stableJSON(value: unknown): string {
@@ -114,11 +128,27 @@ function words(text: string): string[] {
   return text.match(/\S+/g) ?? [];
 }
 
+function wordOverlapSimilarity(before: readonly string[], after: readonly string[]): number {
+  const counts = new Map<string, number>();
+  for (const word of before) counts.set(word, (counts.get(word) ?? 0) + 1);
+  let common = 0;
+  for (const word of after) {
+    const count = counts.get(word) ?? 0;
+    if (count === 0) continue;
+    common++;
+    counts.set(word, count - 1);
+  }
+  return (2 * common) / (before.length + after.length);
+}
+
 function wordSimilarity(before: string, after: string): number {
   if (before === after) return 1;
   const beforeWords = words(before);
   const afterWords = words(after);
   if (beforeWords.length === 0 || afterWords.length === 0) return 0;
+  if (beforeWords.length * afterWords.length > MAX_WORD_DIFF_TABLE_CELLS) {
+    return wordOverlapSimilarity(beforeWords, afterWords);
+  }
   return (2 * lcsLength(beforeWords, afterWords)) / (beforeWords.length + afterWords.length);
 }
 
