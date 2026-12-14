@@ -3581,8 +3581,9 @@ export interface components {
             updated_at: string;
             /** @description Starts at 1 and goes up by one on every write to the entry, including status changes. Send it back in If-Match when saving. */
             version: number;
-            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's. */
+            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace. */
             has_draft?: boolean;
+            live?: components["schemas"]["EntryLive"];
             /**
              * Format: date-time
              * @description When the working draft was last saved; present with has_draft.
@@ -3705,6 +3706,30 @@ export interface components {
             draft_scheduled_by?: components["schemas"]["EntryActor"];
             /** @description Admin entry detail only, how many revisions the entry keeps. */
             revision_count?: number;
+        };
+        /** @description The published content fields a working draft replaces. Present with has_draft on admin reads of one entry. */
+        EntryLive: {
+            title: string;
+            slug: string;
+            body: components["schemas"]["Body"];
+            seo: components["schemas"]["Seo"];
+            /**
+             * Format: uuid
+             * @description The live entry's cover image; absent when it has none.
+             */
+            cover_media_id?: string;
+            excerpt: string;
+            /** @description Admin reads only, present when the live entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
         };
         EntryInput: {
             /** @enum {string} */

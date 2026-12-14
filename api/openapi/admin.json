@@ -13609,7 +13609,10 @@
           },
           "has_draft": {
             "type": "boolean",
-            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's."
+            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace."
+          },
+          "live": {
+            "$ref": "#/components/schemas/EntryLive"
           },
           "draft_updated_at": {
             "type": "string",
@@ -13795,6 +13798,36 @@
           "source_changed",
           "excerpt"
         ]
+      },
+      "EntryLive": {
+        "type": "object",
+        "description": "The published content fields a working draft replaces. Present with has_draft on admin reads of one entry.",
+        "required": ["title", "slug", "body", "seo", "excerpt"],
+        "properties": {
+          "title": {"type": "string"},
+          "slug": {"type": "string"},
+          "body": {"$ref": "#/components/schemas/Body"},
+          "seo": {"$ref": "#/components/schemas/Seo"},
+          "cover_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The live entry's cover image; absent when it has none."
+          },
+          "excerpt": {"type": "string"},
+          "cover": {
+            "type": "object",
+            "description": "Admin reads only, present when the live entry has a cover image.",
+            "required": ["id", "url", "mime", "alt"],
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "url": {"type": "string", "description": "Site path of the image, e.g. /media/2026/12/cover.png."},
+              "mime": {"type": "string"},
+              "width": {"type": "integer"},
+              "height": {"type": "integer"},
+              "alt": {"type": "string"}
+            }
+          }
+        }
       },
       "EntryInput": {
         "type": "object",

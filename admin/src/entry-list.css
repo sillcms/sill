@@ -106,6 +106,10 @@
   height: 40px;
 }
 
+.el-tbl .ui-stage + .ui-stage {
+  margin-left: var(--sp-6);
+}
+
 .el-tbl .el-ck {
   width: 40px;
   padding-left: 14px;
