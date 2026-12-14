@@ -138,6 +138,27 @@ func storageKey(id uuid.UUID, at time.Time, ext string) string {
 // Create stores an upload in folderID, or at the library root when folderID is
 // nil.
 func (s *Store) Create(ctx context.Context, filename, alt, caption string, folderID *uuid.UUID, r io.Reader, max int64, user *auth.User) (Item, error) {
+	id, err := db.NewID()
+	if err != nil {
+		return Item{}, err
+	}
+	var uploadedBy *uuid.UUID
+	if user != nil {
+		uploadedBy = &user.ID
+	}
+	return s.create(ctx, id, filename, alt, caption, folderID, r, max, uploadedBy)
+}
+
+// CreateWithID stores an upload under the caller's id. Import callers use a
+// stable id so a retry can recognize the row a crashed attempt committed.
+func (s *Store) CreateWithID(ctx context.Context, id uuid.UUID, filename, alt, caption string, folderID *uuid.UUID, r io.Reader, max int64, uploadedBy *uuid.UUID) (Item, error) {
+	if id == uuid.Nil {
+		return Item{}, ValidationError{Msg: "id is required", Field: "id"}
+	}
+	return s.create(ctx, id, filename, alt, caption, folderID, r, max, uploadedBy)
+}
+
+func (s *Store) create(ctx context.Context, id uuid.UUID, filename, alt, caption string, folderID *uuid.UUID, r io.Reader, max int64, uploadedBy *uuid.UUID) (Item, error) {
 	alt = strings.TrimSpace(alt)
 	caption = strings.TrimSpace(caption)
 	if err := validateText(alt, caption); err != nil {
@@ -159,10 +180,6 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 	if err != nil {
 		return Item{}, err
 	}
-	id, err := db.NewID()
-	if err != nil {
-		return Item{}, err
-	}
 	now := time.Now().UTC()
 	key := storageKey(id, now, ext)
 	var width, height *int
@@ -174,16 +191,20 @@ func (s *Store) Create(ctx context.Context, filename, alt, caption string, folde
 	if err := s.driver.Put(ctx, key, bytes.NewReader(data), int64(len(data)), mime); err != nil {
 		return Item{}, err
 	}
-	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: &user.ID, CreatedAt: now, FolderID: folderID}
+	item := Item{ID: id, StorageKey: key, Filename: cleanFilename(filename, ext), MIME: mime, Size: int64(len(data)), Width: width, Height: height, Alt: alt, Caption: caption, SHA256: hex.EncodeToString(sum[:]), UploadedBy: uploadedBy, CreatedAt: now, FolderID: folderID}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,blurhash,dominant_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),NULLIF($15,'')) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, user.ID, now, folderID, hash, dominant).Scan(&item.CreatedAt)
+		err := tx.QueryRow(ctx, `INSERT INTO media (id,storage_key,filename,mime,size,width,height,alt,caption,sha256,uploaded_by,created_at,folder_id,blurhash,dominant_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,''),NULLIF($15,'')) RETURNING created_at`, item.ID, key, item.Filename, mime, item.Size, width, height, item.Alt, item.Caption, item.SHA256, uploadedBy, now, folderID, hash, dominant).Scan(&item.CreatedAt)
 		if err != nil {
 			return mapFolderErr(err)
 		}
 		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()})
 	})
 	if err != nil {
-		_ = s.driver.Delete(ctx, key)
+		// A duplicate id or key can mean the row this write raced already owns
+		// the object at this key; deleting it would break that row.
+		if !db.IsUniqueViolation(err) {
+			_ = s.driver.Delete(ctx, key)
+		}
 		return Item{}, err
 	}
 	item.URL = "/media/" + key

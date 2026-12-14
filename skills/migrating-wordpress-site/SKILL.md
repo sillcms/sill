@@ -23,13 +23,13 @@ This skill covers the WXR route. Direct WordPress database access is a separate 
 
 ## Importer status
 
-The WXR importer is built in slices. At the time this skill was written, only the scan slice had merged. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
+The WXR importer is built in slices. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
 
 | Slice | Status to check |
 | --- | --- |
 | WXR scan, run checkpoints and WordPress-ID map | Shipped with [#468](https://github.com/sillcms/sill/issues/468) |
 | Posts, pages, authors, categories and tags | Shipped with [#469](https://github.com/sillcms/sill/issues/469) |
-| Media fetching and attachment relationships | Not merged; check [#470](https://github.com/sillcms/sill/issues/470) |
+| Media fetching and attachment relationships | Shipped with [#470](https://github.com/sillcms/sill/issues/470) |
 | Navigation menus | Not merged; check [#471](https://github.com/sillcms/sill/issues/471) |
 | Permalink preservation and 301 redirects | Not merged; check [#472](https://github.com/sillcms/sill/issues/472) |
 
@@ -138,7 +138,7 @@ For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` a
 
 `WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
 
-Then start the content import from the finished scan. It imports authors, categories, tags, posts and pages, and answers `202` with a new import run:
+Then start the content import from the finished scan. It imports authors, categories, tags, media attachments, posts and pages, and answers `202` with a new import run:
 
 ```sh
 curl -sS -X POST \
@@ -146,7 +146,13 @@ curl -sS -X POST \
   "$CMS_API/api/v1/admin/imports/wordpress/runs/$RUN_ID/import"
 ```
 
-Save that run's `data.id` as `IMPORT_RUN_ID`; starting the import again for the same scan returns the same run. Poll `GET /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID` until `data.status` is `succeeded` or `failed`. After a failure, `POST /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID/retry` resumes from the checkpoint without duplicating imported objects.
+Save that run's `data.id` as `IMPORT_RUN_ID`; starting the import again for the same scan returns the same run. Poll `GET /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID` until `data.status` is `succeeded` or `failed`. After a failure, `POST /api/v1/admin/imports/wordpress/runs/$IMPORT_RUN_ID/retry` resumes from the checkpoint without duplicating imported objects or downloading completed attachments again.
+
+Attachments are fetched only from public HTTP and HTTPS addresses, and every redirect target is checked by the same rule. Each imported file becomes Sill media: a post's featured image becomes its cover, and an image in an entry body gets a local `/media/` URL when it is an image whose dimensions are known. Links to other files, such as PDFs, keep their WordPress address.
+
+An attachment that cannot be fetched (unavailable, oversized, unsupported or not on a public address), or whose alt text or caption is too long, does not stop the import. When the run succeeds, `data.import_report.media_errors` lists each one by `source_id` and `reason`; a `failed` run shows them only after a retry completes. An image that could not be imported stays in its entry as an HTML block that still points at the WordPress host, so it breaks once the old site is gone.
+
+The importer cannot attach a failed file to entries it has already imported: `/retry` answers `409` once a run has succeeded, and a later import of the same export fetches the failed attachments again but skips the entries that already exist. For each listed attachment, upload the file in the media library and replace the image in each entry that uses it. Compare `media_errors` with the scan report before treating media migration as complete.
 
 WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site. For the other slices, use the command or endpoint their documentation names. Compare any per-item errors with the scan report before treating the import as complete.
 

@@ -7463,7 +7463,7 @@
       "post": {
         "operationId": "startWordPressImport",
         "summary": "Import the content of a scanned WordPress export",
-        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, posts and pages; Gutenberg block markup is converted to Sill content, while unsupported objects stay skipped for their own later migrations. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
+        "description": "Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).",
         "tags": [
           "imports"
         ],
@@ -12781,6 +12781,9 @@
               "account_follow_up",
               "terms_created",
               "terms_skipped",
+              "media_created",
+              "media_skipped",
+              "media_errors",
               "entries_created",
               "entries_skipped",
               "objects_skipped"
@@ -12827,6 +12830,34 @@
                 "type": "integer",
                 "description": "Terms whose WordPress-ID map row already had a Sill target"
               },
+              "media_created": {
+                "type": "integer",
+                "description": "Attachment files copied into the media library"
+              },
+              "media_skipped": {
+                "type": "integer",
+                "description": "Attachments whose WordPress-ID map row already had a Sill media target; they are never downloaded or duplicated"
+              },
+              "media_errors": {
+                "type": "array",
+                "description": "Attachments the import could not copy, with a safe reason that does not include the remote URL or lower-level network detail",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "source_id",
+                    "reason"
+                  ],
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "description": "The attachment's WordPress post ID"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
               "entries_created": {
                 "type": "integer"
               },
@@ -12836,7 +12867,7 @@
               },
               "objects_skipped": {
                 "type": "integer",
-                "description": "WXR items outside this migration's posts and pages scope, such as media, menus, revisions and custom post types"
+                "description": "WXR items outside this migration's posts, pages and media scope, such as menus, revisions and custom post types"
               }
             }
           },

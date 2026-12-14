@@ -39,9 +39,10 @@ type Media struct {
 
 // Options adjusts a conversion.
 type Options struct {
-	// ResolveImage maps a WordPress image to Sill media. When it is nil or
-	// returns false, the image block keeps the WordPress URL and the
-	// dimensions from the markup, and the caller rewrites it later.
+	// ResolveImage maps a WordPress image to Sill media. When it is nil, the
+	// image block keeps the WordPress URL and the dimensions from the markup.
+	// When it returns false, the image has no valid local representation and
+	// its containing block is kept as HTML for review.
 	ResolveImage func(ImageRef) (Media, bool)
 }
 
@@ -115,13 +116,14 @@ func counts(m map[string]int) []Count {
 }
 
 type converter struct {
-	opts       Options
-	body       []ptBlock
-	keys       int
-	fallbacks  map[string]int
-	unwrapped  map[string]int
-	shortcodes map[string]int
-	images     []ImageRef
+	opts             Options
+	body             []ptBlock
+	keys             int
+	fallbacks        map[string]int
+	unwrapped        map[string]int
+	shortcodes       map[string]int
+	images           []ImageRef
+	unresolvedImages int
 }
 
 func (c *converter) key() string {
@@ -155,9 +157,10 @@ func (c *converter) own(b *rawBlock, linkTo string, convert func() ([]ptBlock, b
 
 func (c *converter) convertMarkup(b *rawBlock, markup string, linkTo string, convert func() ([]ptBlock, bool)) ([]ptBlock, bool) {
 	images := len(c.images)
+	unresolved := c.unresolvedImages
 	out, ok := convert()
 	if ok {
-		ok = accounted(parseFragment(markup), out, c.images[images:], linkTo)
+		ok = c.unresolvedImages == unresolved && accounted(parseFragment(markup), out, c.images[images:], linkTo)
 	}
 	if !ok {
 		c.images = c.images[:images]
@@ -402,9 +405,10 @@ var blankLines = regexp.MustCompile(`\n[ \t\r\f]*\n\s*`)
 // block: the output must account for all of it.
 func (c *converter) convertChunk(nodes []*html.Node) ([]ptBlock, bool) {
 	images := len(c.images)
+	unresolved := c.unresolvedImages
 	out, ok := c.convertNodes(nodes)
 	if ok {
-		ok = accounted(nodes, out, c.images[images:], "")
+		ok = c.unresolvedImages == unresolved && accounted(nodes, out, c.images[images:], "")
 	}
 	if !ok {
 		c.images = c.images[:images]
@@ -744,7 +748,12 @@ func (c *converter) imageBlock(ref ImageRef, caption string) ptBlock {
 	src, width, height := ref.URL, ref.Width, ref.Height
 	if c.opts.ResolveImage != nil {
 		if m, ok := c.opts.ResolveImage(ref); ok {
-			src, width, height = m.Src, m.Width, m.Height
+			src = m.Src
+			if m.Width > 0 && m.Height > 0 {
+				width, height = m.Width, m.Height
+			}
+		} else {
+			c.unresolvedImages++
 		}
 	}
 	blk := ptBlock{"_type": "image", "_key": c.key(), "src": src, "alt": ref.Alt}
