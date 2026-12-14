@@ -176,7 +176,8 @@ func main() {
 	river.AddWorker(workers, importer.NewWorker(pool, exportDriver))
 	termStore := terms.NewStore(pool, notifier)
 	menuStore := menus.NewStore(pool, notifier)
-	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, int64(cfg.MediaMaxMB)<<20))
+	redirectStore := redirects.NewStore(pool, notifier)
+	river.AddWorker(workers, importer.NewExecuteWorker(pool, exportDriver, auth.NewStore(pool), contentStore, termStore, menuStore, mediaStore, redirectStore, int64(cfg.MediaMaxMB)<<20))
 	settingsStore = sitesettings.NewStore(pool, notifier)
 	settingsStore.DefaultRenderMode = cfg.SiteRenderMode
 	settingsStore.StaticBuilds = slices.Contains(cfg.Publishers, "static")
@@ -212,7 +213,6 @@ func main() {
 		fatal("river start", err)
 	}
 
-	redirectStore := redirects.NewStore(pool, notifier)
 	redirectCache, err := sitecache.NewRedirectCache(ctx, redirectStore)
 	if err != nil {
 		fatal("redirect cache", err)

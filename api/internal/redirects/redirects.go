@@ -268,6 +268,66 @@ func (s *Store) Create(ctx context.Context, in Input, createdBy *uuid.UUID) (Sav
 	})
 }
 
+// CreateExactTx creates an exact redirect inside the caller's transaction.
+// It returns written=false when the same rule already exists and ErrConflict
+// when the source is taken by a different rule. Validation is Create's plus
+// a refusal of pattern sources, loop checking is the same as Create, and a
+// real write queues the deploy notification in the same transaction.
+func (s *Store) CreateExactTx(ctx context.Context, tx pgx.Tx, in Input) (Redirect, bool, error) {
+	if err := in.validate(); err != nil {
+		return Redirect{}, false, err
+	}
+	if !ValidExactSitePath(in.SourcePath) {
+		return Redirect{}, false, ValidationError{Msg: "source_path must be an exact site path", Field: "source_path"}
+	}
+	list, err := lockedRules(ctx, tx)
+	if err != nil {
+		return Redirect{}, false, err
+	}
+	existing, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.source_path = $1`, in.SourcePath))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Redirect{}, false, err
+	}
+	if err == nil {
+		if existing.Target == in.Target && existing.Status == in.Status {
+			return existing, false, nil
+		}
+		return Redirect{}, false, ErrConflict
+	}
+	if patternCovers(list, in.SourcePath) {
+		return Redirect{}, false, ValidationError{Msg: "a redirect pattern already matches this source path", Field: "source_path"}
+	}
+	if err := checkLoop(list, uuid.Nil, in); err != nil {
+		return Redirect{}, false, err
+	}
+	id, err := db.NewID()
+	if err != nil {
+		return Redirect{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO redirects (id, source_path, target, status)
+		VALUES ($1, $2, $3, $4)`, id, in.SourcePath, in.Target, in.Status); err != nil {
+		return Redirect{}, false, mapErr(err)
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"redirects"}); err != nil {
+		return Redirect{}, false, fmt.Errorf("queue publish: %w", err)
+	}
+	created, err := scan(tx.QueryRow(ctx, selectRedirects+` WHERE r.id = $1`, id))
+	return created, true, err
+}
+
+func patternCovers(list []Redirect, path string) bool {
+	for _, r := range list {
+		p, ok := parseSource(r.SourcePath)
+		if !ok || !p.isPattern() {
+			continue
+		}
+		if _, matches := p.match(path); matches {
+			return true
+		}
+	}
+	return false
+}
+
 // Update replaces a redirect's rule and clears its entry origin. It returns
 // the errors Create does, and ErrNotFound for an unknown id.
 func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input) (Saved, error) {
@@ -527,6 +587,21 @@ func localTargetPath(target string) (string, bool) {
 		target = target[:i]
 	}
 	return target, true
+}
+
+// ValidSitePath reports whether path is a site path a redirect can match.
+func ValidSitePath(path string) bool {
+	return validSitePath(path)
+}
+
+// ValidExactSitePath reports whether path is a site path that matches exactly
+// one address, rather than a redirect pattern.
+func ValidExactSitePath(path string) bool {
+	if !validSitePath(path) || strings.HasSuffix(path, "!") {
+		return false
+	}
+	p, ok := parseSource(path)
+	return ok && !p.isPattern()
 }
 
 // ValidTarget reports whether target is a site path or an absolute http(s) URL.

@@ -186,8 +186,6 @@ type scanState struct {
 	UnsupportedContent   int               `json:"unsupported_content"`
 	Unsupported          []UnsupportedItem `json:"unsupported"`
 	PageBuilders         map[string]int    `json:"page_builders"`
-	PermalinksKept       int               `json:"permalinks_kept"`
-	PermalinksRedirect   int               `json:"permalinks_redirect"`
 }
 
 func (s *scanState) authors() map[string]bool {
@@ -250,10 +248,6 @@ func (s *scanState) report() Report {
 		UnsupportedContent:   s.UnsupportedContent,
 		Unsupported:          slices.Clone(s.Unsupported),
 		PageBuilders:         slices.Sorted(maps.Keys(s.PageBuilders)),
-		Permalinks: PermalinkReport{
-			Kept:         s.PermalinksKept,
-			NeedRedirect: s.PermalinksRedirect,
-		},
 	}
 	// Empty scan results still answer objects and arrays, never null.
 	if report.UnsupportedPostTypes == nil {
@@ -753,13 +747,6 @@ func (s *scanState) processItem(item wxrItem) []ObjectIdentity {
 			}
 		}
 	}
-	if (typ == "post" || typ == "page") && status == "publish" {
-		if permalinkKept(item.fields["link"], typ, item.fields["post_name"]) {
-			s.PermalinksKept++
-		} else {
-			s.PermalinksRedirect++
-		}
-	}
 	var objects []ObjectIdentity
 	if postID != "" {
 		objects = append(objects, ObjectIdentity{
@@ -779,31 +766,6 @@ func (s *scanState) processItem(item wxrItem) []ObjectIdentity {
 }
 
 var sillSlug = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
-
-// permalinkKept reports whether a published object's WordPress permalink path
-// is exactly the path Sill will serve it at: posts under /blog/<slug>/ and
-// pages at /<slug>/ in the default language, with the home page at the root.
-// Anything else — date-based permalinks, plain ?p= links, slugs Sill cannot
-// use unchanged — needs a redirect.
-func permalinkKept(sourceLink, postType, slug string) bool {
-	if !sillSlug.MatchString(slug) {
-		return false
-	}
-	u, err := url.Parse(sourceLink)
-	if err != nil || u.Path == "" {
-		return false
-	}
-	var target string
-	switch {
-	case postType == "post":
-		target = "/blog/" + slug + "/"
-	case postType == "page" && slug == "home":
-		target = "/"
-	default:
-		target = "/" + slug + "/"
-	}
-	return u.Path == target
-}
 
 // detectBuilders reports the page builders an object's metadata or body
 // proves. Elementor keeps its layout in postmeta keys, Divi in postmeta keys
