@@ -1,9 +1,9 @@
 // Browser and HTTP commands for `vs drive`, run by Node (Bun's WebSocket cannot hold a CDP connection).
 // Each call attaches to the stack's long-lived Chromium, acts on its one page and detaches, so the page and
 // its session cookie carry over to the next call. Every call appends a redacted line to <evidence>/steps.log.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
+import { evidenceFile, privateDir, redactArgs, redactValue, writePrivate } from "./evidence.ts";
 import { totpCode } from "./totp.ts";
 
 const password = "verify-sill-password";
@@ -86,17 +86,6 @@ const usage =
   "[--value <text>|--option <label>|--text <text>|--absent] [--nth <n>]; expect --text <text> [--absent]; upload --label <name> --file <path>; " +
   "press --key <key>; snapshot|shot --path <file> [--mobile] [--dark]; api <method> <path> [--as <role>] [--body <json>]; http GET|HEAD <path>; " +
   "totp; passkey-register --name <name>; save-session --as <role>";
-
-// A mode passed to mkdirSync or writeFileSync applies only to a new path, so set it again for one that exists.
-function privateDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-}
-
-function writePrivate(file: string, data: string): void {
-  writePrivate(file, data);
-  chmodSync(file, 0o600);
-}
 
 async function drive(run: Run, stackDir: string, args: string[]): Promise<Record<string, unknown>> {
   const [command, ...rest] = args;
