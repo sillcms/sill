@@ -15,6 +15,12 @@ import '../../../account.css';
 
 export const Route = createFileRoute('/_app/account/sessions')({ component: SessionsPage });
 
+// Device labels are "<browser> on <system>"; anything else is a named client
+// (curl, Bun, …) or an unrecognized agent, where the raw string helps more.
+function browserLine(device: string) {
+  return device.includes(' on ');
+}
+
 function SessionsPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const queryClient = useQueryClient();
@@ -51,7 +57,7 @@ function SessionsPage() {
                   {/phone|mobile|iphone|android/i.test(session.device) ? <Smartphone size={18} aria-hidden /> : <Monitor size={18} aria-hidden />}
                   <div>
                     <strong title={session.user_agent || undefined}>{session.device}</strong>
-                    <small>{/unknown/i.test(session.device) && session.user_agent ? session.user_agent : 'Browser session'}</small>
+                    <small>{browserLine(session.device) ? 'Browser session' : session.user_agent || 'Not a browser'}</small>
                   </div>
                 </div>
                 <span className="security-meta">{session.ip_address || 'Not recorded'}</span>

@@ -380,6 +380,33 @@ func scanSessionUser(row pgx.Row) (Session, User, time.Time, error) {
 // forward at most once per minute. When the token is old enough and rotation is
 // configured, ResolveSession rotates it and sets Session.RefreshedToken.
 func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *Session, error) {
+	return s.resolveSession(ctx, plaintext, true)
+}
+
+// ResolveSessionPassive validates a session cookie and rotates its token when
+// due without advancing last_seen_at, so background streams do not keep an idle
+// session alive past the idle timeout.
+func (s *Store) ResolveSessionPassive(ctx context.Context, plaintext string) (*User, *Session, error) {
+	return s.resolveSession(ctx, plaintext, false)
+}
+
+// ActiveSessionUser returns the current user for an open session without
+// advancing last_seen_at or rotating tokens, or ErrInvalidToken once the
+// session has expired, gone idle or been revoked.
+func (s *Store) ActiveSessionUser(ctx context.Context, sessionID uuid.UUID) (*User, error) {
+	_, u, _, err := scanSessionUser(s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
+		WHERE s.id = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, sessionID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Store) resolveSession(ctx context.Context, plaintext string, touch bool) (*User, *Session, error) {
 	if !validHex64(plaintext) {
 		return nil, nil, ErrInvalidToken
 	}
@@ -388,14 +415,16 @@ func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *S
 		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN session_policy p
 		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+activeSessionWhere, hash[:]))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return s.resolveGraceToken(ctx, plaintext, hash)
+		return s.resolveGraceToken(ctx, plaintext, hash, touch)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
-		WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
-		return nil, nil, err
+	if touch {
+		if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
+			WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
+			return nil, nil, err
+		}
 	}
 	if s.sessionSealer != nil && time.Since(tokenCreatedAt) >= SessionRotationInterval {
 		rotated, err := s.rotateSession(ctx, &sess)
@@ -409,7 +438,7 @@ func (s *Store) ResolveSession(ctx context.Context, plaintext string) (*User, *S
 	return &u, &sess, nil
 }
 
-func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash [32]byte) (*User, *Session, error) {
+func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash [32]byte, touch bool) (*User, *Session, error) {
 	var sealed string
 	row := s.pool.QueryRow(ctx, `SELECT `+sessionUserCols+`, g.successor
 		FROM session_token_grace g
@@ -442,9 +471,11 @@ func (s *Store) resolveGraceToken(ctx context.Context, plaintext string, oldHash
 		return nil, nil, ErrInvalidToken
 	}
 	sess.RefreshedToken = next
-	if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
-		WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
-		return nil, nil, err
+	if touch {
+		if _, err := s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now()
+			WHERE id = $1 AND last_seen_at < now() - interval '1 minute'`, sess.ID); err != nil {
+			return nil, nil, err
+		}
 	}
 	return &u, &sess, nil
 }
@@ -559,6 +590,26 @@ func DeviceLabel(userAgent string) string {
 	if ua == "" {
 		return "Unknown device"
 	}
+	// Command-line and API clients are not browsers; name them directly so a
+	// sessions list does not claim they are one.
+	switch {
+	case strings.Contains(ua, "curl/"):
+		return "curl"
+	case strings.Contains(ua, "wget/"):
+		return "Wget"
+	case strings.HasPrefix(ua, "bun/"):
+		return "Bun"
+	case strings.Contains(ua, "undici") || strings.HasPrefix(ua, "node"):
+		return "Node.js"
+	case strings.Contains(ua, "python-requests"):
+		return "Python requests"
+	case strings.Contains(ua, "go-http-client"):
+		return "Go HTTP client"
+	case strings.Contains(ua, "postmanruntime"):
+		return "Postman"
+	case strings.Contains(ua, "insomnia"):
+		return "Insomnia"
+	}
 	browser := "Browser"
 	switch {
 	case strings.Contains(ua, "edg/"):
@@ -572,12 +623,12 @@ func DeviceLabel(userAgent string) string {
 	}
 	system := "unknown system"
 	switch {
+	case strings.Contains(ua, "iphone") || strings.Contains(ua, "ipad"):
+		system = "iOS"
 	case strings.Contains(ua, "windows"):
 		system = "Windows"
 	case strings.Contains(ua, "mac os x") || strings.Contains(ua, "macintosh"):
 		system = "macOS"
-	case strings.Contains(ua, "iphone") || strings.Contains(ua, "ipad"):
-		system = "iOS"
 	case strings.Contains(ua, "android"):
 		system = "Android"
 	case strings.Contains(ua, "linux"):
