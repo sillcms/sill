@@ -162,8 +162,8 @@ Every merge, whatever the tier, needs:
 
    Anything else under these exceptions needs a new review of the whole pull request, including a
    rebase, a merge made the other way round, with `main` as its first parent, and a merge of `main`
-   that resolved a conflict. The tier is still taken at the new head, and a higher tier there means
-   a full review.
+   that resolved a conflict. The tier is still taken at the new head, and a tier there higher
+   than at the reviewed commit means a full review.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug and
    the answer accepted by the reviewer or check that raised it, in its next review. A finding
    counts as blocking unless the reviewer marked it minor (`suggestion` in
@@ -172,12 +172,13 @@ Every merge, whatever the tier, needs:
    merges.
 
 A sensitive pull request also needs a security check that names the head commit (or an earlier one
-under rule 4's clean-merge exception; the fix-only exception does not apply to it) and is posted on the pull request by a member of the `sillcms`
-organization (`gh api orgs/sillcms/members/<login>` succeeds): the "Security check:" block from the
-`security-lead` subagent, or a review under rule 3 that says it checked security. Rule 5 covers the
-check's blocking findings. The `security-lead` check adds to the review in rule 3 and never replaces
-it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
-or trim a block; the policy doesn't guard against that.
+under rule 4's clean-merge exception; the fix-only exception does not apply to it) and is posted on
+the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
+succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
+that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
+check adds to the review in rule 3 and never replaces it, whoever built the code. As with owner
+decisions, a member's account that an agent uses can post or trim a block; the policy doesn't guard
+against that.
 
 A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
 review and two fix rounds that still leave blocking findings (three reviews in all), the `cto`
