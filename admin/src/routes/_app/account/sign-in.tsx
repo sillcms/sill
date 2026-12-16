@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery, type UseQueryResult } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Fingerprint, KeyRound, LockKeyhole, QrCode } from 'lucide-react';
+import { Blocks, Fingerprint, KeyRound, LockKeyhole, QrCode } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -11,12 +11,15 @@ import {
   deletePasskey,
   disableTwoFactor,
   finishPasskeyRegistration,
+  oauthGrantsQuery,
   passkeysQuery,
   regenerateRecoveryCodes,
+  revokeOAuthGrant,
   renamePasskey,
   securityKeys,
   twoFactorQuery,
   verifyTwoFactor,
+  type OAuthClientGrant,
   type Passkey,
   type TwoFactorEnrollment,
   type TwoFactorStatus,
@@ -76,6 +79,7 @@ function SignInPage() {
         </div>
       </Card>
       <PasskeysCard passkeys={passkeys} />
+      <ConnectedAppsCard />
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </AccountSecurityPage>
   );
@@ -243,6 +247,55 @@ function PasskeysCard({ passkeys }: { passkeys: UseQueryResult<Passkey[]> }) {
       )}
       <RenamePasskeyDialog passkey={renaming} pending={rename.isPending} onClose={() => setRenaming(undefined)} onSubmit={(name) => renaming && rename.mutate({ id: renaming.id, name })} />
       <PasswordPrompt open={deleting !== undefined} title={`Remove ${deleting?.name ?? 'passkey'}?`} description="Confirm your current password. You can add the passkey again later." pending={remove.isPending} onClose={() => setDeleting(undefined)} onSubmit={(password) => deleting && remove.mutate({ id: deleting.id, password })} />
+    </Card>
+  );
+}
+
+function ConnectedAppsCard() {
+  const queryClient = useQueryClient();
+  const grants = useQuery(oauthGrantsQuery);
+  const [revoking, setRevoking] = useState<OAuthClientGrant | undefined>();
+  const revoke = useMutation({
+    mutationFn: (grant: OAuthClientGrant) => revokeOAuthGrant(grant.client_id),
+    onSuccess: (_, grant) => {
+      showToast(`Disconnected ${grant.name}.`);
+      return queryClient.invalidateQueries({ queryKey: securityKeys.oauthGrants });
+    },
+    onSettled: () => setRevoking(undefined),
+  });
+  return (
+    <Card title="Connected apps" description="Apps you signed in to with this account.">
+      {grants.isError && !grants.data ? (
+        <LoadError what="connected apps" onRetry={() => void grants.refetch()} />
+      ) : grants.isPending ? (
+        <span className="pg-skel" />
+      ) : grants.data.length === 0 ? (
+        <p className="pg-empty">No apps connected.</p>
+      ) : (
+        <div className="security-list account-security-list">
+          {grants.data.map((grant) => (
+            <div key={grant.client_id} className="security-row credential-row">
+              <div className="security-device"><Blocks size={18} aria-hidden /><div>
+                <strong>{grant.name}</strong>
+                <small>{grant.scopes.length ? `Can ${grant.scopes.join(', ')}` : 'Full access as you'}</small>
+              </div></div>
+              <div className="security-actions"><Button size="sm" disabled={revoke.isPending} onClick={() => setRevoking(grant)}>Disconnect…</Button></div>
+            </div>
+          ))}
+        </div>
+      )}
+      <Dialog
+        open={revoking !== undefined}
+        onOpenChange={(open) => !open && setRevoking(undefined)}
+        size="sm"
+        role="alertdialog"
+        title={`Disconnect ${revoking?.name ?? 'this app'}?`}
+        description="Its access stops at once. Connect it again by signing in there."
+        footer={<>
+          <Button onClick={() => setRevoking(undefined)}>Keep it connected</Button>
+          <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking)}>Disconnect</Button>
+        </>}
+      />
     </Card>
   );
 }

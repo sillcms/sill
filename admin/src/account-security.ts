@@ -1,12 +1,14 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, ApiError } from './api';
 
 export type AdminSession = components['schemas']['AdminSession'];
 export type LoginHistoryEntry = components['schemas']['LoginHistoryEntry'];
 export type Passkey = components['schemas']['Passkey'];
 export type TwoFactorStatus = components['schemas']['TwoFactorStatus'];
 export type TwoFactorEnrollment = components['schemas']['TwoFactorEnrollment'];
+export type EmailChange = components['schemas']['EmailChange'];
+export type OAuthClientGrant = { client_id: string; name: string; scopes: string[] };
 export type PasskeyCreationOptions = {
   publicKey: {
     challenge: string;
@@ -37,6 +39,8 @@ export const securityKeys = {
   loginHistory: (offset: number) => ['security', 'login-history', offset] as const,
   passkeys: ['security', 'passkeys'] as const,
   twoFactor: ['security', 'two-factor'] as const,
+  emailChange: ['security', 'email-change'] as const,
+  oauthGrants: ['security', 'oauth-grants'] as const,
 };
 
 export const adminSessionsQuery = queryOptions({
@@ -60,6 +64,49 @@ export const twoFactorQuery = queryOptions({
   queryKey: securityKeys.twoFactor,
   queryFn: async ({ signal }) => (await api<{ data: TwoFactorStatus }>('/security/two-factor', { signal })).data,
 });
+
+export const emailChangeQuery = queryOptions({
+  queryKey: securityKeys.emailChange,
+  queryFn: async ({ signal }) => {
+    try {
+      return (await api<{ data: EmailChange | null }>('/session/email-change', { signal })).data;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
+});
+
+export const oauthGrantsQuery = queryOptions({
+  queryKey: securityKeys.oauthGrants,
+  queryFn: async ({ signal }) => (await api<{ data: OAuthClientGrant[] }>('/oauth/grants', { signal })).data,
+});
+
+export function requestEmailChange(new_email: string, current_password: string) {
+  return api<{ data: EmailChange }>('/session/email-change', {
+    method: 'POST',
+    body: JSON.stringify({ new_email, current_password }),
+  }).then((r) => r.data);
+}
+
+export function resendEmailChange() {
+  return api<{ data: EmailChange }>('/session/email-change/resend', { method: 'POST' }).then((r) => r.data);
+}
+
+export function cancelEmailChange() {
+  return api<void>('/session/email-change', { method: 'DELETE' });
+}
+
+export function revokeOAuthGrant(clientID: string) {
+  return api<void>(`/oauth/grants/${clientID}`, { method: 'DELETE' });
+}
+
+export function deleteAccount(current_password: string) {
+  return api<void>('/session/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ current_password }),
+  });
+}
 
 export function changePassword(current_password: string, new_password: string) {
   return api<void>('/session/password', {
