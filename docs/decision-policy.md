@@ -136,8 +136,8 @@ Every merge, whatever the tier, needs:
 2. A head branch in this repository. A pull request from a fork goes to the owner.
 3. A review posted on the pull request by a member of the `sillcms` organization, from a model
    family other than the builder's. Process text (skills, agents, `AGENTS.md`, `CONTRIBUTING.md`,
-   this file) is the exception: Opus builds it and Fable reviews it. A pull request that mixes
-   process text with code gets both reviews: Fable on the text, another family on the code.
+   this file) follows the same rule: Opus builds it and GPT-6.2 Astra reviews it; Fable reviews it
+   only when the owner asks.
 4. The tier and the review are for the commit that merges. The merger records the head commit
    (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
    (a short SHA is enough), then merges with
@@ -247,6 +247,8 @@ only, and an owner line outranks it.
   follow-up issue, and after two fix rounds the `cto` subagent decides instead of a third round,
   because re-reviewing whole pull requests round after round was a large share of the build
   effort: from 2026-12-12 to 2026-12-15, 30 of 66 pull requests had four or more review comments.
+  Process text is reviewed by GPT-6.2 Astra instead of Fable, which also makes it a review from
+  another model family.
 - 2026-12-11, #336: the merge queue, not an up-to-date branch, tests a pull request on the latest
   `main`, because merging `main` into each branch and waiting for CI before every merge
   cost about ten minutes a merge and kept merges one at a time.
