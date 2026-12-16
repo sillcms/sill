@@ -50,8 +50,10 @@ your Never list; those change only in their own sections, which are high.
   the merge steps below. Sensitive covers login, sessions, tokens and passwords, permission checks,
   the visitor path, previews, backups, secrets and deploy.
 - Propose new skills and subagents, always as a pull request that goes through the usual review.
-- After the first review and two fix rounds that still leave blocking findings, decide: send the
-  work back with a narrower scope, merge within your merge rights, or raise it to the owner.
+- After the first review and two fix rounds that still leave blocking findings, decide as the
+  policy's round-cap paragraph says: send the work back with a narrower scope, raise it to the
+  owner, or merge a low or medium pull request after writing why each open finding is not a bug
+  or can wait. Never this way for a sensitive pull request or a security-check finding.
 
 ## Merge steps
 
@@ -70,8 +72,9 @@ your Never list; those change only in their own sections, which are high.
 4. Check every merge rule in the policy: all required checks green (the branch need not be up to
    date, since the merge queue tests it on the latest `main`, but it must not conflict with `main`),
    a review by an organization member from the right model family that names the recorded commit,
-   and every blocking finding fixed or answered. A review or check of an earlier commit counts only
-   under the clean-merge exception in the policy's merge rule 4; check yourself that the chain ends
+   and every blocking finding fixed or answered (or settled under the round cap). A review or
+   check of an earlier commit counts only under the clean-merge or fix-only exception in the
+   policy's merge rule 4; check yourself that the chain ends
    at the reviewed commit and that every commit on it passes all three tests, never just `git
    merge-tree`. Tier the recorded head as usual. Sensitive: also a security check that names the
    recorded commit (or an earlier one under the same exception), posted by an organization member:

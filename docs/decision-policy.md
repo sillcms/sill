@@ -153,30 +153,40 @@ Every merge, whatever the tier, needs:
    - it resolved nothing: `git merge-tree --write-tree <first parent> <second parent>` exits 0 and
      prints the same tree as `git rev-parse <c>^{tree}`.
 
-   Anything else needs a new review, including a merge made the other way round, with `main` as
-   its first parent. The tier is still taken at the new head.
-
    A second exception: after a review with blocking findings, a re-review may cover only the fix,
-   the range `<reviewed>..<head>`. It counts for the head when the reviewed commit is an ancestor of
-   the head (`git merge-base --is-ancestor <reviewed> <head>`), the review names both commits,
-   says for each earlier blocking finding whether it is resolved, and comes from a model family
-   other than whoever wrote the fix. After a rebase, or when the tier at the new head is higher,
-   the whole pull request is reviewed again.
+   the range from the commit the last counting review names (`<reviewed>`) to the head. It counts
+   for the head when `git merge-base --is-ancestor <reviewed> <head>` succeeds, the review names
+   both commits, says for each earlier blocking finding whether it is resolved, and comes from the
+   reviewer rule 3 would require if whoever wrote the fix were the builder. A merge of `main`
+   inside the range must pass the clean-merge tests above; the re-review covers the other commits.
+
+   Anything else under these exceptions needs a new review of the whole pull request, including a
+   rebase, a merge made the other way round, with `main` as its first parent, and a merge of `main`
+   that resolved a conflict. The tier is still taken at the new head, and a higher tier there means
+   a full review.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug and
-   the answer accepted by the next review. A finding the reviewer marks minor never needs another
-   round: it goes into one follow-up issue per pull request, linked on the pull request.
+   the answer accepted by the reviewer or check that raised it, in its next review. A finding
+   counts as blocking unless the reviewer marked it minor (`suggestion` in
+   `skills/reviewing-changes`). A minor finding never needs another round: it is fixed in the pull
+   request or goes into one follow-up issue per pull request, linked on the pull request before it
+   merges.
 
 A sensitive pull request also needs a security check that names the head commit (or an earlier one
-under rule 4's clean-merge exception) and is posted on the pull request by a member of the `sillcms`
+under rule 4's clean-merge exception; the fix-only exception does not apply to it) and is posted on the pull request by a member of the `sillcms`
 organization (`gh api orgs/sillcms/members/<login>` succeeds): the "Security check:" block from the
 `security-lead` subagent, or a review under rule 3 that says it checked security. Rule 5 covers the
 check's blocking findings. The `security-lead` check adds to the review in rule 3 and never replaces
 it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
 or trim a block; the policy doesn't guard against that.
 
-After the first review and two fix rounds that still leave blocking findings, the `cto` subagent
-decides: it sends the work back with a narrower scope, merges within its own merge rights, or
-raises it to the owner as a decision. A review with no verdict is not a round.
+A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
+review and two fix rounds that still leave blocking findings (three reviews in all), the `cto`
+subagent decides. It sends the work back with a narrower scope, which does not start the count
+again; raises it to the owner as a decision; or, for a low or medium pull request, merges after
+writing on the pull request why each open finding is not a bug or can wait, with a follow-up issue
+for each one that can wait. This is the one case where rule 5 is met without the reviewer's
+agreement. An open blocking finding on a sensitive pull request, or from the security check, is
+never merged this way. A review with no verdict, or one that could not finish, is not a round.
 
 `main` has a merge queue, so `gh pr merge` may only queue the pull request. It is merged when
 `gh pr view <N> --json state` says `MERGED`.
