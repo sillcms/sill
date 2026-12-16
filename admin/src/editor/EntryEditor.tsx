@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   PanelRight,
   Save,
+  Share2,
   Search,
   Trash2,
   Undo2,
@@ -50,6 +51,7 @@ import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
+import { SharePreviewDialog } from './ShareLink';
 import { type PanelTab, SidePanel } from './SidePanel';
 import {
   afterWrite,
@@ -109,6 +111,7 @@ export function EntryEditor({
   const [tab, setTab] = useState<PanelTab>('seo');
   const bodyEditorRef = useRef<BodyEditorHandle>(null);
   const [sending, setSending] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [commentDraft, setCommentDraft] = useState<ThreadAnchor | null>(null);
   const [activeThread, setActiveThread] = useState<string | null>(null);
@@ -500,6 +503,9 @@ export function EntryEditor({
       <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
         Preview
       </MenuItem>
+      <MenuItem icon={<Share2 size={16} />} onClick={() => setSharing(true)} disabled={conflict}>
+        Share preview…
+      </MenuItem>
       <MenuSeparator />
       <MenuItem icon={<Search size={16} />} onClick={() => showPanel('seo')}>
         SEO
@@ -786,6 +792,7 @@ export function EntryEditor({
         onSend={sendForReview}
       />
       <RequestChangesDialog open={requesting} onOpenChange={setRequesting} onSend={sendChanges} />
+      <SharePreviewDialog entryId={entry.id} open={sharing} onOpenChange={setSharing} />
       <NewCommentDialog
         quote={commentDraft?.quote ?? null}
         onOpenChange={(open) => {

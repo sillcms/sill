@@ -1345,3 +1345,37 @@
     flex: 1.4;
   }
 }
+
+.ed-share-new {
+  display: grid;
+  gap: var(--sp-8);
+  padding-block-end: var(--sp-16);
+}
+.ed-share-url {
+  display: flex;
+  gap: var(--sp-8);
+}
+.ed-share-url .ui-inp {
+  flex: 1;
+  min-width: 0;
+}
+.ed-share-list {
+  display: grid;
+  gap: var(--sp-8);
+}
+.ed-share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  border-block-start: 1px solid var(--line2);
+  padding-block-start: var(--sp-12);
+}
+.ed-share-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ed-share-info small {
+  color: var(--mut);
+}
