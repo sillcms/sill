@@ -136,8 +136,10 @@ Every merge, whatever the tier, needs:
 2. A head branch in this repository. A pull request from a fork goes to the owner.
 3. A review posted on the pull request by a member of the `sillcms` organization, from a model
    family other than the builder's. Process text (skills, agents, `AGENTS.md`, `CONTRIBUTING.md`,
-   this file) follows the same rule: Opus builds it and GPT-6.2 Astra reviews it; Fable reviews it
-   only when the owner asks.
+   this file) follows the same rule: Opus builds it and GPT-6.2 Astra reviews it. A Fable review
+   the owner asks for adds to that review and never replaces it. A pull request that mixes process
+   text with code needs, for each part, a reviewer from a family other than that part's builder;
+   one review covers both parts when its reviewer qualifies for both.
 4. The tier and the review are for the commit that merges. The merger records the head commit
    (`gh pr view <N> --json headRefOid`) when tiering and checks that the review names that commit
    (a short SHA is enough), then merges with
@@ -154,7 +156,8 @@ Every merge, whatever the tier, needs:
      prints the same tree as `git rev-parse <c>^{tree}`.
 
    A second exception: after a review with blocking findings, a re-review may cover only the fix,
-   the range from the commit the last counting review names (`<reviewed>`) to the head. It counts
+   the range from the head commit the last counting review names (`<reviewed>`; for a fix-only
+   review, the end of its range) to the head. It counts
    for the head when `git merge-base --is-ancestor <reviewed> <head>` succeeds, the review names
    both commits, says for each earlier blocking finding whether it is resolved, and comes from the
    reviewer rule 3 would require if whoever wrote the fix were the builder. A merge of `main`
@@ -165,7 +168,8 @@ Every merge, whatever the tier, needs:
    that resolved a conflict. The tier is still taken at the new head, and a tier there higher
    than at the reviewed commit means a full review.
 5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug and
-   the answer accepted by the reviewer or check that raised it, in its next review. A finding
+   the answer accepted in the next counting review (for a security-check finding, the next
+   security check). A finding
    counts as blocking unless the reviewer marked it minor (`suggestion` in
    `skills/reviewing-changes`). A minor finding never needs another round: it is fixed in the pull
    request or goes into one follow-up issue per pull request, linked on the pull request before it
@@ -175,10 +179,10 @@ A sensitive pull request also needs a security check that names the head commit 
 under rule 4's clean-merge exception; the fix-only exception does not apply to it) and is posted on
 the pull request by a member of the `sillcms` organization (`gh api orgs/sillcms/members/<login>`
 succeeds): the "Security check:" block from the `security-lead` subagent, or a review under rule 3
-that says it checked security. Rule 5 covers the check's blocking findings. The `security-lead`
-check adds to the review in rule 3 and never replaces it, whoever built the code. As with owner
-decisions, a member's account that an agent uses can post or trim a block; the policy doesn't guard
-against that.
+that says its security check covered the whole pull request at the commit it names (a fix-only
+review never does). Rule 5 covers the check's blocking findings. The `security-lead` check adds to
+the review in rule 3 and never replaces it, whoever built the code. As with owner decisions, a
+member's account that an agent uses can post or trim a block; the policy doesn't guard against that.
 
 A fix round is a fix push, or a reply to the findings, followed by its re-review. After the first
 review and two fix rounds that still leave blocking findings (three reviews in all), the `cto`
