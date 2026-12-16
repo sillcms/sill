@@ -18,6 +18,10 @@
   color: var(--sub);
   text-decoration: none;
   font-size: var(--text-sm);
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    color var(--dur-pop) var(--ease-out),
+    border-color var(--dur-pop) var(--ease-out);
 }
 
 .ops-nav a:hover {

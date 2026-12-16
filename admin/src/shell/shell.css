@@ -91,6 +91,11 @@
   color: var(--ink2);
   font-size: var(--text-base);
   box-sizing: border-box;
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    color var(--dur-pop) var(--ease-out),
+    border-color var(--dur-pop) var(--ease-out),
+    box-shadow var(--dur-pop) var(--ease-out);
 }
 
 .shell-ni:hover {
@@ -140,10 +145,17 @@
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    transform var(--dur-pop) var(--ease-out);
 }
 
 .shell-me:hover {
   background: var(--muted);
+}
+
+.shell-me:active {
+  transform: scale(0.98);
 }
 
 .shell-me-t {
@@ -250,6 +262,9 @@
   padding: 0 var(--sp-6);
   border-radius: var(--r-sm);
   color: var(--sub);
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    color var(--dur-pop) var(--ease-out);
 }
 
 .shell-crumb a:hover {
@@ -282,6 +297,7 @@
   font-weight: 500;
   cursor: pointer;
   box-sizing: border-box;
+  transition: background-color var(--dur-pop) var(--ease-out);
 }
 
 .shell-site:hover {
@@ -420,6 +436,7 @@
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
+  transition: background-color var(--dur-pop) var(--ease-out);
   color: var(--ink);
   font: inherit;
   text-align: left;

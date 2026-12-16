@@ -98,6 +98,9 @@
   border-radius: var(--r-md);
   color: var(--sub);
   text-decoration: none;
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    color var(--dur-pop) var(--ease-out);
 }
 
 .security-nav a:hover {
@@ -151,6 +154,11 @@
   gap: var(--sp-10);
   align-items: center;
   min-width: 0;
+}
+
+.security-device > svg {
+  color: var(--mut);
+  flex: none;
 }
 
 .security-device strong,

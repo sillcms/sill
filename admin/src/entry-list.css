@@ -48,6 +48,10 @@
   border-style: solid;
   border-color: var(--line);
   border-radius: var(--r-md);
+  transition:
+    background-color var(--dur-pop) var(--ease-out),
+    border-color var(--dur-pop) var(--ease-out),
+    color var(--dur-pop) var(--ease-out);
 }
 
 .el-pills .ui-fpill-v {
@@ -134,6 +138,7 @@
 .el-tbl .ui-tbl td {
   height: 40px;
   padding-block: var(--sp-12);
+  transition: background-color var(--dur-pop) var(--ease-out);
 }
 
 .el-tbl .el-name {

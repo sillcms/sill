@@ -10,6 +10,14 @@
 
 .ui-dlg:has(.shell-command) {
   width: min(640px, calc(100vw - 32px));
+  /* Command palettes open on a keypress, hundreds of times a day: the dialog's
+     scale-in reads as lag, so it fades without moving. */
+  transition: opacity var(--dur-pop) var(--ease-out);
+}
+
+.ui-dlg:has(.shell-command)[data-starting-style],
+.ui-dlg:has(.shell-command)[data-ending-style] {
+  transform: none;
 }
 
 .ui-dlg:has(.shell-command) .ui-dlg-h,

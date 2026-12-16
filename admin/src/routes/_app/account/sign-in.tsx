@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery, type UseQueryResult } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Blocks, Fingerprint, KeyRound, LockKeyhole, QrCode } from 'lucide-react';
+import { Blocks, Fingerprint, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -47,6 +47,28 @@ const PasswordSchema = z.object({
 }).refine((v) => v.new_password === v.confirm_password, { path: ['confirm_password'], message: 'The new passwords do not match.' });
 type PasswordValues = z.infer<typeof PasswordSchema>;
 
+// The design's QR and key outlines are older lucide glyphs the installed
+// lucide-react no longer ships, so their paths are inlined here.
+function QrGlyph() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3" />
+    </svg>
+  );
+}
+
+function KeyGlyph() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="7.5" cy="15.5" r="4.5" />
+      <path d="m10.7 12.3 9.8-9.8M17 6l3 3M14 9l2 2" />
+    </svg>
+  );
+}
+
 function SignInPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const twoFactor = useQuery(twoFactorQuery);
@@ -59,18 +81,18 @@ function SignInPage() {
       <Card title="Password and two-step verification">
         <div className="security-list account-security-list">
           <div className="security-row credential-row">
-            <div className="security-device"><LockKeyhole size={18} aria-hidden /><div><strong>Password</strong><small>Used to sign in and confirm sensitive changes.</small></div></div>
+            <div className="security-device"><Lock size={20} aria-hidden /><div><strong>Password</strong><small>Used to sign in and confirm sensitive changes.</small></div></div>
             <div className="security-actions"><Button size="sm" onClick={() => setPasswordOpen(true)}>Change password</Button></div>
           </div>
           <div className="security-row credential-row">
-            <div className="security-device"><QrCode size={18} aria-hidden /><div>
+            <div className="security-device"><QrGlyph /><div>
               <strong>Authenticator app {twoFactor.data?.enabled && <Badge tone="ok">On</Badge>}</strong>
               <small>{twoFactor.isPending ? 'Checking status…' : twoFactorUnavailable ? 'Unavailable on this server' : twoFactor.data?.enabled ? `Enabled${twoFactor.data.required ? ' · required for your role' : ''}` : 'Not enabled'}</small>
             </div></div>
             <div className="security-actions"><TwoFactorControls status={twoFactor.data} loading={twoFactor.isPending} unavailable={twoFactorUnavailable || (twoFactor.isError && !twoFactor.data)} /></div>
           </div>
           <div className="security-row credential-row">
-            <div className="security-device"><KeyRound size={18} aria-hidden /><div>
+            <div className="security-device"><KeyGlyph /><div>
               <strong>Recovery codes</strong>
               <small>{twoFactor.data ? `${twoFactor.data.recovery_codes_remaining} left` : 'Shown after two-step verification is on'}</small>
             </div></div>

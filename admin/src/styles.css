@@ -648,6 +648,7 @@ textarea[aria-invalid='true'] {
   border: 0;
   border-inline-start: 3px solid transparent;
   border-radius: var(--r-sm);
+  transition: background-color var(--dur-pop) var(--ease-out);
   background: none;
   color: inherit;
   font-weight: 400;

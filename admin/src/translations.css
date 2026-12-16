@@ -192,6 +192,7 @@
   width: fit-content;
   color: var(--sub);
   text-decoration: none;
+  transition: color var(--dur-pop) var(--ease-out);
 }
 
 .tl-cell-link:hover {
@@ -246,6 +247,7 @@
   color: var(--sub);
   font-size: var(--text-sm);
   text-decoration: none;
+  transition: color var(--dur-pop) var(--ease-out);
 }
 
 .tl-back:hover,
