@@ -3,17 +3,30 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/content"
 	"gocms/api/internal/testdb"
 )
+
+type homeBearerTransport struct{ token string }
+
+func (t homeBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header = req.Header.Clone()
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return http.DefaultTransport.RoundTrip(clone)
+}
 
 func TestHomeCountsAssignmentsAndPublishWindow(t *testing.T) {
 	app, pool := testApp(t)
@@ -87,10 +100,10 @@ func TestHomeCountsAssignmentsAndPublishWindow(t *testing.T) {
 		}
 		return decodeData[content.PipelineCounts](t, raw)
 	}
-	if got, want := counts(editorToken), (content.PipelineCounts{Lang: "en", Drafts: 3, Overdue: 1, Scheduled: 2, PublishedThisWeek: 2}); got != want {
+	if got, want := counts(editorToken), (content.PipelineCounts{Lang: "en", Drafts: 3, Overdue: 1, Scheduled: 2, PublishedThisWeek: 2, ByAgent: map[string]int64{}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("editor counts = %+v, want %+v", got, want)
 	}
-	if got, want := counts(writerToken), (content.PipelineCounts{Lang: "en", Drafts: 1, Overdue: 1}); got != want {
+	if got, want := counts(writerToken), (content.PipelineCounts{Lang: "en", Drafts: 1, Overdue: 1, ByAgent: map[string]int64{}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("author counts = %+v, want only their own: %+v", got, want)
 	}
 
@@ -184,4 +197,194 @@ func TestHomeCountsAssignmentsAndPublishWindow(t *testing.T) {
 			t.Errorf("%s: %d %s, want 422 on %s", tt.name, status, raw, tt.field)
 		}
 	}
+}
+
+func TestHomeReviewCountsAndWaiting(t *testing.T) {
+	app, pool := testApp(t)
+	testdb.Reset(t, pool)
+	ctx := t.Context()
+	authStore := auth.NewStore(pool)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	writer, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Writer", auth.RoleAuthor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerToken, _, err := authStore.CreateToken(ctx, writer.ID, "writer reads", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editorToken, _, err := authStore.CreateToken(ctx, editor.ID, "editor reads", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(slug string, by *auth.User) content.Entry {
+		t.Helper()
+		e, err := store.Create(ctx, content.Input{Type: "post", Slug: slug, Lang: "en", Title: "Title " + slug}, by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	submit := func(e content.Entry, reviewer *uuid.UUID, by *auth.User) {
+		t.Helper()
+		if _, err := store.SubmitForReview(ctx, e.ID, content.ReviewInput{ReviewerID: reviewer}, by); err != nil {
+			t.Fatalf("submit %s: %v", e.Slug, err)
+		}
+	}
+
+	changes := create("home-review-changes", &writer)
+	waiting := create("home-review-waiting", &writer)
+	submit(changes, &editor.ID, &writer)
+	submit(waiting, &editor.ID, &writer)
+	if _, err := store.RequestChanges(ctx, changes.ID, "Fix the intro", &editor); err != nil {
+		t.Fatalf("request changes: %v", err)
+	}
+
+	counts := func(token string) content.PipelineCounts {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/counts?lang=en", token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("counts: %d %s", status, raw)
+		}
+		return decodeData[content.PipelineCounts](t, raw)
+	}
+	assignments := func(token string) content.MyAssignments {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/me/assignments", token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("assignments: %d %s", status, raw)
+		}
+		return decodeData[content.MyAssignments](t, raw)
+	}
+
+	got := counts(editorToken)
+	if got.InReview != 1 || got.ChangesRequested != 1 {
+		t.Errorf("editor review counts = in_review %d changes_requested %d, want 1 and 1", got.InReview, got.ChangesRequested)
+	}
+	mine := assignments(editorToken)
+	if len(mine.ReviewsWaiting) != 1 || mine.ReviewsWaiting[0].ID != waiting.ID {
+		t.Fatalf("reviews_waiting = %+v, want only %s", mine.ReviewsWaiting, waiting.ID)
+	}
+
+	other := create("home-review-other", &editor)
+	submit(other, nil, &editor)
+	if got := counts(writerToken); got.InReview != 1 || got.ChangesRequested != 1 {
+		t.Errorf("author review counts = in_review %d changes_requested %d, want only their own 1 and 1", got.InReview, got.ChangesRequested)
+	}
+	if got := counts(editorToken); got.InReview != 2 || got.ChangesRequested != 1 {
+		t.Errorf("editor review counts after another entry = in_review %d changes_requested %d, want 2 and 1", got.InReview, got.ChangesRequested)
+	}
+
+	termsVersion := 0
+	if _, err := store.ApproveReview(ctx, waiting.ID, waiting.Version, &termsVersion, &editor); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if mine := assignments(editorToken); len(mine.ReviewsWaiting) != 0 {
+		t.Errorf("reviews_waiting after approval = %+v, want none", mine.ReviewsWaiting)
+	}
+}
+
+func TestHomeCountsDraftsByAgent(t *testing.T) {
+	app, pool := testApp(t)
+	testdb.Reset(t, pool)
+	ctx := t.Context()
+	authStore := auth.NewStore(pool)
+	store := content.NewStore(pool, &testdb.Notifier{})
+	writer, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Writer", auth.RoleAuthor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentToken, _, err := authStore.CreateToken(ctx, writer.ID, "Claude", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editorToken, _, err := authStore.CreateToken(ctx, editor.ID, "editor reads", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.Create(ctx, content.Input{Type: "post", Slug: "home-person-draft", Lang: "en", Title: "Person draft"}, &writer); err != nil {
+		t.Fatalf("create admin draft: %v", err)
+	}
+	mcpServer := httptest.NewServer(adaptor.FiberApp(app))
+	t.Cleanup(mcpServer.Close)
+	agentDraft := callCreateEntryMCP(t, mcpServer.URL+"/mcp", agentToken, "home-agent-draft")
+	editorAgent := editor
+	editorAgent.Agent = "Zed"
+	if _, err := store.Create(ctx, content.Input{Type: "post", Slug: "home-zed-draft", Lang: "en", Title: "Zed draft"}, &editorAgent); err != nil {
+		t.Fatalf("create second agent draft: %v", err)
+	}
+
+	counts := func(token string) content.PipelineCounts {
+		t.Helper()
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/counts?lang=en", token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("counts: %d %s", status, raw)
+		}
+		return decodeData[content.PipelineCounts](t, raw)
+	}
+	all := counts(editorToken)
+	if len(all.ByAgent) != 2 || all.ByAgent["Claude"] != 1 || all.ByAgent["Zed"] != 1 {
+		t.Errorf("editor by_agent = %+v, want Claude 1 and Zed 1 only", all.ByAgent)
+	}
+	own := counts(agentToken)
+	if len(own.ByAgent) != 1 || own.ByAgent["Claude"] != 1 {
+		t.Errorf("author by_agent = %+v, want only Claude 1", own.ByAgent)
+	}
+
+	if _, err := store.Update(ctx, agentDraft.ID, content.Input{Type: "post", Slug: agentDraft.Slug, Lang: "en", Title: "Admin edit"}, &writer); err != nil {
+		t.Fatalf("save agent draft as a person: %v", err)
+	}
+	if got := counts(editorToken); len(got.ByAgent) != 1 || got.ByAgent["Zed"] != 1 {
+		t.Errorf("editor by_agent after an admin save = %+v, want only Zed 1", got.ByAgent)
+	}
+}
+
+func callCreateEntryMCP(t *testing.T, endpoint, token, slug string) content.Entry {
+	t.Helper()
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             endpoint,
+		HTTPClient:           &http.Client{Transport: homeBearerTransport{token: token}},
+		DisableStandaloneSSE: true,
+		MaxRetries:           -1,
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "home-test", Version: "v0"}, nil)
+	session, err := client.Connect(t.Context(), transport, nil)
+	if err != nil {
+		t.Fatalf("connect MCP client: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "create_entry",
+		Arguments: map[string]any{"type": "post", "slug": slug, "lang": "en", "title": "Agent draft"},
+	})
+	if err != nil {
+		t.Fatalf("call create_entry: %v", err)
+	}
+	if result.IsError {
+		raw, _ := json.Marshal(result.Content)
+		t.Fatalf("create_entry failed: %s", raw)
+	}
+	if len(result.Content) != 1 {
+		t.Fatalf("create_entry content count = %d, want 1", len(result.Content))
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("create_entry content type = %T, want TextContent", result.Content[0])
+	}
+	var envelope struct {
+		Data content.Entry `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text.Text), &envelope); err != nil {
+		t.Fatalf("decode create_entry output: %v", err)
+	}
+	return envelope.Data
 }
