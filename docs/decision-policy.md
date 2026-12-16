@@ -155,7 +155,16 @@ Every merge, whatever the tier, needs:
 
    Anything else needs a new review, including a merge made the other way round, with `main` as
    its first parent. The tier is still taken at the new head.
-5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug.
+
+   A second exception: after a review with blocking findings, a re-review may cover only the fix,
+   the range `<reviewed>..<head>`. It counts for the head when the reviewed commit is an ancestor of
+   the head (`git merge-base --is-ancestor <reviewed> <head>`), the review names both commits,
+   says for each earlier blocking finding whether it is resolved, and comes from a model family
+   other than whoever wrote the fix. After a rebase, or when the tier at the new head is higher,
+   the whole pull request is reviewed again.
+5. Each blocking finding fixed, or answered on the pull request with the reason it is not a bug and
+   the answer accepted by the next review. A finding the reviewer marks minor never needs another
+   round: it goes into one follow-up issue per pull request, linked on the pull request.
 
 A sensitive pull request also needs a security check that names the head commit (or an earlier one
 under rule 4's clean-merge exception) and is posted on the pull request by a member of the `sillcms`
@@ -165,8 +174,9 @@ check's blocking findings. The `security-lead` check adds to the review in rule 
 it, whoever built the code. As with owner decisions, a member's account that an agent uses can post
 or trim a block; the policy doesn't guard against that.
 
-After three review rounds that still leave blocking findings, the pull request goes to the owner as
-a decision, whatever its tier.
+After the first review and two fix rounds that still leave blocking findings, the `cto` subagent
+decides: it sends the work back with a narrower scope, merges within its own merge rights, or
+raises it to the owner as a decision. A review with no verdict is not a round.
 
 `main` has a merge queue, so `gh pr merge` may only queue the pull request. It is merged when
 `gh pr view <N> --json state` says `MERGED`.
@@ -222,6 +232,10 @@ The `cto` subagent's own picks are added marked "(cto)" once they apply: at once
 "now", after the two hours without an overrule for an unsure pick. A "(cto)" line sets direction
 only, and an owner line outranks it.
 
+- 2026-12-16, #519: a re-review after blocking findings covers only the fix, minor findings go to a
+  follow-up issue, and after two fix rounds the `cto` subagent decides instead of a third round,
+  because re-reviewing whole pull requests round after round was a large share of the build
+  effort: from 2026-12-12 to 2026-12-15, 30 of 66 pull requests had four or more review comments.
 - 2026-12-11, #336: the merge queue, not an up-to-date branch, tests a pull request on the latest
   `main`, because merging `main` into each branch and waiting for CI before every merge
   cost about ten minutes a merge and kept merges one at a time.

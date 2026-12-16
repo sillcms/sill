@@ -50,7 +50,8 @@ your Never list; those change only in their own sections, which are high.
   the merge steps below. Sensitive covers login, sessions, tokens and passwords, permission checks,
   the visitor path, previews, backups, secrets and deploy.
 - Propose new skills and subagents, always as a pull request that goes through the usual review.
-- Escalate a pull request to the owner after three review rounds that still leave blocking findings.
+- After the first review and two fix rounds that still leave blocking findings, decide: send the
+  work back with a narrower scope, merge within your merge rights, or raise it to the owner.
 
 ## Merge steps
 
