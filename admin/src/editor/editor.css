@@ -360,6 +360,10 @@
 
 /* Side panel */
 /* 342 px is the board's panel: its four tabs set that width. */
+.ed-side-host {
+  display: contents;
+}
+
 .ed-side {
   flex: 0 1 342px;
   max-width: 360px;
@@ -910,6 +914,57 @@
   }
 }
 
+.ed-draft-notice {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--info-bd);
+  border-radius: var(--r-lg);
+  background: var(--info-bg);
+  overflow-wrap: anywhere;
+}
+
+.ed-draft-notice > svg {
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.ed-draft-notice[data-attention] {
+  border-color: var(--warn-bd);
+  background: var(--warn-bg);
+}
+
+.ed-draft-notice[data-attention] > svg {
+  color: var(--warn);
+}
+
+.ed-draft-notice h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.ed-draft-notice p {
+  margin: 4px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.ed-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 767px) {
+  .ed-draft-actions .ui-btn {
+    min-height: 44px;
+  }
+}
+
 .ed-review-note {
   padding: 12px 14px;
   border: 1px solid var(--idea-bd);
@@ -1235,6 +1290,28 @@
   .ed-side,
   .ed[data-panel='closed'] .ed-side {
     display: none;
+  }
+
+  .shell-page:has(.ed-side[data-sheet]) {
+    view-transition-name: none;
+  }
+
+  .ed-side[data-sheet] .ui-ptabs {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    min-height: 48px;
+    padding-right: 48px;
+    background: var(--bg);
+  }
+
+  .ed-side[data-sheet] .ed-side-close {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    width: 44px;
+    height: 44px;
   }
 
   .ed-side[data-sheet] {

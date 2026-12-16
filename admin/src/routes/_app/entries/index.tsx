@@ -3,7 +3,7 @@ import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp, Columns3, Ellipsis, GripVertical, Plus, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { sessionQuery } from '../../../api';
+import { type Profile, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
 import { canPickTags } from '../../../editor/view';
 import {
@@ -48,6 +48,8 @@ import { PageAction, useContentLanguage } from '../../../shell/Shell';
 import { invalidateEntryWrites } from '../../../nav';
 import { type AdminTerm, everyTermQuery, selectionLanguage } from '../../../terms';
 import { showToast } from '../../../toast';
+import { QuickEditDrawer } from '../../../QuickEdit';
+import { canQuickEdit } from '../../../quick-edit';
 import { peopleQuery, type Person } from '../../../users';
 import { AgentName, Avatar } from '../../../ui/Avatar';
 import { FilterPill } from '../../../ui/Badge';
@@ -140,6 +142,7 @@ function EntriesPage() {
     void navigate({ search: (prev) => ({ ...prev, page: clamped }), replace: true });
   }, [list.data, list.isPlaceholderData, perPage, search.page, navigate]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [quickEdit, setQuickEdit] = useState<Entry | undefined>();
   const now = new Date();
 
   function setFilter(patch: Partial<Search>) {
@@ -148,7 +151,7 @@ function EntriesPage() {
   }
 
   const statusChange = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: EntryStatus }) => setStatus(id, status),
+    mutationFn: ({ id, status }: { id: string; status: Exclude<EntryStatus, 'scheduled'> }) => setStatus(id, status),
     onSuccess: (entry) => {
       queryClient.setQueryData(entryKeys.detail(entry.id), entry);
       invalidateEntryWrites(queryClient);
@@ -293,7 +296,18 @@ function EntriesPage() {
           </Button>
         </div>
       ) : phone ? (
-        <EntryCards rows={rows} loading={!page} stale={list.isPlaceholderData} now={now} empty={empty} />
+        <EntryCards
+          rows={rows}
+          loading={!page}
+          stale={list.isPlaceholderData}
+          now={now}
+          empty={empty}
+          profile={session.data}
+          busy={statusChange.isPending || duplicate.isPending}
+          onStatus={(entry, status) => statusChange.mutate({ id: entry.id, status })}
+          onDuplicate={(entry) => duplicate.mutate(entry.id)}
+          onQuickEdit={setQuickEdit}
+        />
       ) : (
         <div className={cx('el-tbl', compact && 'el-compact')} aria-busy={list.isPlaceholderData}>
           <Table label={title}>
@@ -375,7 +389,9 @@ function EntriesPage() {
                   <td className="el-act">
                     <RowMenu
                       entry={entry}
+                      canQuickEdit={canQuickEdit(entry, session.data)}
                       busy={statusChange.isPending || duplicate.isPending}
+                      onQuickEdit={() => setQuickEdit(entry)}
                       onStatus={(status) => statusChange.mutate({ id: entry.id, status })}
                       onDuplicate={() => duplicate.mutate(entry.id)}
                     />
@@ -399,6 +415,9 @@ function EntriesPage() {
             void navigate({ search: (prev) => ({ ...prev, page: n }) });
           }}
         />
+      )}
+      {quickEdit && (
+        <QuickEditDrawer entry={quickEdit} open profile={session.data} onOpenChange={(open) => { if (!open) setQuickEdit(undefined); }} />
       )}
     </section>
   );
@@ -885,13 +904,17 @@ function UpdatedBy({ entry }: { entry: Entry }) {
 
 function RowMenu({
   entry,
+  canQuickEdit,
   busy,
+  onQuickEdit,
   onStatus,
   onDuplicate,
 }: {
   entry: Entry;
+  canQuickEdit: boolean;
   busy: boolean;
-  onStatus: (status: EntryStatus) => void;
+  onQuickEdit: () => void;
+  onStatus: (status: Exclude<EntryStatus, 'scheduled'>) => void;
   onDuplicate: () => void;
 }) {
   const navigate = useNavigate();
@@ -904,6 +927,7 @@ function RowMenu({
         </IconButton>
       }
     >
+      {canQuickEdit && <MenuItem onClick={onQuickEdit}>Quick edit</MenuItem>}
       <MenuItem onClick={() => void navigate({ to: '/entries/$id', params: { id: entry.id } })}>Edit</MenuItem>
       <MenuItem disabled={busy} onClick={onDuplicate}>
         Duplicate
@@ -928,12 +952,22 @@ function EntryCards({
   stale,
   now,
   empty,
+  profile,
+  busy,
+  onQuickEdit,
+  onStatus,
+  onDuplicate,
 }: {
   rows: Entry[];
   loading: boolean;
   stale: boolean;
   now: Date;
   empty: ReactNode;
+  profile: Profile | undefined;
+  busy: boolean;
+  onQuickEdit: (entry: Entry) => void;
+  onStatus: (entry: Entry, status: Exclude<EntryStatus, 'scheduled'>) => void;
+  onDuplicate: (entry: Entry) => void;
 }) {
   if (loading) {
     return (
@@ -951,7 +985,7 @@ function EntryCards({
   return (
     <ul className="el-cards" aria-busy={stale}>
       {rows.map((entry) => (
-        <li key={entry.id}>
+        <li key={entry.id} className="el-card-item">
           <Link to="/entries/$id" params={{ id: entry.id }} className="el-card">
             <span className="el-card-top">
               <span className="el-title">{entry.title}</span>
@@ -965,6 +999,16 @@ function EntryCards({
               <span className="el-slug">/{entry.slug}</span>
             </span>
           </Link>
+          <span className="el-card-actions">
+            <RowMenu
+              entry={entry}
+              canQuickEdit={canQuickEdit(entry, profile)}
+              busy={busy}
+              onQuickEdit={() => onQuickEdit(entry)}
+              onStatus={(status) => onStatus(entry, status)}
+              onDuplicate={() => onDuplicate(entry)}
+            />
+          </span>
         </li>
       ))}
     </ul>

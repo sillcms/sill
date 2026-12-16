@@ -15,6 +15,7 @@ import (
 type siteBody struct {
 	Name      string `json:"name"`
 	SiteURL   string `json:"site_url"`
+	Timezone  string `json:"timezone"`
 	Languages []struct {
 		Code string `json:"code"`
 		Name string `json:"name"`
@@ -34,7 +35,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `UPDATE languages SET active = false WHERE code = 'de'`); err != nil {
 		t.Fatal(err)
 	}
-	put := `{"site_url": "https://example.org", "languages": {"en": {"site_name": "Field Notes"}}}`
+	put := `{"site_url": "https://example.org", "timezone": "Asia/Jerusalem", "languages": {"en": {"site_name": "Field Notes"}}}`
 	if status, raw := request(t, app, http.MethodPut, "/api/v1/admin/settings", adminToken, put); status != http.StatusOK {
 		t.Fatalf("put settings = %d %s", status, raw)
 	}
@@ -43,7 +44,7 @@ func TestAdminSiteForEveryRole(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			_, token := shellUser(t, pool, role)
 			got := shellGet[siteBody](t, app, "/api/v1/admin/site", token, http.StatusOK)
-			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" {
+			if got.Name != "Field Notes" || got.SiteURL != "https://example.org" || got.Timezone != "Asia/Jerusalem" {
 				t.Errorf("site = %+v", got)
 			}
 			codes := make([]string, 0, len(got.Languages))

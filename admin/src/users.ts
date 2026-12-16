@@ -4,6 +4,7 @@ import { ApiError, api } from './api';
 
 export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
+export type DirectoryUser = components['schemas']['DirectoryUser'];
 export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
@@ -57,6 +58,40 @@ export const usersQuery = (page: number) =>
       return (await api<{ data: UserRow[] }>(`/users?${q}`, { signal })).data;
     },
   });
+
+export type UserListFilter = { q?: string | undefined; role?: Role | undefined; status?: 'active' | 'deactivated' | undefined };
+
+export const directoryQuery = (page: number, filter: UserListFilter) =>
+  queryOptions({
+    queryKey: [...userKeys.lists(), 'directory', { page, ...filter }] as const,
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams({ limit: String(USERS_PAGE_SIZE), offset: String((page - 1) * USERS_PAGE_SIZE) });
+      if (filter.q) q.set('q', filter.q);
+      if (filter.role) q.set('role', filter.role);
+      if (filter.status) q.set('status', filter.status);
+      return api<{ data: DirectoryUser[]; total: number }>(`/users?${q}`, { signal });
+    },
+  });
+
+export function updateUser(id: string, change: { role?: Role; can_publish?: boolean }) {
+  return api<{ data: DirectoryUser }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(change) }).then((r) => r.data);
+}
+
+export function deactivateUser(id: string) {
+  return api<{ data: DirectoryUser }>(`/users/${id}/deactivate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export function reactivateUser(id: string) {
+  return api<{ data: DirectoryUser }>(`/users/${id}/reactivate`, { method: 'POST' }).then((r) => r.data);
+}
+
+export function sendPasswordReset(id: string) {
+  return api<void>(`/users/${id}/password-reset`, { method: 'POST' });
+}
+
+export function deleteUser(id: string) {
+  return api<void>(`/users/${id}`, { method: 'DELETE' });
+}
 
 export const myTokensQuery = queryOptions({
   queryKey: tokenKeys.mine(),

@@ -22,6 +22,7 @@ import { createTranslation, entryTranslationsQuery, STATUS_LABELS, translationKe
 import { Button } from '../ui/Button';
 import { Switch } from '../ui/Choice';
 import { Select } from '../ui/Select';
+import { Dialog } from '../ui/Overlay';
 import type { EntryFormValues } from './form';
 import { MediaPicker } from './MediaPicker';
 import { hiddenFromSearch, searchPath, seoCount, withNoindex } from './view';
@@ -242,10 +243,12 @@ export function RevisionsPanel({
   const queryClient = useQueryClient();
   const list = useQuery(revisionsQuery(entry.id));
   const [selected, setSelected] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
   const revision = useQuery({ ...revisionQuery(entry.id, selected ?? ''), enabled: selected !== null });
   const restore = useMutation({
     mutationFn: (rev: string) => restoreRevision(entry.id, rev),
     onSuccess: (saved) => {
+      setRestoring(null);
       setSelected(null);
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
       onRestored(saved);
@@ -306,20 +309,35 @@ export function RevisionsPanel({
                   </li>
                 ))}
               </ul>
-              <button
-                type="button"
+              <Button
                 disabled={restore.isPending}
                 onClick={() => {
-                  if (dirty && !window.confirm('Restoring replaces your unsaved changes. Restore anyway?')) return;
-                  restore.mutate(selected);
+                  if (dirty) setRestoring(selected);
+                  else restore.mutate(selected);
                 }}
               >
                 Restore this revision
-              </button>
+              </Button>
             </>
           )}
         </div>
       )}
+      <Dialog
+        open={restoring !== null}
+        onOpenChange={(open) => { if (!open && !restore.isPending) setRestoring(null); }}
+        size="sm"
+        role="alertdialog"
+        title="Replace unsaved changes?"
+        description="Restoring this revision will replace your unsaved edits. Keep editing to return without changing your work."
+        footer={
+          <>
+            <Button onClick={() => setRestoring(null)} disabled={restore.isPending}>Keep editing</Button>
+            <Button variant="primary" onClick={() => { if (restoring) restore.mutate(restoring); }} disabled={restore.isPending} aria-busy={restore.isPending}>
+              {restore.isPending ? 'Restoring…' : 'Restore revision'}
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }

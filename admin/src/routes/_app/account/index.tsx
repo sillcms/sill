@@ -3,25 +3,25 @@ import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-q
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { ProfileSchema, profileValues, type ProfileValues, saveProfile } from '../../account';
-import { api, type Profile, sessionQuery } from '../../api';
-import { can } from '../../capabilities';
-import { MediaPicker } from '../../editor/MediaPicker';
-import { applyServerErrors } from '../../form-errors';
-import { updateTheme } from '../../appearance';
-import { Segmented } from '../../ui/Choice';
-import { showToast } from '../../toast';
-import { Avatar } from '../../ui/Avatar';
-import { Badge } from '../../ui/Badge';
-import { Button } from '../../ui/Button';
-import { Field, FormAlert, Input } from '../../ui/Field';
-import { Dialog } from '../../ui/Overlay';
-import { Page, PageHeader } from '../../ui/Page';
-import { ROLES } from '../../users';
-import '../../account.css';
-import '../../editor/editor.css';
+import { ProfileSchema, profileValues, type ProfileValues, saveProfile } from '../../../account';
+import { AccountSecurityPage } from '../../../account-security-layout';
+import { api, type Profile, sessionQuery } from '../../../api';
+import { can } from '../../../capabilities';
+import { MediaPicker } from '../../../editor/MediaPicker';
+import { applyServerErrors } from '../../../form-errors';
+import { updateTheme } from '../../../appearance';
+import { Segmented } from '../../../ui/Choice';
+import { showToast } from '../../../toast';
+import { Avatar } from '../../../ui/Avatar';
+import { Badge } from '../../../ui/Badge';
+import { Button } from '../../../ui/Button';
+import { Field, FormAlert, Input } from '../../../ui/Field';
+import { Dialog } from '../../../ui/Overlay';
+import { ROLES } from '../../../users';
+import '../../../account.css';
+import '../../../editor/editor.css';
 
-export const Route = createFileRoute('/_app/account')({ component: AccountPage });
+export const Route = createFileRoute('/_app/account/')({ component: AccountPage });
 
 function AccountPage() {
   const { data: profile } = useSuspenseQuery(sessionQuery);
@@ -54,12 +54,11 @@ function AccountPage() {
     meta: { errorMessage: 'Could not update your profile photo.' },
   });
 
-  return <Page label="Your profile" className="account-page">
-    <PageHeader title="Your profile" sub="Your identity and preferences on this site." actions={
-      <Button variant="primary" type="submit" form="account-profile" disabled={!isDirty || isSubmitting || photo.isPending}>
-        {isSubmitting ? 'Saving…' : 'Save profile'}
-      </Button>
-    } />
+  return <AccountSecurityPage profile={profile} className="account-page" title="Your profile" sub="Your identity and preferences on this site." actions={
+    <Button variant="primary" type="submit" form="account-profile" disabled={!isDirty || isSubmitting || photo.isPending}>
+      {isSubmitting ? 'Saving…' : 'Save profile'}
+    </Button>
+  }>
     <div className="account-grid">
       <form id="account-profile" className="account-section rd-form" noValidate onSubmit={handleSubmit(async (values) => {
         try {
@@ -96,7 +95,7 @@ function AccountPage() {
           <p className="ui-help">Your initials appear when no photo is set.</p>
         </section>
         <section className="account-section"><h2>Appearance</h2><p className="ui-help">Applied immediately and saved to your account.</p><Segmented label="Profile appearance" value={profile.theme} disabled={theme.isPending || isSubmitting} options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'system', label: 'System' }]} onValueChange={(value) => { if (value === 'light' || value === 'dark' || value === 'system') theme.mutate(value); }} /></section>
-        <section className="account-section"><h2>Account</h2><Link to="/tokens">Manage your API tokens</Link></section>
+        <section className="account-section"><h2>Account</h2><div className="account-links"><Link to="/account/sign-in">Sign-in and passkeys</Link><Link to="/account/sessions">Sessions</Link><Link to="/account/login-history">Login history</Link><Link to="/tokens">Manage your API tokens</Link></div></section>
       </aside>
     </div>
     <MediaPicker open={picking} onOpenChange={setPicking} title="Choose a profile photo" onPick={(media) => photo.mutate(media.id)} />
@@ -104,5 +103,5 @@ function AccountPage() {
       <Button onClick={() => blocker.status === 'blocked' && blocker.reset()}>Stay</Button>
       <Button onClick={() => blocker.status === 'blocked' && blocker.proceed()}>Leave without saving</Button>
     </>} />
-  </Page>;
+  </AccountSecurityPage>;
 }

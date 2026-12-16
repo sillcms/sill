@@ -370,3 +370,13 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+.sec-time-row {
+  display: flex;
+  gap: var(--sp-8);
+  align-items: center;
+}
+
+.sec-time-row .ui-inp {
+  width: 7rem;
+}

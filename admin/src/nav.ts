@@ -137,12 +137,21 @@ const SECTION_LABELS: Record<string, string> = {
 
 export type Crumb = { label: string; to?: string };
 
+const ACCOUNT_PAGES: Record<string, string> = {
+  'sign-in': 'Sign-in and passkeys',
+  sessions: 'Sessions',
+  'login-history': 'Login history',
+};
+
 // Breadcrumbs after the site: the section, then `here` (the entry's title in
 // the editor) or "Edit" on a page below it.
 export function crumbs(groups: readonly NavGroup[], pathname: string, type: unknown, here?: string): Crumb[] {
   const item = activeItem(groups, pathname, type);
   const [section, ...rest] = pathname.split('/').filter(Boolean);
   if (section === undefined) return [{ label: 'Home' }];
+  if (section === 'account' && rest.length > 0) {
+    return [{ label: 'Your account', to: '/account' }, { label: ACCOUNT_PAGES[rest.join('/')] ?? 'Edit' }];
+  }
   if (section === 'settings') {
     const page = settingsSections.find((item) => item.to === pathname.replace(/\/$/, ''));
     if (page) return [{ label: 'Settings', to: '/settings' }, { label: page.label }];

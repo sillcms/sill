@@ -61,6 +61,7 @@ async function renderPage(role: Profile['role'], section: SettingsSection = 'gen
   client.setQueryData(siteQuery.queryKey, {
     name: 'Example site',
     site_url: 'https://example.org',
+    timezone: 'UTC',
     languages: [
       { code: 'en', name: 'English', direction: 'ltr' },
       { code: 'ar', name: 'العربية', direction: 'rtl' },

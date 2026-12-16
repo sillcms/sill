@@ -25,13 +25,13 @@ import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, us
 import { FormProvider, useForm } from 'react-hook-form';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
-import { discardDraft, type Entry, entryKeys, publishDraft, setStatus } from '../entries';
+import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
 import { applyServerErrors } from '../form-errors';
 import { TRASH_NOTICE } from '../entry-list';
 import { formatTime } from '../format';
-import { shellKeys } from '../nav';
+import { shellKeys, siteQuery } from '../nav';
 import { createPreviewLink } from '../preview';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { PageSlot } from '../shell/Shell';
@@ -49,6 +49,7 @@ import { EntryFormSchema, entryFields, type EntryFormValues, formValues, toInput
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
+import { ScheduledChange } from './ScheduledChange';
 import { type PanelTab, SidePanel } from './SidePanel';
 import {
   afterWrite,
@@ -87,7 +88,12 @@ export function EntryEditor({
   const queryClient = useQueryClient();
   const versioned = supportsVersions(entry);
   const session = useQuery(sessionQuery);
+  const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
+  const timeZone = site.data?.timezone || session.data?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
+  const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
+  const [cancellingSchedule, setCancellingSchedule] = useState(false);
   const [conflict, setConflict] = useState(false);
   // flush() checks for a conflict after awaiting a save, before a re-render
   // could hand it the new state, so the saver writes this ref too.
@@ -97,6 +103,7 @@ export function EntryEditor({
   const [changes, setChanges] = useState(0);
   const [outline, setOutline] = useState<OutlineHeading[]>([]);
   const [scheduling, setScheduling] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => !embedded && localStorage.getItem(PANEL_KEY) !== 'closed');
   const [sheet, setSheet] = useState(false);
   const [tab, setTab] = useState<PanelTab>('seo');
@@ -271,20 +278,30 @@ export function EntryEditor({
   }
 
   const publish = useMutation({
-    mutationFn: async (change: StatusChange | 'draft') => {
+    mutationFn: async (change: StatusChange | 'draft' | 'cancel-schedule') => {
       const version = await flush();
       if (change === 'draft') return publishDraft(entry.id, heldVersion(version));
-      return setStatus(entry.id, change.status, change.publishAt);
+      if (change === 'cancel-schedule') return cancelScheduledDraft(entry.id);
+      if (change.status === 'scheduled') return scheduleEntry(entry, change.publishAt);
+      return setStatus(entry.id, change.status);
     },
     meta: { errorMessage: (err) => `Not changed: ${failText(err)}` },
     onSuccess: (saved, change) => {
       setScheduling(false);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
-      const ended = statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
+      const ended = change !== 'cancel-schedule' && statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
       written(saved, ended);
       // The detail read has the server's word on the round and its flags.
       refreshReview();
-      if (saved.status === 'published') {
+      if (change === 'cancel-schedule') {
+        setCancellingSchedule(false);
+        setAnnouncement('Schedule cancelled. Your draft is saved and the published version is unchanged.');
+        showToast('Schedule cancelled. Your draft is saved.');
+      } else if (change !== 'draft' && change.status === 'scheduled') {
+        const notice = saved.status === 'published' ? 'Changes scheduled. The current version stays live.' : 'Entry scheduled.';
+        setAnnouncement(notice);
+        showToast(notice);
+      } else if (saved.status === 'published') {
         setAnnouncement('Changes published.');
         showToast('Changes published.');
       }
@@ -312,6 +329,7 @@ export function EntryEditor({
     onSuccess: (fresh) => {
       // The list shows the draft marker, which the discard just removed.
       void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+      setDiscarding(false);
       reload(fresh);
     },
   });
@@ -453,7 +471,8 @@ export function EntryEditor({
   const title = watch('title');
   const body = watch('body');
   const stage = entryStage(entry.status);
-  const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: publish.isPending });
+  const isPublishing = publish.isPending && (publish.variables === 'draft' || (typeof publish.variables === 'object' && publish.variables.status === 'published'));
+  const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: isPublishing });
   const saveIcon = conflict || autosaveFailed ? <CircleAlert size={14} aria-hidden /> : saving ? <Loader size={14} aria-hidden /> : isDirty ? <Circle size={8} fill="currentColor" aria-hidden /> : <Check size={14} aria-hidden />;
   const backTo = entry.type === 'page' ? 'page' : 'post';
   const stageBadge = <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
@@ -521,10 +540,8 @@ export function EntryEditor({
           <MenuItem
             icon={<Undo2 size={16} />}
             sub="Back to the live version"
-            disabled={discard.isPending}
-            onClick={() => {
-              if (window.confirm('Discard the changes saved since this entry was published?')) discard.mutate();
-            }}
+            disabled={discard.isPending || conflict}
+            onClick={() => setDiscarding(true)}
           >
             Discard draft changes
           </MenuItem>
@@ -628,6 +645,13 @@ export function EntryEditor({
                 <p>{entry.review_note}</p>
               </section>
             )}
+            <ScheduledChange
+              entry={entry}
+              timeZone={timeZone}
+              timeZoneLabel={timeZoneLabel}
+              busy={publish.isPending || conflict}
+              {...(publisher && { onSchedule: () => setScheduling(true), onCancel: () => setCancellingSchedule(true) })}
+            />
             <textarea
               id="title"
               className="ed-title"
@@ -699,6 +723,7 @@ export function EntryEditor({
           entry={entry}
           tab={tab}
           onTab={setTab}
+          open={panelOpen}
           sheet={sheet}
           onClose={() => {
             setSheet(false);
@@ -743,12 +768,14 @@ export function EntryEditor({
 
       {publisher && (
         <ScheduleDialog
-          key={`${entry.publish_at ?? ''}:${String(scheduling)}`}
+          key={`${entry.publish_at ?? ''}:${entry.draft_publish_at ?? ''}:${String(scheduling)}`}
           open={scheduling}
           onOpenChange={setScheduling}
           entry={entry}
           busy={publish.isPending}
           onSchedule={(publishAt) => publish.mutate({ status: 'scheduled', publishAt })}
+          timeZone={timeZone}
+          timeZoneLabel={timeZonePhrase}
         />
       )}
 
@@ -765,6 +792,40 @@ export function EntryEditor({
           if (!open) setCommentDraft(null);
         }}
         onPost={postComment}
+      />
+
+      <Dialog
+        open={cancellingSchedule}
+        onOpenChange={(open) => { if (!publish.isPending) setCancellingSchedule(open); }}
+        size="sm"
+        role="alertdialog"
+        title="Cancel scheduled changes?"
+        description="The published version will stay live. Your changes will stay saved as a draft, without a publication time."
+        footer={
+          <>
+            <Button onClick={() => setCancellingSchedule(false)} disabled={publish.isPending}>Keep schedule</Button>
+            <Button onClick={() => publish.mutate('cancel-schedule')} disabled={publish.isPending || conflict} aria-busy={publish.isPending}>
+              {publish.isPending ? 'Cancelling…' : 'Cancel schedule'}
+            </Button>
+          </>
+        }
+      />
+
+      <Dialog
+        open={discarding}
+        onOpenChange={(open) => { if (!discard.isPending) setDiscarding(open); }}
+        size="sm"
+        role="alertdialog"
+        title="Discard draft changes?"
+        description="The published version will stay live. Your saved draft and any unsaved edits will be discarded. This cannot be undone."
+        footer={
+          <>
+            <Button onClick={() => setDiscarding(false)} disabled={discard.isPending}>Keep editing</Button>
+            <Button variant="danger" onClick={() => discard.mutate()} disabled={discard.isPending || conflict} aria-busy={discard.isPending}>
+              {discard.isPending ? 'Discarding…' : 'Discard draft changes'}
+            </Button>
+          </>
+        }
       />
 
       <Dialog

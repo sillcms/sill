@@ -115,6 +115,12 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/publishing', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Publishing' }]);
   });
 
+  test('account security pages name their destination', () => {
+    expect(crumbs(groups, '/account/sign-in', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sign-in and passkeys' }]);
+    expect(crumbs(groups, '/account/sessions', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sessions' }]);
+    expect(crumbs(groups, '/account/login-history', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Login history' }]);
+  });
+
   test('a detail page links back to its section', () => {
     expect(crumbs(groups, '/menus/abc', undefined)).toEqual([{ label: 'Menus', to: '/menus' }, { label: 'Edit' }]);
     expect(crumbs(groups, '/entries/abc', 'post', 'Winter menu is here')).toEqual([
@@ -160,6 +166,7 @@ describe('contentLanguage', () => {
   const site: AdminSite = {
     name: 'Site',
     site_url: '',
+    timezone: 'UTC',
     languages: [
       { code: 'en', name: 'English', direction: 'ltr' },
       { code: 'fr', name: 'Français', direction: 'ltr' },

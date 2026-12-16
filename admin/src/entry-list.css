@@ -400,6 +400,80 @@
   display: none;
 }
 
+.qe-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.qe-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+}
+
+.qe-address {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.qe-address > span {
+  flex: none;
+  padding-inline: 12px 8px;
+  color: var(--mut);
+  font-size: 13px;
+  font-family: var(--font-mono);
+}
+
+.qe-address .ui-inp {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  padding-inline-start: 0;
+  box-shadow: none;
+}
+
+.qe-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--mut);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .qe-note {
+    flex: 0 0 100%;
+    white-space: normal;
+  }
+}
+
+.qe-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.qe-author {
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.qe-terms {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
 /* Phone: cards like Shell-Phone, the title in the top bar, "+" for New. */
 
 .el-cards {
@@ -408,14 +482,24 @@
   list-style: none;
 }
 
+.el-card-item {
+  position: relative;
+}
+
 .el-card {
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
-  padding: var(--sp-16);
+  padding: var(--sp-16) 56px var(--sp-16) var(--sp-16);
   border-top: 1px solid var(--line2);
   color: inherit;
   text-decoration: none;
+}
+
+.el-card-actions {
+  position: absolute;
+  top: var(--sp-8);
+  right: var(--sp-8);
 }
 
 .el-card-top {

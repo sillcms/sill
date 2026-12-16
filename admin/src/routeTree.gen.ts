@@ -15,7 +15,6 @@ import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
-import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppBoardRouteImport } from './routes/_app/board'
 import { Route as AppCacheRouteImport } from './routes/_app/cache'
 import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
@@ -27,6 +26,10 @@ import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppTokensRouteImport } from './routes/_app/tokens'
 import { Route as AppToolsRouteImport } from './routes/_app/tools'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
+import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
+import { Route as AppAccountLoginHistoryRouteImport } from './routes/_app/account/login-history'
+import { Route as AppAccountSessionsRouteImport } from './routes/_app/account/sessions'
+import { Route as AppAccountSignInRouteImport } from './routes/_app/account/sign-in'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
@@ -67,11 +70,6 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAccountRoute = AppAccountRouteImport.update({
-  id: '/account',
-  path: '/account',
   getParentRoute: () => AppRoute,
 } as any)
 const AppBoardRoute = AppBoardRouteImport.update({
@@ -127,6 +125,26 @@ const AppToolsRoute = AppToolsRouteImport.update({
 const AppUsersRoute = AppUsersRouteImport.update({
   id: '/users',
   path: '/users',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountIndexRoute = AppAccountIndexRouteImport.update({
+  id: '/account/',
+  path: '/account/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountLoginHistoryRoute = AppAccountLoginHistoryRouteImport.update({
+  id: '/account/login-history',
+  path: '/account/login-history',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountSessionsRoute = AppAccountSessionsRouteImport.update({
+  id: '/account/sessions',
+  path: '/account/sessions',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountSignInRoute = AppAccountSignInRouteImport.update({
+  id: '/account/sign-in',
+  path: '/account/sign-in',
   getParentRoute: () => AppRoute,
 } as any)
 const AppEntriesIndexRoute = AppEntriesIndexRouteImport.update({
@@ -196,7 +214,6 @@ export interface FileRoutesByFullPath {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/account': typeof AppAccountRoute
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/calendar': typeof AppCalendarRoute
@@ -208,6 +225,9 @@ export interface FileRoutesByFullPath {
   '/tokens': typeof AppTokensRoute
   '/tools': typeof AppToolsRoute
   '/users': typeof AppUsersRoute
+  '/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/account/sessions': typeof AppAccountSessionsRoute
+  '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
@@ -215,6 +235,7 @@ export interface FileRoutesByFullPath {
   '/settings/publishing': typeof AppSettingsPublishingRoute
   '/settings/seo': typeof AppSettingsSeoRoute
   '/translations/$id': typeof AppTranslationsIdRoute
+  '/account/': typeof AppAccountIndexRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -226,7 +247,6 @@ export interface FileRoutesByTo {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/account': typeof AppAccountRoute
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
   '/calendar': typeof AppCalendarRoute
@@ -239,6 +259,9 @@ export interface FileRoutesByTo {
   '/tools': typeof AppToolsRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
+  '/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/account/sessions': typeof AppAccountSessionsRoute
+  '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/settings/editorial': typeof AppSettingsEditorialRoute
@@ -246,6 +269,7 @@ export interface FileRoutesByTo {
   '/settings/publishing': typeof AppSettingsPublishingRoute
   '/settings/seo': typeof AppSettingsSeoRoute
   '/translations/$id': typeof AppTranslationsIdRoute
+  '/account': typeof AppAccountIndexRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -259,7 +283,6 @@ export interface FileRoutesById {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/_app/account': typeof AppAccountRoute
   '/_app/board': typeof AppBoardRoute
   '/_app/cache': typeof AppCacheRoute
   '/_app/calendar': typeof AppCalendarRoute
@@ -272,6 +295,9 @@ export interface FileRoutesById {
   '/_app/tools': typeof AppToolsRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/_app/account/sessions': typeof AppAccountSessionsRoute
+  '/_app/account/sign-in': typeof AppAccountSignInRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/settings/editorial': typeof AppSettingsEditorialRoute
@@ -279,6 +305,7 @@ export interface FileRoutesById {
   '/_app/settings/publishing': typeof AppSettingsPublishingRoute
   '/_app/settings/seo': typeof AppSettingsSeoRoute
   '/_app/translations/$id': typeof AppTranslationsIdRoute
+  '/_app/account/': typeof AppAccountIndexRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -293,7 +320,6 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
-    | '/account'
     | '/board'
     | '/cache'
     | '/calendar'
@@ -305,6 +331,9 @@ export interface FileRouteTypes {
     | '/tokens'
     | '/tools'
     | '/users'
+    | '/account/login-history'
+    | '/account/sessions'
+    | '/account/sign-in'
     | '/entries/$id'
     | '/menus/$id'
     | '/settings/editorial'
@@ -312,6 +341,7 @@ export interface FileRouteTypes {
     | '/settings/publishing'
     | '/settings/seo'
     | '/translations/$id'
+    | '/account/'
     | '/entries/'
     | '/menus/'
     | '/settings/'
@@ -323,7 +353,6 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
-    | '/account'
     | '/board'
     | '/cache'
     | '/calendar'
@@ -336,6 +365,9 @@ export interface FileRouteTypes {
     | '/tools'
     | '/users'
     | '/'
+    | '/account/login-history'
+    | '/account/sessions'
+    | '/account/sign-in'
     | '/entries/$id'
     | '/menus/$id'
     | '/settings/editorial'
@@ -343,6 +375,7 @@ export interface FileRouteTypes {
     | '/settings/publishing'
     | '/settings/seo'
     | '/translations/$id'
+    | '/account'
     | '/entries'
     | '/menus'
     | '/settings'
@@ -355,7 +388,6 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
-    | '/_app/account'
     | '/_app/board'
     | '/_app/cache'
     | '/_app/calendar'
@@ -368,6 +400,9 @@ export interface FileRouteTypes {
     | '/_app/tools'
     | '/_app/users'
     | '/_app/'
+    | '/_app/account/login-history'
+    | '/_app/account/sessions'
+    | '/_app/account/sign-in'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
     | '/_app/settings/editorial'
@@ -375,6 +410,7 @@ export interface FileRouteTypes {
     | '/_app/settings/publishing'
     | '/_app/settings/seo'
     | '/_app/translations/$id'
+    | '/_app/account/'
     | '/_app/entries/'
     | '/_app/menus/'
     | '/_app/settings/'
@@ -432,13 +468,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/account': {
-      id: '/_app/account'
-      path: '/account'
-      fullPath: '/account'
-      preLoaderRoute: typeof AppAccountRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/board': {
@@ -516,6 +545,34 @@ declare module '@tanstack/react-router' {
       path: '/users'
       fullPath: '/users'
       preLoaderRoute: typeof AppUsersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/': {
+      id: '/_app/account/'
+      path: '/account'
+      fullPath: '/account/'
+      preLoaderRoute: typeof AppAccountIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/login-history': {
+      id: '/_app/account/login-history'
+      path: '/account/login-history'
+      fullPath: '/account/login-history'
+      preLoaderRoute: typeof AppAccountLoginHistoryRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/sessions': {
+      id: '/_app/account/sessions'
+      path: '/account/sessions'
+      fullPath: '/account/sessions'
+      preLoaderRoute: typeof AppAccountSessionsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/sign-in': {
+      id: '/_app/account/sign-in'
+      path: '/account/sign-in'
+      fullPath: '/account/sign-in'
+      preLoaderRoute: typeof AppAccountSignInRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/entries/': {
@@ -606,7 +663,6 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
-  AppAccountRoute: typeof AppAccountRoute
   AppBoardRoute: typeof AppBoardRoute
   AppCacheRoute: typeof AppCacheRoute
   AppCalendarRoute: typeof AppCalendarRoute
@@ -619,6 +675,9 @@ interface AppRouteChildren {
   AppToolsRoute: typeof AppToolsRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppAccountLoginHistoryRoute: typeof AppAccountLoginHistoryRoute
+  AppAccountSessionsRoute: typeof AppAccountSessionsRoute
+  AppAccountSignInRoute: typeof AppAccountSignInRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppSettingsEditorialRoute: typeof AppSettingsEditorialRoute
@@ -626,6 +685,7 @@ interface AppRouteChildren {
   AppSettingsPublishingRoute: typeof AppSettingsPublishingRoute
   AppSettingsSeoRoute: typeof AppSettingsSeoRoute
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
+  AppAccountIndexRoute: typeof AppAccountIndexRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
@@ -634,7 +694,6 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
-  AppAccountRoute: AppAccountRoute,
   AppBoardRoute: AppBoardRoute,
   AppCacheRoute: AppCacheRoute,
   AppCalendarRoute: AppCalendarRoute,
@@ -647,6 +706,9 @@ const AppRouteChildren: AppRouteChildren = {
   AppToolsRoute: AppToolsRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
+  AppAccountLoginHistoryRoute: AppAccountLoginHistoryRoute,
+  AppAccountSessionsRoute: AppAccountSessionsRoute,
+  AppAccountSignInRoute: AppAccountSignInRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppSettingsEditorialRoute: AppSettingsEditorialRoute,
@@ -654,6 +716,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsPublishingRoute: AppSettingsPublishingRoute,
   AppSettingsSeoRoute: AppSettingsSeoRoute,
   AppTranslationsIdRoute: AppTranslationsIdRoute,
+  AppAccountIndexRoute: AppAccountIndexRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,

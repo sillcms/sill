@@ -948,8 +948,41 @@ textarea.ui-inp {
   --dlg-w: 720px;
 }
 
+.ui-dlg-end {
+  --dlg-w: 440px;
+  inset: 0 0 0 auto;
+  top: 0;
+  left: auto;
+  translate: none;
+  width: min(var(--dlg-w), 100vw);
+  height: 100dvh;
+  max-height: none;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+
+.ui-dlg-end[data-starting-style],
+.ui-dlg-end[data-ending-style] {
+  transform: translateX(24px);
+}
+
+.ui-dlg-top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-12);
+}
+
 .ui-dlg-h {
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 18px 20px 0;
+}
+
+.ui-dlg-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: 14px 16px 0 0;
 }
 
 .ui-dlg-title {
