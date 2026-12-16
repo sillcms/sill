@@ -617,10 +617,15 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 				return Entry{}, err
 			}
 		}
-		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
+		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil {
 			return e, err
 		}
-		return e, recordSourceRevisionTx(ctx, tx, e.ID)
+		if in.TranslationGroup != nil {
+			if err := recordSourceRevisionTx(ctx, tx, e.ID); err != nil {
+				return e, err
+			}
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, author)
 	})
 	if err != nil {
 		return Entry{}, err
@@ -946,6 +951,14 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		if err := s.events.EntryEventTx(ctx, tx, event, e); err != nil {
 			return Entry{}, fmt.Errorf("queue webhooks: %w", err)
 		}
+	}
+	emit := e
+	if deleted {
+		emit.ID = before.ID
+		emit.AuthorID = before.AuthorID
+	}
+	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
+		return Entry{}, err
 	}
 	return e, nil
 }

@@ -1094,8 +1094,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Site name, address and enabled languages for the admin shell
-         * @description Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.
+         * Site name, address, scheduling zone and enabled languages for the admin shell
+         * @description Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset. Timezone is the site's scheduling zone.
          */
         get: operations["adminSite"];
         put?: never;
@@ -2829,6 +2829,26 @@ export interface paths {
         post?: never;
         /** Sign out one session of the signed-in user */
         delete: operations["deleteSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream live admin invalidation events over Server-Sent Events
+         * @description Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject cross-site Sec-Fetch-Site headers. Streams close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity.
+         */
+        get: operations["streamAdminEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4584,6 +4604,8 @@ export interface components {
             name: string;
             /** @description Empty when the site address is not set */
             site_url: string;
+            /** @description The site's scheduling zone, an IANA time zone name */
+            timezone: string;
             /** @description Every active language, the default language first */
             languages: {
                 code: string;
@@ -5180,6 +5202,20 @@ export interface components {
              * @enum {string}
              */
             error?: "unauthorized" | "not_found" | "rate_limited" | "rejected" | "redirected" | "cdn_error" | "timeout" | "unreachable";
+        };
+        AdminEvent: {
+            /** @enum {string} */
+            type: "connected" | "heartbeat" | "notification" | "entry.changed" | "review.changed" | "job.changed";
+            /** Format: uuid */
+            actor_id?: string;
+            /** Format: uuid */
+            entry_id?: string;
+            version?: number;
+            terms_version?: number;
+            /** @enum {string} */
+            kind?: "deploy" | "import" | "export" | "backup";
+            job_id?: string;
+            status?: string;
         };
     };
     responses: {
@@ -11476,6 +11512,46 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    streamAdminEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-Sent Events stream of AdminEvent JSON frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AdminEvent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Accept header does not include text/event-stream */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A backup is being restored */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listNotifications: {

@@ -208,11 +208,15 @@ export const countsQuery = (lang: string | undefined) =>
     staleTime: 60_000,
   });
 
+// The notification bell's fallback cadence while the admin event stream is
+// down; the shell disables the poll while SSE is connected.
+export const notificationPollInterval = 5 * 60_000;
+
 export const notificationsQuery = queryOptions({
   queryKey: shellKeys.notifications,
   queryFn: async ({ signal }) => (await api<{ data: NotificationPage }>('/notifications?limit=8', { signal })).data,
   staleTime: 60_000,
-  refetchInterval: 5 * 60_000,
+  refetchInterval: notificationPollInterval,
 });
 
 export function markAllNotificationsRead() {

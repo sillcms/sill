@@ -4171,11 +4171,11 @@
     "/api/v1/admin/site": {
       "get": {
         "operationId": "adminSite",
-        "summary": "Site name, address and enabled languages for the admin shell",
+        "summary": "Site name, address, scheduling zone and enabled languages for the admin shell",
         "tags": [
           "settings"
         ],
-        "description": "Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset.",
+        "description": "Readable by every role, unlike GET /settings and GET /languages, which need settings:manage. Languages lists active languages only, the default first. Name is the default language's site name, empty when unset. Timezone is the site's scheduling zone.",
         "responses": {
           "200": {
             "description": "OK",
@@ -10675,6 +10675,54 @@
         ]
       }
     },
+    "/api/v1/admin/events": {
+      "get": {
+        "operationId": "streamAdminEvents",
+        "summary": "Stream live admin invalidation events over Server-Sent Events",
+        "description": "Streams thin invalidation envelopes as text/event-stream while the caller's session or token holds entries:read. Requires Accept: text/event-stream; cookie-authenticated requests reject cross-site Sec-Fetch-Site headers. Streams close after 90 seconds so EventSource reconnects and rotates session cookies without advancing session idle activity.",
+        "tags": [
+          "session"
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events stream of AdminEvent JSON frames",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "406": {
+            "description": "Accept header does not include text/event-stream",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A backup is being restored",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/notifications": {
       "get": {
         "operationId": "listNotifications",
@@ -16149,6 +16197,7 @@
         "required": [
           "name",
           "site_url",
+          "timezone",
           "languages"
         ],
         "properties": {
@@ -16158,6 +16207,10 @@
           "site_url": {
             "type": "string",
             "description": "Empty when the site address is not set"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The site's scheduling zone, an IANA time zone name"
           },
           "languages": {
             "type": "array",
@@ -17944,6 +17997,57 @@
               "unreachable"
             ],
             "description": "Why the test failed; absent when ok"
+          }
+        }
+      },
+      "AdminEvent": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "connected",
+              "heartbeat",
+              "notification",
+              "entry.changed",
+              "review.changed",
+              "job.changed"
+            ]
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "terms_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "deploy",
+              "import",
+              "export",
+              "backup"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         }
       }

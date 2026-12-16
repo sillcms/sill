@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAdminEvents, useAdminEventsLive } from '../admin-events';
 import { logout, type Profile, type User } from '../api';
 import { leaveAfterSignOut } from '../auth';
 import { notificationKeys } from '../notifications';
@@ -48,6 +49,7 @@ import {
   type NavIcon,
   navGroups,
   navHref,
+  notificationPollInterval,
   notificationsQuery,
   shellLanguage,
   siteQuery,
@@ -120,6 +122,7 @@ export function PageAction({ children }: { children: ReactNode }) {
 }
 
 export function Shell({ user, children }: { user: User; children: ReactNode }) {
+  useAdminEvents();
   const [sidebar, setSidebar] = useStoredState('sill.sidebar', 'full');
   const [storedLang, setLang] = useStoredState('sill.lang', '');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -425,7 +428,10 @@ function Breadcrumbs({
 function Notifications() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { data, isPending, isError, refetch } = useQuery(notificationsQuery);
+  // While the event stream is live the server pushes notifications; the poll
+  // is only the disconnected fallback.
+  const sseLive = useAdminEventsLive();
+  const { data, isPending, isError, refetch } = useQuery({ ...notificationsQuery, refetchInterval: sseLive ? false : notificationPollInterval });
   const [open, setOpen] = useState(false);
   const unread = data?.unread_count ?? 0;
   const markRead = useMutation({

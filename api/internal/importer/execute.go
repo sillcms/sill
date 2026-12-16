@@ -131,6 +131,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 	if err != nil {
 		return err
 	}
+	notifyImport(ctx, w.pool, job.Args.RunID, "running")
 	file, err := w.driver.Open(ctx, storageKey)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not open the uploaded file", err})
@@ -215,6 +216,7 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 		WHERE id = $1`, job.Args.RunID, report); err != nil {
 		return w.fail(ctx, job, stageError{"could not record the import report", err})
 	}
+	notifyImport(ctx, w.pool, job.Args.RunID, "succeeded")
 	return nil
 }
 
@@ -323,6 +325,7 @@ func (w *ExecuteWorker) fail(ctx context.Context, job *river.Job[ExecuteArgs], e
 		WHERE id = $1`, job.Args.RunID, reason); dbErr != nil {
 		return errors.Join(err, dbErr)
 	}
+	notifyImport(context.WithoutCancel(ctx), w.pool, job.Args.RunID, "failed")
 	return err
 }
 

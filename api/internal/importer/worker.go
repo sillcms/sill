@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
 	"gocms/api/internal/storage"
 )
@@ -56,6 +57,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	if err != nil {
 		return err
 	}
+	notifyImport(ctx, w.pool, job.Args.RunID, "running")
 	state, offset, err := w.loadCheckpoint(ctx, job.Args.RunID)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the scan checkpoint", err})
@@ -93,6 +95,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 		WHERE id = $1`, job.Args.RunID, state.report()); err != nil {
 		return w.fail(ctx, job, stageError{"could not record the scan report", err})
 	}
+	notifyImport(ctx, w.pool, job.Args.RunID, "scanned")
 	return nil
 }
 
@@ -152,5 +155,16 @@ func (w *Worker) fail(ctx context.Context, job *river.Job[RunArgs], err error) e
 		WHERE id = $1`, job.Args.RunID, reason); dbErr != nil {
 		return errors.Join(err, dbErr)
 	}
+	notifyImport(context.WithoutCancel(ctx), w.pool, job.Args.RunID, "failed")
 	return err
+}
+
+func notifyImport(ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, status string) {
+	// Live UI hint; River must not retry a committed import transition on a notify error.
+	_ = adminevents.Publish(ctx, pool, adminevents.Event{
+		Type:   adminevents.TypeJobChanged,
+		Kind:   adminevents.JobImport,
+		JobID:  id.String(),
+		Status: status,
+	})
 }

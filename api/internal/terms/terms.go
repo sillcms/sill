@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/deploy"
@@ -510,7 +511,20 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 // countTermChangeTx raises the entry's terms_version and counts editorID, when
 // set, out of deciding its review.
 func countTermChangeTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUID, editorID *uuid.UUID) error {
-	if _, err := tx.Exec(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1`, entryID); err != nil {
+	var authorID *uuid.UUID
+	var version, termsVersion int
+	if err := tx.QueryRow(ctx, `UPDATE entries SET terms_version = terms_version + 1 WHERE id = $1
+		RETURNING author_id, version, terms_version`, entryID).Scan(&authorID, &version, &termsVersion); err != nil {
+		return err
+	}
+	if err := adminevents.Publish(ctx, tx, adminevents.Event{
+		Type:         adminevents.TypeEntryChanged,
+		ActorID:      editorID,
+		EntryID:      &entryID,
+		AuthorID:     authorID,
+		Version:      &version,
+		TermsVersion: &termsVersion,
+	}); err != nil {
 		return err
 	}
 	if editorID == nil {

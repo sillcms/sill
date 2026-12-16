@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/botauth"
 )
 
@@ -336,6 +338,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		}
 		return err
 	}
+	notifyDeploy(ctx, w.pool, deployID, "running")
 
 	publishErr := w.publish(ctx, event)
 	if publishErr != nil && len(drained) > 0 {
@@ -360,6 +363,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		deployID, status, detail, report.pagesTotal, report.pagesDone, reason, page); err != nil {
 		return err
 	}
+	notifyDeploy(context.WithoutCancel(ctx), w.pool, deployID, status)
 	if publishErr != nil {
 		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", deployID, "err", publishErr)
 		return publishErr
@@ -375,6 +379,16 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
+}
+
+func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status string) {
+	// Live UI hint; River must not retry a recorded deploy transition on a notify error.
+	_ = adminevents.Publish(ctx, pool, adminevents.Event{
+		Type:   adminevents.TypeJobChanged,
+		Kind:   adminevents.JobDeploy,
+		JobID:  strconv.FormatInt(id, 10),
+		Status: status,
+	})
 }
 
 // restoreTags puts a drained batch back after a failed publish. Each tag keeps

@@ -292,7 +292,11 @@ func (s *Store) editThreadTx(ctx context.Context, entryID uuid.UUID, u *auth.Use
 		if err != nil {
 			return ReviewThread{}, err
 		}
-		return threadTx(ctx, tx, entryID, e.body, threadID)
+		t, err := threadTx(ctx, tx, entryID, e.body, threadID)
+		if err != nil {
+			return ReviewThread{}, err
+		}
+		return t, publishReviewChangedTx(ctx, tx, entryID, e.authorID, u)
 	})
 }
 

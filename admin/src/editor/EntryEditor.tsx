@@ -21,9 +21,11 @@ import {
   Search,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
+import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
 import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
@@ -250,6 +252,53 @@ export function EntryEditor({
   }
 
   const unsaved = isDirty || saving;
+  const unsavedRef = useRef(unsaved);
+  useEffect(() => {
+    unsavedRef.current = unsaved;
+  }, [unsaved]);
+
+  // An entry.changed written by someone else either reloads a clean editor
+  // underneath them or trips the same conflict a stale save would.
+  const onExternalWrite = useEffectEvent((event: AdminEvent) => {
+    if (event.type !== 'entry.changed' || event.entry_id !== entry.id) return;
+    if (event.actor_id !== undefined && event.actor_id === session.data?.id) return;
+    if (event.version !== undefined && saver.version !== undefined && event.version <= saver.version) return;
+    if (conflictRef.current) return;
+    if (unsavedRef.current) {
+      conflictRef.current = true;
+      setConflict(true);
+    } else {
+      reload();
+    }
+  });
+  useEffect(() => onAdminEvent(onExternalWrite), [entry.id]);
+
+  // Same-browser warning: each open editor announces its entry so a second tab
+  // on the same entry shows a reminder without blocking either.
+  const [peerTab, setPeerTab] = useState(false);
+  const [peerDismissed, setPeerDismissed] = useState(false);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const tab = crypto.randomUUID();
+    const channel = new BroadcastChannel('sill.entry-editor');
+    const peers = new Set<string>();
+    channel.onmessage = (message: MessageEvent<{ entry: string; tab: string; state: 'open' | 'present' | 'closed' }>) => {
+      const { entry: peerEntry, tab: peer, state } = message.data;
+      if (peerEntry !== entry.id || peer === tab) return;
+      if (state === 'closed') peers.delete(peer);
+      else {
+        peers.add(peer);
+        if (state === 'open') channel.postMessage({ entry: entry.id, tab, state: 'present' });
+      }
+      setPeerTab(peers.size > 0);
+    };
+    channel.postMessage({ entry: entry.id, tab, state: 'open' });
+    return () => {
+      channel.postMessage({ entry: entry.id, tab, state: 'closed' });
+      channel.close();
+    };
+  }, [entry.id]);
+
   const preview = useMutation({
     mutationFn: async () => {
       await flush();
@@ -645,6 +694,14 @@ export function EntryEditor({
             <div role="alert" id="entry-error" className="ed-error">
               {errors.root?.server?.message}
             </div>
+            {peerTab && !peerDismissed && (
+              <div className="ed-tabs" role="status">
+                <p>This entry is also open in another tab of this browser. Saves made there will conflict with your edits here.</p>
+                <button type="button" className="ed-tabs-x" onClick={() => setPeerDismissed(true)} aria-label="Dismiss this notice">
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+            )}
             {entry.review_state === 'changes_requested' && entry.review_note && (
               <section className="ed-review-note" aria-labelledby="review-note-title">
                 <h2 id="review-note-title">Changes requested{entry.reviewer_name ? ` by ${entry.reviewer_name}` : ''}</h2>
