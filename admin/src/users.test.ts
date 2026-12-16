@@ -59,12 +59,12 @@ describe('requests', () => {
     const call = mustAt(calls, 0);
     expect(call.url).toBe('/api/v1/admin/tokens');
     expect(call.method).toBe('POST');
-    expect(call.body).toEqual({ name: 'deploy script', expires_at: '2027-03-09T10:00:00.000Z' });
+    expect(call.body).toEqual({ name: 'deploy script', expires_at: '2027-03-09T10:00:00.000Z', access: 'read_write' });
   });
   test('createToken with no expiry leaves expires_at out', async () => {
     const calls = fakeFetch({ data: { id: 't1', token: 'cms_x' } });
     await createToken('ci', 'never', now);
-    expect(mustAt(calls, 0).body).toEqual({ name: 'ci' });
+    expect(mustAt(calls, 0).body).toEqual({ name: 'ci', access: 'read_write' });
   });
   test('setUserRole puts the role', async () => {
     const calls = fakeFetch({ data: { id: 'u1', role: 'editor' } });

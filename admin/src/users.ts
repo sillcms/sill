@@ -8,6 +8,8 @@ export type DirectoryUser = components['schemas']['DirectoryUser'];
 export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
+export type OwnedToken = components['schemas']['OwnedToken'];
+export type TokenAccess = components['schemas']['TokenAccess'];
 
 export const USERS_PAGE_SIZE = 50;
 
@@ -110,15 +112,36 @@ export function expiresAt(preset: ExpiryPreset, now: Date): string | undefined {
   return new Date(now.getTime() + Number(preset) * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export function createToken(name: string, preset: ExpiryPreset, now = new Date()) {
+export function createToken(name: string, preset: ExpiryPreset, now = new Date(), access: TokenAccess = 'read_write') {
   return api<{ data: CreatedToken }>('/tokens', {
     method: 'POST',
-    body: JSON.stringify({ name, expires_at: expiresAt(preset, now) }),
+    body: JSON.stringify({ name, expires_at: expiresAt(preset, now), access }),
   }).then((r) => r.data);
+}
+
+export function renameToken(id: string, name: string) {
+  return api<{ data: Token }>(`/tokens/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }).then((r) => r.data);
+}
+
+export function rotateToken(id: string) {
+  return api<{ data: CreatedToken }>(`/tokens/${id}/rotate`, { method: 'POST' }).then((r) => r.data);
 }
 
 export function revokeToken(id: string) {
   return api<void>(`/tokens/${id}`, { method: 'DELETE' });
+}
+
+export const allTokensQuery = (page: number) =>
+  queryOptions({
+    queryKey: [...tokenKeys.all, 'everyone', { page }] as const,
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams({ limit: String(USERS_PAGE_SIZE), offset: String((page - 1) * USERS_PAGE_SIZE) });
+      return (await api<{ data: OwnedToken[] }>(`/users/tokens?${q}`, { signal })).data;
+    },
+  });
+
+export function revokeAllUserTokens(userId: string) {
+  return api<void>(`/users/${userId}/tokens`, { method: 'DELETE' });
 }
 
 export type Invite = components['schemas']['Invite'];
