@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { Monitor, Smartphone } from 'lucide-react';
+import { Monitor, Smartphone, Terminal } from 'lucide-react';
 import { useState } from 'react';
 import { type AdminSession, adminSessionsQuery, deleteAdminSession, deleteOtherSessions, securityKeys } from '../../../account-security';
 import { AccountSecurityPage } from '../../../account-security-layout';
@@ -54,7 +54,7 @@ function SessionsPage() {
             {sessions.data.map((session) => (
               <div key={session.id} className="security-row">
                 <div className="security-device">
-                  {/phone|mobile|iphone|android/i.test(session.device) ? <Smartphone size={18} aria-hidden /> : <Monitor size={18} aria-hidden />}
+                  {/phone|mobile|iphone|android|ios/i.test(session.device) ? <Smartphone size={18} aria-hidden /> : browserLine(session.device) ? <Monitor size={18} aria-hidden /> : <Terminal size={18} aria-hidden />}
                   <div>
                     <strong title={session.user_agent || undefined}>{session.device}</strong>
                     <small>{browserLine(session.device) ? 'Browser session' : session.user_agent || 'Not a browser'}</small>
