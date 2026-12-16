@@ -43,21 +43,28 @@ describe('navGroups', () => {
   });
 
   test('an editor sees every content screen but not users', () => {
-    expect(ids('editor')).toEqual(['home', 'board', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens']);
+    expect(ids('editor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'menus', 'terms', 'redirects', 'translations', 'tokens', 'integrations']);
   });
 
   // Each hidden item's screen reads an endpoint the role is refused:
   // menus:manage, terms:manage, entries:edit_any (translations), media:upload.
   test('an author sees media but no site screens', () => {
-    expect(ids('author')).toEqual(['home', 'board', 'pages', 'posts', 'media', 'tokens']);
+    expect(ids('author')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'media', 'tokens']);
   });
 
   test('a contributor sees only entries and tokens', () => {
-    expect(ids('contributor')).toEqual(['home', 'board', 'pages', 'posts', 'tokens']);
+    expect(ids('contributor')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
   });
 
   test('an unknown role sees nothing it would need a capability for', () => {
-    expect(ids('subscriber')).toEqual(['home', 'board', 'pages', 'posts', 'tokens']);
+    expect(ids('subscriber')).toEqual(['home', 'board', 'calendar', 'pages', 'posts', 'tokens']);
+  });
+
+  test('operational tools remain administrator-only while editors can read integrations', () => {
+    expect(ids('administrator')).toContain('tools');
+    expect(ids('administrator')).toContain('integrations');
+    for (const role of ['editor', 'author', 'contributor']) expect(ids(role)).not.toContain('tools');
+    for (const role of ['author', 'contributor']) expect(ids(role)).not.toContain('integrations');
   });
 
   test('pages and posts carry their counts', () => {
@@ -98,9 +105,14 @@ describe('crumbs', () => {
   test('a list page is one crumb', () => {
     expect(crumbs(groups, '/entries', 'post')).toEqual([{ label: 'Posts' }]);
     expect(crumbs(groups, '/', undefined)).toEqual([{ label: 'Home' }]);
-    expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
-    expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
-    expect(crumbs(navGroups('editor', counts), '/settings', undefined)).toEqual([{ label: 'Settings' }]);
+  });
+
+  test('settings pages show the settings section rather than an Edit placeholder', () => {
+    expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Languages' }]);
+    expect(crumbs(groups, '/settings', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'General' }]);
+    expect(crumbs(groups, '/settings/seo', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'SEO defaults' }]);
+    expect(crumbs(groups, '/settings/editorial', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Editorial' }]);
+    expect(crumbs(groups, '/settings/publishing', undefined)).toEqual([{ label: 'Settings', to: '/settings' }, { label: 'Publishing' }]);
   });
 
   test('a detail page links back to its section', () => {

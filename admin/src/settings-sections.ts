@@ -1,0 +1,22 @@
+export const settingsSections = [
+  { id: 'general', label: 'General', to: '/settings', description: 'The name, address and time zone for your site.' },
+  { id: 'languages', label: 'Languages', to: '/settings/languages', description: 'The languages your site serves and which one comes first.' },
+  { id: 'seo', label: 'SEO defaults', to: '/settings/seo', description: 'What search engines and share cards see when an entry leaves a field empty.' },
+  { id: 'editorial', label: 'Editorial', to: '/settings/editorial', description: 'How drafts are reviewed before they go live.' },
+  { id: 'publishing', label: 'Publishing', to: '/settings/publishing', description: 'Scheduling, rendering and language fallback.' },
+] as const;
+
+export type SettingsSection = Exclude<typeof settingsSections[number]['id'], 'languages'>;
+
+export function settingSection(key: string): typeof settingsSections[number]['id'] {
+  if (key === 'default_language') return 'languages';
+  if (key === 'require_approval') return 'editorial';
+  if (key === 'scheduled_publishing' || key === 'render_mode' || key.startsWith('language_fallback')) return 'publishing';
+  if (key === 'description' || key.endsWith('.description') || key.startsWith('seo_templates') ||
+    key === 'default_share_image_id' || key.endsWith('_site_verification') || key === 'robots_txt') return 'seo';
+  return 'general';
+}
+
+export function settingDestination(key: string): string {
+  return settingsSections.find((section) => section.id === settingSection(key))?.to ?? '/settings';
+}

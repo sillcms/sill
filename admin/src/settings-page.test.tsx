@@ -6,7 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { type Profile, sessionQuery } from './api';
 import { siteQuery } from './nav';
 import { type SiteSettings, settingsQuery } from './settings';
-import { Route as SettingsRoute } from './routes/_app/settings/index';
+import { Route as SettingsRoute, settingsLoader } from './routes/_app/settings/index';
+import { Route as SeoRoute } from './routes/_app/settings/seo';
+import { Route as EditorialRoute } from './routes/_app/settings/editorial';
+import { Route as PublishingRoute } from './routes/_app/settings/publishing';
+import type { SettingsSection } from './settings-sections';
 
 function profile(role: Profile['role']): Profile {
   return {
@@ -50,7 +54,7 @@ function settings(extra: Partial<SiteSettings> = {}): SiteSettings {
   };
 }
 
-async function renderPage(role: Profile['role']): Promise<string> {
+async function renderPage(role: Profile['role'], section: SettingsSection = 'general'): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(settingsQuery.queryKey, settings());
@@ -62,7 +66,8 @@ async function renderPage(role: Profile['role']): Promise<string> {
       { code: 'ar', name: 'العربية', direction: 'rtl' },
     ],
   });
-  const component = SettingsRoute.options.component;
+  const routes = { general: SettingsRoute, seo: SeoRoute, editorial: EditorialRoute, publishing: PublishingRoute };
+  const component = routes[section].options.component;
   if (!component) throw new Error('the settings route has no component');
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/settings', component });
@@ -89,12 +94,44 @@ test('the administrator sees the stored settings and a section for each active l
   expect(html).toContain('العربية (ar)');
   expect(html).not.toContain('name="languages.fr.site_name"');
   expect(html).toContain('Manage languages');
-  expect(html).toContain('Require approval before publishing');
-  expect(html).toContain('Currently effective: live');
+  expect(html).not.toContain('Require approval before publishing');
+  expect(html).not.toContain('Currently effective: live');
+  expect(html).not.toContain('name="robots_txt"');
+  expect(html).toContain('name="timezone"');
 });
 
-test('an editor sees the no-access state rather than the form', async () => {
-  const html = await renderPage('editor');
-  expect(html).toContain('Only administrators can manage settings.');
-  expect(html).not.toContain('aria-label="Site settings"');
+test('SEO defaults has descriptions, share settings and templates, without unrelated settings', async () => {
+  const html = await renderPage('administrator', 'seo');
+  expect(html).toContain('<h1>SEO defaults</h1>');
+  expect(html).toContain('name="languages.ar.description"');
+  expect(html).toContain('name="robots_txt"');
+  expect(html).toContain('name="seo_templates.post.title"');
+  expect(html).not.toContain('name="languages.en.site_name"');
+  expect(html).not.toContain('name="timezone"');
+  expect(html).not.toContain('Require approval before publishing');
+});
+
+test('editorial and publishing have their own working controls', async () => {
+  const editorial = await renderPage('administrator', 'editorial');
+  expect(editorial).toContain('<h1>Editorial</h1>');
+  expect(editorial).toContain('Require approval before publishing');
+  expect(editorial).not.toContain('Scheduled publishing');
+  const publishing = await renderPage('administrator', 'publishing');
+  expect(publishing).toContain('<h1>Publishing</h1>');
+  expect(publishing).toContain('Scheduled publishing');
+  expect(publishing).toContain('Currently effective: live');
+  expect(publishing).toContain('Post language fallback');
+  expect(publishing).not.toContain('Maintenance mode');
+});
+
+test('an editor sees no form or secondary settings navigation on any settings section', async () => {
+  for (const section of ['general', 'seo', 'editorial', 'publishing'] as const) {
+    const html = await renderPage('editor', section);
+    expect(html).toContain('Only administrators can manage settings.');
+    expect(html).not.toContain('aria-label="Site settings"');
+    expect(html).not.toContain('Site settings sections');
+  }
+  const client = new QueryClient();
+  client.setQueryData(sessionQuery.queryKey, profile('editor'));
+  expect(settingsLoader({ context: { queryClient: client } })).toBeUndefined();
 });

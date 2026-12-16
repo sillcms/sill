@@ -326,22 +326,19 @@
 }
 
 .ed .toolbar {
-  position: fixed;
+  position: sticky;
   z-index: 20;
-  bottom: 20px;
-  left: 50%;
-  translate: -50% 0;
-  max-width: calc(100vw - 24px);
+  top: 68px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 20px;
   flex-wrap: nowrap;
   overflow-x: auto;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--bg);
-  box-shadow: var(--float);
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.12s ease, visibility 0.12s;
+  visibility: visible;
 }
 
 /* The block type list opens in a portal, outside .body-editor, so an open list keeps the toolbar up too. */
@@ -1100,14 +1097,23 @@
   }
 
   .shell:has(.ed) .shell-top {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 6px 10px;
   }
 
+  .shell:has(.ed) .shell-tools {
+    display: contents;
+  }
+
   .shell:has(.ed) .shell-lead {
     flex: 1;
-    min-width: 0;
+    min-width: 44px;
+  }
+
+  .ed-phone-stage:has(.ed-review) {
+    order: 1;
+    flex-basis: 100%;
   }
 
   .ed-phone-lead {
@@ -1146,11 +1152,8 @@
     font-size: var(--text-xs);
   }
 
-  .ed-top-preview,
-  .ed-top-publish,
-  .ed-top-decide,
+  .shell:has(.ed) :is(.ed-top-preview, .ed-top-publish, .ed-top-decide, .ed-panel-open),
   .ed-crumb-stage .ed-review-who,
-  .ed-panel-open,
   .ed-desk,
   .ed-hr {
     display: none;
@@ -1225,7 +1228,7 @@
   }
 
   .ed .toolbar {
-    bottom: 84px;
+    bottom: auto;
   }
 
   /* The panel opens from the More menu as a full-screen sheet. */

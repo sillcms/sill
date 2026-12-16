@@ -39,6 +39,9 @@ export function SidePanel({
   activeThread,
   onThreadSelect,
   onAnnounce,
+  onBeforeTranslate,
+  onMarkUpToDate,
+  markingUpToDate,
 }: {
   entry: Entry;
   tab: PanelTab;
@@ -54,6 +57,9 @@ export function SidePanel({
   activeThread: string | null;
   onThreadSelect: (thread: ReviewThread) => void;
   onAnnounce: (text: string) => void;
+  onBeforeTranslate: () => Promise<unknown>;
+  onMarkUpToDate: () => void;
+  markingUpToDate: boolean;
 }) {
   return (
     <aside className="ed-side" aria-label="Entry details" data-sheet={sheet || undefined}>
@@ -78,7 +84,7 @@ export function SidePanel({
               <CommentsPanel entryId={entry.id} active={activeThread} onSelect={onThreadSelect} onAnnounce={onAnnounce} />
             </TabPanel>
             <TabPanel value="language">
-              <LanguagePanel entry={entry} />
+              <LanguagePanel entry={entry} onBeforeTranslate={onBeforeTranslate} onMarkUpToDate={onMarkUpToDate} markingUpToDate={markingUpToDate} />
             </TabPanel>
           </div>
         </Tabs>

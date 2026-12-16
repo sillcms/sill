@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, useBlocker } from '@tanstack/react-router';
+import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
 import { MoreHorizontal, Pencil, Star } from 'lucide-react';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
@@ -17,6 +17,7 @@ import {
   updateLanguage,
 } from '../../../languages';
 import { shellKeys } from '../../../nav';
+import { SettingsLayout } from '../../../settings-layout';
 import { showToast } from '../../../toast';
 import { Badge } from '../../../ui/Badge';
 import { Button, IconButton } from '../../../ui/Button';
@@ -25,6 +26,7 @@ import { Field, FormAlert, Input } from '../../../ui/Field';
 import { Menu, MenuItem } from '../../../ui/Menu';
 import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { LoadError, NewAction, Page, PageHeader, SkeletonRows } from '../../../ui/Page';
+import { Select } from '../../../ui/Select';
 import { Table } from '../../../ui/Table';
 import '../../../screens.css';
 
@@ -90,9 +92,25 @@ function LanguagesPage() {
   };
 
   return (
+    <SettingsLayout active="languages">
     <Page>
       <NewAction label="Add language" onClick={() => setAdding(true)} />
       <PageHeader title="Languages" sub="The languages the public site serves, their addresses and the default language." />
+      {currentDefault && (
+        <div className="st-language-default">
+          <Select
+            label="Default language"
+            description="New entries start in this language. Changing it moves public addresses and asks for confirmation."
+            value={currentDefault.code}
+            options={rows.filter((language) => language.active).map((language) => ({ value: language.code, label: language.name }))}
+            disabled={makeDefault.isPending || activeChange.isPending}
+            onValueChange={(code) => {
+              const language = rows.find((item) => item.code === code);
+              if (language && !language.is_default) askDefault(language);
+            }}
+          />
+        </div>
+      )}
       {isError && !data ? (
         <div className="ui-tbl-wrap">
           <LoadError what="languages" onRetry={() => void refetch()} />
@@ -170,6 +188,11 @@ function LanguagesPage() {
         </div>
       )}
 
+      <div className="st-language-default pg-row">
+        <span className="pg-note">Entry translations are managed in Translations.</span>
+        <Link to="/translations" className="ui-btn ui-btn-sm">Go to Translations</Link>
+      </div>
+
       {adding && <LanguageForm onDone={() => setAdding(false)} onSaved={refresh} />}
       {editing && <LanguageForm language={editing} onDone={() => setEditing(null)} onSaved={refresh} />}
       <Dialog
@@ -209,6 +232,7 @@ function LanguagesPage() {
         )}
       </Dialog>
     </Page>
+    </SettingsLayout>
   );
 }
 

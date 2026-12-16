@@ -37,6 +37,7 @@ import { approveReview, openThread, type ReviewThread, requestChanges, submitRev
 import { PageSlot } from '../shell/Shell';
 import { slugify } from '../slug';
 import { showToast } from '../toast';
+import { markTranslationUpToDate, translationKeys } from '../translations';
 import { Button, IconButton } from '../ui/Button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu';
 import { Dialog } from '../ui/Overlay';
@@ -195,6 +196,7 @@ export function EntryEditor({
     saver.version = saved.version;
     queryClient.setQueryData<Entry>(entryKeys.detail(saved.id), (prev) => afterWrite(prev, saved, endedReview));
     void queryClient.invalidateQueries({ queryKey: entryKeys.lists() });
+    void queryClient.invalidateQueries({ queryKey: translationKeys.all });
   }
 
   function refreshReview() {
@@ -281,8 +283,26 @@ export function EntryEditor({
       const ended = statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
       written(saved, ended);
       // The detail read has the server's word on the round and its flags.
-      if (ended) refreshReview();
+      refreshReview();
+      if (saved.status === 'published') {
+        setAnnouncement('Changes published.');
+        showToast('Changes published.');
+      }
       if (saved.status === 'trash') showToast(TRASH_NOTICE);
+    },
+  });
+
+  const alignTranslation = useMutation({
+    mutationFn: async () => {
+      await flush();
+      return markTranslationUpToDate(entry.id);
+    },
+    meta: { errorMessage: (err) => `Translation not updated: ${failText(err)}` },
+    onSuccess: (saved) => {
+      written(saved);
+      refreshReview();
+      setAnnouncement('Translation marked as up to date.');
+      showToast('Translation marked as up to date.');
     },
   });
 
@@ -433,7 +453,7 @@ export function EntryEditor({
   const title = watch('title');
   const body = watch('body');
   const stage = entryStage(entry.status);
-  const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned });
+  const saveText = saveStateText({ saving, dirty: isDirty, conflict, failed: autosaveFailed, versioned, status: entry.status, hasDraft: !!entry.has_draft, publishing: publish.isPending });
   const saveIcon = conflict || autosaveFailed ? <CircleAlert size={14} aria-hidden /> : saving ? <Loader size={14} aria-hidden /> : isDirty ? <Circle size={8} fill="currentColor" aria-hidden /> : <Check size={14} aria-hidden />;
   const backTo = entry.type === 'page' ? 'page' : 'post';
   const stageBadge = <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
@@ -693,6 +713,9 @@ export function EntryEditor({
           activeThread={activeThread}
           onThreadSelect={selectThread}
           onAnnounce={setAnnouncement}
+          onBeforeTranslate={flush}
+          onMarkUpToDate={() => alignTranslation.mutate()}
+          markingUpToDate={alignTranslation.isPending || conflict}
         />
 
         <div className="ed-phone-bar">

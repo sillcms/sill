@@ -19,11 +19,20 @@ import {
   withNoindex,
 } from './view';
 
-const idle = { saving: false, dirty: false, conflict: false, failed: false, versioned: true };
+const idle = { saving: false, dirty: false, conflict: false, failed: false, versioned: true, status: 'draft' as const, hasDraft: false, publishing: false };
 
 describe('saveStateText', () => {
   test('reads saved once nothing is pending', () => {
     expect(saveStateText(idle)).toBe('Saved to draft');
+  });
+  test('a published entry without a working draft no longer claims it is saved to draft', () => {
+    expect(saveStateText({ ...idle, status: 'published', hasDraft: false })).toBe('Published');
+    expect(saveStateText({ ...idle, status: 'published', hasDraft: true })).toBe('Saved to draft');
+  });
+  test('publication progress never hides unsaved edits or a failure', () => {
+    expect(saveStateText({ ...idle, publishing: true })).toBe('Publishing…');
+    expect(saveStateText({ ...idle, publishing: true, dirty: true })).toBe('Unsaved changes');
+    expect(saveStateText({ ...idle, publishing: true, failed: true })).toBe('Autosave failed');
   });
   test('a conflict outranks a save in flight', () => {
     expect(saveStateText({ ...idle, conflict: true, saving: true })).toBe('Not saved: changed elsewhere');

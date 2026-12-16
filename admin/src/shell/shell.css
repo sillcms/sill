@@ -222,7 +222,7 @@
   color: var(--sub);
 }
 
-.shell-menu,
+.shell-top .shell-menu,
 .shell-title {
   display: none;
 }
@@ -373,7 +373,7 @@
 
 .shell-page {
   width: 100%;
-  max-width: 1240px;
+  max-width: none;
   margin: 0 auto;
   padding: var(--sp-24) 28px 40px;
   box-sizing: border-box;
@@ -400,6 +400,15 @@
   margin: 0;
   padding: var(--sp-8) var(--sp-4);
   color: var(--mut);
+}
+
+.shell-nt-all {
+  display: block;
+  margin-top: var(--sp-8);
+  padding: var(--sp-12) var(--sp-8);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 .shell-nt-i {
@@ -458,12 +467,12 @@
 /* Phone (Shell-Phone board) */
 @media (max-width: 767px) {
   .shell > .shell-side,
-  .shell-toggle,
+  .shell-top .shell-toggle,
   .shell-crumb {
     display: none;
   }
 
-  .shell-menu {
+  .shell-top .shell-menu {
     display: inline-flex;
   }
 
@@ -496,6 +505,45 @@
     display: block;
     max-width: 100%;
     overflow-x: auto;
+  }
+}
+
+::view-transition-group(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(root) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shell-page {
+    view-transition-name: admin-page;
+  }
+
+  ::view-transition-group(admin-page) {
+    animation: none;
+  }
+
+  ::view-transition-old(admin-page) {
+    animation: shell-page-out var(--dur-pop) var(--ease-out) both;
+  }
+
+  ::view-transition-new(admin-page) {
+    animation: shell-page-in var(--dur-lift) var(--ease-out) both;
+  }
+}
+
+@keyframes shell-page-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes shell-page-in {
+  from {
+    opacity: 0;
   }
 }
 

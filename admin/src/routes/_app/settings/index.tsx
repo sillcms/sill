@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
+import { Save } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { ApiError, errorText, sessionQuery } from '../../../api';
@@ -19,6 +20,9 @@ import {
   settingsQuery,
   type SiteSettings,
 } from '../../../settings';
+import { SettingsLayout } from '../../../settings-layout';
+import { type SettingsSection, settingSection, settingsSections } from '../../../settings-sections';
+import { PageAction } from '../../../shell/Shell';
 import { showToast } from '../../../toast';
 import { Button } from '../../../ui/Button';
 import { Radio, RadioGroup, Switch } from '../../../ui/Choice';
@@ -27,19 +31,21 @@ import { Dialog, DialogClose } from '../../../ui/Overlay';
 import { Card, Page, PageHeader } from '../../../ui/Page';
 import '../../../screens.css';
 
+export function settingsLoader({ context }: { context: { queryClient: QueryClient } }) {
+  const me = context.queryClient.getQueryData(sessionQuery.queryKey);
+  if (!me || !can(me.role, 'settings:manage')) return undefined;
+  return Promise.all([
+    context.queryClient.query({ ...settingsQuery, staleTime: 0 }),
+    context.queryClient.query({ ...siteQuery, staleTime: 0 }),
+  ]);
+}
+
 export const Route = createFileRoute('/_app/settings/')({
-  loader: ({ context }) => {
-    const me = context.queryClient.getQueryData(sessionQuery.queryKey);
-    if (!me || !can(me.role, 'settings:manage')) return undefined;
-    return Promise.all([
-      context.queryClient.query({ ...settingsQuery, staleTime: 0 }),
-      context.queryClient.query({ ...siteQuery, staleTime: 0 }),
-    ]);
-  },
+  loader: settingsLoader,
   component: SettingsPage,
 });
 
-function SettingsPage() {
+export function SettingsPage({ section = 'general' }: { section?: SettingsSection }) {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const allowed = can(me.role, 'settings:manage');
   if (!allowed) {
@@ -53,17 +59,20 @@ function SettingsPage() {
     );
   }
 
-  return <SettingsData />;
+  return <SettingsData section={section} />;
 }
 
-function SettingsData() {
+function SettingsData({ section }: { section: SettingsSection }) {
   const { data: settings } = useSuspenseQuery(settingsQuery);
   const { data: site } = useSuspenseQuery(siteQuery);
+  const info = settingsSections.find((item) => item.id === section) ?? settingsSections[0];
   return (
-    <Page>
-      <PageHeader title="Settings" sub="The site's address, language text, search settings and publishing behavior." />
-      <SettingsForm settings={settings} siteLanguages={site.languages} />
-    </Page>
+    <SettingsLayout active={section}>
+      <Page>
+        <PageHeader title={info.label} sub={info.description} />
+        <SettingsForm key={section} section={section} settings={settings} siteLanguages={site.languages} />
+      </Page>
+    </SettingsLayout>
   );
 }
 
@@ -92,8 +101,9 @@ const settingsFields = [
   'seo_templates.page.description',
 ] as const;
 
-function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; siteLanguages: AdminSite['languages'] }) {
+function SettingsForm({ section, settings, siteLanguages }: { section: SettingsSection; settings: SiteSettings; siteLanguages: AdminSite['languages'] }) {
   const queryClient = useQueryClient();
+  const formId = useId();
   const activeCodes = siteLanguages.map((l) => l.code);
   const codes = [...new Set([...activeCodes, ...Object.keys(settings.languages)])];
   // Inactive languages stay in defaultValues but are not rendered; react-hook-form
@@ -131,7 +141,7 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
         return;
       }
       setConflict(false);
-      applyServerErrors(err, setError, settingsFields);
+      applyServerErrors(err, setError, settingsFields.filter((field) => settingSection(field) === section));
     },
   });
 
@@ -166,9 +176,13 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
   ] as const;
 
   return (
-    <form className="pg" aria-label="Site settings" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
-      <Card title="Site">
-        <FormAlert errors={errors} />
+    <form id={formId} className="pg st-form" aria-label="Site settings" noValidate onSubmit={handleSubmit((values) => save.mutate(values))}>
+      <PageAction>
+        <Button type="submit" form={formId} variant="primary" className="st-save" aria-label="Save changes" disabled={save.isPending || !isDirty}>
+          <Save size={16} aria-hidden /><span>{save.isPending ? 'Saving…' : 'Save changes'}</span>
+        </Button>
+      </PageAction>
+      <FormAlert errors={errors} />
         {conflict && (
           <div className="pg-alert" role="alert">
             <p>
@@ -182,6 +196,8 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
             </div>
           </div>
         )}
+      {section === 'general' && <>
+      <Card title="Site" description="How the site identifies itself and where it lives.">
         <Field
           label="Site address"
           description="Stored for reference only. Links, canonicals, sign-in and cookies keep using the server's SITE_URL."
@@ -197,6 +213,13 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
             placeholder="https://example.com"
             {...register('site_url')}
           />
+        </Field>
+        <Field
+          label="Time zone"
+          description="An IANA time zone name such as Europe/Berlin. The admin shows and schedules times in it."
+          error={errors.timezone?.message}
+        >
+          <Input autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} {...register('timezone')} />
         </Field>
         <dl className="pg-dl">
           <div className="pg-dl-row">
@@ -221,13 +244,6 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
           <Field label="Tagline" error={errors.languages?.[code]?.tagline?.message}>
             <Input lang={code} dir="auto" autoComplete="off" maxLength={300} {...register(`languages.${code}.tagline`)} />
           </Field>
-          <Field
-            label="Description"
-            description="Used as the meta description when a page in this language has none of its own."
-            error={errors.languages?.[code]?.description?.message}
-          >
-            <Input lang={code} dir="auto" autoComplete="off" maxLength={300} {...register(`languages.${code}.description`)} />
-          </Field>
           <Controller
             control={control}
             name={`languages.${code}.home_entry_id`}
@@ -243,6 +259,30 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
         </Card>
       ))}
 
+      <Card title="Take the site offline">
+        <Controller
+          control={control}
+          name="maintenance_mode"
+          render={({ field }) => (
+            <div className="ui-field">
+              <Switch checked={field.value} onCheckedChange={field.onChange}>
+                Maintenance mode
+              </Switch>
+              <p className="pg-note">When on, the public site answers page requests with 503.</p>
+            </div>
+          )}
+        />
+      </Card>
+      </>}
+
+      {section === 'seo' && <>
+      <Card title="Default descriptions" description="Used when an entry has no description of its own.">
+        {shownCodes.map((code) => (
+          <Field key={code} label={`${languageName(code)} (${code})`} error={errors.languages?.[code]?.description?.message}>
+            <Textarea lang={code} dir="auto" autoComplete="off" rows={3} maxLength={300} {...register(`languages.${code}.description`)} />
+          </Field>
+        ))}
+      </Card>
       <Card title="Search engines" description="Verification tags, the default share image and robots.txt.">
         <Controller
           control={control}
@@ -314,14 +354,26 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
         ))}
       </Card>
 
-      <Card title="Publishing" description="Scheduling, maintenance, rendering and language fallback.">
-        <Field
-          label="Time zone"
-          description="An IANA time zone name such as Europe/Berlin. The admin shows and schedules times in it."
-          error={errors.timezone?.message}
-        >
-          <Input autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} {...register('timezone')} />
-        </Field>
+      </>}
+
+      {section === 'editorial' && (
+        <Card title="Review before publishing" description="Turning approval on does not change entries that are already live.">
+          <Controller
+            control={control}
+            name="require_approval"
+            render={({ field }) => (
+              <div className="ui-field">
+                <Switch checked={field.value} onCheckedChange={field.onChange}>
+                  Require approval before publishing
+                </Switch>
+                <p className="pg-note">When on, no entry or working draft goes live without an approved review.</p>
+              </div>
+            )}
+          />
+        </Card>
+      )}
+
+      {section === 'publishing' && <Card title="Scheduling and rendering">
         <Controller
           control={control}
           name="scheduled_publishing"
@@ -331,30 +383,6 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
                 Scheduled publishing
               </Switch>
               <p className="pg-note">When off, due scheduled entries and scheduled changes wait.</p>
-            </div>
-          )}
-        />
-        <Controller
-          control={control}
-          name="maintenance_mode"
-          render={({ field }) => (
-            <div className="ui-field">
-              <Switch checked={field.value} onCheckedChange={field.onChange}>
-                Maintenance mode
-              </Switch>
-              <p className="pg-note">When on, the public site answers page requests with 503.</p>
-            </div>
-          )}
-        />
-        <Controller
-          control={control}
-          name="require_approval"
-          render={({ field }) => (
-            <div className="ui-field">
-              <Switch checked={field.value} onCheckedChange={field.onChange}>
-                Require approval before publishing
-              </Switch>
-              <p className="pg-note">When on, no entry or working draft goes live without an approved review.</p>
             </div>
           )}
         />
@@ -416,15 +444,12 @@ function SettingsForm({ settings, siteLanguages }: { settings: SiteSettings; sit
             )}
           />
         </div>
-      </Card>
+      </Card>}
 
       <div className="pg-row pg-end">
         <span aria-live="polite" className="pg-note">
           {save.isPending ? 'Saving…' : isDirty ? 'Unsaved changes.' : ''}
         </span>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save settings'}
-        </Button>
       </div>
       <Dialog
         open={blocker.status === 'blocked'}

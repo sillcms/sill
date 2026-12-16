@@ -1,0 +1,238 @@
+.st-layout,
+.st-layout * {
+  box-sizing: border-box;
+}
+
+.st-layout {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-32);
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: var(--sp-24) var(--sp-24) var(--sp-48);
+}
+
+.st-mobile-nav {
+  display: none;
+}
+
+.st-nav {
+  position: sticky;
+  top: calc(56px + var(--sp-24));
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.st-nav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 36px;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  text-decoration: none;
+  color: var(--sub);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.st-nav-link svg {
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.st-nav-link:hover {
+  background: var(--muted);
+  color: var(--ink);
+}
+
+.st-nav-current {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+.st-content,
+.st-content > .pg {
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.st-content > .pg {
+  padding: 0;
+}
+
+.st-form.pg {
+  padding: 0;
+  gap: var(--sp-24);
+}
+
+.st-form .pg-card {
+  background: transparent;
+  border: 0;
+}
+
+.st-form .pg-card-h {
+  padding: 0 0 var(--sp-12);
+}
+
+.st-form .pg-card-b {
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.st-form .pg-card-b > * {
+  padding: var(--sp-16);
+  margin: 0;
+}
+
+.st-form .pg-card-b > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.st-form .pg-card-b > .ui-field:has(> .ui-label) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-4) var(--sp-24);
+  align-items: start;
+}
+
+.st-form .pg-card-b > .ui-field > .ui-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.st-form .pg-card-b > .ui-field > :is(.ui-inp, .pg-row, .ui-radio-group) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  min-width: 0;
+  align-self: center;
+}
+
+.st-form .pg-card-b > .ui-field > :is(.ui-help-row, .ui-error, .pg-note) {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+}
+
+.st-form .ui-switch-label {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 24px;
+}
+
+.st-form .ui-sw {
+  flex-shrink: 0;
+}
+
+.st-form .st-group {
+  padding: var(--sp-16);
+}
+
+.st-form .st-group .pg-grid {
+  margin-block: var(--sp-12);
+}
+
+.st-save {
+  gap: var(--sp-8);
+}
+
+.st-language-default {
+  padding: var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.st-language-default.pg-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.st-language-default .ui-selb > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1023px) {
+  .st-form .pg-card-b > .ui-field:has(> .ui-label) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-8);
+  }
+
+  .st-form .pg-card-b > .ui-field > :is(.ui-inp, .pg-row, .ui-radio-group) {
+    align-self: stretch;
+  }
+
+  .shell:has(.st-layout) .shell-top {
+    padding-block: var(--sp-4);
+  }
+
+  .shell:has(.st-layout) .pg-new-full {
+    display: none;
+  }
+
+  .shell:has(.st-layout) .pg-new-icon {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .shell:has(.st-layout) .shell-site-n,
+  .shell:has(.st-layout) .shell-crumb-i ~ .shell-crumb-i {
+    display: none;
+  }
+
+  .st-layout {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-24);
+    padding: var(--sp-8) 0 var(--sp-24);
+  }
+
+  .st-nav {
+    display: none;
+  }
+
+  .st-mobile-nav {
+    display: block;
+    width: 100%;
+  }
+
+  .st-mobile-nav .ui-inp {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .st-content .pg-h h1 {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .st-save span {
+    display: none;
+  }
+
+  .st-save {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+}

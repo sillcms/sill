@@ -15,19 +15,27 @@ import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppBoardRouteImport } from './routes/_app/board'
 import { Route as AppCacheRouteImport } from './routes/_app/cache'
+import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
+import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
+import { Route as AppNotificationsRouteImport } from './routes/_app/notifications'
 import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppTokensRouteImport } from './routes/_app/tokens'
+import { Route as AppToolsRouteImport } from './routes/_app/tools'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
 import { Route as AppMenusIdRouteImport } from './routes/_app/menus/$id'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
+import { Route as AppSettingsEditorialRouteImport } from './routes/_app/settings/editorial'
 import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings/languages'
+import { Route as AppSettingsPublishingRouteImport } from './routes/_app/settings/publishing'
+import { Route as AppSettingsSeoRouteImport } from './routes/_app/settings/seo'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
@@ -61,6 +69,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountRoute = AppAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppBoardRoute = AppBoardRouteImport.update({
   id: '/board',
   path: '/board',
@@ -71,9 +84,24 @@ const AppCacheRoute = AppCacheRouteImport.update({
   path: '/cache',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCalendarRoute = AppCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppIntegrationsRoute = AppIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMediaRoute = AppMediaRouteImport.update({
   id: '/media',
   path: '/media',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNotificationsRoute = AppNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRedirectsRoute = AppRedirectsRouteImport.update({
@@ -89,6 +117,11 @@ const AppSecurityRoute = AppSecurityRouteImport.update({
 const AppTokensRoute = AppTokensRouteImport.update({
   id: '/tokens',
   path: '/tokens',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppToolsRoute = AppToolsRouteImport.update({
+  id: '/tools',
+  path: '/tools',
   getParentRoute: () => AppRoute,
 } as any)
 const AppUsersRoute = AppUsersRouteImport.update({
@@ -121,9 +154,24 @@ const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   path: '/settings/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsEditorialRoute = AppSettingsEditorialRouteImport.update({
+  id: '/settings/editorial',
+  path: '/settings/editorial',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsLanguagesRoute = AppSettingsLanguagesRouteImport.update({
   id: '/settings/languages',
   path: '/settings/languages',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsPublishingRoute = AppSettingsPublishingRouteImport.update({
+  id: '/settings/publishing',
+  path: '/settings/publishing',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsSeoRoute = AppSettingsSeoRouteImport.update({
+  id: '/settings/seo',
+  path: '/settings/seo',
   getParentRoute: () => AppRoute,
 } as any)
 const AppTermsIndexRoute = AppTermsIndexRouteImport.update({
@@ -148,16 +196,24 @@ export interface FileRoutesByFullPath {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/account': typeof AppAccountRoute
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
+  '/calendar': typeof AppCalendarRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
+  '/notifications': typeof AppNotificationsRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
+  '/tools': typeof AppToolsRoute
   '/users': typeof AppUsersRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
+  '/settings/publishing': typeof AppSettingsPublishingRoute
+  '/settings/seo': typeof AppSettingsSeoRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries/': typeof AppEntriesIndexRoute
   '/menus/': typeof AppMenusIndexRoute
@@ -170,17 +226,25 @@ export interface FileRoutesByTo {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/account': typeof AppAccountRoute
   '/board': typeof AppBoardRoute
   '/cache': typeof AppCacheRoute
+  '/calendar': typeof AppCalendarRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
+  '/notifications': typeof AppNotificationsRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
+  '/tools': typeof AppToolsRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
+  '/settings/editorial': typeof AppSettingsEditorialRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
+  '/settings/publishing': typeof AppSettingsPublishingRoute
+  '/settings/seo': typeof AppSettingsSeoRoute
   '/translations/$id': typeof AppTranslationsIdRoute
   '/entries': typeof AppEntriesIndexRoute
   '/menus': typeof AppMenusIndexRoute
@@ -195,17 +259,25 @@ export interface FileRoutesById {
   '/accept-invite': typeof AcceptInviteRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_app/account': typeof AppAccountRoute
   '/_app/board': typeof AppBoardRoute
   '/_app/cache': typeof AppCacheRoute
+  '/_app/calendar': typeof AppCalendarRoute
+  '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/media': typeof AppMediaRoute
+  '/_app/notifications': typeof AppNotificationsRoute
   '/_app/redirects': typeof AppRedirectsRoute
   '/_app/security': typeof AppSecurityRoute
   '/_app/tokens': typeof AppTokensRoute
+  '/_app/tools': typeof AppToolsRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
+  '/_app/settings/editorial': typeof AppSettingsEditorialRoute
   '/_app/settings/languages': typeof AppSettingsLanguagesRoute
+  '/_app/settings/publishing': typeof AppSettingsPublishingRoute
+  '/_app/settings/seo': typeof AppSettingsSeoRoute
   '/_app/translations/$id': typeof AppTranslationsIdRoute
   '/_app/entries/': typeof AppEntriesIndexRoute
   '/_app/menus/': typeof AppMenusIndexRoute
@@ -221,16 +293,24 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/account'
     | '/board'
     | '/cache'
+    | '/calendar'
+    | '/integrations'
     | '/media'
+    | '/notifications'
     | '/redirects'
     | '/security'
     | '/tokens'
+    | '/tools'
     | '/users'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/editorial'
     | '/settings/languages'
+    | '/settings/publishing'
+    | '/settings/seo'
     | '/translations/$id'
     | '/entries/'
     | '/menus/'
@@ -243,17 +323,25 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/account'
     | '/board'
     | '/cache'
+    | '/calendar'
+    | '/integrations'
     | '/media'
+    | '/notifications'
     | '/redirects'
     | '/security'
     | '/tokens'
+    | '/tools'
     | '/users'
     | '/'
     | '/entries/$id'
     | '/menus/$id'
+    | '/settings/editorial'
     | '/settings/languages'
+    | '/settings/publishing'
+    | '/settings/seo'
     | '/translations/$id'
     | '/entries'
     | '/menus'
@@ -267,17 +355,25 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/login'
     | '/reset-password'
+    | '/_app/account'
     | '/_app/board'
     | '/_app/cache'
+    | '/_app/calendar'
+    | '/_app/integrations'
     | '/_app/media'
+    | '/_app/notifications'
     | '/_app/redirects'
     | '/_app/security'
     | '/_app/tokens'
+    | '/_app/tools'
     | '/_app/users'
     | '/_app/'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
+    | '/_app/settings/editorial'
     | '/_app/settings/languages'
+    | '/_app/settings/publishing'
+    | '/_app/settings/seo'
     | '/_app/translations/$id'
     | '/_app/entries/'
     | '/_app/menus/'
@@ -338,6 +434,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account': {
+      id: '/_app/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AppAccountRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/board': {
       id: '/_app/board'
       path: '/board'
@@ -352,11 +455,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCacheRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/calendar': {
+      id: '/_app/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof AppCalendarRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/integrations': {
+      id: '/_app/integrations'
+      path: '/integrations'
+      fullPath: '/integrations'
+      preLoaderRoute: typeof AppIntegrationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/media': {
       id: '/_app/media'
       path: '/media'
       fullPath: '/media'
       preLoaderRoute: typeof AppMediaRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/notifications': {
+      id: '/_app/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof AppNotificationsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/redirects': {
@@ -378,6 +502,13 @@ declare module '@tanstack/react-router' {
       path: '/tokens'
       fullPath: '/tokens'
       preLoaderRoute: typeof AppTokensRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tools': {
+      id: '/_app/tools'
+      path: '/tools'
+      fullPath: '/tools'
+      preLoaderRoute: typeof AppToolsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/users': {
@@ -422,11 +553,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/editorial': {
+      id: '/_app/settings/editorial'
+      path: '/settings/editorial'
+      fullPath: '/settings/editorial'
+      preLoaderRoute: typeof AppSettingsEditorialRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings/languages': {
       id: '/_app/settings/languages'
       path: '/settings/languages'
       fullPath: '/settings/languages'
       preLoaderRoute: typeof AppSettingsLanguagesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/publishing': {
+      id: '/_app/settings/publishing'
+      path: '/settings/publishing'
+      fullPath: '/settings/publishing'
+      preLoaderRoute: typeof AppSettingsPublishingRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/seo': {
+      id: '/_app/settings/seo'
+      path: '/settings/seo'
+      fullPath: '/settings/seo'
+      preLoaderRoute: typeof AppSettingsSeoRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/terms/': {
@@ -454,17 +606,25 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppAccountRoute: typeof AppAccountRoute
   AppBoardRoute: typeof AppBoardRoute
   AppCacheRoute: typeof AppCacheRoute
+  AppCalendarRoute: typeof AppCalendarRoute
+  AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppMediaRoute: typeof AppMediaRoute
+  AppNotificationsRoute: typeof AppNotificationsRoute
   AppRedirectsRoute: typeof AppRedirectsRoute
   AppSecurityRoute: typeof AppSecurityRoute
   AppTokensRoute: typeof AppTokensRoute
+  AppToolsRoute: typeof AppToolsRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
+  AppSettingsEditorialRoute: typeof AppSettingsEditorialRoute
   AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
+  AppSettingsPublishingRoute: typeof AppSettingsPublishingRoute
+  AppSettingsSeoRoute: typeof AppSettingsSeoRoute
   AppTranslationsIdRoute: typeof AppTranslationsIdRoute
   AppEntriesIndexRoute: typeof AppEntriesIndexRoute
   AppMenusIndexRoute: typeof AppMenusIndexRoute
@@ -474,17 +634,25 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAccountRoute: AppAccountRoute,
   AppBoardRoute: AppBoardRoute,
   AppCacheRoute: AppCacheRoute,
+  AppCalendarRoute: AppCalendarRoute,
+  AppIntegrationsRoute: AppIntegrationsRoute,
   AppMediaRoute: AppMediaRoute,
+  AppNotificationsRoute: AppNotificationsRoute,
   AppRedirectsRoute: AppRedirectsRoute,
   AppSecurityRoute: AppSecurityRoute,
   AppTokensRoute: AppTokensRoute,
+  AppToolsRoute: AppToolsRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
+  AppSettingsEditorialRoute: AppSettingsEditorialRoute,
   AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
+  AppSettingsPublishingRoute: AppSettingsPublishingRoute,
+  AppSettingsSeoRoute: AppSettingsSeoRoute,
   AppTranslationsIdRoute: AppTranslationsIdRoute,
   AppEntriesIndexRoute: AppEntriesIndexRoute,
   AppMenusIndexRoute: AppMenusIndexRoute,

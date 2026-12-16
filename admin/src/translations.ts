@@ -1,11 +1,29 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { api, type Fetcher } from './api';
 import { createEntry, type Entry, type EntryInput } from './entries';
 
 export type LanguageProgress = components['schemas']['LanguageProgress'];
 export type TranslationProgress = components['schemas']['TranslationProgress'];
 export type TranslationStatus = NonNullable<TranslationProgress['translation_status']>;
+export type TranslationGroup = components['schemas']['TranslationGroupOverview'];
+export type TranslationAlignment = components['schemas']['TranslationAlignment'];
+export type TranslationState = TranslationStatus | 'missing' | 'restricted' | 'source_changed' | 'draft';
+export type TranslationFilters = {
+  page: number;
+  type?: Entry['type'] | undefined;
+  missing?: string | undefined;
+  source_changed?: boolean | undefined;
+};
+
+export function translationState(t: TranslationProgress): TranslationState {
+  if (!t.entry_exists) return 'missing';
+  if (!t.entry_id) return 'restricted';
+  if (t.source_changed) return 'source_changed';
+  if (t.translation_status === 'done' || t.translation_status === 'needs_review') return t.translation_status;
+  if (t.status === 'draft') return 'draft';
+  return t.translation_status ?? 'not_started';
+}
 
 export const TRANSLATION_PAGE_SIZE = 20;
 
@@ -19,9 +37,40 @@ export const STATUS_LABELS: Record<TranslationStatus, string> = {
 export const translationKeys = {
   all: ['translations'] as const,
   summary: () => [...translationKeys.all, 'summary'] as const,
+  overview: (filters: TranslationFilters) => [...translationKeys.all, 'overview', filters] as const,
+  alignment: (id: string, version?: number) => [...translationKeys.all, 'alignment', id, version] as const,
+  source: (id: string, version?: number) => [...translationKeys.all, 'source', id, version] as const,
   sources: (lang: string, page: number) => [...translationKeys.all, 'sources', { lang, page }] as const,
   entry: (id: string) => [...translationKeys.all, 'entry', id] as const,
 };
+
+export function translationListParams(filters: TranslationFilters): URLSearchParams {
+  const params = new URLSearchParams({ limit: String(TRANSLATION_PAGE_SIZE), offset: String((filters.page - 1) * TRANSLATION_PAGE_SIZE) });
+  if (filters.type) params.set('type', filters.type);
+  if (filters.missing) params.set('missing', filters.missing);
+  if (filters.source_changed !== undefined) params.set('source_changed', String(filters.source_changed));
+  return params;
+}
+
+export const translationSourceQuery = (id: string, version?: number) =>
+  queryOptions({
+    queryKey: translationKeys.source(id, version),
+    queryFn: async ({ signal }) => (await api<{ data: Entry }>(`/entries/${id}`, { signal })).data,
+  });
+
+export const translationAlignmentQuery = (id: string, version?: number) =>
+  queryOptions({
+    queryKey: translationKeys.alignment(id, version),
+    queryFn: async ({ signal }) => (await api<{ data: TranslationAlignment }>(`/entries/${id}/translation/progress`, { signal })).data,
+    retry: false,
+  });
+
+export const translationOverviewQuery = (filters: TranslationFilters) =>
+  queryOptions({
+    queryKey: translationKeys.overview(filters),
+    queryFn: async ({ signal }) => (await api<{ data: TranslationGroup[] }>(`/translations?${translationListParams(filters)}`, { signal })).data,
+    retry: false,
+  });
 
 // Lists every language, default first, so the first item is the source language.
 export const translationSummaryQuery = queryOptions({
@@ -77,6 +126,10 @@ export function translationInput(source: Entry, lang: string): EntryInput {
     ...(source.excerpt !== undefined && { excerpt: source.excerpt }),
     ...(source.cover_media_id !== undefined && { cover_media_id: source.cover_media_id }),
   };
+}
+
+export async function markTranslationUpToDate(id: string, fetcher?: Fetcher): Promise<Entry> {
+  return (await api<{ data: Entry }>(`/entries/${id}/translation/up-to-date`, { method: 'POST' }, fetcher)).data;
 }
 
 export function createTranslation(source: Entry, lang: string) {

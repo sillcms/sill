@@ -1,0 +1,81 @@
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--sp-24);
+  align-items: start;
+}
+
+.account-section {
+  min-width: 0;
+  padding: var(--sp-24);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.account-grid > form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.account-section h2 {
+  margin: 0 0 var(--sp-16);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.account-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-20);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.account-aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+  min-width: 0;
+}
+
+.account-identity,
+.account-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  flex-wrap: wrap;
+}
+
+.account-identity > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  overflow-wrap: anywhere;
+}
+
+.account-actions {
+  margin-top: var(--sp-16);
+}
+
+@media (max-width: 1000px) {
+  .account-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .account-section {
+    padding: var(--sp-16);
+  }
+  .account-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .account-page .ui-btn,
+  .account-page .ui-inp {
+    min-height: 44px;
+  }
+}

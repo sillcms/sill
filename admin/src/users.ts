@@ -4,7 +4,7 @@ import { ApiError, api } from './api';
 
 export type Role = components['schemas']['Role'];
 export type UserRow = components['schemas']['User'];
-export type Person = Pick<components['schemas']['Person'], 'id' | 'name'>;
+export type Person = Pick<components['schemas']['Person'], 'id' | 'name'> & Partial<Pick<components['schemas']['Person'], 'role'>>;
 export type Token = components['schemas']['Token'];
 export type CreatedToken = components['schemas']['CreatedToken'];
 

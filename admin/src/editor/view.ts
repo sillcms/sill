@@ -26,6 +26,9 @@ export type SaveState = {
   conflict: boolean;
   failed: boolean;
   versioned: boolean;
+  status: EntryStatus;
+  hasDraft: boolean;
+  publishing: boolean;
 };
 
 // The short line next to the top bar's actions. A saved edit of a published
@@ -35,7 +38,8 @@ export function saveStateText(s: SaveState): string {
   if (s.saving) return 'Saving…';
   if (s.failed) return 'Autosave failed';
   if (s.dirty) return s.versioned ? 'Unsaved changes' : 'Unsaved: Ctrl+S saves';
-  return 'Saved to draft';
+  if (s.publishing) return 'Publishing…';
+  return s.status === 'published' && !s.hasDraft ? 'Published' : 'Saved to draft';
 }
 
 // Search engines cut titles near 60 characters and descriptions near 160; much

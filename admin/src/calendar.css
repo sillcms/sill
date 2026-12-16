@@ -1,0 +1,136 @@
+.calendar-period {
+  margin: 0;
+  min-width: 180px;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-16);
+  font-size: var(--text-xs);
+  color: var(--sub);
+}
+
+.calendar-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.calendar-month {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+
+.calendar-month th {
+  padding: var(--sp-12);
+  text-align: start;
+  color: var(--sub);
+  font-weight: 500;
+}
+
+.calendar-month td {
+  height: 126px;
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.calendar-month td[data-outside="true"] {
+  background: var(--fill);
+  color: var(--mut);
+}
+
+.calendar-day {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-xs);
+  border-radius: 50%;
+  margin-bottom: var(--sp-8);
+}
+
+.calendar-month td[data-today="true"] .calendar-day {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.calendar-day-events {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.calendar-event {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-4);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.calendar-event:hover {
+  background: var(--fill);
+}
+
+.calendar-event[data-kind="review"] {
+  color: var(--warn);
+}
+
+.calendar-event time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.calendar-agenda {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  .calendar-page .calendar-month {
+    display: none;
+  }
+  .calendar-agenda {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-24);
+  }
+  .calendar-agenda h3 {
+    margin: 0 0 var(--sp-8);
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .calendar-agenda .calendar-event {
+    padding: var(--sp-12) var(--sp-8);
+    min-height: 44px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--line);
+    font-size: var(--text-sm);
+  }
+}
+
+@media (max-width: 639px) {
+  .calendar-page .pg-h {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .calendar-period {
+    width: 100%;
+  }
+  .calendar-page .ui-btn {
+    min-height: 44px;
+  }
+}

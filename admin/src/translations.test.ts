@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import type { Entry } from './entries';
-import { sourceOf, type TranslationProgress, translationInput } from './translations';
+import { markTranslationUpToDate, sourceOf, type TranslationProgress, translationInput, translationListParams, translationState } from './translations';
 
 const de = { lang: 'de' };
 const en = { lang: 'en' };
@@ -40,6 +40,15 @@ const source: Entry = {
   cover_media_id: 'm1',
 };
 
+test('marking a translation current uses the metadata endpoint with CSRF, without rewriting content', async () => {
+  const requests: Array<{ url: string; method: string | undefined; csrf: string | null; body: BodyInit | null | undefined }> = [];
+  await markTranslationUpToDate('de1', async (url, init) => {
+    requests.push({ url, method: init.method, csrf: new Headers(init.headers).get('X-CMS-CSRF'), body: init.body });
+    return Response.json({ data: { ...source, id: 'de1', lang: 'de' } });
+  });
+  expect(requests).toEqual([{ url: '/api/v1/admin/entries/de1/translation/up-to-date', method: 'POST', csrf: '1', body: undefined }]);
+});
+
 test('a translation copies the source content into its group in the new language', () => {
   expect(translationInput(source, 'fr')).toEqual({
     type: 'page',
@@ -57,4 +66,24 @@ test('a translation copies the source content into its group in the new language
 test('a source without a cover gives a translation without one', () => {
   const { cover_media_id: _, ...uncovered } = source;
   expect('cover_media_id' in translationInput(uncovered, 'fr')).toBe(false);
+});
+
+test('overview filters and pagination are sent to the group endpoint, including false', () => {
+  const params = translationListParams({ page: 3, type: 'page', missing: 'ar', source_changed: false });
+  expect(Object.fromEntries(params)).toEqual({ limit: '20', offset: '40', type: 'page', missing: 'ar', source_changed: 'false' });
+  expect(Object.fromEntries(translationListParams({ page: 1 }))).toEqual({ limit: '20', offset: '0' });
+});
+
+test('missing and restricted translations never look complete or expose an edit action', () => {
+  expect(translationState({ lang: 'ar', name: 'Arabic', entry_exists: false, translation_status: 'not_started' })).toBe('missing');
+  expect(translationState({ lang: 'ar', name: 'Arabic', entry_exists: true })).toBe('restricted');
+});
+
+test('source changes take precedence over completion and draft publication status', () => {
+  const translated: TranslationProgress = { lang: 'ar', name: 'Arabic', entry_exists: true, entry_id: 'ar1', status: 'draft', translation_status: 'done' };
+  expect(translationState(translated)).toBe('done');
+  expect(translationState({ ...translated, source_changed: true })).toBe('source_changed');
+  expect(translationState({ ...translated, translation_status: 'in_progress' })).toBe('draft');
+  expect(translationState({ ...translated, translation_status: 'needs_review' })).toBe('needs_review');
+  expect(translationState({ ...translated, status: 'published', translation_status: 'in_progress' })).toBe('in_progress');
 });
