@@ -85,7 +85,9 @@ export function diffWords(before: string, after: string): DiffPart[] {
   if (before === after) return before === '' ? [] : [{ op: 'same', text: before }];
   const beforeTokens = tokens(before);
   const afterTokens = tokens(after);
-  if (beforeTokens.length * afterTokens.length > MAX_WORD_DIFF_TABLE_CELLS) {
+  if (beforeTokens.length === 0) return [{ op: 'add', text: after }];
+  if (afterTokens.length === 0) return [{ op: 'del', text: before }];
+  if ((beforeTokens.length + 1) * (afterTokens.length + 1) > MAX_WORD_DIFF_TABLE_CELLS) {
     return [
       { op: 'del', text: before },
       { op: 'add', text: after },
