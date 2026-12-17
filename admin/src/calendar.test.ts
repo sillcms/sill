@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { calendarDay, calendarDays, calendarWindow, isCalendarDate, moveCalendar, scheduledTime } from './calendar';
+import { calendarDay, calendarDays, calendarWindow, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from './calendar';
 import type { Entry } from './entries';
 
 test('invalid date links are rejected without throwing', () => {
@@ -33,4 +33,10 @@ test('the query window covers zone offsets and fits the API 62-day maximum', () 
 test('a scheduled live update uses its draft date, not its original publication', () => {
   const entry: Entry = { id: 'entry', type: 'post', lang: 'en', slug: 'news', title: 'News', body: [], seo: {}, status: 'published', version: 1, translation_status: 'in_progress', source_changed: false, excerpt: '', has_draft: true, scheduled_kind: 'change', translation_group: 'group', created_at: '', updated_at: '', publish_at: '2026-01-01T09:00:00Z', draft_publish_at: '2026-12-20T09:00:00Z' };
   expect(scheduledTime(entry)).toBe('2026-12-20T09:00:00Z');
+});
+
+test('the calendar uses the site time zone before the profile one, as the editor does', () => {
+  expect(scheduleTimeZone('Asia/Tokyo', 'Europe/London')).toBe('Asia/Tokyo');
+  expect(scheduleTimeZone('', 'Europe/London')).toBe('Europe/London');
+  expect(scheduleTimeZone(undefined, '')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
 });

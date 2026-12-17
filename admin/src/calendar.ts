@@ -11,6 +11,11 @@ export function isCalendarDate(value: string): boolean {
   const date = new Date(`${value}T12:00:00Z`);
   return !Number.isNaN(date.getTime()) && calendarDate(date) === value;
 }
+// Scheduled times show in the site's zone when it has one, as the entry
+// editor schedules them, then the profile's, then the browser's.
+export function scheduleTimeZone(siteZone: string | undefined, profileZone: string | undefined): string {
+  return siteZone || profileZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
 export function calendarDay(value: Date, timeZone: string): string {
   const format = dayFormats.get(timeZone) ?? new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
   dayFormats.set(timeZone, format);

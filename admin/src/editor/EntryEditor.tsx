@@ -28,6 +28,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 import { type AdminEvent, onAdminEvent } from '../admin-events';
 import { ApiError, errorText, sessionQuery } from '../api';
 import { useAutosave } from '../autosave';
+import { scheduleTimeZone } from '../calendar';
 import { cancelScheduledDraft, discardDraft, type Entry, entryKeys, publishDraft, scheduleEntry, setStatus } from '../entries';
 import { StaleVersionError, supportsVersions } from '../entry-save';
 import { createEntrySaver } from '../entry-saver';
@@ -95,7 +96,7 @@ export function EntryEditor({
   const session = useQuery(sessionQuery);
   const site = useQuery(siteQuery);
   const publisher = session.data ? canPublish(entry, session.data) : false;
-  const timeZone = site.data?.timezone || session.data?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
   const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
   const [cancellingSchedule, setCancellingSchedule] = useState(false);

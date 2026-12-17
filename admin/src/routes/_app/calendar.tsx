@@ -4,8 +4,9 @@ import { ChevronLeft, ChevronRight, Circle, FilePenLine, TriangleAlert } from 'l
 import { useMemo } from 'react';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
-import { calendarDay, calendarDays, calendarQuery, isCalendarDate, moveCalendar, scheduledTime } from '../../calendar';
+import { calendarDay, calendarDays, calendarQuery, isCalendarDate, moveCalendar, scheduledTime, scheduleTimeZone } from '../../calendar';
 import type { Entry } from '../../entries';
+import { siteQuery } from '../../nav';
 import { useContentLanguage } from '../../shell/Shell';
 import { Button, IconButton } from '../../ui/Button';
 import { Segmented } from '../../ui/Choice';
@@ -26,7 +27,8 @@ function CalendarPage() {
   const navigate = Route.useNavigate();
   const { data: profile } = useSuspenseQuery(sessionQuery);
   const lang = useContentLanguage();
-  const zone = profile.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const site = useQuery(siteQuery);
+  const zone = scheduleTimeZone(site.data?.timezone, profile.time_zone);
   const today = calendarDay(new Date(), zone);
   const anchor = search.date ?? today;
   const days = calendarDays(anchor, search.view);
