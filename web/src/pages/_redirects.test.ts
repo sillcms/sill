@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Language, Redirect, Term } from "../lib/cms";
-import { pruneBuildFallbacks } from "../lib/redirect-fallbacks";
+import { fallbackHeader, pruneBuildFallbacks, pruneFallbacks } from "../lib/redirect-fallbacks";
 import { byPrecedence, commentLine, firstPageLines, redirectLine, redirectsFile } from "./_redirects";
 
 const redirect = (source_path: string, target: string, status: Redirect["status"] = 301): Redirect => ({
@@ -151,4 +151,14 @@ test("an import fallback never goes ahead of a generated or editor rule for its 
   expect(rules.some((line) => line.startsWith("/gone/thing/ "))).toBe(false);
   expect(rules[rules.length - 1]).toBe("/kept/ /new/ 301");
   expect(rules.indexOf("/kept/ /new/ 301")).toBeGreaterThan(rules.indexOf("/category/news/page/1/ /category/news/ 301"));
+});
+
+test("an import fallback whose source can't be checked against the build is dropped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "redirects-"));
+  try {
+    const body = [fallbackHeader, "/%E0%A4%A/ /a/ 301", "/../about/ /b/ 301", "/nul%00/ /c/ 301", "/old/ /d/ 301"].join("\n");
+    expect(pruneFallbacks(body, dir)).toBe([fallbackHeader, "/old/ /d/ 301"].join("\n"));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

@@ -362,3 +362,10 @@ func TestWordpressTermSourcePathLengthLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestInferPermalinkRefusesNULByte(t *testing.T) {
+	date := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	if got := InferPermalink("http://wp.example.com/nul%00/post-10/", "post-10", "10", date); got != "" {
+		t.Errorf("InferPermalink with %%00 in the path = %q; want \"\"", got)
+	}
+}

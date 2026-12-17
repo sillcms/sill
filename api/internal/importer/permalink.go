@@ -32,6 +32,11 @@ func InferPermalink(link, slug, id string, date time.Time) string {
 		return ""
 	}
 	sourcePath := pathOf(link)
+	// A decoded %00 would reach the jsonb import report as \u0000, which
+	// PostgreSQL rejects, failing the whole scan.
+	if strings.ContainsRune(sourcePath, 0) {
+		return ""
+	}
 	segs := splitPath(sourcePath)
 	if len(segs) == 0 || segs[len(segs)-1] != slug {
 		return ""

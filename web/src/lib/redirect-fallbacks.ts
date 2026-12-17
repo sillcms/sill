@@ -12,17 +12,18 @@ const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
 
 // Reports whether the host would answer source from the build in dir: a file,
 // a directory's index.html (with or without the slash, which the host adds),
-// or an .html file the host serves without its extension.
+// or an .html file the host serves without its extension. A source it can't
+// map safely onto the build counts as served, so its rule is dropped.
 export const servedByBuild = (dir: string, source: string) => {
   let path: string;
   try {
     path = decodeURIComponent(source);
   } catch {
-    return false;
+    return true;
   }
   const root = resolve(dir);
   const target = resolve(root, `.${path}`);
-  if (path.includes("\0") || (target !== root && !target.startsWith(root + sep))) return false;
+  if (path.includes("\0") || (target !== root && !target.startsWith(root + sep))) return true;
   const candidates = path.endsWith("/")
     ? [join(target, "index.html")]
     : [target, join(target, "index.html"), `${target}.html`];
