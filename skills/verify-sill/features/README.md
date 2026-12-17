@@ -48,7 +48,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 ## Features
 
-- [Entries](entries.md): post and page lists, search, filters, editing, publishing.
+- [Entries](entries.md): post and page lists, search, filters, editing, review, publishing.
 - [Media](media.md): upload, search, details, alt text.
 - [Terms](terms.md): categories and tags, create, merge.
 - [Menus](menus.md): create, add items, copy to a language, delete.

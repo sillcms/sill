@@ -32,6 +32,7 @@ import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
+import { Route as AppEntriesIdReviewRouteImport } from './routes/_app/entries/$id_.review'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -147,6 +148,11 @@ const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
   path: '/translations/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEntriesIdReviewRoute = AppEntriesIdReviewRouteImport.update({
+  id: '/entries/$id_/review',
+  path: '/entries/$id/review',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -171,6 +177,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AppSettingsIndexRoute
   '/terms/': typeof AppTermsIndexRoute
   '/translations/': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesByTo {
   '/_kit': typeof KitRoute
@@ -195,6 +202,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsIndexRoute
   '/terms': typeof AppTermsIndexRoute
   '/translations': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -221,6 +229,7 @@ export interface FileRoutesById {
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/terms/': typeof AppTermsIndexRoute
   '/_app/translations/': typeof AppTranslationsIndexRoute
+  '/_app/entries/$id_/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -247,6 +256,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/terms/'
     | '/translations/'
+    | '/entries/$id/review'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/_kit'
@@ -271,6 +281,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/terms'
     | '/translations'
+    | '/entries/$id/review'
   id:
     | '__root__'
     | '/_app'
@@ -296,6 +307,7 @@ export interface FileRouteTypes {
     | '/_app/settings/'
     | '/_app/terms/'
     | '/_app/translations/'
+    | '/_app/entries/$id_/review'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -469,6 +481,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTranslationsIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/entries/$id_/review': {
+      id: '/_app/entries/$id_/review'
+      path: '/entries/$id/review'
+      fullPath: '/entries/$id/review'
+      preLoaderRoute: typeof AppEntriesIdReviewRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -491,6 +510,7 @@ interface AppRouteChildren {
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTermsIndexRoute: typeof AppTermsIndexRoute
   AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
+  AppEntriesIdReviewRoute: typeof AppEntriesIdReviewRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -512,6 +532,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTermsIndexRoute: AppTermsIndexRoute,
   AppTranslationsIndexRoute: AppTranslationsIndexRoute,
+  AppEntriesIdReviewRoute: AppEntriesIdReviewRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

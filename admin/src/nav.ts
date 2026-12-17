@@ -134,12 +134,15 @@ export function crumbs(groups: readonly NavGroup[], pathname: string, type: unkn
   const label = item?.label ?? SECTION_LABELS[section] ?? section;
   if (rest.length === 0) return [{ label }];
   const to = item ? `${item.to}${item.type ? `?type=${item.type}` : ''}` : `/${section}`;
+  if (section === 'entries' && rest[1] === 'review') {
+    return [{ label, to }, { label: here || 'Edit', to: `/entries/${rest[0]}` }, { label: 'Review' }];
+  }
   return [{ label, to }, { label: here || 'Edit' }];
 }
 
-// The entry editor's URL has no type, so the shell reads it from the loaded entry.
+// The entry editor and review URLs have no type, so the shell reads it from the loaded entry.
 export function entryIdFromPath(pathname: string): string | undefined {
-  return /^\/entries\/([^/]+)$/.exec(pathname)?.[1];
+  return /^\/entries\/([^/]+)(?:\/review)?$/.exec(pathname)?.[1];
 }
 
 export const shellKeys = {

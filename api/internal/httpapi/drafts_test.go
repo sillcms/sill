@@ -118,8 +118,9 @@ func TestWorkingDraftStaysOffPublicSiteUntilPublished(t *testing.T) {
 
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries/"+e.ID.String(), editor, nil)
 	got := decodeData[content.Entry](t, raw)
-	if status != http.StatusOK || !got.HasDraft || got.DraftUpdatedAt == nil || got.Title != "Draft title" || got.Slug != newSlug {
-		t.Fatalf("admin read = %d %+v, want the draft overlaid", status, got)
+	if status != http.StatusOK || !got.HasDraft || got.DraftUpdatedAt == nil || got.Title != "Draft title" || got.Slug != newSlug ||
+		got.Live == nil || got.Live.Title != "Live title" || got.Live.Slug != slug {
+		t.Fatalf("admin read = %d %+v, want the draft overlaid with its live fields", status, got)
 	}
 	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/entries?limit=100", editor, nil)
 	found := false

@@ -88,9 +88,11 @@ type Entry struct {
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
-	// edits waiting in its working draft. DraftPublishAt, DraftNeedsReview and
+	// edits waiting in its working draft. Live holds the published fields the
+	// draft replaces. DraftPublishAt, DraftNeedsReview and
 	// DraftNeedsReviewReason describe that draft's scheduled publication.
 	HasDraft               bool       `json:"has_draft,omitempty"`
+	Live                   *EntryLive `json:"live,omitempty"`
 	DraftUpdatedAt         *time.Time `json:"draft_updated_at,omitempty"`
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
@@ -139,6 +141,18 @@ type Entry struct {
 	// "new" for a scheduled entry, "change" for a live entry whose working
 	// draft is scheduled.
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
+}
+
+// EntryLive holds the published content fields a working draft replaces, so
+// an admin read can compare the draft with what is live without another read.
+type EntryLive struct {
+	Title        string          `json:"title"`
+	Slug         string          `json:"slug"`
+	Body         json.RawMessage `json:"body"`
+	SEO          json.RawMessage `json:"seo"`
+	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt      string          `json:"excerpt"`
+	Cover        *Cover          `json:"cover,omitempty"`
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -1224,6 +1238,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			covers = append(covers, *e.Live.CoverMediaID)
+		}
 		if e.AuthorID != nil {
 			authors = append(authors, *e.AuthorID)
 		}
@@ -1275,6 +1292,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	for i, e := range list {
 		if e.CoverMediaID != nil {
 			list[i].Cover = coverByID[*e.CoverMediaID]
+		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			list[i].Live.Cover = coverByID[*e.Live.CoverMediaID]
 		}
 		if e.AuthorID != nil {
 			list[i].Author = authorByID[*e.AuthorID]
