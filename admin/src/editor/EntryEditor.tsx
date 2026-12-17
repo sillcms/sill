@@ -60,6 +60,7 @@ import {
   CHANGED_ELSEWHERE,
   canPickTags,
   canPublish,
+  canSharePreview,
   canSchedule,
   entryStage,
   nextAnnouncement,
@@ -554,9 +555,11 @@ export function EntryEditor({
       <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
         Preview
       </MenuItem>
-      <MenuItem icon={<Share2 size={16} />} onClick={() => setSharing(true)} disabled={conflict}>
-        Share preview…
-      </MenuItem>
+      {session.data && canSharePreview(entry, session.data) && (
+        <MenuItem icon={<Share2 size={16} />} onClick={() => setSharing(true)} disabled={conflict}>
+          Share preview…
+        </MenuItem>
+      )}
       <MenuSeparator />
       <MenuItem icon={<Search size={16} />} onClick={() => showPanel('seo')}>
         SEO

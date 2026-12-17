@@ -6,6 +6,7 @@ import {
   canPickTags,
   canPublish,
   canSchedule,
+  canSharePreview,
   entryStage,
   fileName,
   hiddenFromSearch,
@@ -76,6 +77,15 @@ describe('robots', () => {
     expect(withNoindex('nofollow', true)).toBe('noindex, nofollow');
     expect(withNoindex('noindex, nofollow', false)).toBe('nofollow');
     expect(withNoindex('noindex', false)).toBe('');
+  });
+});
+
+describe('canSharePreview', () => {
+  test('follows the preview link API', () => {
+    expect(canSharePreview({ author_id: 'u1', status: 'draft' }, { id: 'u1', role: 'contributor' })).toBe(true);
+    expect(canSharePreview({ author_id: 'u1', status: 'published' }, { id: 'u1', role: 'contributor' })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'draft' }, { id: 'u1', role: 'author' })).toBe(false);
+    expect(canSharePreview({ author_id: 'u2', status: 'published' }, { id: 'u1', role: 'editor' })).toBe(true);
   });
 });
 

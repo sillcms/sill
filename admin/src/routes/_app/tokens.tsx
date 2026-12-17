@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
+import { noop, type QueryClient, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { sessionQuery } from '../../api';
+import { can } from '../../capabilities';
 import { applyServerErrors } from '../../form-errors';
 import { formatDate, formatDateTime } from '../../format';
 import { showToast } from '../../toast';
@@ -38,12 +39,15 @@ export const Route = createFileRoute('/_app/tokens')({
     page: z.number().int().positive().default(1).catch(1),
   }),
   loaderDeps: ({ search }) => search,
-  loader: ({ context, deps }) => {
-    void context.queryClient.query(myTokensQuery).catch(noop);
-    void context.queryClient.query(allTokensQuery(deps.page)).catch(noop);
-  },
+  loader: tokensLoader,
   component: TokensPage,
 });
+
+export function tokensLoader({ context, deps }: { context: { queryClient: QueryClient }; deps: { page: number } }) {
+  void context.queryClient.query(myTokensQuery).catch(noop);
+  const me = context.queryClient.getQueryData(sessionQuery.queryKey);
+  if (me && can(me.role, 'tokens:manage_any')) void context.queryClient.query(allTokensQuery(deps.page)).catch(noop);
+}
 
 const TokenSchema = z.object({
   // The server counts the limit in UTF-8 bytes.
@@ -93,8 +97,9 @@ function TokensPage() {
     resolver: zodResolver(TokenSchema),
     defaultValues: { name: '', expiry: '90', access: 'read_write' },
   });
-  // gcTime 0 and reset() drop the response from the mutation cache, so the
-  // secret lives only in this component's state until the editor dismisses it.
+  // gcTime 0 and reset() on create and rotate drop the response from the
+  // mutation cache, so the secret lives only in this component's state until
+  // the editor dismisses it.
   const create = useMutation({
     mutationFn: (values: TokenForm) => createToken(values.name, values.expiry, new Date(), values.access),
     gcTime: 0,
@@ -105,7 +110,7 @@ function TokensPage() {
     mutationFn: (token: Token) => revokeToken(token.id),
     onSuccess: (_, token) => {
       showToast(`Revoked “${token.name || 'Unnamed token'}”.`);
-      void queryClient.invalidateQueries({ queryKey: tokenKeys.mine() });
+      void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
     },
     onSettled: () => setRevoking(null),
   });
@@ -114,17 +119,13 @@ function TokensPage() {
     onSuccess: () => {
       setRenaming(null);
       showToast('Token renamed.');
-      void queryClient.invalidateQueries({ queryKey: tokenKeys.mine() });
+      void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
     },
     meta: { errorMessage: 'Could not rename the token.' },
   });
   const rotate = useMutation({
     mutationFn: (token: Token) => rotateToken(token.id),
-    onSuccess: (token) => {
-      setRotating(null);
-      setCreated(token);
-      void queryClient.invalidateQueries({ queryKey: tokenKeys.mine() });
-    },
+    gcTime: 0,
     meta: { errorMessage: 'Could not make a replacement token.' },
   });
 
@@ -144,7 +145,7 @@ function TokensPage() {
                 setCreated(token);
                 create.reset();
                 resetForm();
-                void queryClient.invalidateQueries({ queryKey: tokenKeys.mine() });
+                void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
               },
             }),
           )}
@@ -245,7 +246,7 @@ function TokensPage() {
           {data?.length === 0 && <EmptyState title="You have no tokens." />}
         </div>
       )}
-      {me.role === 'administrator' && <EveryoneTokens />}
+      {can(me.role, 'tokens:manage_any') && <EveryoneTokens />}
 
       {renaming && (
         <RenameDialog
@@ -266,7 +267,21 @@ function TokensPage() {
             <DialogClose>
               <Button>Cancel</Button>
             </DialogClose>
-            <Button variant="primary" disabled={rotate.isPending} onClick={() => rotating && rotate.mutate(rotating)}>
+            <Button
+              variant="primary"
+              disabled={rotate.isPending}
+              onClick={() =>
+                rotating &&
+                rotate.mutate(rotating, {
+                  onSuccess: (token) => {
+                    setRotating(null);
+                    setCreated(token);
+                    rotate.reset();
+                    void queryClient.invalidateQueries({ queryKey: tokenKeys.all });
+                  },
+                })
+              }
+            >
               Make a replacement
             </Button>
           </>

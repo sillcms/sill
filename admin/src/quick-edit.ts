@@ -53,7 +53,9 @@ export function canQuickEdit(
   profile: Pick<Profile, 'id' | 'role'> | undefined,
 ): boolean {
   if (!profile || entry.status === 'trash') return false;
-  return can(profile.role, 'entries:edit_any') || entry.author?.id === profile.id;
+  if (can(profile.role, 'entries:edit_any')) return true;
+  // Contributors edit only their own drafts, as auth.CanEditEntry does.
+  return entry.author?.id === profile.id && (profile.role !== 'contributor' || entry.status === 'draft');
 }
 
 export function sameIds(a: readonly string[], b: readonly string[]): boolean {

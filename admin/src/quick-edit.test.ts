@@ -41,6 +41,8 @@ describe('canQuickEdit', () => {
     expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u2', role: 'editor' })).toBe(true);
     expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u1', role: 'contributor' })).toBe(true);
     expect(canQuickEdit({ status: 'draft', author: entry.author }, { id: 'u2', role: 'contributor' })).toBe(false);
+    expect(canQuickEdit({ status: 'published', author: entry.author }, { id: 'u1', role: 'contributor' })).toBe(false);
+    expect(canQuickEdit({ status: 'scheduled', author: entry.author }, { id: 'u1', role: 'author' })).toBe(true);
     expect(canQuickEdit({ status: 'trash', author: entry.author }, { id: 'u2', role: 'administrator' })).toBe(false);
   });
 });

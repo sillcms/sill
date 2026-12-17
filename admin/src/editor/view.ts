@@ -94,6 +94,13 @@ export function canPublish(entry: Pick<Entry, 'author_id'>, user: Who): boolean 
   return user.role === 'author' && entry.author_id === user.id;
 }
 
+// Mirrors POST /entries/{id}/preview-links: a publisher of the entry, or its
+// author while they may still edit it (contributors only their drafts).
+export function canSharePreview(entry: Pick<Entry, 'author_id' | 'status'>, user: Who): boolean {
+  if (canPublish(entry, user)) return true;
+  return entry.author_id === user.id && (user.role !== 'contributor' || entry.status === 'draft');
+}
+
 export const CHANGED_ELSEWHERE = 'Changed elsewhere: reload before you go on.';
 
 // Why an action that saves first did not go on. error is what the save failed
