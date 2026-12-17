@@ -646,8 +646,8 @@ textarea.ui-inp {
 }
 
 .ui-opt:has([data-checked]) {
-  border-color: var(--pri);
-  box-shadow: 0 0 0 1px var(--pri);
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 
 .ui-opt-text {

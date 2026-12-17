@@ -42,25 +42,13 @@
   box-sizing: border-box;
 }
 
-.shell-logo {
-  width: 28px;
+/* The wordmark's file includes its clear space; 28px keeps the letters above the 18px minimum. */
+.shell-word {
   height: 28px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-md);
-  background: var(--pri);
-  color: var(--pri-ink);
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 600;
 }
 
-.shell-brand-n {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 600;
+.shell-icon {
+  height: 28px;
 }
 
 .shell-ngrp {
@@ -178,7 +166,7 @@
   padding: var(--sp-4);
 }
 
-.shell-side-slim :is(.shell-brand-n, .shell-nh, .shell-ni-l, .shell-cnt) {
+.shell-side-slim :is(.shell-nh, .shell-ni-l, .shell-cnt) {
   display: none;
 }
 

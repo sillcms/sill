@@ -239,10 +239,10 @@ function FoundationsSheet({ theme }: { theme: KitTheme }) {
         <h2 className="kit-fcap">Type</h2>
         <div className="kit-serif-xl">Your words, in serif</div>
         <div className="kit-serif-body">
-          Source Serif 4 for entry titles and body text in the editor and review, so writers always know which part is
+          Newsreader for page titles, and for entry titles and body text in the editor and review, so writers always know which part is
           the page.
         </div>
-        <div className="kit-page-title">Page title · Geist 22 semibold</div>
+        <div className="kit-page-title">Page title · Newsreader 22 regular</div>
         <div className="kit-ink2">Interface text · Geist 14 regular, 12 px is the floor</div>
         <div className="kit-mono kit-ink2">/posts/winter-menu · Geist Mono for slugs and paths</div>
       </section>
