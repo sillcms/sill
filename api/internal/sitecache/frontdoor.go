@@ -929,6 +929,9 @@ func (d *frontDoor) serveFallbackRedirect(c fiber.Ctx, redirect redirects.Redire
 	}
 	tags := append(append([]string{"redirects"}, extraTags...), addressTags(path, path)...)
 	d.setCDNTags(c, tags)
+	// A browser keeps a 301 without asking again, and no purge reaches it:
+	// once a page is published at path, the visitor must get the page.
+	c.Set(fiber.HeaderCacheControl, "no-store")
 	return writeRedirect(c, redirect)
 }
 

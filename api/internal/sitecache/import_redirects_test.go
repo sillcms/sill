@@ -211,3 +211,79 @@ func TestStaticImportRedirectYieldsToLiveAddresses(t *testing.T) {
 		t.Error("a redirected address was logged as not found")
 	}
 }
+
+func TestImportRedirectSendsNoStore(t *testing.T) {
+	var renders atomic.Int64
+	app, _, _ := newCountingDoor(t, liveOrigin(&renders), nil, map[string]redirects.Redirect{
+		"/missing/": importRedirect("/missing/"),
+		"/editor/":  {SourcePath: "/editor/", Target: "/new/", Status: 301},
+	})
+	outputDir, _ := staticSite(t, staticFixtureFiles())
+	staticApp, _ := newStaticTestApp(t, outputDir, map[string]redirects.Redirect{
+		"/missing/": importRedirect("/missing/"),
+		"/editor/":  {SourcePath: "/editor/", Target: "/new/", Status: 301},
+	}, nil, nil)
+
+	for name, a := range map[string]*fiber.App{"live": app, "static": staticApp} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			status, header, _ := request(t, a, method, "/missing/", nil)
+			if status != http.StatusMovedPermanently || header.Get("Cache-Control") != "no-store" {
+				t.Errorf("%s %s /missing/ = %d Cache-Control %q, want 301 no-store", name, method, status, header.Get("Cache-Control"))
+			}
+		}
+		if _, header, _ := request(t, a, http.MethodGet, "/editor/", nil); header.Get("Cache-Control") == "no-store" {
+			t.Errorf("%s editor redirect Cache-Control = no-store, want its usual headers", name)
+		}
+	}
+}
+
+// listRedirects is a RedirectTable over a fixed list, so a test can run the
+// front door on the real in-memory lookup.
+type listRedirects []redirects.Redirect
+
+func (l listRedirects) List(context.Context) ([]redirects.Redirect, error) { return l, nil }
+
+func TestEditorRuleBeatsImportRedirect(t *testing.T) {
+	imported := importRedirect("/old/story/")
+	editors := []redirects.Redirect{
+		{SourcePath: "/old/*", Target: "/editor/", Status: 301},
+		{SourcePath: "/old/:slug/", Target: "/editor/", Status: 451},
+	}
+	files := staticFixtureFiles()
+	files["old/story/index.html"] = "<h1>live</h1>"
+	liveDir, _ := staticSite(t, files)
+	missingDir, _ := staticSite(t, staticFixtureFiles())
+
+	for _, editor := range editors {
+		// Both orders: the import ran before the editor added the rule, and after.
+		for _, list := range []listRedirects{{imported, editor}, {editor, imported}} {
+			cache, err := NewRedirectCache(context.Background(), list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{"/old/story/", "/old/gone/"} {
+				server := httptest.NewServer(liveOrigin(&atomic.Int64{}))
+				t.Cleanup(server.Close)
+				live, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Redirects: cache, NotFound: &fakeNotFound{}, Timeout: time.Second})
+				if err != nil {
+					t.Fatal(err)
+				}
+				apps := map[string]*fiber.App{"live": live}
+				for name, dir := range map[string]string{"static live file": liveDir, "static missing file": missingDir} {
+					a, err := NewApp(Config{Origin: "http://renderer.invalid", Redirects: cache, NotFound: &fakeNotFound{}, Timeout: 100 * time.Millisecond, StaticDir: dir})
+					if err != nil {
+						t.Fatal(err)
+					}
+					apps[name] = a
+				}
+				for name, a := range apps {
+					status, header, _ := request(t, a, http.MethodGet, path, nil)
+					if status != editor.Status || header.Get("Location") == "/new/" {
+						t.Errorf("%s %s with %s %d (list order %s first) = %d location %q, want the editor's %d",
+							name, path, editor.SourcePath, editor.Status, list[0].SourcePath, status, header.Get("Location"), editor.Status)
+					}
+				}
+			}
+		}
+	}
+}
