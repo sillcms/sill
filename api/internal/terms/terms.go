@@ -243,7 +243,8 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, in Input) (Term, error)
 		return Term{}, err
 	}
 	tags = append(tags, "list:post:"+term.Lang)
-	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags,
+		deploy.ChangeFor(ctx, fmt.Sprintf("Created term '%s'", term.Name))); err != nil {
 		return Term{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return term, nil
@@ -323,7 +324,8 @@ func (s *Store) Update(ctx context.Context, id uuid.UUID, in Input, manageRedire
 			tags = append(tags, siblings...)
 		}
 		if len(tags) > 0 {
-			if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+			if err := s.notify.PublicContentChangedTx(ctx, tx, tags,
+				deploy.ChangeFor(ctx, fmt.Sprintf("Updated term '%s'", after.Name))); err != nil {
 				return Term{}, fmt.Errorf("queue publish: %w", err)
 			}
 		}
@@ -501,7 +503,15 @@ func (s *Store) setEntryTermsTx(ctx context.Context, tx pgx.Tx, entryID uuid.UUI
 		for _, id := range removed {
 			tags = append(tags, "term:"+id.String())
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		var title string
+		if err := tx.QueryRow(ctx, `SELECT title FROM entries WHERE id = $1`, entryID).Scan(&title); err != nil {
+			return err
+		}
+		change := deploy.ChangeFor(ctx, fmt.Sprintf("Changed the terms of '%s'", title))
+		if change.ActorID == nil {
+			change.ActorID = editorID
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags, change); err != nil {
 			return fmt.Errorf("queue publish: %w", err)
 		}
 	}

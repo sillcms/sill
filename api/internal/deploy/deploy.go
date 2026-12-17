@@ -150,6 +150,11 @@ type PublisherFunc func(context.Context, PublishEvent) error
 
 func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { return f(ctx, event) }
 
+// KindTagsOnly, as the Kind of the Change a write passes, records the tags
+// without a change of their own. A follow-up purge of a write that already
+// named its change uses it, so the write is not counted twice.
+const KindTagsOnly = "tags_only"
+
 // Change is the write a pending publish records. A nil ActorID is the system;
 // an empty Summary is a write that does not name its change yet.
 type Change struct {
@@ -242,6 +247,9 @@ func RecordPublicChangeTx(ctx context.Context, tx pgx.Tx, tags []string, changes
 	}
 	change := Change{Kind: KindPublish}
 	if len(changes) > 0 {
+		if changes[0].Kind == KindTagsOnly {
+			return nil
+		}
 		change = changes[0]
 		if change.Kind == "" {
 			change.Kind = KindPublish

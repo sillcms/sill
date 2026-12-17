@@ -204,7 +204,7 @@ func (s *Store) CreateTx(ctx context.Context, tx pgx.Tx, location, lang string, 
 	if err != nil {
 		return Menu{}, mapErr(err)
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, menuChange(ctx, "Created", m)); err != nil {
 		return Menu{}, fmt.Errorf("queue publish: %w", err)
 	}
 	return m, nil
@@ -225,7 +225,7 @@ func (s *Store) CreateIfAbsentTx(ctx context.Context, tx pgx.Tx, location, lang 
 	if !created {
 		return Menu{}, false, nil
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+	if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, menuChange(ctx, "Created", m)); err != nil {
 		return Menu{}, false, fmt.Errorf("queue publish: %w", err)
 	}
 	return m, true, nil
@@ -291,7 +291,7 @@ func (s *Store) save(ctx context.Context, location, lang string, in Input, repla
 	if replace {
 		conflict = menuConflictReplace
 	}
-	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+	m, err := s.write(ctx, "Saved", func(tx pgx.Tx) (Menu, error) {
 		m, _, err := createMenuTx(ctx, tx, location, lang, in, conflict)
 		return m, err
 	})
@@ -308,7 +308,7 @@ func (s *Store) CopyFrom(ctx context.Context, location, lang, sourceLang string)
 	if err := validateLocation(location); err != nil {
 		return Menu{}, err
 	}
-	m, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+	m, err := s.write(ctx, "Copied", func(tx pgx.Tx) (Menu, error) {
 		for _, l := range []struct{ code, field string }{{lang, "lang"}, {sourceLang, "source_lang"}} {
 			var known bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM languages WHERE code = $1)`, l.code).Scan(&known); err != nil {
@@ -394,7 +394,7 @@ func retarget(items []Item, translations map[uuid.UUID]uuid.UUID) []Item {
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
-	_, err := s.write(ctx, func(tx pgx.Tx) (Menu, error) {
+	_, err := s.write(ctx, "Deleted", func(tx pgx.Tx) (Menu, error) {
 		return scanMenu(tx.QueryRow(ctx, `DELETE FROM menus WHERE id = $1 RETURNING `+menuCols, id))
 	})
 	return err
@@ -442,13 +442,14 @@ func (s *Store) Public(ctx context.Context, location, lang string) (PublicMenu, 
 }
 
 // write runs a menu change and its deploy notification in one transaction.
-func (s *Store) write(ctx context.Context, fn func(pgx.Tx) (Menu, error)) (Menu, error) {
+// verb starts the change's summary: "<verb> menu 'Main'".
+func (s *Store) write(ctx context.Context, verb string, fn func(pgx.Tx) (Menu, error)) (Menu, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Menu, error) {
 		m, err := fn(tx)
 		if err != nil {
 			return Menu{}, mapErr(err)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}, menuChange(ctx, verb, m)); err != nil {
 			return Menu{}, fmt.Errorf("queue publish: %w", err)
 		}
 		return m, nil
@@ -760,4 +761,13 @@ func mapErr(err error) error {
 		return ValidationError{Msg: "invalid menu"}
 	}
 	return err
+}
+
+// menuChange names a menu write for the deploy history.
+func menuChange(ctx context.Context, verb string, m Menu) deploy.Change {
+	name := m.Name
+	if name == "" {
+		name = m.Location
+	}
+	return deploy.ChangeFor(ctx, fmt.Sprintf("%s menu '%s'", verb, name))
 }

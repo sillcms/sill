@@ -180,7 +180,8 @@ func (s *Store) CompleteSignedUpload(ctx context.Context, id uuid.UUID, max int6
 		if result.RowsAffected() != 1 {
 			return Item{}, ErrNotFound
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()}); err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String()},
+			mediaChange(ctx, user, "Uploaded file '"+item.Filename+"'")); err != nil {
 			return Item{}, err
 		}
 		return item, nil

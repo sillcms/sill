@@ -13,6 +13,7 @@ import (
 
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -194,7 +195,11 @@ func (s *Store) deleteTx(ctx context.Context, tx pgx.Tx, deleted []Term, manageR
 		tags = append(tags, "list:post:"+lang)
 	}
 	tags = append(tags, "redirects")
-	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+	summary := fmt.Sprintf("Deleted %d terms", len(deleted))
+	if len(deleted) == 1 {
+		summary = fmt.Sprintf("Deleted term '%s'", deleted[0].Name)
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.ChangeFor(ctx, summary)); err != nil {
 		return fmt.Errorf("queue publish: %w", err)
 	}
 	return nil
@@ -337,7 +342,11 @@ func (s *Store) BulkTranslate(ctx context.Context, ids []uuid.UUID, lang string)
 		if len(created) > 0 {
 			tags = append(tags, "list:post:"+lang)
 		}
-		if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+		summary := fmt.Sprintf("Translated %d terms into %s", len(sources), lang)
+		if len(sources) == 1 {
+			summary = fmt.Sprintf("Translated term '%s' into %s", sources[0].Name, lang)
+		}
+		if err := s.notify.PublicContentChangedTx(ctx, tx, tags, deploy.ChangeFor(ctx, summary)); err != nil {
 			return nil, fmt.Errorf("queue publish: %w", err)
 		}
 		return created, nil
