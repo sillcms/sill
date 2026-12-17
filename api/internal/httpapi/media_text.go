@@ -124,6 +124,11 @@ func applyMediaText(entry *content.Entry, texts map[string]media.Text) {
 			block["dominant_color"] = text.DominantColor
 			changed = true
 		}
+		if text.Width > 0 && text.Height > 0 {
+			block["width"] = text.Width
+			block["height"] = text.Height
+			changed = true
+		}
 		if text.FocalX != nil && text.FocalY != nil {
 			block["focal_x"] = *text.FocalX
 			block["focal_y"] = *text.FocalY

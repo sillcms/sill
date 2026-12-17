@@ -45,7 +45,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		if !canManage(user, owner) {
 			return Item{}, ErrForbidden
 		}
-		if mime != current {
+		if _, ok := allowed[mime]; !ok || mime != current {
 			return Item{}, ValidationError{Msg: fmt.Sprintf("Replacement must be the same file type as the original (%s)", current), Field: "file"}
 		}
 		clean, widthValue, heightValue, err := sanitizeUpload(data, mime)
@@ -69,14 +69,6 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 			return Item{}, err
 		}
 		return m, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
-	})
-	if err != nil {
-		return Item{}, err
-	}
-	// A resized copy whose render read the old bytes can be stored after the
-	// purge above; purging again once the new bytes are committed drops it.
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + item.StorageKey})
 	})
 	if err != nil {
 		return Item{}, err

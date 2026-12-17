@@ -132,6 +132,10 @@ func TestReplaceOverwritesTheKeyAndKeepsTheFile(t *testing.T) {
 	if _, err := f.store.UpdateText(t.Context(), before.ID, "de", Text{Alt: "deutsches Alt", Caption: "deutsche Bildunterschrift"}, f.owner); err != nil {
 		t.Fatal(err)
 	}
+	var beforeBlurhash, beforeDominant string
+	if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(blurhash,''),COALESCE(dominant_color,'') FROM media WHERE id=$1`, before.ID).Scan(&beforeBlurhash, &beforeDominant); err != nil {
+		t.Fatal(err)
+	}
 	f.notify.Reset()
 
 	got, err := f.store.Replace(t.Context(), before.ID, bytes.NewReader(pngOf(t, 1200, 600, 200)), 10<<20, f.owner)
@@ -158,9 +162,9 @@ func TestReplaceOverwritesTheKeyAndKeepsTheFile(t *testing.T) {
 	if err != nil || stored.SHA256 != got.SHA256 || *stored.Width != 1200 {
 		t.Fatalf("stored row = %+v, %v", stored, err)
 	}
-	var blurhash string
-	if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(blurhash,'') FROM media WHERE id=$1`, before.ID).Scan(&blurhash); err != nil || blurhash == "" {
-		t.Fatalf("blurhash = %q, %v; want the new file's placeholder", blurhash, err)
+	var blurhash, dominant string
+	if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(blurhash,''),COALESCE(dominant_color,'') FROM media WHERE id=$1`, before.ID).Scan(&blurhash, &dominant); err != nil || blurhash == "" || dominant == "" || blurhash == beforeBlurhash || dominant == beforeDominant {
+		t.Fatalf("blurhash = %q, dominant = %q, %v; want the new file's placeholder, not %q and %q", blurhash, dominant, err, beforeBlurhash, beforeDominant)
 	}
 	if sum := storedSum(t, f.driver, before.StorageKey); sum != got.SHA256 {
 		t.Fatalf("stored bytes hash %s, row says %s", sum, got.SHA256)
@@ -388,5 +392,28 @@ func TestDeleteDuringReplaceLeavesNoObject(t *testing.T) {
 	}
 	if _, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(pngOf(t, 8, 6, 1)), 10<<20, f.owner); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("replace after delete = %v, want ErrNotFound", err)
+	}
+}
+
+func TestReplaceSanitizesTheNewFile(t *testing.T) {
+	f := newReplaceFixture(t, nil)
+	item := f.upload(t, "a.png", pngOf(t, 8, 6, 10))
+	polyglot := append(pngOf(t, 12, 6, 200), []byte("<script>alert(1)</script>")...)
+
+	got, err := f.store.Replace(t.Context(), item.ID, bytes.NewReader(polyglot), 10<<20, f.owner)
+	if err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+	r, err := f.driver.Open(t.Context(), item.StorageKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	stored, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte("<script>")) || got.Size != int64(len(stored)) {
+		t.Fatalf("stored %d bytes (row size %d), want the trailing bytes stripped", len(stored), got.Size)
 	}
 }

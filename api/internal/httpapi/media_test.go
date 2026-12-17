@@ -25,6 +25,7 @@ import (
 	"gocms/api/internal/idempotency"
 	"gocms/api/internal/media"
 	"gocms/api/internal/storage"
+	"gocms/api/internal/terms"
 	"gocms/api/internal/testdb"
 )
 
@@ -40,6 +41,7 @@ func mediaApp(t *testing.T) (*fiber.App, *pgxpool.Pool, *storage.Local) {
 		Store:         content.NewStore(pool, &testdb.Notifier{}),
 		Auth:          auth.NewStore(pool),
 		Media:         media.NewStore(pool, driver, &testdb.Notifier{}),
+		Terms:         terms.NewStore(pool, &testdb.Notifier{}),
 		MediaMaxBytes: 64 << 10,
 	})
 	return app, pool, driver
