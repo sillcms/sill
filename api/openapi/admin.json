@@ -4072,9 +4072,9 @@
     "/api/v1/admin/entries/counts": {
       "get": {
         "operationId": "adminPipelineCounts",
-        "summary": "Home pipeline counts: drafts, overdue, scheduled and published this week",
+        "summary": "Home pipeline counts: drafts, overdue, review states, agent drafts, scheduled and published this week",
         "tags": ["entries"],
-        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.",
+        "description": "Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. in_review and changes_requested count entries in those review states. by_agent counts drafts whose last change came through an API token or OAuth app, keyed by that token or client's recorded name. Callers without entries:edit_any count only their own entries.",
         "parameters": [{"$ref": "#/components/parameters/LangQuery"}],
         "responses": {
           "200": {
@@ -4099,9 +4099,9 @@
     "/api/v1/admin/me/assignments": {
       "get": {
         "operationId": "adminMyAssignments",
-        "summary": "Work waiting on the caller: overdue drafts, due this week and missing alt text",
+        "summary": "Work waiting on the caller: reviews, overdue drafts, due this week and missing alt text",
         "tags": ["entries"],
-        "description": "overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.",
+        "description": "reviews_waiting lists entries in review with the caller as reviewer, oldest submitted first and at most 20. overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any the entry lists keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.",
         "responses": {
           "200": {
             "description": "OK",
@@ -16071,13 +16071,20 @@
       },
       "PipelineCounts": {
         "type": "object",
-        "required": ["lang", "drafts", "overdue", "scheduled", "published_this_week"],
+        "required": ["lang", "drafts", "overdue", "scheduled", "published_this_week", "in_review", "changes_requested", "by_agent"],
         "properties": {
           "lang": {"type": "string"},
           "drafts": {"type": "integer"},
           "overdue": {"type": "integer"},
           "scheduled": {"type": "integer"},
-          "published_this_week": {"type": "integer"}
+          "published_this_week": {"type": "integer"},
+          "in_review": {"type": "integer"},
+          "changes_requested": {"type": "integer"},
+          "by_agent": {
+            "type": "object",
+            "additionalProperties": {"type": "integer"},
+            "description": "Draft counts keyed by the API token or OAuth client name recorded for the draft's last change"
+          }
         }
       },
       "AssignedEntry": {
@@ -16092,12 +16099,25 @@
           "due_at": {"type": "string", "format": "date-time"}
         }
       },
+      "ReviewWaitingEntry": {
+        "type": "object",
+        "required": ["id", "type", "lang", "title", "status", "submitted_at"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "type": {"type": "string", "enum": ["post", "page"]},
+          "lang": {"type": "string"},
+          "title": {"type": "string"},
+          "status": {"type": "string"},
+          "submitted_at": {"type": "string", "format": "date-time"}
+        }
+      },
       "MyAssignments": {
         "type": "object",
-        "required": ["overdue_drafts", "due_this_week", "missing_alt"],
+        "required": ["overdue_drafts", "due_this_week", "reviews_waiting", "missing_alt"],
         "properties": {
           "overdue_drafts": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
           "due_this_week": {"type": "array", "items": {"$ref": "#/components/schemas/AssignedEntry"}},
+          "reviews_waiting": {"type": "array", "items": {"$ref": "#/components/schemas/ReviewWaitingEntry"}},
           "missing_alt": {
             "type": "object",
             "required": ["count", "items"],

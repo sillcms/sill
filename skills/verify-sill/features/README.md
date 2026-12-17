@@ -59,6 +59,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 These admin routes have no feature file. Add one before relying on the map for them.
 
+- `admin/src/routes/_app/board.tsx` (editorial board)
 - `admin/src/routes/_app/index.tsx` (dashboard)
 - `admin/src/routes/_app/security.tsx`
 - `admin/src/routes/_app/settings/index.tsx`
