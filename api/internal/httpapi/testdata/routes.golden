@@ -87,6 +87,7 @@ GET /api/v1/admin/entries/:id/review/threads 2
 GET /api/v1/admin/deploys 2
 GET /api/v1/admin/deploys/live 2
 GET /api/v1/admin/deploys/:id 2
+GET /api/v1/admin/deploy-hooks 2
 GET /api/v1/admin/users 2
 GET /api/v1/admin/users/tokens 2
 GET /api/v1/admin/users/:id/tokens 2
@@ -193,6 +194,7 @@ POST /api/v1/admin/entries/:id/review/threads/:threadId/comments 2
 POST /api/v1/admin/entries/:id/review/threads/:threadId/resolve 2
 POST /api/v1/admin/entries/:id/review/threads/:threadId/reopen 2
 POST /api/v1/admin/deploys 4
+POST /api/v1/admin/deploy-hooks/:name/run 2
 POST /api/v1/admin/users 3
 POST /api/v1/admin/users/:id/deactivate 2
 POST /api/v1/admin/users/:id/reactivate 2
@@ -286,6 +288,7 @@ PATCH /api/v1/admin/media/folders/:id 2
 PATCH /api/v1/admin/media/:id 2
 PATCH /api/v1/admin/languages/:code 2
 PATCH /api/v1/admin/releases/:id 2
+PATCH /api/v1/admin/deploy-hooks/:name 2
 PATCH /api/v1/admin/users/:id 2
 PATCH /api/v1/admin/tokens/:id 2
 QUERY / 2

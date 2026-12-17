@@ -42,6 +42,7 @@ type Deps struct {
 	Redirects     *redirects.Store
 	Auth          *auth.Store
 	Deploys       *deploy.Notifier
+	DeployHooks   *deploy.HookStore
 	SiteURL       string
 	Media         *media.Store
 	MediaMaxBytes int64
@@ -178,6 +179,7 @@ func New(d Deps) *fiber.App {
 	registerReviewRoutes(adm, d)
 	registerReviewThreadRoutes(adm, d)
 	registerDeployRoutes(adm, d)
+	registerDeployHookRoutes(adm, d)
 	registerUserRoutes(adm, d)
 	registerInviteRoutes(adm, d)
 	registerTokenRoutes(adm, d)

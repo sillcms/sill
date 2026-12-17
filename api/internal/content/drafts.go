@@ -80,6 +80,14 @@ func scanDraft(row pgx.Row) (draft, bool, error) {
 }
 
 func overlay(e Entry, d draft) Entry {
+	e.Live = &EntryLive{
+		Title:        e.Title,
+		Slug:         e.Slug,
+		Body:         e.Body,
+		SEO:          e.SEO,
+		CoverMediaID: e.CoverMediaID,
+		Excerpt:      e.Excerpt,
+	}
 	e.Type, e.Slug, e.Lang, e.Title, e.Body, e.SEO = d.in.Type, d.in.Slug, d.in.Lang, d.in.Title, d.in.Body, d.in.SEO
 	e.CoverMediaID, e.Excerpt = d.in.CoverMediaID.ID, *d.in.Excerpt
 	e.HasDraft = true

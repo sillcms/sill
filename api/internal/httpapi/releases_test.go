@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,18 +24,20 @@ import (
 )
 
 type publishCallRecorder struct {
-	inner deploy.PublicChangeNotifier
-	mu    sync.Mutex
-	calls [][]string
+	inner   deploy.PublicChangeNotifier
+	mu      sync.Mutex
+	calls   [][]string
+	changes []deploy.Change
 }
 
-func (r *publishCallRecorder) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	if err := r.inner.PublicContentChangedTx(ctx, tx, tags); err != nil {
+func (r *publishCallRecorder) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string, changes ...deploy.Change) error {
+	if err := r.inner.PublicContentChangedTx(ctx, tx, tags, changes...); err != nil {
 		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, append([]string(nil), tags...))
+	r.changes = append(r.changes, changes...)
 	return nil
 }
 
@@ -250,6 +253,14 @@ func TestReleaseLifecycleThroughAPI(t *testing.T) {
 	}
 	if recorder.count() != 1 {
 		t.Fatalf("release publish notifier calls = %d, want 1", recorder.count())
+	}
+	recorder.mu.Lock()
+	changes := slices.Clone(recorder.changes)
+	recorder.mu.Unlock()
+	wantSummary := "Published release '" + published.Name + "'"
+	if len(changes) != 1 || changes[0].Kind != deploy.KindPublish || changes[0].Summary != wantSummary ||
+		changes[0].ActorID == nil || *changes[0].ActorID != editor.id {
+		t.Fatalf("release publish changes = %+v, want one publish by the editor with summary %q", changes, wantSummary)
 	}
 	var queued int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'static_deploy'`).Scan(&queued); err != nil {

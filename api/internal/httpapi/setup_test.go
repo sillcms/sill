@@ -83,9 +83,8 @@ func TestSetupChecklist(t *testing.T) {
 	if want := []string{"site_address", "languages", "two_step", "invite", "analytics", "first_post"}; !slices.Equal(keys, want) {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
-	// Only steps with an admin screen today carry a link; the rest stay null
-	// until that screen lands.
-	if want := []string{"/settings", "/settings/languages", "null", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
+	// Analytics still has no admin screen, so its link stays null.
+	if want := []string{"/settings", "/settings/languages", "/account/security", "/users?tab=invites", "null", "/entries"}; !slices.Equal(links, want) {
 		t.Fatalf("links = %v, want %v", links, want)
 	}
 	if _, raw := do(http.MethodGet, "/api/v1/admin/setup", adminToken); !strings.Contains(string(raw), `"link":null`) {

@@ -14,6 +14,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/db"
+	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
 )
 
@@ -76,8 +77,9 @@ func (e PublishConflictError) Unwrap() error { return db.ErrConflict }
 // entry must still be at its pinned version, outside the trash, approved when
 // the site requires approval, and a published entry must still have its
 // working draft. u must be allowed to publish every entry. Exactly one deploy
-// is queued for the batch.
-func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedEntry, u *auth.User) error {
+// is queued for the batch, recorded in the deploy history as one change by u
+// that names releaseName.
+func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedEntry, u *auth.User, releaseName string) error {
 	pins := slices.Clone(pinned)
 	slices.SortFunc(pins, func(a, b PinnedEntry) int {
 		return bytes.Compare(a.EntryID[:], b.EntryID[:])
@@ -128,7 +130,11 @@ func (s *Store) PublishPinnedTx(ctx context.Context, tx pgx.Tx, pinned []PinnedE
 			events = append(events, eventEffect{name: result.event, entry: result.entry})
 		}
 	}
-	if err := s.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
+	change := deploy.Change{Kind: deploy.KindPublish, Summary: fmt.Sprintf("Published release '%s'", releaseName)}
+	if u != nil {
+		change.ActorID = &u.ID
+	}
+	if err := s.notify.PublicContentChangedTx(ctx, tx, tags, change); err != nil {
 		return fmt.Errorf("queue publish: %w", err)
 	}
 	if s.events != nil {

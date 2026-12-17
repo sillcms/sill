@@ -396,8 +396,8 @@ func (s *Store) Publish(ctx context.Context, id uuid.UUID, u *auth.User) (Releas
 		return Release{}, content.ErrForbidden
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status)
+		var status, name string
+		err := tx.QueryRow(ctx, `SELECT status, name FROM releases WHERE id = $1 FOR UPDATE`, id).Scan(&status, &name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -414,7 +414,7 @@ func (s *Store) Publish(ctx context.Context, id uuid.UUID, u *auth.User) (Releas
 		if len(pins) == 0 {
 			return db.Conflict("the release has no entries")
 		}
-		if err := s.content.PublishPinnedTx(ctx, tx, pins, u); err != nil {
+		if err := s.content.PublishPinnedTx(ctx, tx, pins, u, name); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE releases SET status = 'published', updated_at = now() WHERE id = $1`, id); err != nil {

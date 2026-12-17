@@ -88,9 +88,11 @@ type Entry struct {
 	// Version starts at 1 and goes up by one on every write to the entry.
 	Version int `json:"version"`
 	// HasDraft is set only on admin reads: a published entry has unpublished
-	// edits waiting in its working draft. DraftPublishAt, DraftNeedsReview and
+	// edits waiting in its working draft. Live holds the published fields the
+	// draft replaces. DraftPublishAt, DraftNeedsReview and
 	// DraftNeedsReviewReason describe that draft's scheduled publication.
 	HasDraft               bool       `json:"has_draft,omitempty"`
+	Live                   *EntryLive `json:"live,omitempty"`
 	DraftUpdatedAt         *time.Time `json:"draft_updated_at,omitempty"`
 	DraftPublishAt         *time.Time `json:"draft_publish_at,omitempty"`
 	DraftNeedsReview       bool       `json:"draft_needs_review,omitempty"`
@@ -139,6 +141,18 @@ type Entry struct {
 	// "new" for a scheduled entry, "change" for a live entry whose working
 	// draft is scheduled.
 	ScheduledKind string `json:"scheduled_kind,omitempty"`
+}
+
+// EntryLive holds the published content fields a working draft replaces, so
+// an admin read can compare the draft with what is live without another read.
+type EntryLive struct {
+	Title        string          `json:"title"`
+	Slug         string          `json:"slug"`
+	Body         json.RawMessage `json:"body"`
+	SEO          json.RawMessage `json:"seo"`
+	CoverMediaID *uuid.UUID      `json:"cover_media_id,omitempty"`
+	Excerpt      string          `json:"excerpt"`
+	Cover        *Cover          `json:"cover,omitempty"`
 }
 
 // Cover is the media item an entry uses as its cover image.
@@ -889,7 +903,7 @@ func (s *Store) writeLockedTx(ctx context.Context, tx pgx.Tx, before Entry, edit
 		return Entry{}, err
 	}
 	if len(result.tags) > 0 {
-		if err := s.notify.PublicContentChangedTx(ctx, tx, result.tags); err != nil {
+		if err := s.notify.PublicContentChangedTx(ctx, tx, result.tags, result.change); err != nil {
 			return Entry{}, fmt.Errorf("queue publish: %w", err)
 		}
 	}
@@ -905,6 +919,8 @@ type writeResult struct {
 	entry Entry
 	tags  []string
 	event string
+	// change names the write for the deploy history.
+	change deploy.Change
 }
 
 // writeLockedResultTx runs a locked entry write and returns the public effect
@@ -968,7 +984,27 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 		}
 		tags = PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
 	}
-	return writeResult{entry: e, tags: tags, event: EntryEventFor(before, e, deleted)}, nil
+	return writeResult{entry: e, tags: tags, event: EntryEventFor(before, e, deleted), change: publishChange(before, e, deleted, editor)}, nil
+}
+
+// publishChange names the entry and what happened to it, for the deploy
+// history.
+func publishChange(before, after Entry, deleted bool, editor *auth.User) deploy.Change {
+	c := deploy.Change{Kind: deploy.KindPublish}
+	if editor != nil {
+		c.ActorID = &editor.ID
+	}
+	switch {
+	case deleted:
+		c.Summary = fmt.Sprintf("Deleted '%s'", before.Title)
+	case before.Status != "published":
+		c.Summary = fmt.Sprintf("Published '%s'", after.Title)
+	case after.Status != "published":
+		c.Summary = fmt.Sprintf("Unpublished '%s'", after.Title)
+	default:
+		c.Summary = fmt.Sprintf("Updated '%s'", after.Title)
+	}
+	return c
 }
 
 // staleOrMissingTx explains why a version-checked update matched no row.
@@ -1245,6 +1281,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 		if e.CoverMediaID != nil {
 			covers = append(covers, *e.CoverMediaID)
 		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			covers = append(covers, *e.Live.CoverMediaID)
+		}
 		if e.AuthorID != nil {
 			authors = append(authors, *e.AuthorID)
 		}
@@ -1296,6 +1335,9 @@ func (s *Store) listDetails(ctx context.Context, list []Entry) ([]Entry, error) 
 	for i, e := range list {
 		if e.CoverMediaID != nil {
 			list[i].Cover = coverByID[*e.CoverMediaID]
+		}
+		if e.Live != nil && e.Live.CoverMediaID != nil {
+			list[i].Live.Cover = coverByID[*e.Live.CoverMediaID]
 		}
 		if e.AuthorID != nil {
 			list[i].Author = authorByID[*e.AuthorID]
