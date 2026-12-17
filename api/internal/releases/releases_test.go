@@ -433,3 +433,47 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 		t.Fatalf("page after refused publish = slug %q title %q, want unchanged", pageNow.Slug, pageNow.Title)
 	}
 }
+
+func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
+	f := newReleaseFixture(t)
+	suffix := uuid.NewString()[:8]
+	release, err := f.store.Create(t.Context(), "Overlap", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, title := range []string{"One", "Two"} {
+		entry := f.entry(t, "overlap-"+suffix+"-"+string(rune('a'+i)), title)
+		if _, err := f.store.AddEntry(t.Context(), release.ID, entry.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Minute), f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET publish_at = now() - interval '1 second' WHERE id = $1`, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.notify.Reset()
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- f.store.PublishDue(context.WithoutCancel(t.Context())) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.PublishDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(f.notify.Calls()); calls != 1 {
+		t.Fatalf("deploys queued = %d, want 1", calls)
+	}
+	got, err := f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "published" {
+		t.Fatalf("release status = %q, want published", got.Status)
+	}
+}

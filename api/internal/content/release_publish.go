@@ -173,12 +173,14 @@ func publishBlockersTx(ctx context.Context, tx pgx.Tx, pins []PinnedEntry, befor
 	blockers := []PublishBlocker{}
 	for i, pin := range pins {
 		e := before[i]
-		if e.Version != pin.PinnedVersion || termsVersions[e.ID] != pin.PinnedTermsVersion {
-			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "changed since it was pinned"})
-			continue
-		}
+		// Trashing moves the version, so it is checked first to name the
+		// reason a person can act on.
 		if e.Status == "trash" {
 			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "is in the trash"})
+			continue
+		}
+		if e.Version != pin.PinnedVersion || termsVersions[e.ID] != pin.PinnedTermsVersion {
+			blockers = append(blockers, PublishBlocker{EntryID: e.ID, Title: e.Title, Reason: "changed since it was pinned"})
 			continue
 		}
 		if e.Status == "published" {
