@@ -1,0 +1,10 @@
+---
+import type { SiteSettings } from "../lib/cms";
+import { analyticsFor } from "../lib/site";
+
+interface Props {
+  settings: SiteSettings;
+}
+const analytics = analyticsFor(Astro.props.settings);
+---
+{analytics && <script defer data-domain={analytics.site_id} src="https://plausible.io/js/script.js"></script>}

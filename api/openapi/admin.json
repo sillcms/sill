@@ -7377,6 +7377,237 @@
         }
       }
     },
+    "/api/v1/admin/integrations/analytics": {
+      "get": {
+        "operationId": "getAnalyticsConnection",
+        "summary": "Analytics connection settings",
+        "description": "The saved analytics provider connection. Credentials are operator configuration and never appear here. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putAnalyticsConnection",
+        "summary": "Connect or disconnect analytics",
+        "description": "Connects Plausible analytics for a lowercase domain without a scheme or path, or disconnects analytics when provider is null. A successful save republishes the public pages that carry the analytics script. Needs settings:manage (administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsConnectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/analytics/status": {
+      "get": {
+        "operationId": "getAnalyticsConnectionStatus",
+        "summary": "Analytics connection status",
+        "description": "Last known analytics connection status. api_key_set only reports whether ANALYTICS_API_KEY is configured; the key itself is never exposed. last_visit_at is null until a sync has seen a visit. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsConnectionStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/analytics/summary": {
+      "get": {
+        "operationId": "getAnalyticsSummary",
+        "summary": "Analytics visits summary",
+        "description": "Visitors and page views for the last 7 days (today included) against the 7 days before, with the change. Served from the totals the hourly sync stores: no request goes to the provider. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AnalyticsSummary"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/analytics/top-pages": {
+      "get": {
+        "operationId": "listAnalyticsTopPages",
+        "summary": "Analytics top pages",
+        "description": "The week's most viewed paths, most viewed first, from the stored sync. limit defaults to 50 and is clamped to 100. 409 when no site is connected or ANALYTICS_API_KEY is not set. Needs integrations:read (editors and administrators).",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows to return; default 50, at most 100",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AnalyticsTopPage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/exports": {
       "get": {
         "operationId": "listExports",
@@ -13074,6 +13305,195 @@
           }
         }
       },
+      "AnalyticsConnection": {
+        "type": "object",
+        "required": [
+          "provider",
+          "site_id",
+          "show_home_card"
+        ],
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ],
+            "description": "Connected analytics provider; null when disconnected"
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider site identifier, a lowercase domain such as example.com; null when disconnected"
+          },
+          "show_home_card": {
+            "type": "boolean",
+            "description": "Whether the admin Home dashboard may show the analytics card"
+          }
+        }
+      },
+      "AnalyticsConnectionInput": {
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ]
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Lowercase domain without a scheme or path, required when provider is plausible"
+          },
+          "show_home_card": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AnalyticsPeriod": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "visitors",
+          "pageviews"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "visitors": {
+            "type": "integer"
+          },
+          "pageviews": {
+            "type": "integer"
+          }
+        }
+      },
+      "AnalyticsSummary": {
+        "type": "object",
+        "required": [
+          "current",
+          "previous",
+          "change",
+          "synced_at"
+        ],
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/AnalyticsPeriod"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/AnalyticsPeriod"
+          },
+          "change": {
+            "type": "object",
+            "required": [
+              "visitors",
+              "pageviews",
+              "visitors_percent",
+              "pageviews_percent"
+            ],
+            "properties": {
+              "visitors": {
+                "type": "integer"
+              },
+              "pageviews": {
+                "type": "integer"
+              },
+              "visitors_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Percent change; null when the earlier period had none"
+              },
+              "pageviews_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Percent change; null when the earlier period had none"
+              }
+            }
+          },
+          "synced_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last successful sync ran"
+          }
+        }
+      },
+      "AnalyticsTopPage": {
+        "type": "object",
+        "required": [
+          "path",
+          "views"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "views": {
+            "type": "integer"
+          }
+        }
+      },
+      "AnalyticsConnectionStatus": {
+        "type": "object",
+        "required": [
+          "connected",
+          "provider",
+          "api_key_set",
+          "last_visit_at"
+        ],
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "plausible",
+              null
+            ]
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "description": "True only says ANALYTICS_API_KEY is configured; the key is never exposed"
+          },
+          "last_visit_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "End of the newest day with a visit that the hourly sync saw; null until a sync saw one"
+          }
+        }
+      },
       "Integration": {
         "type": "object",
         "required": [
@@ -17974,13 +18394,43 @@
           }
         }
       },
+      "PublicAnalytics": {
+        "type": "object",
+        "required": [
+          "provider",
+          "site_id"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "plausible"
+            ]
+          },
+          "site_id": {
+            "type": "string"
+          }
+        }
+      },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
+          "analytics",
           "seo_templates",
           "languages"
         ],
         "properties": {
+          "analytics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicAnalytics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Public analytics script settings; null when disconnected. No credentials or connection state are exposed"
+          },
           "default_share_image": {
             "type": "string",
             "description": "Site path of the default share image; absent when none is set or the media item is gone"

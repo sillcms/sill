@@ -58,6 +58,8 @@ type Config struct {
 	CDNPurgeMaxURLs        int
 	CDNPurgeAllURL         logging.Secret
 	CDNPurgeAllBody        string
+	AnalyticsAPIKey        logging.Secret
+	AnalyticsAPIURL        string
 	MediaDriver            string
 	MediaDir               string
 	MediaMaxMB             int
@@ -128,6 +130,8 @@ func Load() (Config, error) {
 		CDNPurgeMaxURLs:        1000,
 		CDNPurgeAllURL:         logging.Secret(os.Getenv("CDN_PURGE_ALL_URL")),
 		CDNPurgeAllBody:        os.Getenv("CDN_PURGE_ALL_BODY"),
+		AnalyticsAPIKey:        logging.Secret(os.Getenv("ANALYTICS_API_KEY")),
+		AnalyticsAPIURL:        strings.TrimRight(getenv("ANALYTICS_API_URL", "https://plausible.io"), "/"),
 		MediaDriver:            getenv("MEDIA_DRIVER", "local"),
 		MediaDir:               getenv("MEDIA_DIR", "./data/media"),
 		MediaMaxMB:             10,
@@ -162,6 +166,9 @@ func Load() (Config, error) {
 		SMTPTLS:            getenv("SMTP_TLS", "starttls"),
 		MailFrom:           os.Getenv("MAIL_FROM"),
 		AdminURL:           getenv("ADMIN_URL", "http://localhost:5173"),
+	}
+	if u, err := url.Parse(c.AnalyticsAPIURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return c, errors.New("ANALYTICS_API_URL must be an http or https URL")
 	}
 	if v := os.Getenv("DEPLOY_DEBOUNCE"); v != "" {
 		d, err := time.ParseDuration(v)

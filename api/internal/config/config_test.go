@@ -43,6 +43,42 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsAnalyticsAPIKeyAsSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ANALYTICS_API_KEY", "pm-check-key-123")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AnalyticsAPIKey != "pm-check-key-123" {
+		t.Fatalf("AnalyticsAPIKey = %q, want the environment value", cfg.AnalyticsAPIKey)
+	}
+	if cfg.AnalyticsAPIKey.String() != "[redacted]" {
+		t.Fatalf("AnalyticsAPIKey prints as %q, want redacted", cfg.AnalyticsAPIKey.String())
+	}
+}
+
+func TestLoadReadsAnalyticsAPIURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.AnalyticsAPIURL != "https://plausible.io" {
+		t.Fatalf("AnalyticsAPIURL default = %q", cfg.AnalyticsAPIURL)
+	}
+	t.Setenv("ANALYTICS_API_URL", "https://stats.example.com/")
+	if cfg, err = Load(); err != nil || cfg.AnalyticsAPIURL != "https://stats.example.com" {
+		t.Fatalf("AnalyticsAPIURL = %q, %v, want the value without a trailing slash", cfg.AnalyticsAPIURL, err)
+	}
+	for _, bad := range []string{"stats.example.com", "ftp://stats.example.com", "https://"} {
+		t.Setenv("ANALYTICS_API_URL", bad)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted ANALYTICS_API_URL %q", bad)
+		}
+	}
+}
+
 func TestLoadReadsBackupSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	cfg, err := Load()

@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
@@ -126,6 +127,8 @@ func main() {
 	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, deploy.NewPruneWorker(pool))
+	analyticsStore := analytics.NewStore(pool)
+	river.AddWorker(workers, analytics.NewSyncWorker(analyticsStore, analytics.NewClient(cfg.AnalyticsAPIURL, cfg.AnalyticsAPIKey)))
 	river.AddWorker(workers, media.NewCleanupWorker(pool, mediaDriver))
 	river.AddWorker(workers, idempotency.NewCleanupWorker(pool))
 	river.AddWorker(workers, auth.NewCleanupWorker(pool, cfg.SessionRetention))
@@ -149,7 +152,7 @@ func main() {
 		fatal("backup storage", err)
 	}
 	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{
-		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
+		PeriodicJobs: []*river.PeriodicJob{scheduler.PeriodicJob(), analytics.SyncPeriodicJob(), media.CleanupPeriodicJob(), idempotency.CleanupPeriodicJob(), auth.CleanupPeriodicJob(), exports.CleanupPeriodicJob(), backups.MaintenancePeriodicJob(), notifications.TokenExpiryPeriodicJob(), deploy.PrunePeriodicJob(), content.TrashPurgePeriodicJob()},
 		Queues: map[string]river.QueueConfig{
 			// Email jobs use the default queue.
 			river.QueueDefault: {MaxWorkers: 2},
@@ -365,36 +368,38 @@ func main() {
 		}
 	}
 	app := httpapi.New(httpapi.Deps{
-		Pool:             pool,
-		Store:            contentStore,
-		Releases:         releases.NewStore(pool, contentStore),
-		Redirects:        redirectStore,
-		Auth:             authStore,
-		TwoFactorEnabled: cfg.TwoFactorEnabled,
-		PasskeysEnabled:  cfg.PasskeysEnabled,
-		Deploys:          notifier,
-		DeployHooks:      hookStore,
-		SiteURL:          cfg.SiteURL,
-		Media:            mediaStore,
-		MediaMaxBytes:    int64(cfg.MediaMaxMB) << 20,
-		LogRequests:      cfg.LogRequests,
-		Menus:            menuStore,
-		Terms:            termStore,
-		Webhooks:         webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
-		Previews:         previews.NewStore(pool),
-		TrustedProxies:   trustedProxies,
-		Settings:         settingsStore,
-		Languages:        languages.NewStore(pool, notifier),
-		Integrations:     integrations.NewStore(pool),
-		Backups:          backupStore,
-		Exports:          exports.NewStore(pool, jobs, exportDriver),
-		Imports:          importer.NewStore(pool, jobs, exportDriver),
-		SiteSettings:     publicSettings,
-		SettingsCache:    settingsCache,
-		Notifications:    notificationStore,
-		Events:           adminEventsHub,
-		CachePing:        cachePing,
-		CacheOff:         cfg.PageCache == "off",
+		Pool:               pool,
+		Store:              contentStore,
+		Releases:           releases.NewStore(pool, contentStore),
+		Redirects:          redirectStore,
+		Auth:               authStore,
+		TwoFactorEnabled:   cfg.TwoFactorEnabled,
+		PasskeysEnabled:    cfg.PasskeysEnabled,
+		Deploys:            notifier,
+		DeployHooks:        hookStore,
+		SiteURL:            cfg.SiteURL,
+		Media:              mediaStore,
+		MediaMaxBytes:      int64(cfg.MediaMaxMB) << 20,
+		LogRequests:        cfg.LogRequests,
+		Menus:              menuStore,
+		Terms:              termStore,
+		Webhooks:           webhooks.NewStore(pool, cfg.WebhookAllowPrivate),
+		Previews:           previews.NewStore(pool),
+		TrustedProxies:     trustedProxies,
+		Settings:           settingsStore,
+		Languages:          languages.NewStore(pool, notifier),
+		Integrations:       integrations.NewStore(pool),
+		Backups:            backupStore,
+		Exports:            exports.NewStore(pool, jobs, exportDriver),
+		Imports:            importer.NewStore(pool, jobs, exportDriver),
+		SiteSettings:       publicSettings,
+		SettingsCache:      settingsCache,
+		Notifications:      notificationStore,
+		Events:             adminEventsHub,
+		CachePing:          cachePing,
+		CacheOff:           cfg.PageCache == "off",
+		AnalyticsAPIKeySet: cfg.AnalyticsAPIKey != "",
+		Analytics:          analyticsStore,
 	})
 	siteConfig.OAuthAPITransport = sitecache.NewInProcessAPITransport(app)
 	siteApp, err := sitecache.NewApp(siteConfig)

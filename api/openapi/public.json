@@ -1200,9 +1200,28 @@
         ],
         "description": "RFC 9457 problem details"
       },
+      "PublicAnalytics": {
+        "type": "object",
+        "required": [
+          "provider",
+          "site_id"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "plausible"
+            ]
+          },
+          "site_id": {
+            "type": "string"
+          }
+        }
+      },
       "PublicSiteSettings": {
         "type": "object",
         "required": [
+          "analytics",
           "languages"
         ],
         "properties": {
@@ -1264,6 +1283,17 @@
           },
           "language_fallback": {
             "$ref": "#/components/schemas/LanguageFallback"
+          },
+          "analytics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicAnalytics"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Public analytics script settings; null when disconnected. No credentials or connection state are exposed"
           }
         }
       },

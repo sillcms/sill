@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/adminevents"
+	"gocms/api/internal/analytics"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
@@ -87,6 +88,11 @@ type Deps struct {
 	// CacheOff is set when PAGE_CACHE=off, so the health check reports no
 	// cache instead of an in-memory one.
 	CacheOff bool
+	// AnalyticsAPIKeySet is true when the operator configured ANALYTICS_API_KEY.
+	// The key itself is never handed to the API.
+	AnalyticsAPIKeySet bool
+	// Analytics serves the stored visit reports.
+	Analytics *analytics.Store
 }
 
 // minUploadRate is the slowest upload, in bytes per second, that still fits
@@ -180,6 +186,7 @@ func New(d Deps) *fiber.App {
 	registerLanguageRoutes(adm, d)
 	registerTranslationRoutes(adm, d)
 	registerIntegrationRoutes(adm, d)
+	registerAnalyticsReportRoutes(adm, d)
 	registerBackupRoutes(adm, d)
 	registerExportRoutes(adm, d)
 	registerImportRoutes(adm, d)
