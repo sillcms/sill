@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { Language, Redirect, Term } from "../lib/cms";
-import { byPrecedence, commentLine, firstPageLines, redirectLine } from "./_redirects";
+import { pruneBuildFallbacks } from "../lib/redirect-fallbacks";
+import { byPrecedence, commentLine, firstPageLines, redirectLine, redirectsFile } from "./_redirects";
 
 const redirect = (source_path: string, target: string, status: Redirect["status"] = 301): Redirect => ({
   id: "id",
   source_path,
   target,
   status,
+  only_when_missing: false,
   created_at: "",
   updated_at: "",
 });
@@ -96,4 +101,54 @@ test("firstPageLines redirects every list's page/1/ to the list itself", () => {
     "/de/blog/page/1/ /de/blog/ 301",
     "/category/news/page/1/ /category/news/ 301",
   ]);
+});
+
+const imported = (source_path: string): Redirect => ({ ...redirect(source_path, "/new/"), only_when_missing: true });
+const english: Language[] = [{ code: "en", url_prefix: "", is_default: true, direction: "ltr" }];
+
+// Builds a finished static export with files, writes the _redirects artifact
+// for list into it and prunes it the way astro:build:done does.
+const builtRedirects = async (list: Redirect[], files: string[], terms: Term[] = []) => {
+  const dir = mkdtempSync(join(tmpdir(), "redirects-"));
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), "x");
+    }
+    writeFileSync(join(dir, "_redirects"), redirectsFile(list, english, terms));
+    pruneBuildFallbacks(dir);
+    return await Bun.file(join(dir, "_redirects")).text();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test("an import fallback is written only where the finished build has nothing at its source", async () => {
+  const list = [imported("/old/live/"), imported("/old/missing/"), imported("/old/file.txt"), imported("/old/page"), redirect("/editor/", "/x/")];
+  const body = await builtRedirects(list, ["old/live/index.html", "old/file.txt", "old/page/index.html"]);
+  const rules = body.split("\n").filter((line) => line && !line.startsWith("#"));
+  expect(rules).toContain("/old/missing/ /new/ 301");
+  expect(rules).toContain("/editor/ /x/ 301");
+  for (const live of ["/old/live/", "/old/file.txt", "/old/page"]) {
+    expect(rules.some((line) => line.startsWith(`${live} `))).toBe(false);
+  }
+});
+
+test("an import fallback never goes ahead of a generated or editor rule for its source", async () => {
+  const terms = [{ taxonomy: "category", slug: "news", lang: "en" }] as Term[];
+  const list = [
+    imported("/category/news/page/1/"),
+    imported("/old/story/"),
+    imported("/kept/"),
+    redirect("/old/*", "/editor/"),
+    redirect("/gone/:slug/", "/", 451),
+    imported("/gone/thing/"),
+  ];
+  const body = await builtRedirects(list, [], terms);
+  const rules = body.split("\n").filter((line) => line && !line.startsWith("#"));
+  expect(rules.filter((line) => line.startsWith("/category/news/page/1/ "))).toEqual(["/category/news/page/1/ /category/news/ 301"]);
+  expect(rules.some((line) => line.startsWith("/old/story/ "))).toBe(false);
+  expect(rules.some((line) => line.startsWith("/gone/thing/ "))).toBe(false);
+  expect(rules[rules.length - 1]).toBe("/kept/ /new/ 301");
+  expect(rules.indexOf("/kept/ /new/ 301")).toBeGreaterThan(rules.indexOf("/category/news/page/1/ /category/news/ 301"));
 });

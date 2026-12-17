@@ -53,6 +53,7 @@ export type Redirect = {
   source_path: string;
   target: string;
   status: 301 | 302 | 307 | 410 | 451;
+  only_when_missing: boolean;
   created_at: string;
   updated_at: string;
 };

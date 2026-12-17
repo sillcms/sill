@@ -3,6 +3,7 @@
 import type { APIRoute } from "astro";
 import { languages, redirects, terms, type Language, type Redirect, type Term } from "../lib/cms";
 import { blogPath, termPath } from "../lib/paths";
+import { fallbackHeader } from "../lib/redirect-fallbacks";
 
 const redirectStatuses = new Set([301, 302, 307]);
 const unavailableStatuses = new Set([410, 451]);
@@ -105,14 +106,46 @@ export const firstPageLines = (langs: Language[], allTerms: Term[]) =>
     ...allTerms.filter((term) => langs.some((lang) => lang.code === term.lang)).map((term) => termPath(term, langs)),
   ].map((base) => `${base}page/1/ ${base} 301`);
 
-export const GET: APIRoute = async () => {
-  const [all, langs, allTerms] = await Promise.all([redirects(), languages(), terms()]);
+// Mirrors the API's sourcePattern.match for a request path.
+export const sourceMatches = (source: string, path: string) => {
+  const pattern = parseSource(source);
+  if (!pattern) return false;
+  if (!pattern.params.length) return source === path;
+  const segments = source.split("/");
+  if (pattern.splat) segments.pop();
+  const parts = path.split("/");
+  if (pattern.splat ? parts.length <= segments.length : parts.length !== segments.length) return false;
+  return segments.every((segment, i) => (segment.startsWith(":") ? parts[i] !== "" : parts[i] === segment));
+};
+
+// An import fallback goes last, after the generated rules, and only where no
+// other rule covers its source: at the front door any editor rule wins over it,
+// even a 410 or 451 this file cannot express.
+export const fallbackLines = (fallbacks: Redirect[], rules: Redirect[], generated: string[]) => {
+  const generatedSources = new Set(generated.map((line) => line.split(" ")[0]));
+  return fallbacks
+    .filter((f) => !generatedSources.has(f.source_path) && !rules.some((r) => sourceMatches(r.source_path, f.source_path)))
+    .sort(byPrecedence)
+    .map(redirectLine)
+    .filter((line): line is string => line !== null);
+};
+
+export const redirectsFile = (all: Redirect[], langs: Language[], allTerms: Term[]) => {
+  const rules = all.filter((r) => !r.only_when_missing);
+  const generated = firstPageLines(langs, allTerms);
+  const fallbacks = fallbackLines(
+    all.filter((r) => r.only_when_missing),
+    rules,
+    generated,
+  );
   // CMS redirects come first: hosts apply the first rule that matches.
-  const lines = [...[...all].sort(byPrecedence).map(redirectLine).filter((line): line is string => line !== null), ...firstPageLines(langs, allTerms)];
-  const unavailable = all.filter((r) => unavailableStatuses.has(r.status));
-  const body = [
+  const lines = [...[...rules].sort(byPrecedence).map(redirectLine).filter((line): line is string => line !== null), ...generated];
+  const unavailable = rules.filter((r) => unavailableStatuses.has(r.status));
+  return [
     "# Managed by the CMS; generated at build time.",
     ...lines,
+    // astro.config.mjs prunes this section once the build is finished.
+    ...(fallbacks.length ? [fallbackHeader, ...fallbacks] : []),
     ...(unavailable.length
       ? [
           "#",
@@ -123,5 +156,9 @@ export const GET: APIRoute = async () => {
       : []),
     "",
   ].join("\n");
-  return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+};
+
+export const GET: APIRoute = async () => {
+  const [all, langs, allTerms] = await Promise.all([redirects(), languages(), terms()]);
+  return new Response(redirectsFile(all, langs, allTerms), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };

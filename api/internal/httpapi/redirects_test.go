@@ -161,6 +161,9 @@ func TestRedirectAPI(t *testing.T) {
 	if status != fiber.StatusOK {
 		t.Fatalf("public list status = %d, want 200", status)
 	}
+	if !strings.Contains(string(raw), `"only_when_missing":false`) {
+		t.Fatalf("public list %s lacks only_when_missing, which the static export needs", raw)
+	}
 	list := decodeData[[]redirects.Redirect](t, raw)
 	found := false
 	for _, r := range list {
