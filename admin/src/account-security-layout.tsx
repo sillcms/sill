@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { type Profile } from './api';
 import { can } from './capabilities';
 import { Page, PageHeader } from './ui/Page';
+import './account.css';
 
 export function AccountSecurityPage({
   profile,

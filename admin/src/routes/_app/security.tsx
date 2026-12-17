@@ -6,6 +6,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { twoFactorStatusQuery } from '../../account-security';
 import { AccountSecurityPage } from '../../account-security-layout';
+import { SessionPolicyCard } from '../../session-policy-card';
 import { ApiError, sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { applyServerErrors } from '../../form-errors';
@@ -13,12 +14,8 @@ import {
   type PasswordPolicy,
   passwordPolicyQuery,
   savePasswordPolicy,
-  saveSessionPolicy,
   saveTwoFactorPolicy,
-  secondsToUnit,
-  type SessionPolicy,
   sessionPolicyQuery,
-  TIME_UNITS,
   twoFactorPolicyQuery,
 } from '../../security-policies';
 import { type OIDCSettings, parseDomains, saveSSOPolicy, ssoKeys, ssoPolicyQuery } from '../../sso';
@@ -375,70 +372,6 @@ function PasswordPolicyCard({ policy }: { policy: PasswordPolicy }) {
         description="0 turns this off. A reminder only; sign-in is never blocked by an old password."
       >
         <Input type="number" min={0} value={form.change_every_days} onChange={(e) => set({ change_every_days: e.target.value })} />
-      </Field>
-      {formError && <p role="alert" className="pg-alert">{formError}</p>}
-    </Card>
-  );
-}
-
-function SessionPolicyCard({ policy }: { policy: SessionPolicy }) {
-  const queryClient = useQueryClient();
-  const idle = secondsToUnit(policy.idle_timeout_seconds);
-  const absolute = secondsToUnit(policy.absolute_lifetime_seconds);
-  const initial = { idleValue: idle.value, idleUnit: idle.unit, absValue: absolute.value, absUnit: absolute.unit };
-  const [form, setForm] = useState(initial);
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const [formError, setFormError] = useState('');
-  const save = useMutation({
-    mutationFn: () =>
-      saveSessionPolicy({
-        idle_timeout_seconds: Math.round(form.idleValue * form.idleUnit),
-        absolute_lifetime_seconds: Math.round(form.absValue * form.absUnit),
-      }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(sessionPolicyQuery.queryKey, saved);
-      showToast('Session policy saved.');
-    },
-    onError: () => setFormError('The server rejected these lifetimes. The idle time cannot exceed the maximum lifetime.'),
-    meta: { errorToast: false },
-  });
-  const submit = () => {
-    if (!(form.idleValue > 0) || !(form.absValue > 0)) {
-      setFormError('Both lifetimes must be at least 1.');
-      return;
-    }
-    if (form.idleValue * form.idleUnit > form.absValue * form.absUnit) {
-      setFormError('The idle time cannot be longer than the maximum lifetime.');
-      return;
-    }
-    setFormError('');
-    save.mutate();
-  };
-  const unitOptions = TIME_UNITS.map((u) => ({ value: String(u.value), label: u.label }));
-  return (
-    <Card
-      title="Sessions"
-      description="How long people stay signed in. Closing the browser does not sign out."
-      footer={
-        <>
-          <Button disabled={!dirty || save.isPending} onClick={() => { setForm(initial); setFormError(''); }}>Discard</Button>
-          <Button variant="primary" disabled={!dirty || save.isPending} onClick={submit}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </>
-      }
-    >
-      <Field label="Sign people out after" description="Without activity.">
-        <span className="sec-time-row">
-          <Input type="number" min={1} value={form.idleValue} onChange={(e) => setForm((f) => ({ ...f, idleValue: Number(e.target.value) }))} />
-          <Select hideLabel label="Idle time unit" options={unitOptions} value={String(form.idleUnit)} onValueChange={(v) => setForm((f) => ({ ...f, idleUnit: Number(v) }))} />
-        </span>
-      </Field>
-      <Field label="Never keep a session longer than" description="Even with activity, signing in again is required after this.">
-        <span className="sec-time-row">
-          <Input type="number" min={1} value={form.absValue} onChange={(e) => setForm((f) => ({ ...f, absValue: Number(e.target.value) }))} />
-          <Select hideLabel label="Lifetime unit" options={unitOptions} value={String(form.absUnit)} onValueChange={(v) => setForm((f) => ({ ...f, absUnit: Number(v) }))} />
-        </span>
       </Field>
       {formError && <p role="alert" className="pg-alert">{formError}</p>}
     </Card>
