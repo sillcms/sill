@@ -434,6 +434,162 @@ func TestPublishReportsAnAddressConflictBeforeWriting(t *testing.T) {
 	}
 }
 
+// releaseWithBlocked returns a release holding one ready and one trashed
+// (blocked) entry, both authored by the fixture editor.
+func (f releaseFixture) releaseWithBlocked(t *testing.T, name string) (releases.Release, content.Entry, content.Entry) {
+	t.Helper()
+	suffix := uuid.NewString()[:8]
+	ready := f.entry(t, name+"-ready-"+suffix, "Ready")
+	blocked := f.entry(t, name+"-blocked-"+suffix, "Blocked")
+	release, err := f.store.Create(t.Context(), name, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []content.Entry{ready, blocked} {
+		if release, err = f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return release, ready, blocked
+}
+
+func (f releaseFixture) trash(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	if _, err := f.content.SetStatus(t.Context(), id, "trash"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f releaseFixture) makeDue(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	if _, err := f.store.Schedule(t.Context(), id, time.Now().Add(time.Minute), f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET publish_at = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f releaseFixture) requireEntryStatus(t *testing.T, id uuid.UUID, want string) {
+	t.Helper()
+	entry, err := f.content.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Status != want {
+		t.Fatalf("entry %s status = %q, want %q", id, entry.Status, want)
+	}
+}
+
+func TestSkipFailedIsOnlyForAFailedRelease(t *testing.T) {
+	for _, scheduled := range []bool{false, true} {
+		name := "open"
+		if scheduled {
+			name = "scheduled"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newReleaseFixture(t)
+			release, ready, blocked := f.releaseWithBlocked(t, "skip-"+name)
+			if scheduled {
+				if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Hour), f.editor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.trash(t, blocked.ID)
+			f.notify.Reset()
+
+			if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, f.editor); !errors.Is(err, db.ErrConflict) {
+				t.Fatalf("skip-failed publish of %s release error = %v, want conflict", name, err)
+			}
+			f.requireEntryStatus(t, ready.ID, "draft")
+			got, err := f.store.Get(t.Context(), release.ID, f.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != name {
+				t.Fatalf("release status = %q, want %q", got.Status, name)
+			}
+			if calls := len(f.notify.Calls()); calls != 0 {
+				t.Fatalf("deploys queued = %d, want 0", calls)
+			}
+		})
+	}
+}
+
+func TestSkipFailedChecksPermissionForEveryPinBeforeSkipping(t *testing.T) {
+	f := newReleaseFixture(t)
+	author := &auth.User{ID: testdb.User(t, f.pool, "author"), Role: auth.RoleAuthor}
+	suffix := uuid.NewString()[:8]
+	own, err := f.content.Create(t.Context(), content.Input{Type: "post", Slug: "perm-own-" + suffix, Lang: "en", Title: "Own"}, author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := f.entry(t, "perm-other-"+suffix, "Someone else's")
+	release, err := f.store.Create(t.Context(), "Perm", f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []content.Entry{own, others} {
+		if _, err := f.store.AddEntry(t.Context(), release.ID, e.ID, f.editor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.makeDue(t, release.ID)
+	f.trash(t, others.ID)
+	if err := f.store.PublishDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != "failed" {
+		t.Fatalf("release status = %q, want failed", failed.Status)
+	}
+	f.notify.Reset()
+
+	if _, _, err := f.store.PublishAvailable(t.Context(), release.ID, author); !errors.Is(err, content.ErrForbidden) {
+		t.Fatalf("author skip-failed publish error = %v, want forbidden", err)
+	}
+	f.requireEntryStatus(t, own.ID, "draft")
+	f.requireEntryStatus(t, others.ID, "trash")
+	after, err := f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "failed" {
+		t.Fatalf("release status = %q, want failed", after.Status)
+	}
+	if calls := len(f.notify.Calls()); calls != 0 {
+		t.Fatalf("deploys queued = %d, want 0", calls)
+	}
+}
+
+func TestRunAfterUnscheduleIsANoOp(t *testing.T) {
+	f := newReleaseFixture(t)
+	release, ready, _ := f.releaseWithBlocked(t, "unsched")
+	f.makeDue(t, release.ID)
+	f.notify.Reset()
+	// The due-ID query has already returned this release when the unschedule commits.
+	if _, err := f.store.Unschedule(t.Context(), release.ID, f.editor); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PublishScheduled(t.Context(), release.ID); err != nil {
+		t.Fatalf("run after unschedule error = %v, want nil", err)
+	}
+	f.requireEntryStatus(t, ready.ID, "draft")
+	got, err := f.store.Get(t.Context(), release.ID, f.editor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "open" {
+		t.Fatalf("release status = %q, want open", got.Status)
+	}
+	if calls := len(f.notify.Calls()); calls != 0 {
+		t.Fatalf("deploys queued = %d, want 0", calls)
+	}
+}
+
 func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 	f := newReleaseFixture(t)
 	suffix := uuid.NewString()[:8]
@@ -447,13 +603,28 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.store.Schedule(t.Context(), release.ID, time.Now().Add(time.Minute), f.editor); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pool.Exec(t.Context(), `UPDATE releases SET publish_at = now() - interval '1 second' WHERE id = $1`, release.ID); err != nil {
-		t.Fatal(err)
-	}
+	f.makeDue(t, release.ID)
 	f.notify.Reset()
+
+	holder, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := holder.Exec(t.Context(), `SELECT 1 FROM releases WHERE id = $1 FOR UPDATE`, release.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A worker that meets the held lock skips the release and publishes nothing.
+	if err := f.store.PublishDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(f.notify.Calls()); calls != 0 {
+		t.Fatalf("deploys queued while the lock was held = %d, want 0", calls)
+	}
+	if err := holder.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
 	errs := make(chan error, 2)
 	for range 2 {
 		go func() { errs <- f.store.PublishDue(context.WithoutCancel(t.Context())) }()
@@ -462,9 +633,6 @@ func TestOverlappingScheduledRunsPublishOnce(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := f.store.PublishDue(t.Context()); err != nil {
-		t.Fatal(err)
 	}
 	if calls := len(f.notify.Calls()); calls != 1 {
 		t.Fatalf("deploys queued = %d, want 1", calls)

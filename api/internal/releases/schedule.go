@@ -172,19 +172,15 @@ func (s *Store) PublishDue(ctx context.Context) error {
 // and the status check under it make a repeated run a no-op.
 func (s *Store) publishScheduled(ctx context.Context, id uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var status, name string
-		var due bool
+		var name string
 		var scheduledBy *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT status, name, publish_at <= now(), scheduled_by FROM releases
-			WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).Scan(&status, &name, &due, &scheduledBy)
+		err := tx.QueryRow(ctx, `SELECT name, scheduled_by FROM releases
+			WHERE id = $1 AND status = 'scheduled' AND publish_at <= now() FOR UPDATE SKIP LOCKED`, id).Scan(&name, &scheduledBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
-		}
-		if status != "scheduled" || !due {
-			return nil
 		}
 		pins, err := pinnedEntriesTx(ctx, tx, id)
 		if err != nil {

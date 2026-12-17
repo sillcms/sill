@@ -426,6 +426,9 @@ func (s *Store) publish(ctx context.Context, id uuid.UUID, u *auth.User, skipFai
 		if status != "open" && status != "scheduled" && status != "failed" {
 			return db.Conflict("only an open, scheduled or failed release can be published")
 		}
+		if skipFailed && status != "failed" {
+			return db.Conflict("blocked entries can be skipped only when publishing a failed release")
+		}
 		pins, err := pinnedEntriesTx(ctx, tx, id)
 		if err != nil {
 			return err
