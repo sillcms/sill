@@ -116,7 +116,8 @@ describe('crumbs', () => {
   });
 
   test('account security pages name their destination', () => {
-    expect(crumbs(groups, '/account/sign-in', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sign-in and passkeys' }]);
+    expect(crumbs(groups, '/account/sign-in', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Password and sign-in' }]);
+    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Account security' }]);
     expect(crumbs(groups, '/account/sessions', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Sessions' }]);
     expect(crumbs(groups, '/account/login-history', undefined)).toEqual([{ label: 'Your account', to: '/account' }, { label: 'Login history' }]);
   });
@@ -134,11 +135,20 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);
     expect(activeItem(groups, '/entries/abc', 'post')?.id).toBe('posts');
   });
+
+  test('an entry review links back to its editor', () => {
+    expect(crumbs(groups, '/entries/abc/review', 'post', 'Winter menu is here')).toEqual([
+      { label: 'Posts', to: '/entries?type=post' },
+      { label: 'Winter menu is here', to: '/entries/abc' },
+      { label: 'Review' },
+    ]);
+  });
 });
 
 describe('entryIdFromPath', () => {
-  test('matches only the entry editor', () => {
+  test('matches the entry editor and review', () => {
     expect(entryIdFromPath('/entries/abc')).toBe('abc');
+    expect(entryIdFromPath('/entries/abc/review')).toBe('abc');
     expect(entryIdFromPath('/entries')).toBeUndefined();
     expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
   });

@@ -22,6 +22,7 @@ export const SORTS = [
   '-title',
   '-publish_date',
   'publish_date',
+  'scheduled_at',
 ] as const;
 export type EntrySort = (typeof SORTS)[number];
 

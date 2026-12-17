@@ -777,10 +777,10 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"],
+              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"],
               "default": "-updated_at"
             },
-            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last"
+            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first"
           }
         ],
         "responses": {
@@ -13657,7 +13657,10 @@
           },
           "has_draft": {
             "type": "boolean",
-            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's."
+            "description": "Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace."
+          },
+          "live": {
+            "$ref": "#/components/schemas/EntryLive"
           },
           "draft_updated_at": {
             "type": "string",
@@ -13843,6 +13846,36 @@
           "source_changed",
           "excerpt"
         ]
+      },
+      "EntryLive": {
+        "type": "object",
+        "description": "The published content fields a working draft replaces. Present with has_draft on admin reads of one entry.",
+        "required": ["title", "slug", "body", "seo", "excerpt"],
+        "properties": {
+          "title": {"type": "string"},
+          "slug": {"type": "string"},
+          "body": {"$ref": "#/components/schemas/Body"},
+          "seo": {"$ref": "#/components/schemas/Seo"},
+          "cover_media_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The live entry's cover image; absent when it has none."
+          },
+          "excerpt": {"type": "string"},
+          "cover": {
+            "type": "object",
+            "description": "Admin reads only, present when the live entry has a cover image.",
+            "required": ["id", "url", "mime", "alt"],
+            "properties": {
+              "id": {"type": "string", "format": "uuid"},
+              "url": {"type": "string", "description": "Site path of the image, e.g. /media/2026/12/cover.png."},
+              "mime": {"type": "string"},
+              "width": {"type": "integer"},
+              "height": {"type": "integer"},
+              "alt": {"type": "string"}
+            }
+          }
+        }
       },
       "EntryInput": {
         "type": "object",
@@ -17233,18 +17266,35 @@
             "description": "WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings",
             "properties": {
               "challenge": {
-                "type": "string"
+                "type": "string",
+                "description": "Base64url-encoded challenge"
               },
               "rp": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "name": {"type": "string"}
+                }
               },
               "user": {
-                "type": "object"
+                "type": "object",
+                "required": ["id", "name", "displayName"],
+                "properties": {
+                  "id": {"type": "string", "description": "Base64url-encoded user handle"},
+                  "name": {"type": "string"},
+                  "displayName": {"type": "string"}
+                }
               },
               "pubKeyCredParams": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "alg"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "alg": {"type": "integer"}
+                  }
                 }
               },
               "timeout": {
@@ -17253,14 +17303,27 @@
               "excludeCredentials": {
                 "type": "array",
                 "items": {
-                  "type": "object"
+                  "type": "object",
+                  "required": ["type", "id"],
+                  "properties": {
+                    "type": {"type": "string", "const": "public-key"},
+                    "id": {"type": "string", "description": "Base64url-encoded credential ID"},
+                    "transports": {"type": "array", "items": {"type": "string"}}
+                  }
                 }
               },
               "authenticatorSelection": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "authenticatorAttachment": {"type": "string", "enum": ["platform", "cross-platform"]},
+                  "requireResidentKey": {"type": "boolean"},
+                  "residentKey": {"type": "string", "enum": ["discouraged", "preferred", "required"]},
+                  "userVerification": {"type": "string", "enum": ["required", "preferred", "discouraged"]}
+                }
               },
               "attestation": {
-                "type": "string"
+                "type": "string",
+                "enum": ["none", "indirect", "direct", "enterprise"]
               }
             }
           }
@@ -17313,7 +17376,16 @@
             "const": "public-key"
           },
           "response": {
-            "type": "object"
+            "type": "object",
+            "required": ["clientDataJSON"],
+            "properties": {
+              "attestationObject": {"type": "string", "description": "Base64url-encoded attestation object, during registration"},
+              "clientDataJSON": {"type": "string", "description": "Base64url-encoded collected client data"},
+              "transports": {"type": "array", "items": {"type": "string"}},
+              "authenticatorData": {"type": "string", "description": "Base64url-encoded authenticator data, during sign-in"},
+              "signature": {"type": "string", "description": "Base64url-encoded assertion signature, during sign-in"},
+              "userHandle": {"type": "string", "description": "Base64url-encoded user handle, during sign-in"}
+            }
           },
           "clientExtensionResults": {
             "type": "object"

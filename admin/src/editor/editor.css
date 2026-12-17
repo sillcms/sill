@@ -827,6 +827,11 @@
   margin-left: 6px;
 }
 
+.ed-review-link {
+  display: inline-flex;
+  text-decoration: none;
+}
+
 .ed-review-who {
   max-width: 12em;
   overflow: hidden;

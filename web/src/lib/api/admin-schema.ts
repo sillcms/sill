@@ -3601,8 +3601,9 @@ export interface components {
             updated_at: string;
             /** @description Starts at 1 and goes up by one on every write to the entry, including status changes. Send it back in If-Match when saving. */
             version: number;
-            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's. */
+            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace. */
             has_draft?: boolean;
+            live?: components["schemas"]["EntryLive"];
             /**
              * Format: date-time
              * @description When the working draft was last saved; present with has_draft.
@@ -3725,6 +3726,30 @@ export interface components {
             draft_scheduled_by?: components["schemas"]["EntryActor"];
             /** @description Admin entry detail only, how many revisions the entry keeps. */
             revision_count?: number;
+        };
+        /** @description The published content fields a working draft replaces. Present with has_draft on admin reads of one entry. */
+        EntryLive: {
+            title: string;
+            slug: string;
+            body: components["schemas"]["Body"];
+            seo: components["schemas"]["Seo"];
+            /**
+             * Format: uuid
+             * @description The live entry's cover image; absent when it has none.
+             */
+            cover_media_id?: string;
+            excerpt: string;
+            /** @description Admin reads only, present when the live entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
         };
         EntryInput: {
             /** @enum {string} */
@@ -4953,14 +4978,42 @@ export interface components {
         PasskeyCreationOptions: {
             /** @description WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings */
             publicKey: {
+                /** @description Base64url-encoded challenge */
                 challenge?: string;
-                rp?: Record<string, never>;
-                user?: Record<string, never>;
-                pubKeyCredParams?: Record<string, never>[];
+                rp?: {
+                    id: string;
+                    name: string;
+                };
+                user?: {
+                    /** @description Base64url-encoded user handle */
+                    id: string;
+                    name: string;
+                    displayName: string;
+                };
+                pubKeyCredParams?: {
+                    /** @constant */
+                    type: "public-key";
+                    alg: number;
+                }[];
                 timeout?: number;
-                excludeCredentials?: Record<string, never>[];
-                authenticatorSelection?: Record<string, never>;
-                attestation?: string;
+                excludeCredentials?: {
+                    /** @constant */
+                    type: "public-key";
+                    /** @description Base64url-encoded credential ID */
+                    id: string;
+                    transports?: string[];
+                }[];
+                authenticatorSelection?: {
+                    /** @enum {string} */
+                    authenticatorAttachment?: "platform" | "cross-platform";
+                    requireResidentKey?: boolean;
+                    /** @enum {string} */
+                    residentKey?: "discouraged" | "preferred" | "required";
+                    /** @enum {string} */
+                    userVerification?: "required" | "preferred" | "discouraged";
+                };
+                /** @enum {string} */
+                attestation?: "none" | "indirect" | "direct" | "enterprise";
             };
         };
         PasskeyAssertionOptions: {
@@ -4978,7 +5031,19 @@ export interface components {
             rawId: string;
             /** @constant */
             type: "public-key";
-            response: Record<string, never>;
+            response: {
+                /** @description Base64url-encoded attestation object, during registration */
+                attestationObject?: string;
+                /** @description Base64url-encoded collected client data */
+                clientDataJSON: string;
+                transports?: string[];
+                /** @description Base64url-encoded authenticator data, during sign-in */
+                authenticatorData?: string;
+                /** @description Base64url-encoded assertion signature, during sign-in */
+                signature?: string;
+                /** @description Base64url-encoded user handle, during sign-in */
+                userHandle?: string;
+            };
             clientExtensionResults?: Record<string, never>;
         };
         TwoFactorChallenge: {
@@ -5811,8 +5876,8 @@ export interface operations {
                 publish_from?: string;
                 /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
                 publish_to?: string;
-                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
-                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
+                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first */
+                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
             };
             header?: never;
             path?: never;

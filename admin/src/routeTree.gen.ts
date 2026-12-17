@@ -28,6 +28,7 @@ import { Route as AppToolsRouteImport } from './routes/_app/tools'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppAccountIndexRouteImport } from './routes/_app/account/index'
 import { Route as AppAccountLoginHistoryRouteImport } from './routes/_app/account/login-history'
+import { Route as AppAccountSecurityRouteImport } from './routes/_app/account/security'
 import { Route as AppAccountSessionsRouteImport } from './routes/_app/account/sessions'
 import { Route as AppAccountSignInRouteImport } from './routes/_app/account/sign-in'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
@@ -42,6 +43,7 @@ import { Route as AppSettingsSeoRouteImport } from './routes/_app/settings/seo'
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
+import { Route as AppEntriesIdReviewRouteImport } from './routes/_app/entries/$id_.review'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -137,6 +139,11 @@ const AppAccountLoginHistoryRoute = AppAccountLoginHistoryRouteImport.update({
   path: '/account/login-history',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
+  id: '/account/security',
+  path: '/account/security',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAccountSessionsRoute = AppAccountSessionsRouteImport.update({
   id: '/account/sessions',
   path: '/account/sessions',
@@ -207,6 +214,11 @@ const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
   path: '/translations/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEntriesIdReviewRoute = AppEntriesIdReviewRouteImport.update({
+  id: '/entries/$id_/review',
+  path: '/entries/$id/review',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -226,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/tools': typeof AppToolsRoute
   '/users': typeof AppUsersRoute
   '/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/account/sessions': typeof AppAccountSessionsRoute
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
@@ -241,6 +254,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AppSettingsIndexRoute
   '/terms/': typeof AppTermsIndexRoute
   '/translations/': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesByTo {
   '/_kit': typeof KitRoute
@@ -260,6 +274,7 @@ export interface FileRoutesByTo {
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
   '/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/account/sessions': typeof AppAccountSessionsRoute
   '/account/sign-in': typeof AppAccountSignInRoute
   '/entries/$id': typeof AppEntriesIdRoute
@@ -275,6 +290,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsIndexRoute
   '/terms': typeof AppTermsIndexRoute
   '/translations': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -296,6 +312,7 @@ export interface FileRoutesById {
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
   '/_app/account/login-history': typeof AppAccountLoginHistoryRoute
+  '/_app/account/security': typeof AppAccountSecurityRoute
   '/_app/account/sessions': typeof AppAccountSessionsRoute
   '/_app/account/sign-in': typeof AppAccountSignInRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
@@ -311,6 +328,7 @@ export interface FileRoutesById {
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/terms/': typeof AppTermsIndexRoute
   '/_app/translations/': typeof AppTranslationsIndexRoute
+  '/_app/entries/$id_/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -332,6 +350,7 @@ export interface FileRouteTypes {
     | '/tools'
     | '/users'
     | '/account/login-history'
+    | '/account/security'
     | '/account/sessions'
     | '/account/sign-in'
     | '/entries/$id'
@@ -347,6 +366,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/terms/'
     | '/translations/'
+    | '/entries/$id/review'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/_kit'
@@ -366,6 +386,7 @@ export interface FileRouteTypes {
     | '/users'
     | '/'
     | '/account/login-history'
+    | '/account/security'
     | '/account/sessions'
     | '/account/sign-in'
     | '/entries/$id'
@@ -381,6 +402,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/terms'
     | '/translations'
+    | '/entries/$id/review'
   id:
     | '__root__'
     | '/_app'
@@ -401,6 +423,7 @@ export interface FileRouteTypes {
     | '/_app/users'
     | '/_app/'
     | '/_app/account/login-history'
+    | '/_app/account/security'
     | '/_app/account/sessions'
     | '/_app/account/sign-in'
     | '/_app/entries/$id'
@@ -416,6 +439,7 @@ export interface FileRouteTypes {
     | '/_app/settings/'
     | '/_app/terms/'
     | '/_app/translations/'
+    | '/_app/entries/$id_/review'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -561,6 +585,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccountLoginHistoryRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account/security': {
+      id: '/_app/account/security'
+      path: '/account/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AppAccountSecurityRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/account/sessions': {
       id: '/_app/account/sessions'
       path: '/account/sessions'
@@ -659,6 +690,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTranslationsIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/entries/$id_/review': {
+      id: '/_app/entries/$id_/review'
+      path: '/entries/$id/review'
+      fullPath: '/entries/$id/review'
+      preLoaderRoute: typeof AppEntriesIdReviewRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -676,6 +714,7 @@ interface AppRouteChildren {
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAccountLoginHistoryRoute: typeof AppAccountLoginHistoryRoute
+  AppAccountSecurityRoute: typeof AppAccountSecurityRoute
   AppAccountSessionsRoute: typeof AppAccountSessionsRoute
   AppAccountSignInRoute: typeof AppAccountSignInRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
@@ -691,6 +730,7 @@ interface AppRouteChildren {
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTermsIndexRoute: typeof AppTermsIndexRoute
   AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
+  AppEntriesIdReviewRoute: typeof AppEntriesIdReviewRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -707,6 +747,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
   AppAccountLoginHistoryRoute: AppAccountLoginHistoryRoute,
+  AppAccountSecurityRoute: AppAccountSecurityRoute,
   AppAccountSessionsRoute: AppAccountSessionsRoute,
   AppAccountSignInRoute: AppAccountSignInRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
@@ -722,6 +763,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTermsIndexRoute: AppTermsIndexRoute,
   AppTranslationsIndexRoute: AppTranslationsIndexRoute,
+  AppEntriesIdReviewRoute: AppEntriesIdReviewRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

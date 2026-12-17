@@ -27,7 +27,8 @@ export function AccountSecurityPage({
         <nav className="security-nav" aria-label="Security">
           <p className="security-nav-label">Your account</p>
           <Link to="/account" activeOptions={{ exact: true }} activeProps={{ 'aria-current': 'page' }}>Profile</Link>
-          <Link to="/account/sign-in" activeProps={{ 'aria-current': 'page' }}>Sign-in and passkeys</Link>
+          <Link to="/account/sign-in" activeProps={{ 'aria-current': 'page' }}>Password and sign-in</Link>
+          <Link to="/account/security" activeProps={{ 'aria-current': 'page' }}>Two-step and passkeys</Link>
           <Link to="/account/sessions" activeProps={{ 'aria-current': 'page' }}>Sessions</Link>
           <Link to="/account/login-history" activeProps={{ 'aria-current': 'page' }}>Login history</Link>
           {isAdmin && (

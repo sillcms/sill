@@ -1,18 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api';
-import { durationText, isForbidden, weekWindow } from './home';
+import { cappedCount, durationText, isForbidden, publishWindowQuery, upcomingWindow } from './home';
 
-describe('weekWindow', () => {
-  test('returns Monday through Sunday of the current week', () => {
-    expect(weekWindow(new Date(2026, 0, 14, 15, 20))).toEqual({
-      from: new Date(2026, 0, 12, 0, 0, 0, 0).toISOString(),
-      to: new Date(2026, 0, 18, 23, 59, 59, 999).toISOString(),
-    });
-  });
-
-  test('keeps Monday as the first day of the week', () => {
-    expect(weekWindow(new Date(2026, 0, 12, 9, 0)).from).toBe(new Date(2026, 0, 12, 0, 0, 0, 0).toISOString());
-    expect(weekWindow(new Date(2026, 0, 18, 9, 0)).from).toBe(new Date(2026, 0, 12, 0, 0, 0, 0).toISOString());
+describe('upcomingWindow', () => {
+  test('runs from now to seven days ahead, whatever the browser zone', () => {
+    const now = new Date('2026-01-14T15:20:00Z');
+    expect(upcomingWindow(now)).toEqual({ from: '2026-01-14T15:20:00.000Z', to: '2026-01-21T15:20:00.000Z' });
   });
 });
 
@@ -31,5 +25,43 @@ describe('isForbidden', () => {
     expect(isForbidden(new ApiError(403, 'forbidden'))).toBe(true);
     expect(isForbidden(new ApiError(404, 'not found'))).toBe(false);
     expect(isForbidden(new Error('forbidden'))).toBe(false);
+  });
+});
+
+describe('publishWindowQuery', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    setSystemTime();
+  });
+
+  test('works out the window on every fetch, not once', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request) => {
+        urls.push(String(input));
+        return Response.json({ data: [], total: 0 });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    const client = new QueryClient();
+    setSystemTime(new Date('2026-01-14T15:20:00Z'));
+    await client.fetchQuery(publishWindowQuery('en'));
+    setSystemTime(new Date('2026-01-15T15:20:00Z'));
+    await client.fetchQuery(publishWindowQuery('en'));
+    const froms = urls.map((u) => new URL(u, 'http://x').searchParams.get('publish_from'));
+    const tos = urls.map((u) => new URL(u, 'http://x').searchParams.get('publish_to'));
+    expect(froms).toEqual(['2026-01-14T15:20:00.000Z', '2026-01-15T15:20:00.000Z']);
+    expect(tos).toEqual(['2026-01-21T15:20:00.000Z', '2026-01-22T15:20:00.000Z']);
+    expect(new URL(urls[0] ?? '', 'http://x').searchParams.get('sort')).toBe('scheduled_at');
+  });
+});
+
+describe('cappedCount', () => {
+  test('marks a list at the server cap as a lower bound', () => {
+    expect(cappedCount(3)).toBe('3');
+    expect(cappedCount(19)).toBe('19');
+    expect(cappedCount(20)).toBe('20+');
+    expect(cappedCount(21)).toBe('20+');
   });
 });

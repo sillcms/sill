@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { z } from 'zod';
 import { type Profile, sessionQuery } from '../../../api';
 import { can } from '../../../capabilities';
-import { canPickTags } from '../../../editor/view';
+import { canPickTags, reviewBadge } from '../../../editor/view';
 import {
   bulkEntries,
   type BulkInput,
@@ -833,6 +833,7 @@ function Cell({ column, entry, now }: { column: ColumnId; entry: Entry; now: Dat
       return (
         <td>
           <StageBadge status={entry.status} />
+          <EntryReviewBadge state={entry.review_state} />
           <PurgeNote entry={entry} now={now} className="el-time" />
         </td>
       );
@@ -882,6 +883,11 @@ function PurgeNote({ entry, now, className }: { entry: Entry; now: Date; classNa
 function StageBadge({ status }: { status: EntryStatus }) {
   const stage = STAGES[status];
   return <span className={`ui-stage ui-stage-${stage.tone}`}>{stage.label}</span>;
+}
+
+function EntryReviewBadge({ state }: { state: Entry['review_state'] }) {
+  const review = reviewBadge(state);
+  return review && <span className={`ui-stage ui-stage-${review.tone}`}>{review.label}</span>;
 }
 
 function UpdatedBy({ entry }: { entry: Entry }) {
@@ -995,6 +1001,7 @@ function EntryCards({
             </span>
             <span className="el-card-meta">
               <StageBadge status={entry.status} />
+              <EntryReviewBadge state={entry.review_state} />
               <PurgeNote entry={entry} now={now} className="el-card-time" />
               <span className="el-slug">/{entry.slug}</span>
             </span>

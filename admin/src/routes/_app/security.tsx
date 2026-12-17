@@ -4,7 +4,7 @@ import { createFileRoute, useBlocker } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { twoFactorQuery } from '../../account-security';
+import { twoFactorStatusQuery } from '../../account-security';
 import { AccountSecurityPage } from '../../account-security-layout';
 import { ApiError, sessionQuery } from '../../api';
 import { can } from '../../capabilities';
@@ -71,7 +71,7 @@ function SecurityPage() {
   const passwordPolicy = useQuery({ ...passwordPolicyQuery, enabled: allowed });
   const sessionPolicy = useQuery({ ...sessionPolicyQuery, enabled: allowed });
   const twoFactorPolicy = useQuery({ ...twoFactorPolicyQuery, enabled: allowed });
-  const twoFactor = useQuery({ ...twoFactorQuery, enabled: allowed });
+  const twoFactor = useQuery({ ...twoFactorStatusQuery, enabled: allowed });
   const twoFactorOff = twoFactor.error instanceof ApiError && twoFactor.error.status === 404;
   if (!allowed) {
     return (

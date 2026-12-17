@@ -103,7 +103,8 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
 const SlotContext = createContext<Slots>({});
-const ContentLanguage = createContext<string | undefined>(undefined);
+// Exported so a screen test can supply the language the shell would.
+export const ContentLanguage = createContext<string | undefined>(undefined);
 
 export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
   const slot = useContext(SlotContext)[name];
@@ -305,6 +306,9 @@ function AccountMenu({ user, slim }: { user: User & Partial<Pick<Profile, 'avata
       <MenuGroup label={user.email}>
         <MenuItem icon={<UserRound size={16} aria-hidden />} onClick={() => void navigate({ to: '/account' })}>Your profile</MenuItem>
         <MenuItem icon={<Bell size={16} aria-hidden />} onClick={() => void navigate({ to: '/notifications' })}>Notifications</MenuItem>
+        <MenuItem icon={<ShieldCheck size={16} aria-hidden />} onClick={() => void navigate({ to: '/account/security' })}>
+          Account security
+        </MenuItem>
         <MenuItem icon={<LogOut size={16} aria-hidden />} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </MenuItem>
