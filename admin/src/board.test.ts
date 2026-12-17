@@ -23,6 +23,12 @@ function entry(fields: Partial<Entry>): Entry {
   };
 }
 
+test('every board column follows the selected content language', () => {
+  for (const filters of [boardDraftFilters('ar'), boardReviewFilters('in_review', 'ar'), boardPublishedFilters('ar')]) {
+    expect(entryListParams(filters).get('lang')).toBe('ar');
+  }
+});
+
 test('board filters read draft, review and published entries through the entry list API', () => {
   expect(entryListParams(boardDraftFilters()).toString()).toBe('limit=100&offset=0&status=draft&sort=-updated_at&review_state=draft');
   expect(entryListParams(boardReviewFilters('changes_requested')).toString()).toBe(

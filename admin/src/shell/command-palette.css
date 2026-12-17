@@ -1,0 +1,193 @@
+.shell-search {
+  gap: var(--sp-8);
+  color: var(--mut);
+}
+
+.shell-section {
+  min-width: 0;
+  color: var(--ink);
+}
+
+.ui-dlg:has(.shell-command) {
+  width: min(640px, calc(100vw - 32px));
+  /* Command palettes open on a keypress, hundreds of times a day: the dialog's
+     scale-in reads as lag, so it fades without moving. */
+  transition: opacity var(--dur-pop) var(--ease-out);
+}
+
+.ui-dlg:has(.shell-command)[data-starting-style],
+.ui-dlg:has(.shell-command)[data-ending-style] {
+  transform: none;
+}
+
+.ui-dlg:has(.shell-command) .ui-dlg-h,
+.ui-dlg:has(.shell-command) .ui-dlg-b {
+  padding: 0;
+}
+
+.shell-command-input {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-12) var(--sp-16);
+  border-bottom: 1px solid var(--line);
+  color: var(--mut);
+}
+
+.shell-command-input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  min-height: 32px;
+}
+
+.shell-command-input:focus-within {
+  box-shadow: inset 0 -2px var(--ring);
+}
+
+.shell-command-input input::placeholder {
+  color: var(--mut);
+}
+
+.shell-command-results {
+  min-height: 160px;
+  max-height: min(460px, 55dvh);
+  overflow-y: auto;
+  padding: var(--sp-8);
+}
+
+.shell-command-state {
+  padding: var(--sp-16) var(--sp-8);
+  color: var(--sub);
+}
+
+.shell-command-group {
+  padding: var(--sp-12) var(--sp-8) var(--sp-4);
+  color: var(--mut);
+  font-size: var(--text-xs);
+}
+
+.shell-command-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-8);
+  min-height: 48px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  scroll-margin: var(--sp-8);
+}
+
+.shell-command-item[data-highlighted] {
+  background: var(--muted);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
+.shell-command-copy {
+  display: grid;
+  gap: var(--sp-4);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shell-command-copy > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.shell-command-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-command-copy small,
+.shell-command-status {
+  color: var(--sub);
+  font-size: var(--text-xs);
+}
+
+.shell-command-status {
+  flex-shrink: 0;
+}
+
+.shell-command-icon {
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.shell-command-enter {
+  visibility: hidden;
+  color: var(--mut);
+  flex-shrink: 0;
+}
+
+.shell-command-item[data-highlighted] .shell-command-enter {
+  visibility: visible;
+}
+
+.shell-command-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-16);
+  padding: var(--sp-12) var(--sp-16);
+  border-top: 1px solid var(--line);
+  color: var(--mut);
+  font-size: var(--text-xs);
+}
+
+.shell-command-footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+@media (max-width: 1023px) {
+  .shell-search-label,
+  .shell-search .ui-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .shell-search {
+    padding: 0;
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .shell-command-input input {
+    font-size: 16px;
+  }
+
+  .shell-command-enter {
+    display: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .shell .shell-tools {
+    gap: var(--sp-4);
+  }
+}
+
+@media (max-width: 359px) {
+  .shell .shell-lang {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .shell-lang > svg {
+    display: none;
+  }
+}

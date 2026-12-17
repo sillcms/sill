@@ -235,6 +235,9 @@ func (s *Store) saveDraft(ctx context.Context, id uuid.UUID, in Input, editor *a
 		if err != nil {
 			return Entry{}, err
 		}
+		if err := publishEntryChangedTx(ctx, tx, e, editor); err != nil {
+			return Entry{}, err
+		}
 		return overlay(e, d), nil
 	})
 }
@@ -341,7 +344,11 @@ func (s *Store) DiscardDraft(ctx context.Context, id uuid.UUID, ifVersion int, u
 		if _, err := tx.Exec(ctx, `DELETE FROM entry_drafts WHERE entry_id = $1`, id); err != nil {
 			return Entry{}, err
 		}
-		return bumpVersionTx(ctx, tx, id)
+		e, err := bumpVersionTx(ctx, tx, id)
+		if err != nil {
+			return Entry{}, err
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, u)
 	})
 }
 

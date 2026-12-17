@@ -16,7 +16,12 @@ import './styles.css';
 installStaleChunkReload();
 
 const queryClient = createQueryClient(() => void leaveExpiredSession(router, queryClient));
-const router = createRouter({ routeTree, context: { queryClient }, defaultErrorComponent: RouteError });
+const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultErrorComponent: RouteError,
+  defaultViewTransition: true,
+});
 
 declare module '@tanstack/react-router' {
   interface Register {

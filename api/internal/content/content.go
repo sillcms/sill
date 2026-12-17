@@ -631,10 +631,15 @@ func (s *Store) create(ctx context.Context, in Input, author *auth.User, after f
 				return Entry{}, err
 			}
 		}
-		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil || in.TranslationGroup == nil {
+		if err := recordChangeTx(ctx, tx, e.ID, author, in.revisionNote(false)); err != nil {
 			return e, err
 		}
-		return e, recordSourceRevisionTx(ctx, tx, e.ID)
+		if in.TranslationGroup != nil {
+			if err := recordSourceRevisionTx(ctx, tx, e.ID); err != nil {
+				return e, err
+			}
+		}
+		return e, publishEntryChangedTx(ctx, tx, e, author)
 	})
 	if err != nil {
 		return Entry{}, err
@@ -983,6 +988,16 @@ func (s *Store) writeLockedResultTx(ctx context.Context, tx pgx.Tx, before Entry
 			}
 		}
 		tags = PublicChangeTags(before, e, deleted, inMenu, entryMoved, termTags)
+	}
+	// Queued here, not in the caller, so a release publish emits the same live
+	// event per entry as a single write.
+	emit := e
+	if deleted {
+		emit.ID = before.ID
+		emit.AuthorID = before.AuthorID
+	}
+	if err := publishEntryChangedTx(ctx, tx, emit, editor); err != nil {
+		return writeResult{}, err
 	}
 	return writeResult{entry: e, tags: tags, event: EntryEventFor(before, e, deleted), change: publishChange(before, e, deleted, editor)}, nil
 }

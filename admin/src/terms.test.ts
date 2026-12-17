@@ -21,6 +21,7 @@ import {
   pickerOptions,
   presentIds,
   removeEntryTerm,
+  replaceEntryTerms,
   reorderTerms,
   selectionLanguage,
   seoText,
@@ -85,6 +86,28 @@ test('withTags keeps the entry categories and replaces its tags', () => {
   ];
   expect(withTags(current, ['t2', 't3'])).toEqual(['c1', 't2', 't3']);
   expect(withTags(current, [])).toEqual(['c1']);
+});
+
+test('replaceEntryTerms replaces only tags and skips an unchanged selection', async () => {
+  const current = [
+    { id: 'c1', taxonomy: 'category', lang: 'en', slug: 'c1', name: 'Category' },
+    { id: 't1', taxonomy: 'tag', lang: 'en', slug: 't1', name: 'One' },
+  ];
+  const calls: { method: string | undefined; body: unknown }[] = [];
+  const fetcher: Fetcher = async (_url, init) => {
+    calls.push({ method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    return init.method === 'PUT'
+      ? new Response(JSON.stringify({ data: current, version: 'v2' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      : new Response(JSON.stringify({ data: current, version: 'v1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  await replaceEntryTerms('e1', 'tag', ['t2'], fetcher);
+  expect(calls).toEqual([
+    { method: undefined, body: undefined },
+    { method: 'PUT', body: { term_ids: ['c1', 't2'], version: 'v1' } },
+  ]);
+  calls.length = 0;
+  await replaceEntryTerms('e1', 'tag', ['t1'], fetcher);
+  expect(calls).toEqual([{ method: undefined, body: undefined }]);
 });
 
 function recorder(status: number, body?: unknown) {

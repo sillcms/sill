@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/botauth"
@@ -272,6 +273,20 @@ func main() {
 		}
 	}()
 
+	adminEventsHub := adminevents.NewHub()
+	adminEventsListener := &adminevents.Listener{
+		Pool: pool,
+		Hub:  adminEventsHub,
+		OnError: func(err error) {
+			slog.Warn("admin event listener reconnect", "event", "adminevents.listener_failed", "err", err)
+		},
+	}
+	go func() {
+		if err := adminEventsListener.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("admin event listener stopped", "event", "adminevents.listener_stopped", "err", err)
+		}
+	}()
+
 	siteConfig := sitecache.Config{
 		Origin:         cfg.RenderOriginURL,
 		APIOrigin:      cfg.CMSAPIURL,
@@ -377,6 +392,7 @@ func main() {
 		SiteSettings:     publicSettings,
 		SettingsCache:    settingsCache,
 		Notifications:    notificationStore,
+		Events:           adminEventsHub,
 		CachePing:        cachePing,
 		CacheOff:         cfg.PageCache == "off",
 	})
@@ -409,7 +425,11 @@ func main() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stopThenForget(shutdown, stopHeartbeat, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
+		closeAdminEvents := func(context.Context) error {
+			adminEventsHub.Close()
+			return nil
+		}
+		stopThenForget(shutdown, stopHeartbeat, closeAdminEvents, app.ShutdownWithContext, siteApp.ShutdownWithContext, jobs.Stop)
 	}()
 
 	go func() {

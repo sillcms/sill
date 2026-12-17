@@ -22,6 +22,9 @@ const (
 // MiddlewareConfig configures how a rotated session token is written back.
 type MiddlewareConfig struct {
 	SecureCookie bool
+	// Passive validates session cookies without advancing last_seen_at, for
+	// background streams that must not defeat the session idle timeout.
+	Passive bool
 }
 
 // Middleware resolves Authorization: Bearer cms_... or, without that header,
@@ -84,7 +87,11 @@ func authenticateSession(c fiber.Ctx, store *Store, cfg MiddlewareConfig) error 
 	if cookie == "" {
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}
-	u, sess, err := store.ResolveSession(c.Context(), cookie)
+	resolve := store.ResolveSession
+	if cfg.Passive {
+		resolve = store.ResolveSessionPassive
+	}
+	u, sess, err := resolve(c.Context(), cookie)
 	if errors.Is(err, ErrInvalidToken) {
 		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 	}

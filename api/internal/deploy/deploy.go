@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"gocms/api/internal/adminevents"
 )
 
 type StaticDeployArgs struct {
@@ -366,12 +369,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
 		ActorID: run.actorID, Summary: run.summary, static: mode, report: report,
 	}
+	notifyDeploy(ctx, w.pool, run.id, "running")
 
 	publishErr := w.publish(ctx, event)
 	// The job context may have expired with the build; the outcome is still recorded.
 	if err := w.finishRun(context.WithoutCancel(ctx), run, publishErr, report); err != nil {
 		return errors.Join(publishErr, err)
 	}
+	status := "succeeded"
+	if publishErr != nil {
+		status = "failed"
+	}
+	notifyDeploy(context.WithoutCancel(ctx), w.pool, run.id, status)
 	if publishErr != nil {
 		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", run.id, "err", publishErr)
 		return publishErr
@@ -387,6 +396,16 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
+}
+
+func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status string) {
+	// Live UI hint; River must not retry a recorded deploy transition on a notify error.
+	_ = adminevents.Publish(ctx, pool, adminevents.Event{
+		Type:   adminevents.TypeJobChanged,
+		Kind:   adminevents.JobDeploy,
+		JobID:  strconv.FormatInt(id, 10),
+		Status: status,
+	})
 }
 
 // startedRun is a deploy run recorded as running, with the pending work it

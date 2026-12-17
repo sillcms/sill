@@ -49,6 +49,7 @@ GET /api/v1/admin/entries/:id/terms none=401 administrator=passed author=passed 
 GET /api/v1/admin/entries/:id/translation/progress none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/:id/translations none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/entries/counts none=401 administrator=passed author=passed contributor=passed editor=passed
+GET /api/v1/admin/events none=401 administrator=passed author=passed contributor=passed editor=passed
 GET /api/v1/admin/exports none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id none=401 administrator=passed author=403 contributor=403 editor=403
 GET /api/v1/admin/exports/:id/download none=401 administrator=passed author=403 contributor=403 editor=403

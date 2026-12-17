@@ -14,6 +14,7 @@ import { type Entry, entryKeys, entryListQuery } from '../../entries';
 import { formatDate } from '../../format';
 import { invalidateEntryWrites } from '../../nav';
 import { submitReview } from '../../review';
+import { useContentLanguage } from '../../shell/Shell';
 import { SendForReviewDialog } from '../../editor/ReviewDialog';
 import { Badge, type BadgeTone } from '../../ui/Badge';
 import { IconButton } from '../../ui/Button';
@@ -51,12 +52,13 @@ function cardBadge(entry: Entry): { tone: BadgeTone; label: string } {
 
 function BoardPage() {
   const queryClient = useQueryClient();
-  const draft = useQuery(entryListQuery(boardDraftFilters()));
-  const inReview = useQuery(entryListQuery(boardReviewFilters('in_review')));
-  const changesRequested = useQuery(entryListQuery(boardReviewFilters('changes_requested')));
-  const approved = useQuery(entryListQuery(boardReviewFilters('approved')));
-  const approvalOutdated = useQuery(entryListQuery(boardReviewFilters('approval_outdated')));
-  const published = useQuery(entryListQuery(boardPublishedFilters()));
+  const lang = useContentLanguage();
+  const draft = useQuery(entryListQuery(boardDraftFilters(lang)));
+  const inReview = useQuery(entryListQuery(boardReviewFilters('in_review', lang)));
+  const changesRequested = useQuery(entryListQuery(boardReviewFilters('changes_requested', lang)));
+  const approved = useQuery(entryListQuery(boardReviewFilters('approved', lang)));
+  const approvalOutdated = useQuery(entryListQuery(boardReviewFilters('approval_outdated', lang)));
+  const published = useQuery(entryListQuery(boardPublishedFilters(lang)));
   const reviewParts = [inReview, changesRequested, approved, approvalOutdated];
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overReview, setOverReview] = useState(false);

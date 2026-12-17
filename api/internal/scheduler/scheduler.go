@@ -13,6 +13,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/redirects"
@@ -91,6 +92,7 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		UPDATE entries e SET status = 'published', published_at = e.publish_at, published_by = e.scheduled_by, version = e.version + 1, updated_at = now()
 		FROM due WHERE e.id = due.id
 		RETURNING e.id, e.type, e.slug, e.lang, e.translation_group, e.title,
+			e.author_id, e.version, e.terms_version,
 			EXISTS (SELECT 1 FROM menu_items m WHERE m.entry_id = e.id),
 			ARRAY(SELECT 'term:' || t.term_id::text FROM entry_terms t WHERE t.entry_id = e.id ORDER BY t.term_id)`)
 		if err != nil {
@@ -104,10 +106,13 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 			before := content.Entry{Status: "scheduled"}
 			var inMenu bool
 			var termTags []string
+			var termsVersion int
 			if err := rows.Scan(&before.ID, &before.Type, &before.Slug, &before.Lang,
-				&before.TranslationGroup, &before.Title, &inMenu, &termTags); err != nil {
+				&before.TranslationGroup, &before.Title, &before.AuthorID, &before.Version, &termsVersion,
+				&inMenu, &termTags); err != nil {
 				return err
 			}
+			before.TermsVersion = &termsVersion
 			after := before
 			after.Status = "published"
 			published = append(published, after)
@@ -125,6 +130,17 @@ func (w *Worker) publishDueEntries(ctx context.Context) error {
 		if len(tags) > 0 {
 			if err := w.notify.PublicContentChangedTx(ctx, tx, tags); err != nil {
 				return fmt.Errorf("queue publish: %w", err)
+			}
+		}
+		for _, e := range published {
+			if err := adminevents.Publish(ctx, tx, adminevents.Event{
+				Type:         adminevents.TypeEntryChanged,
+				EntryID:      &e.ID,
+				AuthorID:     e.AuthorID,
+				Version:      &e.Version,
+				TermsVersion: e.TermsVersion,
+			}); err != nil {
+				return err
 			}
 		}
 		if w.events != nil {

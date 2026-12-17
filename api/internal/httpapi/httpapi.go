@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
 	"gocms/api/internal/content"
@@ -75,6 +76,11 @@ type Deps struct {
 	// the WebAuthn relying-party configuration.
 	PasskeysEnabled bool
 	Notifications   *notifications.Store
+	Events          *adminevents.Hub
+	// EventHeartbeat and EventMaxLifetime override the SSE stream timers in
+	// tests; zero uses the 15s and 90s defaults.
+	EventHeartbeat   time.Duration
+	EventMaxLifetime time.Duration
 	// CachePing reaches the shared page cache server for the admin health
 	// check; nil when the page cache is in memory or off.
 	CachePing health.Check
@@ -92,6 +98,9 @@ func readTimeout(bodyLimit int) time.Duration {
 }
 
 func New(d Deps) *fiber.App {
+	if d.Events == nil {
+		d.Events = adminevents.NewHub()
+	}
 	bodyLimit := 4 << 20
 	if d.MediaMaxBytes > 0 {
 		bodyLimit = int(d.MediaMaxBytes + 64<<10)
@@ -151,7 +160,9 @@ func New(d Deps) *fiber.App {
 	}
 	registerPasskeyRoutes(app, d)
 	registerOIDCRoutes(app, d)
-	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: strings.HasPrefix(d.SiteURL, "https://")}))
+	secureCookie := strings.HasPrefix(d.SiteURL, "https://")
+	registerEventStreamRoute(app, d, secureCookie)
+	adm := app.Group("/api/v1/admin", auth.MiddlewareWithConfig(d.Auth, auth.MiddlewareConfig{SecureCookie: secureCookie}))
 	registerSessionRoutes(adm, d)
 	registerOIDCPolicyRoutes(adm, d)
 	registerProfileRoutes(adm, d)

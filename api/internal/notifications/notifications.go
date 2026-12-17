@@ -20,6 +20,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"gocms/api/internal/adminevents"
 	"gocms/api/internal/db"
 )
 
@@ -120,6 +121,12 @@ func (s *Store) Notify(ctx context.Context, tx pgx.Tx, userID uuid.UUID, n New) 
 			return false, fmt.Errorf("find unmailed notification: %w", err)
 		}
 		return false, s.queueEmail(ctx, tx, id, userID, n)
+	}
+	if err := adminevents.Publish(ctx, tx, adminevents.Event{
+		Type:   adminevents.TypeNotification,
+		UserID: &userID,
+	}); err != nil {
+		return false, err
 	}
 	if s.jobs == nil {
 		return true, nil
