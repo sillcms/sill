@@ -350,6 +350,8 @@ type Worker struct {
 	publishers []Publisher
 	// drainHook runs inside the drain transaction in tests.
 	drainHook func(context.Context, pgx.Tx) error
+	// retryStartedHook runs after a retry's row commits, to stop the worker there in tests.
+	retryStartedHook func(context.Context, int64) error
 }
 
 func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker {
@@ -608,16 +610,32 @@ func (w *Worker) startRetryRun(ctx context.Context, retry *RetryRun, jobID *int6
 				return err
 			}
 		}
-		return tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload)
-			VALUES ('running', $1, $2, $3, $4, $5) RETURNING id`,
-			buildsStatic, retry.Kind, retry.Summary, jobID, payload).Scan(&r.id)
+		// The caller is written with the row, after locking the user the way
+		// creditRunActor does, so no stop can leave the row without it.
+		var actor *uuid.UUID
+		if retry.ActorID != nil {
+			if err := setLockTimeoutTx(ctx, tx); err != nil {
+				return err
+			}
+			var id uuid.UUID
+			err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR KEY SHARE`, *retry.ActorID).Scan(&id)
+			switch {
+			case err == nil:
+				actor = &id
+			case !errors.Is(err, pgx.ErrNoRows):
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload, actor_id)
+			VALUES ('running', $1, $2, $3, $4, $5, $6) RETURNING id`,
+			buildsStatic, retry.Kind, retry.Summary, jobID, payload, actor).Scan(&r.id)
 	})
 	if err != nil {
 		return startedRun{}, fmt.Errorf("start retried deploy run: %w", err)
 	}
-	if r.actorID != nil {
-		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
-			return startedRun{}, fmt.Errorf("credit deploy actor: %w", err)
+	if w.retryStartedHook != nil {
+		if err := w.retryStartedHook(ctx, r.id); err != nil {
+			return startedRun{}, err
 		}
 	}
 	return r, nil
