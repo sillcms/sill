@@ -119,7 +119,7 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actor); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear: %w", err)
 		}
-		if err := deploy.RecordCacheClearTx(ctx, tx); err != nil {
+		if err := deploy.RecordCacheClearTx(ctx, tx, actor, "Cleared the page cache"); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear run: %w", err)
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {
@@ -252,7 +252,7 @@ func (s *Store) readCacheStatus(ctx context.Context, q querier) (CacheStatus, er
 		FROM (SELECT 1) one
 		LEFT JOIN cache_clear_state c ON c.id = true
 		LEFT JOIN users u ON u.id = c.cleared_by
-		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys WHERE kind <> 'cache_clear' ORDER BY id DESC LIMIT 1) d ON true`).
+		LEFT JOIN LATERAL (SELECT status, started_at, finished_at FROM deploys WHERE kind NOT IN ('cache_clear', 'hook') ORDER BY id DESC LIMIT 1) d ON true`).
 		Scan(&out.LastClearedAt, &actorID, &actorName, &actorEmail, &out.CDN.Enabled, &purgeStatus, &purgeStarted, &purgeFinished)
 	if err != nil {
 		return CacheStatus{}, fmt.Errorf("read cache clear state: %w", err)

@@ -11,11 +11,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// DeployHook is one named deploy hook read from configuration. Its URL is a
+// secret and is never written to the database.
+type DeployHook struct {
+	Name string
+	URL  logging.Secret
+}
 
 type Config struct {
 	DatabaseURL            logging.Secret
@@ -23,6 +31,7 @@ type Config struct {
 	SiteListenAddr         string
 	RenderOriginURL        string
 	DeployHookURL          logging.Secret
+	DeployHooks            []DeployHook
 	DeployHookSecret       logging.Secret
 	DeployDebounce         time.Duration
 	CMSSigningKey          logging.Secret
@@ -329,6 +338,22 @@ func Load() (Config, error) {
 		}
 		c.MediaS3PathStyle = on
 	}
+	hooks, err := parseDeployHooks(os.Getenv("DEPLOY_HOOKS"))
+	if err != nil {
+		return c, err
+	}
+	c.DeployHooks = hooks
+	if c.DeployHookURL != "" {
+		if !validDeployHookURL(string(c.DeployHookURL)) {
+			return c, errors.New("DEPLOY_HOOK_URL must be an absolute http(s) URL")
+		}
+		for _, hook := range c.DeployHooks {
+			if hook.Name == "default" {
+				return c, errors.New("DEPLOY_HOOKS name default conflicts with DEPLOY_HOOK_URL")
+			}
+		}
+		c.DeployHooks = append(c.DeployHooks, DeployHook{Name: "default", URL: c.DeployHookURL})
+	}
 	if v := os.Getenv("PUBLISHERS"); v != "" {
 		c.Publishers = nil
 		for _, name := range strings.Split(v, ",") {
@@ -427,8 +452,8 @@ func Load() (Config, error) {
 				return c, errors.New("CDN_PURGE_ALL_BODY must be JSON")
 			}
 		case "webhook":
-			if c.DeployHookURL == "" {
-				return c, errors.New("DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
+			if len(c.DeployHooks) == 0 {
+				return c, errors.New("DEPLOY_HOOKS or DEPLOY_HOOK_URL is required when PUBLISHERS includes webhook")
 			}
 			if c.DeployHookSecret == "" {
 				return c, errors.New("DEPLOY_HOOK_SECRET is required when PUBLISHERS includes webhook")
@@ -537,6 +562,40 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+var deployHookName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+func parseDeployHooks(value string) ([]DeployHook, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	hooks := []DeployHook{}
+	seen := map[string]bool{}
+	for i, entry := range strings.Split(value, ",") {
+		name, rawURL, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if !ok || strings.TrimSpace(rawURL) == "" {
+			return nil, fmt.Errorf("DEPLOY_HOOKS entry %d must be name=url", i+1)
+		}
+		if !deployHookName.MatchString(name) {
+			return nil, fmt.Errorf("DEPLOY_HOOKS entry %d has an invalid name", i+1)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("DEPLOY_HOOKS name %q is repeated", name)
+		}
+		rawURL = strings.TrimSpace(rawURL)
+		if !validDeployHookURL(rawURL) {
+			return nil, fmt.Errorf("DEPLOY_HOOKS entry %d must be an absolute http(s) URL", i+1)
+		}
+		seen[name] = true
+		hooks = append(hooks, DeployHook{Name: name, URL: logging.Secret(rawURL)})
+	}
+	return hooks, nil
+}
+
+func validDeployHookURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 }
 
 // isHeaderName accepts letters, digits and hyphens, which covers every CDN

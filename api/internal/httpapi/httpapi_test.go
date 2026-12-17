@@ -39,7 +39,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 	if err != nil {
 		t.Fatalf("river client: %v", err)
 	}
-	deploys := deploy.NewNotifier(jobs, deploy.Settings{HookURL: "http://example.invalid/deploy-hook"})
+	deploys := deploy.NewNotifier(jobs, deploy.Settings{})
 	store := content.NewStore(pool, &testdb.Notifier{})
 	authStore := auth.NewStore(pool)
 	authStore.SetEmailJobs(jobs)
@@ -52,6 +52,7 @@ func newApp(t *testing.T, opts ...func(*httpapi.Deps)) (*fiber.App, *pgxpool.Poo
 		Pool:         pool,
 		Store:        store,
 		Deploys:      deploys,
+		DeployHooks:  deploy.NewHookStore(pool, jobs, nil),
 		Auth:         authStore,
 		Redirects:    redirects.NewStore(pool, &testdb.Notifier{}),
 		Menus:        menus.NewStore(pool, &testdb.Notifier{}),

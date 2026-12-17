@@ -12,13 +12,12 @@ body {
   line-height: var(--leading);
 }
 
-/* Page titles are the admin's display type: Newsreader at its one weight. */
 h1 {
   margin: 0 0 18px;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: var(--text-title);
-  font-weight: 400;
-  letter-spacing: -0.015em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 h2 {
@@ -134,8 +133,6 @@ a:where(:not([class])) {
 .auth-card h1 {
   margin: 0;
   font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0;
 }
 
 .auth-card p {
@@ -446,9 +443,9 @@ textarea[aria-invalid='true'] {
 .title-input {
   height: auto;
   padding: 6px 10px;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 1.5rem;
-  font-weight: 400;
+  font-weight: 700;
 }
 
 .label {
@@ -484,7 +481,7 @@ textarea[aria-invalid='true'] {
 .pt-editor {
   min-height: 20rem;
   padding: 0.75rem 1rem;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 19px;
   line-height: 1.65;
 }

@@ -23,17 +23,15 @@ This skill covers the WXR route. Direct WordPress database access is a separate 
 
 ## Importer status
 
-The WXR importer is built in slices. Before relying on a slice, read its issue and its merged pull request; an open issue means the feature is not available and the migration cannot complete with the shipped importer.
+This checkout includes the following WXR importer slices. An older deployment may not include all of them; check its OpenAPI document and scan report before starting an import.
 
-| Slice | Status to check |
+| Slice | Implemented by |
 | --- | --- |
 | WXR scan, run checkpoints and WordPress-ID map | Shipped with [#468](https://github.com/sillcms/sill/issues/468) |
 | Posts, pages, authors, categories and tags | Shipped with [#469](https://github.com/sillcms/sill/issues/469) |
 | Media fetching and attachment relationships | Shipped with [#470](https://github.com/sillcms/sill/issues/470) |
 | Navigation menus | Shipped with [#471](https://github.com/sillcms/sill/issues/471) |
-| Permalink preservation and 301 redirects | Not merged; check [#472](https://github.com/sillcms/sill/issues/472) |
-
-A pull request that lands any of #470, #471 or #472 updates its row and its step in this skill in the same pull request.
+| Permalink preservation and 301 redirects | Shipped with [#472](https://github.com/sillcms/sill/issues/472) |
 
 Set these shell variables for the examples: `CMS_API` is the admin API origin (for local development, `http://localhost:8795`), `SITE_ORIGIN` is the public front-door origin (for local development, `http://localhost:8080`), `WXR_FILE` is the path to the WXR export, `WP_USERS_FILE` is the path to the users export, and `RUN_ID` is the import run id returned by the upload. Use an administrator token with the `imports:manage` capability in `SILL_TOKEN`.
 
@@ -114,23 +112,16 @@ The report fields are:
 - `unsupported_post_types`: custom post type names and counts. They have no destination in the proof-of-concept importer.
 - `unsupported_content` and `unsupported`: objects whose markup uses Elementor, Divi or WPBakery. `unsupported` lists at most the first 100 objects; `unsupported_content` counts all of them.
 - `page_builders`: the builder names detected anywhere in the export.
-- `permalinks.kept` and `permalinks.need_redirect`: how many published posts and pages already use the exact Sill path versus how many need a 301. It treats posts as `/blog/<slug>/`, pages as `/<slug>/` and a page whose slug is `home` as `/` in the default language; date-based addresses, plain `?p=` addresses and slugs Sill cannot use unchanged need redirects. The current scan reports the partition counts, not a per-object list, so apply the same rule to the export's `<link>` values when you need to know which individual addresses fall in each partition.
+- `permalinks.kept` and `permalinks.need_redirect`: how many published posts and pages already use the exact Sill path versus how many have a `redirect` or `unavailable` outcome. It treats posts as `/blog/<slug>/`, pages as `/<slug>/` and a page whose slug is `home` as `/` in the default language, including the trailing slash.
+- `permalinks.objects`: the per-object mapping the import uses. Each row has `kind` (`post`, `page`, `category`, `tag`, `author` or `attachment`), `source_id`, `source_path`, `destination_path` and `outcome` (`kept`, `redirect` or `unavailable`); a post can also carry the inferred WordPress `structure`, and an unavailable row carries `reason`. Read these rows rather than reimplementing the mapping from `<link>` values.
 
 Use the report to decide whether the site is inside the proof-of-concept importer's scope. A site that depends on unsupported page-builder layouts, custom post types or comments is not fully migrated by the importer even when its posts and pages import.
 
 ## 4. Run the import
 
-Check #470 through #472 before relying on this step, for example:
+Before writing, confirm that the deployed `GET /api/v1/openapi.json` lists the import route below and that the completed scan report includes `permalinks.objects`. Check its API behavior against [docs/reference/api.md](../../docs/reference/api.md). If the deployment lacks a required importer slice, stop: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping.
 
-```sh
-for issue in 470 471 472; do
-  gh issue view "$issue" --repo sillcms/sill --json number,state,title
-done
-```
-
-If #470, #471 or #472 is open, its part of the migration is unavailable: do not improvise it through `sill entries import` or individual entry, media, menu and redirect API writes, because those paths do not use the importer's persisted WordPress-ID map, checkpoints, retry behavior or permalink mapping. Use only behavior documented by the merged slices, and treat the migration as incomplete until every part the site needs has landed.
-
-For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` and [docs/reference/api.md](../../docs/reference/api.md); do not guess a route from the scan route's shape. Before writing, record the adjusted entry, term, media and menu counts that [Verify the migration](#7-verify-the-migration) uses as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
+Record the adjusted entry, term, media and menu counts that [Verify the migration](#7-verify-the-migration) uses as the destination baseline. Then import the WordPress users. The CLI reads `DATABASE_URL` from its environment; provide it through the deployment's secret mechanism, not in chat:
 
 ```sh
 (cd api && go run ./cmd/sill users import "$WP_USERS_FILE")
@@ -138,7 +129,7 @@ For a merged slice, find its command or endpoint in `GET /api/v1/openapi.json` a
 
 `WP_USERS_FILE` is the path to the users export. Run this before content execution because WXR carries authors without password hashes and the users importer skips an email that already exists. The command prints `imported <n> users` on stdout. Read stderr for users skipped because their role has no Sill equivalent, users already in Sill, and users who need a password reset because their hash cannot be stored.
 
-Then start the content import from the finished scan. It imports authors, categories, tags, media attachments, posts, pages and navigation menus, and answers `202` with a new import run:
+Then start the content import from the finished scan. It imports authors, categories, tags, media attachments, posts, pages and navigation menus, writes safe permalink redirects, and answers `202` with a new import run:
 
 ```sh
 curl -sS -X POST \
@@ -158,7 +149,13 @@ Each WordPress `nav_menu` term becomes a Sill menu in the site's default languag
 
 These items are skipped and listed in `data.import_report.menu_item_errors` by `source_id`, `menu` and `reason`, without stopping the run: taxonomy, custom-post-type and archive items; items whose post or page was not imported; custom links with an empty or invalid URL; items too deep or too numerous for Sill's menu limits; and every item under a skipped parent, so one skipped item can remove a whole branch. When a menu already exists at the same location in that language, whether an editor made it or an earlier WordPress menu took the same slug, the import leaves it unchanged, skips the WordPress menu and its items, and lists it in `data.import_report.menu_errors` by `source_id`, `menu`, `location` and `reason`. The import records that decision, so a retry or a later import of the same export skips the menu again: build it by hand in the admin, using the WordPress menu as the reference.
 
-WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site. For the other slices, use the command or endpoint their documentation names. Compare any per-item errors with the scan report before treating the import as complete.
+WXR authors never carry passwords or roles. An author whose email already exists, such as one the users import above created, keeps that account. Any other author becomes a `contributor` with no password and is listed in `data.import_report.account_follow_up`: issue those people reset links, and change a role only after checking it against the WordPress site.
+
+The same import run writes permalink redirects after the content units. A mapping whose scan outcome is `kept` writes no redirect. A mapping whose outcome is `redirect` writes one exact `301` from `source_path` to `destination_path` when the destination is public and the write is safe; a retry recognizes the same rule and does not duplicate it. The import never overwrites or claims a redirect an editor owns, including one the editor changed after the import wrote it. Import-written redirects carry `only_when_missing: true`: the front door serves one only where the site would otherwise answer `404`, so anything Sill serves at the old address (an entry, a markdown mirror, a theme file, a language fallback page, the redirect that adds a trailing slash) is served instead and the redirect waits. An editor who changes such a redirect makes it an ordinary rule that wins over the site. To report likely collisions early, the import also refuses sources at a live entry, term archive, media file, home path, search page, feed, sitemap, `robots.txt` address, or another file the site serves at its root, such as `llms.txt` or `AGENTS.md`, blog index, live paginated archive or its `page/1/` alias, or a broader redirect pattern, and it refuses loops and unsafe paths; these checks are not exhaustive, and the flag is what keeps a live address safe. `data.import_report.permalink_conflicts` lists refused and `unavailable` mappings, missing or non-public imported destinations, and import-written redirects an editor changed or deleted, with `kind`, `source_id`, both paths and an administrator-facing `reason`. `redirects_created` counts writes; `redirects_skipped` counts matching rules already present. Resolve each conflict against the destination site before creating a redirect by hand; do not replace a live address or an editor's rule.
+
+Category archives use the standard `/category/<slug>/` source shape and tags `/tag/<slug>/`, with category parents represented in the source path. Their Sill destinations are `/category/<slug>/` and `/tag/<slug>/` without category parents. WXR does not carry custom permalink-base settings, so a nonstandard category or tag base cannot be inferred: compare those old addresses with the real WordPress site and create any missing safe redirects by hand. Author archive addresses are mapped as `/author/<slugified-login>/` to `/blog/` because WXR does not carry WordPress's author nicename and Sill has no public author archive. Attachment page addresses go to a published parent post or page identified in the export, otherwise to `/blog/`; the import reports a conflict if the destination is not public. No redirect is written for file URLs under `wp-content/uploads/`. Body-image rewriting and other file links follow the attachment behavior described above. Plain `?p=` URLs, off-site links, missing links and unsafe source paths are `unavailable` rather than guessed.
+
+Compare every per-item error and permalink conflict with the scan report before treating the import as complete.
 
 ## 5. Port the theme
 
@@ -208,7 +205,7 @@ Compare:
 - the media `total` field with `media`;
 - the increase in objects in the menus response's `data` array with `data.import_report.menus_created`, and `menus_created` plus `menus_skipped` with `menus`. The scan and the import count menus differently: the scan also counts a menu referenced only by draft or pending items, or by items with no WordPress ID, which the import does not read; the import also creates a menu for a `nav_menu` term with no slug, or for items that name a menu without a slug, which the scan does not count. Any other difference needs an explanation, and every entry in `menu_errors` is a menu the site does not have yet.
 
-Then request a sample of old addresses through the Sill front door. Choose addresses from the export's `<link>` values, covering both the kept and redirect partitions when both are nonzero; when #472 has merged, include a category, tag, author or attachment address that its mapper reports. Replace the old host with `SITE_ORIGIN` and keep the source path and query exactly, including the path's trailing slash:
+Then request a sample of old addresses through the Sill front door. Choose `kept` and `redirect` rows from `permalinks.objects` that are not listed in `permalink_conflicts`, covering both outcomes when present and including a category, tag, author or attachment address the mapper reports. Resolve conflict rows separately; excluding them from this sample does not make the migration complete. Replace the old host with `SITE_ORIGIN` and keep the source path exactly, including the path's trailing slash:
 
 ```sh
 OLD_PATH='/2024/05/example-post/'
@@ -216,7 +213,7 @@ curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' \
   "$SITE_ORIGIN$OLD_PATH"
 ```
 
-For a kept permalink, require `200` and an empty redirect target. For a moved permalink, require `301` as the first status and a `redirect_url` of the imported page's correct Sill address. Do not accept a redirect chain, a redirect to the home page, or a `200` page with the wrong content as success.
+For a kept permalink, require `200` and an empty redirect target. For a moved permalink, require `301` as the first status and a `redirect_url` equal to `SITE_ORIGIN` plus that row's `destination_path`. Author archives and attachments without a published parent can correctly target `/blog/`. Request the destination too and require `200` with the expected content; do not accept a redirect chain, a different target, or a `200` page with the wrong content as success. A `200` at a moved permalink's old address means Sill serves something there, which wins over the import's redirect: treat it as a conflict to resolve, not as success.
 
 Finish by checking the XML sitemap and RSS feed for every active language. Replace `en` with the language code:
 
@@ -235,3 +232,9 @@ The sitemap index must list each language sitemap, and the language sitemap must
 - Comments do not carry over until Sill has a native comment model and [#474](https://github.com/sillcms/sill/issues/474) lands.
 - Custom post types do not carry over until [#6](https://github.com/sillcms/sill/issues/6) ships per-type tables and their importer lands in [#475](https://github.com/sillcms/sill/issues/475). Do not fold them into posts or pages.
 - Plugin behavior without a shipped Sill equivalent does not carry over. `wordpress-plugin-port` either maps it to a native boundary or records the gap; installing the WordPress plugin on Sill is not possible.
+
+## Known limits
+
+- **Escaped permalinks.** A WordPress link whose path escapes a separator, a percent sign, a query or fragment mark, a control character or an invalid byte (for example `%2F` or `%00`) is reported `unavailable` with that reason, and no redirect is written for it. Escaped UTF-8 letters in slugs are fine. Check each such address on the old site and add a redirect by hand if it matters.
+- **WordPress in a subfolder.** When the exported site lives below the domain root (for example `https://example.com/news`), author, category and tag archive sources are still mapped as if the site were at the root. The scan report's `permalinks.notices` and the import report's `permalink_notices` say so; check those archive redirects by hand. Post, page and attachment sources come from each object's own link and keep the folder.
+- **Scans made before permalink mappings.** A scan finished before Sill kept WordPress permalinks has no `permalinks.objects`, so an import started from it writes no redirects. Its import report says so in `permalink_notices`; scan the export again and import from the new scan. Older reports answer empty arrays for the newer fields.

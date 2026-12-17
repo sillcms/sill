@@ -247,11 +247,76 @@ func TestLoadRejectsPageCacheTTLBelowOneSecond(t *testing.T) {
 	}
 }
 
+func TestLoadParsesDeployHooks(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("DEPLOY_HOOKS", "netlify=https://api.netlify.com/build_hooks/abc1234, backup=http://localhost:9999/hook")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.DeployHooks) != 2 || cfg.DeployHooks[0].Name != "netlify" || cfg.DeployHooks[1].Name != "backup" {
+		t.Fatalf("DeployHooks = %#v", cfg.DeployHooks)
+	}
+	if cfg.DeployHooks[0].URL != "https://api.netlify.com/build_hooks/abc1234" || cfg.DeployHooks[1].URL != "http://localhost:9999/hook" {
+		t.Fatalf("hook URLs did not load")
+	}
+}
+
+func TestLoadListsLegacyDeployHookURLAsDefault(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("DEPLOY_HOOK_URL", "https://example.test/hook")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.DeployHooks) != 1 || cfg.DeployHooks[0].Name != "default" || cfg.DeployHooks[0].URL != cfg.DeployHookURL {
+		t.Fatalf("DeployHooks = %#v, want the legacy URL as default", cfg.DeployHooks)
+	}
+}
+
+func TestLoadRejectsBadDeployHooks(t *testing.T) {
+	for name, value := range map[string]string{
+		"missing url":   "netlify=",
+		"missing name":  "=https://example.test/hook",
+		"slash in name": "bad/name=https://example.test/hook",
+		"duplicate":     "one=https://example.test/a,one=https://example.test/b",
+		"relative url":  "one=/hook",
+		"non-http url":  "one=ftp://example.test/hook",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://example")
+			t.Setenv("DEPLOY_HOOKS", value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load succeeded with DEPLOY_HOOKS=%q", value)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsDefaultDeployHookConflict(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("DEPLOY_HOOKS", "default=https://example.test/one")
+	t.Setenv("DEPLOY_HOOK_URL", "https://example.test/two")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load succeeded with default in DEPLOY_HOOKS and DEPLOY_HOOK_URL")
+	}
+}
+
 func TestLoadRejectsWebhookWithoutHookURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	t.Setenv("PUBLISHERS", "webhook")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load succeeded with webhook publisher and no DEPLOY_HOOK_URL")
+	}
+}
+
+func TestLoadAcceptsNamedDeployHooksForWebhookCompatibility(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("PUBLISHERS", "webhook")
+	t.Setenv("DEPLOY_HOOKS", "netlify=https://example.test/hook")
+	t.Setenv("DEPLOY_HOOK_SECRET", "secret")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load with DEPLOY_HOOKS and webhook compatibility mode: %v", err)
 	}
 }
 

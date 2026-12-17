@@ -1,38 +1,35 @@
 // Package deploy publishes public content changes through the configured drivers.
 //
-// Flow: a write that touches published content records its tags in
-// pending_publish_tags, bumps their durable purge generations and inserts a
-// debounced unique River job in the same transaction. The worker atomically
-// drains the pending tags and runs every
+// Flow: a write that touches published content records its tags and a change
+// description in the pending tables, bumps their durable purge generations and
+// inserts a debounced unique River job in the same transaction. The worker
+// atomically drains the pending work into a running deploy row and runs every
 // configured publisher. The cache publisher broadcasts purges over PostgreSQL
-// NOTIFY, the static publisher rebuilds the static site, and the webhook
-// publisher keeps the old signed deploy-hook POST for external exports and CI.
-// If more tags arrive while a run is in flight, the job snoozes and runs once more.
+// NOTIFY, the static publisher rebuilds the static site, the hook store queues
+// each deploy-hook delivery as its own retrying job, and the CDN purge driver
+// drops the same tags at the CDN. If more work arrives while a run is in
+// flight, the job snoozes and runs once more.
 package deploy
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
 	"gocms/api/internal/adminevents"
-	"gocms/api/internal/botauth"
 )
 
 type StaticDeployArgs struct {
@@ -64,10 +61,7 @@ func (StaticDeployArgs) InsertOpts() river.InsertOpts {
 }
 
 type Settings struct {
-	HookURL    string
-	HookSecret string
-	Debounce   time.Duration
-	Signer     *botauth.Signer
+	Debounce time.Duration
 }
 
 // PurgeGeneration is the durable generation at which a tag was last purged.
@@ -85,6 +79,11 @@ type PublishEvent struct {
 	// shared pending batch cannot tell an address purge from a full publish
 	// that happens to drain them.
 	AddressPurge bool
+	// ActorID and Summary name the newest change the batch publishes, for
+	// history rows that publishers record themselves. Both are zero for a
+	// batch that did not come from a named change.
+	ActorID *uuid.UUID
+	Summary string
 	// static is the render mode the worker read once for this run, so the
 	// deploy record and the static publisher agree. Nil means the static
 	// publisher reads the mode itself.
@@ -128,7 +127,7 @@ type staticMode struct {
 	err    error
 }
 
-// Publisher is implemented by the cache, webhook, static and CDN purge drivers.
+// Publisher is implemented by the cache, static, deploy-hook and CDN purge drivers.
 type Publisher interface {
 	Publish(ctx context.Context, event PublishEvent) error
 }
@@ -138,21 +137,29 @@ type PublisherFunc func(context.Context, PublishEvent) error
 
 func (f PublisherFunc) Publish(ctx context.Context, event PublishEvent) error { return f(ctx, event) }
 
-// ErrHookNotConfigured is safe to show to API callers.
-var ErrHookNotConfigured = errors.New("deploy hook is not configured")
+// Change is the write a pending publish records. A nil ActorID is the system;
+// an empty Summary is a write that does not name its change yet.
+type Change struct {
+	Kind    string
+	ActorID *uuid.UUID
+	Summary string
+}
 
 // PublicChangeNotifier is told, inside the writing transaction, which publish
 // tags a write changed. Every store that can change the public site takes one,
-// so a committed write always reaches a publish.
+// so a committed write always reaches a publish. A writer that can name its
+// change passes it as the optional fourth argument; other writes are counted
+// without an actor or summary.
 type PublicChangeNotifier interface {
-	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error
+	PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string, changes ...Change) error
 }
 
 // NotifierFunc adapts a function to PublicChangeNotifier.
-// NotifierFunc(RecordTagsTx) records the tags without queueing a publish job.
+// NotifierFunc(RecordTagsTx) records the tags without queueing a publish job
+// or recording a change.
 type NotifierFunc func(ctx context.Context, tx pgx.Tx, tags []string) error
 
-func (f NotifierFunc) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
+func (f NotifierFunc) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string, _ ...Change) error {
 	return f(ctx, tx, tags)
 }
 
@@ -187,10 +194,10 @@ func NewNotifier(client *river.Client[pgx.Tx], s Settings) *Notifier {
 	return &Notifier{client: client, settings: s}
 }
 
-// PublicContentChangedTx records exactly the tags affected by the write and
-// queues the debounced publish job in the same transaction.
-func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string) error {
-	if err := RecordTagsTx(ctx, tx, tags); err != nil {
+// PublicContentChangedTx records exactly the tags affected by the write, its
+// change and the debounced publish job in the same transaction.
+func (n *Notifier) PublicContentChangedTx(ctx context.Context, tx pgx.Tx, tags []string, changes ...Change) error {
+	if err := RecordPublicChangeTx(ctx, tx, tags, changes...); err != nil {
 		return err
 	}
 	args := StaticDeployArgs{Reason: "content_changed"}
@@ -212,6 +219,29 @@ func pathTagsOnly(tags []string) bool {
 		}
 	}
 	return true
+}
+
+// RecordPublicChangeTx records tags and one change without queueing a publish
+// job. A write with no explicit change is recorded as an unnamed publish.
+func RecordPublicChangeTx(ctx context.Context, tx pgx.Tx, tags []string, changes ...Change) error {
+	if err := RecordTagsTx(ctx, tx, tags); err != nil {
+		return err
+	}
+	change := Change{Kind: KindPublish}
+	if len(changes) > 0 {
+		change = changes[0]
+		if change.Kind == "" {
+			change.Kind = KindPublish
+		}
+	}
+	return RecordChangeTx(ctx, tx, change)
+}
+
+// RecordChangeTx records a change in the writing transaction.
+func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary)
+		VALUES ($1, $2, $3)`, change.Kind, change.ActorID, change.Summary)
+	return err
 }
 
 // RecordTagsTx upserts pending publish tags and bumps their durable purge
@@ -274,9 +304,21 @@ func LatestPurgeGeneration(ctx context.Context, pool *pgxpool.Pool) (uint64, err
 	return uint64(generation), nil
 }
 
-// Trigger queues a publish now (the admin "Deploy" button).
+// Trigger queues a publish now without naming a change, for the initial static build.
 func (n *Notifier) Trigger(ctx context.Context) error {
 	_, err := n.client.Insert(ctx, StaticDeployArgs{Reason: "manual"}, nil)
+	return err
+}
+
+// TriggerTx records a manual publish and queues it in the same transaction.
+func (n *Notifier) TriggerTx(ctx context.Context, tx pgx.Tx, change Change) error {
+	if change.Kind == "" {
+		change.Kind = KindRepublish
+	}
+	if err := RecordChangeTx(ctx, tx, change); err != nil {
+		return err
+	}
+	_, err := n.client.InsertTx(ctx, tx, StaticDeployArgs{Reason: "manual"}, nil)
 	return err
 }
 
@@ -285,6 +327,8 @@ type Worker struct {
 	pool       *pgxpool.Pool
 	settings   Settings
 	publishers []Publisher
+	// drainHook runs inside the drain transaction in tests.
+	drainHook func(context.Context, pgx.Tx) error
 }
 
 func NewWorker(pool *pgxpool.Pool, s Settings, publishers ...Publisher) *Worker {
@@ -307,75 +351,48 @@ func (w *Worker) Timeout(*river.Job[StaticDeployArgs]) time.Duration {
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) error {
-	drained, changedAt, since, err := drainPendingTags(ctx, w.pool)
+	mode, buildsStatic := w.readStaticMode(ctx)
+	run, err := w.startRun(ctx, job, buildsStatic)
 	if err != nil {
 		return err
 	}
-	tags := uniqueTags(append(append([]string{}, job.Args.Tags...), drained...))
+	changedAt := run.changedAt
 	if changedAt.IsZero() {
 		changedAt = time.Now()
 	}
+	tags := append([]string{}, job.Args.Tags...)
+	for _, tag := range run.tags {
+		tags = append(tags, tag.Tag)
+	}
 	report := &runReport{}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: tags, ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge, report: report}
-	buildsStatic := false
-	if !event.PathsOnly() {
-		event.static, buildsStatic = w.readStaticMode(ctx)
+	event := PublishEvent{
+		Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge,
+		ActorID: run.actorID, Summary: run.summary, static: mode, report: report,
 	}
-
-	// A republish that a queued publish absorbed runs with that job's reason,
-	// so it records as a publish.
-	kind := KindPublish
-	if job.Args.Reason == "manual" {
-		kind = KindRepublish
-	}
-	var deployID int64
-	if err := w.pool.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind) VALUES ('running', $1, $2) RETURNING id`,
-		buildsStatic, kind).Scan(&deployID); err != nil {
-		if len(drained) > 0 {
-			if rerr := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); rerr != nil {
-				err = errors.Join(err, fmt.Errorf("restore drained tags: %w", rerr))
-			}
-		}
-		return err
-	}
-	notifyDeploy(ctx, w.pool, deployID, "running")
+	notifyDeploy(ctx, w.pool, run.id, "running")
 
 	publishErr := w.publish(ctx, event)
-	if publishErr != nil && len(drained) > 0 {
-		// River retries this job with backoff, but River job args are immutable, so
-		// put the drained batch back for the next attempt before recording the
-		// failed run. Tags written by newer publishes already exist and are kept.
-		// The job context may already have ended with a timed-out build.
-		if err := restoreTags(context.WithoutCancel(ctx), w.pool, drained, since); err != nil {
-			publishErr = errors.Join(publishErr, fmt.Errorf("restore drained tags: %w", err))
-		}
-	}
-	status, detail, reason, page := "succeeded", "", "", ""
-	if publishErr != nil {
-		// An error chain can name server paths, so detail holds the fixed
-		// reason too; the "deploy failed" log line below has the cause.
-		reason, page = failureOf(publishErr)
-		status, detail = "failed", reason
-	}
 	// The job context may have expired with the build; the outcome is still recorded.
-	if _, err := w.pool.Exec(context.WithoutCancel(ctx), `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
-		pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7 WHERE id = $1`,
-		deployID, status, detail, report.pagesTotal, report.pagesDone, reason, page); err != nil {
-		return err
+	if err := w.finishRun(context.WithoutCancel(ctx), run, publishErr, report); err != nil {
+		return errors.Join(publishErr, err)
 	}
-	notifyDeploy(context.WithoutCancel(ctx), w.pool, deployID, status)
+	status := "succeeded"
 	if publishErr != nil {
-		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", deployID, "err", publishErr)
+		status = "failed"
+	}
+	notifyDeploy(context.WithoutCancel(ctx), w.pool, run.id, status)
+	if publishErr != nil {
+		slog.ErrorContext(ctx, "deploy failed", "event", "deploy.failed", "deploy_id", run.id, "err", publishErr)
 		return publishErr
 	}
-	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", deployID)
+	slog.InfoContext(ctx, "deploy succeeded", "event", "deploy.succeeded", "deploy_id", run.id)
 
 	// A publish that landed while this job ran was deduplicated into it; run again for it.
-	var pending int
-	if err := w.pool.QueryRow(ctx, `SELECT count(*) FROM pending_publish_tags`).Scan(&pending); err != nil {
+	pending, err := pendingWork(ctx, w.pool)
+	if err != nil {
 		return err
 	}
-	if pending > 0 {
+	if pending {
 		return river.JobSnooze(w.settings.Debounce)
 	}
 	return nil
@@ -391,24 +408,426 @@ func notifyDeploy(ctx context.Context, pool *pgxpool.Pool, id int64, status stri
 	})
 }
 
-// restoreTags puts a drained batch back after a failed publish. Each tag keeps
-// the pending_since it was drained with, or an older one written meanwhile,
-// so a failing deploy does not make the oldest unpublished change look new.
-func restoreTags(ctx context.Context, pool *pgxpool.Pool, tags []string, since map[string]time.Time) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if err := RecordTagsTx(ctx, tx, tags); err != nil {
+// startedRun is a deploy run recorded as running, with the pending work it
+// drained or recovered from an interrupted attempt.
+type startedRun struct {
+	id           int64
+	tags         []payloadTag
+	changedAt    time.Time
+	changes      []pendingChange
+	actorID      *uuid.UUID
+	summary      string
+	addressPurge bool
+}
+
+// payloadTag is one drained tag with the values a retry restores.
+type payloadTag struct {
+	Tag       string    `json:"tag"`
+	ChangedAt time.Time `json:"changed_at"`
+	Since     time.Time `json:"since"`
+}
+
+// pendingChange is a drained Change with the order and time it was written with.
+type pendingChange struct {
+	Change
+	id int64
+	at time.Time
+}
+
+// runPayload is the pending work a running deploy row holds, so an attempt
+// that dies mid-run loses none of it.
+type runPayload struct {
+	Tags         []payloadTag    `json:"tags"`
+	Changes      []payloadChange `json:"changes"`
+	ActorID      *uuid.UUID      `json:"actor_id,omitempty"`
+	AddressPurge bool            `json:"address_purge"`
+}
+
+type payloadChange struct {
+	ID      int64      `json:"id"`
+	Kind    string     `json:"kind"`
+	ActorID *uuid.UUID `json:"actor_id"`
+	Summary string     `json:"summary"`
+	At      time.Time  `json:"at"`
+}
+
+// interruptedReason is the failure_reason of a run whose worker stopped
+// before recording an outcome.
+const interruptedReason = "The run stopped before it finished; a later run took over its changes."
+
+// pendingLockTimeout bounds how long the worker waits for a pending-work or
+// actor lock, so a slow writer fails the attempt for River to retry instead of
+// stalling the worker. Tests shorten it.
+var pendingLockTimeout = 10 * time.Second
+
+func setLockTimeoutTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, pendingLockTimeout.String())
+	return err
+}
+
+// lockPendingTx locks the pending work against writes until tx ends, so no
+// write lands between draining one table and the other. Every transaction
+// that touches both takes the locks in one order: purge_generation_state,
+// pending_publish_tags, then pending_publish_changes. A writer takes the
+// generation row before its tag rows; a restore does not allocate another
+// generation, so it never takes the locks in reverse.
+func lockPendingTx(ctx context.Context, tx pgx.Tx) error {
+	if err := setLockTimeoutTx(ctx, tx); err != nil {
+		return fmt.Errorf("lock pending publish work: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM purge_generation_state WHERE id = true FOR UPDATE`); err != nil {
+		return fmt.Errorf("lock pending publish work: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE pending_publish_tags, pending_publish_changes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("lock pending publish work: %w", err)
+	}
+	return nil
+}
+
+// startRun, in one transaction, takes back the work of any run left running by
+// a worker that died, drains every pending tag and change, and records the run
+// as running with what it drained. The actor is
+// credited after that transaction because pending_publish_changes has no user
+// foreign key: the drain never waits on a user row while holding pending rows.
+func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs], buildsStatic bool) (startedRun, error) {
+	r := startedRun{addressPurge: job.Args.AddressPurge}
+	var jobID *int64
+	if job.JobRow != nil {
+		jobID = &job.ID
+	}
+	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := lockPendingTx(ctx, tx); err != nil {
 			return err
 		}
-		names := make([]string, 0, len(since))
-		times := make([]time.Time, 0, len(since))
-		for tag, at := range since {
-			names = append(names, tag)
-			times = append(times, at)
+		recovered, err := recoverInterruptedTx(ctx, tx, jobID)
+		if err != nil {
+			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE pending_publish_tags p SET pending_since = LEAST(p.pending_since, s.since)
-			FROM unnest($1::text[], $2::timestamptz[]) AS s(tag, since) WHERE p.tag = s.tag`, names, times)
+		drainedTags, err := drainPendingTagsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		drainedChanges, err := drainPendingChangesTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+
+		var recoveredTags []payloadTag
+		var recoveredChanges []pendingChange
+		for _, payload := range recovered {
+			r.addressPurge = r.addressPurge && payload.AddressPurge
+			recoveredTags = append(recoveredTags, payload.Tags...)
+			for _, c := range payload.Changes {
+				recoveredChanges = append(recoveredChanges, pendingChange{
+					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary},
+					id:     c.ID,
+					at:     c.At,
+				})
+			}
+		}
+		r.tags = mergePayloadTags(recoveredTags, drainedTags)
+		r.changes = append(recoveredChanges, drainedChanges...)
+		sort.Slice(r.changes, func(i, j int) bool { return r.changes[i].id < r.changes[j].id })
+		for _, tag := range r.tags {
+			if tag.ChangedAt.After(r.changedAt) {
+				r.changedAt = tag.ChangedAt
+			}
+		}
+		if payloadTagsOnly(r.addressPurge, r.tags) {
+			buildsStatic = false
+		}
+		desc := describeRun(job.Args.Reason, r.changes, r.tags)
+		r.actorID = desc.ActorID
+		r.summary = desc.Summary
+		payload, err := json.Marshal(newRunPayload(r))
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO deploys (status, static_build, kind, summary, job_id, payload)
+			VALUES ('running', $1, $2, $3, $4, $5) RETURNING id`,
+			buildsStatic, desc.Kind, desc.Summary, jobID, payload).Scan(&r.id); err != nil {
+			return err
+		}
+		if w.drainHook != nil {
+			return w.drainHook(ctx, tx)
+		}
+		return nil
+	})
+	if err != nil {
+		return startedRun{}, fmt.Errorf("start deploy run: %w", err)
+	}
+	if r.actorID != nil {
+		if err := creditRunActor(ctx, w.pool, r.id, *r.actorID); err != nil {
+			return startedRun{}, fmt.Errorf("credit deploy actor: %w", err)
+		}
+	}
+	return r, nil
+}
+
+func newRunPayload(r startedRun) runPayload {
+	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge}
+	for _, c := range r.changes {
+		p.Changes = append(p.Changes, payloadChange{
+			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, At: c.at,
+		})
+	}
+	return p
+}
+
+// creditRunActor copies the actor into the run's user foreign key while the
+// user still exists. It locks the user before the deploy row, the same order
+// as DeleteUser, so a concurrent delete cannot deadlock it.
+func creditRunActor(ctx context.Context, pool *pgxpool.Pool, runID int64, actor uuid.UUID) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := setLockTimeoutTx(ctx, tx); err != nil {
+			return err
+		}
+		var id uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR KEY SHARE`, actor).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE deploys SET actor_id = $2 WHERE id = $1 AND status = 'running'`, runID, actor)
 		return err
 	})
+}
+
+// recoverInterruptedTx marks every interrupted run failed and returns the work
+// its payload held. A run counts as interrupted when its River job is no longer
+// running, or when it belongs to this job's earlier attempt.
+//
+// The failed row keeps its attribution. A worker that stopped after startRun
+// committed but before creditRunActor left actor_id null, so it is credited
+// from the payload's actor while that user still exists.
+func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, error) {
+	rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL,
+			actor_id = COALESCE(deploys.actor_id, (SELECT u.id FROM users u
+				WHERE u.id = NULLIF(old.payload->>'actor_id', '')::uuid FOR KEY SHARE OF u))
+		FROM (SELECT id, payload FROM deploys
+			WHERE status = 'running' AND payload IS NOT NULL
+			AND (($2::bigint IS NOT NULL AND job_id = $2) OR NOT EXISTS (
+				SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
+			FOR UPDATE) old
+		WHERE deploys.id = old.id
+		RETURNING old.payload`, interruptedReason, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+	}
+	payloads, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (runPayload, error) {
+		var payload runPayload
+		err := row.Scan(&payload)
+		return payload, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
+	}
+	return payloads, nil
+}
+
+// drainPendingTagsTx takes every pending tag. lockPendingTx holds the table
+// against concurrent writes, so the delete is the whole visible batch.
+func drainPendingTagsTx(ctx context.Context, tx pgx.Tx) ([]payloadTag, error) {
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at, pending_since`)
+	if err != nil {
+		return nil, fmt.Errorf("drain pending tags: %w", err)
+	}
+	tags, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (payloadTag, error) {
+		var tag payloadTag
+		err := row.Scan(&tag.Tag, &tag.ChangedAt, &tag.Since)
+		return tag, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("drain pending tags: %w", err)
+	}
+	sort.Slice(tags, func(i, j int) bool { return tags[i].Tag < tags[j].Tag })
+	return tags, nil
+}
+
+// drainPendingChangesTx takes every pending change in the order it was written.
+func drainPendingChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at`)
+	if err != nil {
+		return nil, fmt.Errorf("drain publish changes: %w", err)
+	}
+	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingChange, error) {
+		var c pendingChange
+		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("drain publish changes: %w", err)
+	}
+	// DELETE ... RETURNING has no ORDER BY.
+	sort.Slice(changes, func(i, j int) bool { return changes[i].id < changes[j].id })
+	return changes, nil
+}
+
+func mergePayloadTags(groups ...[]payloadTag) []payloadTag {
+	byTag := map[string]payloadTag{}
+	for _, group := range groups {
+		for _, tag := range group {
+			cur, ok := byTag[tag.Tag]
+			if !ok {
+				byTag[tag.Tag] = tag
+				continue
+			}
+			if tag.ChangedAt.After(cur.ChangedAt) {
+				cur.ChangedAt = tag.ChangedAt
+			}
+			if tag.Since.Before(cur.Since) {
+				cur.Since = tag.Since
+			}
+			byTag[tag.Tag] = cur
+		}
+	}
+	out := make([]payloadTag, 0, len(byTag))
+	for _, tag := range byTag {
+		out = append(out, tag)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	return out
+}
+
+func payloadTagsOnly(addressPurge bool, tags []payloadTag) bool {
+	if !addressPurge {
+		return false
+	}
+	for _, tag := range tags {
+		if !strings.HasPrefix(tag.Tag, PathTagPrefix) {
+			return false
+		}
+	}
+	return true
+}
+
+// describeRun picks a run's kind, actor and summary from its changes. The
+// newest change names them; an unnamed newest change becomes a count because
+// writes that cannot name themselves yet still count once each.
+func describeRun(reason string, changes []pendingChange, tags []payloadTag) Change {
+	if len(changes) == 0 {
+		if reason == "manual" {
+			return Change{Kind: KindRepublish, Summary: "Republished the site"}
+		}
+		if len(tags) != 0 {
+			return Change{Kind: KindPublish, Summary: countSummary(1)}
+		}
+		return Change{Kind: KindPublish, Summary: countSummary(0)}
+	}
+	newest := changes[len(changes)-1]
+	kind := newest.Kind
+	if kind == "" {
+		kind = KindPublish
+	}
+	run := Change{Kind: kind, ActorID: newest.ActorID, Summary: newest.Summary}
+	if run.Summary == "" {
+		run.Summary = countSummary(len(changes))
+		return run
+	}
+	switch more := len(changes) - 1; more {
+	case 0:
+	case 1:
+		run.Summary += " and 1 more change"
+	default:
+		run.Summary += fmt.Sprintf(" and %d more changes", more)
+	}
+	return run
+}
+
+func countSummary(n int) string {
+	if n == 1 {
+		return "1 change"
+	}
+	return fmt.Sprintf("%d changes", n)
+}
+
+// finishRun records the run's outcome. A failed run puts its drained work back
+// in the same transaction, for River's retry: tags written by newer publishes
+// already exist and are kept.
+func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, report *runReport) error {
+	status, detail, reason, page := "succeeded", "", "", ""
+	if publishErr != nil {
+		reason, page = failureOf(publishErr)
+		status, detail = "failed", reason
+	}
+	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := setLockTimeoutTx(ctx, tx); err != nil {
+			return fmt.Errorf("finish deploy run: %w", err)
+		}
+		if publishErr != nil {
+			if err := lockPendingTx(ctx, tx); err != nil {
+				return err
+			}
+			tags := r.tags
+			if !r.addressPurge && payloadTagsOnly(true, tags) {
+				now := time.Now()
+				tags = append(append([]payloadTag(nil), tags...), payloadTag{Tag: "site", ChangedAt: now, Since: now})
+			}
+			if err := restoreTagsTx(ctx, tx, tags); err != nil {
+				return fmt.Errorf("restore drained tags: %w", err)
+			}
+			if err := restoreChangesTx(ctx, tx, r.changes); err != nil {
+				return fmt.Errorf("restore publish changes: %w", err)
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE deploys SET status = $2, detail = $3, finished_at = now(),
+			pages_total = $4, pages_done = $5, failure_reason = $6, failed_page = $7, payload = NULL WHERE id = $1`,
+			r.id, status, detail, report.pagesTotal, report.pagesDone, reason, page)
+		if err != nil {
+			return fmt.Errorf("record deploy %d: %w", r.id, err)
+		}
+		return nil
+	})
+}
+
+// restoreTagsTx puts a drained batch back after a failed publish. It does not
+// allocate another purge generation: the original writes already did. Existing
+// rows keep the newer write's changed_at and the oldest pending_since.
+func restoreTagsTx(ctx context.Context, tx pgx.Tx, tags []payloadTag) error {
+	for _, tag := range tags {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_tags (tag, changed_at, pending_since)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (tag) DO UPDATE SET
+				changed_at = GREATEST(pending_publish_tags.changed_at, excluded.changed_at),
+				pending_since = LEAST(pending_publish_tags.pending_since, excluded.pending_since)`,
+			tag.Tag, tag.ChangedAt, tag.Since); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restoreChangesTx puts drained changes back with their original order and
+// write times. An actor deleted since the drain comes back as NULL: the
+// pending table has no user foreign key to enforce that itself.
+func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) error {
+	for _, c := range changes {
+		actorID := c.ActorID
+		if actorID != nil {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, *actorID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				actorID = nil
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at)
+			VALUES ($1, $2, $3, $4, $5)`, c.id, c.Kind, actorID, c.Summary, c.at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func pendingWork(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pending_publish_tags) + (SELECT count(*) FROM pending_publish_changes)`).Scan(&count); err != nil {
+		return false, err
+	}
+	return count != 0, nil
 }
 
 // readStaticMode reads the render mode once for a run and reports whether the
@@ -452,33 +871,28 @@ func (w *Worker) publish(ctx context.Context, event PublishEvent) error {
 // be returned by only one transaction, even if workers race. It returns the
 // tags, the newest change among them and each tag's pending_since.
 func drainPendingTags(ctx context.Context, pool *pgxpool.Pool) ([]string, time.Time, map[string]time.Time, error) {
-	tags := []string{}
-	since := map[string]time.Time{}
-	var latest time.Time
+	var drained []payloadTag
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `DELETE FROM pending_publish_tags RETURNING tag, changed_at, pending_since`)
-		if err != nil {
+		if err := setLockTimeoutTx(ctx, tx); err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var tag string
-			var changedAt, pendingSince time.Time
-			if err := rows.Scan(&tag, &changedAt, &pendingSince); err != nil {
-				return err
-			}
-			tags = append(tags, tag)
-			since[tag] = pendingSince
-			if changedAt.After(latest) {
-				latest = changedAt
-			}
-		}
-		return rows.Err()
+		var err error
+		drained, err = drainPendingTagsTx(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return nil, time.Time{}, nil, err
 	}
-	sort.Strings(tags)
+	tags := make([]string, 0, len(drained))
+	since := map[string]time.Time{}
+	var latest time.Time
+	for _, tag := range drained {
+		tags = append(tags, tag.Tag)
+		since[tag.Tag] = tag.Since
+		if tag.ChangedAt.After(latest) {
+			latest = tag.ChangedAt
+		}
+	}
 	return tags, latest, since, nil
 }
 
@@ -495,64 +909,4 @@ func uniqueTags(tags []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// WebhookPublisher keeps the static-export/CI deploy hook as one publisher.
-type WebhookPublisher struct {
-	settings Settings
-	http     *http.Client
-}
-
-func NewWebhookPublisher(s Settings) *WebhookPublisher {
-	return &WebhookPublisher{settings: s, http: &http.Client{Timeout: 30 * time.Second}}
-}
-
-func (p *WebhookPublisher) Publish(ctx context.Context, event PublishEvent) error {
-	if event.PathsOnly() {
-		return nil
-	}
-	return withReason(ReasonHookFailed, p.publish(ctx, event))
-}
-
-func (p *WebhookPublisher) publish(ctx context.Context, event PublishEvent) error {
-	if p.settings.HookURL == "" {
-		return ErrHookNotConfigured
-	}
-	tags := uniqueTags(event.Tags)
-	if tags == nil {
-		tags = []string{}
-	}
-	body, _ := json.Marshal(map[string]any{
-		"event":      "site.content_changed",
-		"reason":     event.Reason,
-		"changed_at": event.ChangedAt.UTC().Format(time.RFC3339Nano),
-		"tags":       tags,
-	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.settings.HookURL, bytes.NewReader(body))
-	if err != nil {
-		// The parse error quotes the URL, which carries a secret.
-		return errors.New("deploy hook: invalid hook URL")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if p.settings.HookSecret != "" {
-		SignHook(req, p.settings.HookSecret, body, time.Now())
-	}
-	if p.settings.Signer != nil {
-		p.settings.Signer.SignRequest(req)
-	}
-	resp, err := p.http.Do(req)
-	if err != nil {
-		// Hook URLs carry their secret in the path: never log or store the URL.
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = uerr.Err
-		}
-		return fmt.Errorf("deploy hook: %w", err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("deploy hook returned %d", resp.StatusCode)
-	}
-	return nil
 }

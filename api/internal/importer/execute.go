@@ -45,15 +45,16 @@ type ExecuteWorker struct {
 	terms         *termspkg.Store
 	menus         *menus.Store
 	media         *media.Store
+	redirects     *redirects.Store
 	mediaMaxBytes int64
 	fetcher       *mediaFetcher
 }
 
-func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store, menuStore *menus.Store, mediaStore *media.Store, mediaMaxBytes int64) *ExecuteWorker {
+func NewExecuteWorker(pool *pgxpool.Pool, driver storage.Driver, authStore *auth.Store, contentStore *content.Store, termStore *termspkg.Store, menuStore *menus.Store, mediaStore *media.Store, redirectStore *redirects.Store, mediaMaxBytes int64) *ExecuteWorker {
 	if mediaMaxBytes <= 0 {
 		mediaMaxBytes = 10 << 20
 	}
-	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore, menus: menuStore, media: mediaStore, mediaMaxBytes: mediaMaxBytes, fetcher: newMediaFetcher()}
+	return &ExecuteWorker{pool: pool, driver: driver, auth: authStore, content: contentStore, terms: termStore, menus: menuStore, media: mediaStore, redirects: redirectStore, mediaMaxBytes: mediaMaxBytes, fetcher: newMediaFetcher()}
 }
 
 func (w *ExecuteWorker) Timeout(*river.Job[ExecuteArgs]) time.Duration { return 30 * time.Minute }
@@ -85,12 +86,24 @@ type importTerm struct {
 	parentNicename string
 }
 
+type importRedirectMapping struct {
+	objectKind     string
+	objectSourceID string
+	kind           string
+	sourceID       string
+	sourcePath     string
+	destination    string
+	outcome        string
+	reason         string
+}
+
 type importUnit struct {
-	phase  string
-	author *importAuthor
-	term   *importTerm
-	item   *wxrItem
-	menu   *importMenu
+	phase    string
+	author   *importAuthor
+	term     *importTerm
+	item     *wxrItem
+	menu     *importMenu
+	redirect *importRedirectMapping
 }
 
 type importMediaTarget struct {
@@ -103,6 +116,7 @@ type importMediaTarget struct {
 
 type importReferences struct {
 	lang             string
+	languages        []redirects.Language
 	authorLogins     map[string]string
 	authorTargets    map[string]uuid.UUID
 	termKeys         map[string]string
@@ -120,11 +134,11 @@ type executeState struct {
 
 func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) error {
 	var storageKey, sourceRef string
-	var createdBy *uuid.UUID
+	var scanRunID, createdBy *uuid.UUID
 	err := w.pool.QueryRow(ctx, `UPDATE wordpress_import_runs
 		SET status = 'running', started_at = coalesce(started_at, now()), error = ''
 		WHERE id = $1 AND mode = 'import' AND status <> 'succeeded'
-		RETURNING storage_key, source_ref, created_by`, job.Args.RunID).Scan(&storageKey, &sourceRef, &createdBy)
+		RETURNING storage_key, source_ref, scan_run_id, created_by`, job.Args.RunID).Scan(&storageKey, &sourceRef, &scanRunID, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -159,11 +173,20 @@ func (w *ExecuteWorker) Work(ctx context.Context, job *river.Job[ExecuteArgs]) e
 		return w.fail(ctx, job, stageError{"could not read the site languages", errors.New("no active language")})
 	}
 	units, refs := prepareImportUnits(doc, lang)
+	refs.languages = langs
 	refs.uploadedBy = createdBy
+	redirectMappings, permalinkNotices, err := loadImportRedirectMappings(ctx, w.pool, scanRunID)
+	if err != nil {
+		return w.fail(ctx, job, stageError{"could not load the permalink mappings", err})
+	}
+	for i := range redirectMappings {
+		units = append(units, importUnit{phase: "redirects", redirect: &redirectMappings[i]})
+	}
 	state, err := w.loadExecuteCheckpoint(ctx, job.Args.RunID)
 	if err != nil {
 		return w.fail(ctx, job, stageError{"could not load the import checkpoint", err})
 	}
+	state.report.PermalinkNotices = permalinkNotices
 	if err := w.hydrateImportTargets(ctx, sourceRef, refs); err != nil {
 		return w.fail(ctx, job, stageError{"could not load the WordPress-ID map", err})
 	}
@@ -266,7 +289,7 @@ func (w *ExecuteWorker) hydrateImportTargets(ctx context.Context, sourceRef stri
 }
 
 func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UUID) (*executeState, error) {
-	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}}}
+	state := &executeState{report: ImportReport{AccountFollowUp: []AccountFollowUp{}, MediaErrors: []MediaItemError{}, MenuErrors: []MenuError{}, MenuItemErrors: []MenuItemError{}, PermalinkConflicts: []PermalinkConflict{}, PermalinkNotices: []string{}}}
 	var raw []byte
 	err := w.pool.QueryRow(ctx, `SELECT elements_done, state FROM wordpress_import_checkpoints WHERE run_id = $1`, runID).
 		Scan(&state.done, &raw)
@@ -292,6 +315,9 @@ func (w *ExecuteWorker) loadExecuteCheckpoint(ctx context.Context, runID uuid.UU
 	}
 	if state.report.MenuItemErrors == nil {
 		state.report.MenuItemErrors = []MenuItemError{}
+	}
+	if state.report.PermalinkConflicts == nil {
+		state.report.PermalinkConflicts = []PermalinkConflict{}
 	}
 	return state, nil
 }
@@ -655,9 +681,409 @@ func (w *ExecuteWorker) processUnit(ctx context.Context, tx pgx.Tx, runID uuid.U
 		return w.processTerm(ctx, tx, runID, sourceRef, unit.term, state, refs)
 	case "menus":
 		return w.processMenu(ctx, tx, runID, sourceRef, unit.menu, state, refs)
+	case "redirects":
+		return w.processRedirect(ctx, tx, runID, sourceRef, unit.redirect, state, refs)
 	default:
 		return w.processEntry(ctx, tx, runID, sourceRef, unit.item, state, refs)
 	}
+}
+
+// loadImportRedirectMappings reads the frozen report of the scan this import
+// was started from. The import map also records each object's latest mapping,
+// but a newer scan of the same site must not change the mapping an older,
+// already queued import executes. It also returns the notices the import
+// report carries about those mappings.
+func loadImportRedirectMappings(ctx context.Context, pool *pgxpool.Pool, scanRunID *uuid.UUID) ([]importRedirectMapping, []string, error) {
+	out := []importRedirectMapping{}
+	if scanRunID == nil {
+		return out, []string{}, nil
+	}
+	var raw json.RawMessage
+	err := pool.QueryRow(ctx, `SELECT report FROM wordpress_import_runs WHERE id = $1 AND mode = 'scan'`, *scanRunID).Scan(&raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	var report Report
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return nil, nil, err
+	}
+	notices := append([]string{}, report.Permalinks.Notices...)
+	if report.Permalinks.Objects == nil {
+		notices = append(notices, rescanNotice)
+	}
+	for _, object := range report.Permalinks.Objects {
+		objectKind, objectSourceID, ok := permalinkMappingObject(object)
+		if !ok {
+			continue
+		}
+		out = append(out, importRedirectMapping{
+			kind:           object.Kind,
+			sourceID:       object.SourceID,
+			sourcePath:     object.SourcePath,
+			destination:    object.DestinationPath,
+			outcome:        object.Outcome,
+			reason:         object.Reason,
+			objectKind:     objectKind,
+			objectSourceID: objectSourceID,
+		})
+	}
+	return out, notices, nil
+}
+
+// rescanNotice is the import report's note for a scan made before Sill
+// recorded permalink mappings: its report has counts but nothing to write.
+const rescanNotice = "this scan was made before Sill kept WordPress permalinks, so the import wrote no redirects; scan the export again and import from the new scan to get them"
+
+func permalinkMappingObject(object PermalinkMapping) (kind, sourceID string, ok bool) {
+	switch object.Kind {
+	case "post", "page", "author":
+		return object.Kind, object.SourceID, true
+	case "attachment":
+		return "media", object.SourceID, true
+	case "category":
+		return "term", wordpressTermSourceID("category", object.SourceID), true
+	case "tag":
+		return "term", wordpressTermSourceID("tag", object.SourceID), true
+	}
+	return "", "", false
+}
+
+func addPermalinkConflict(state *executeState, m *importRedirectMapping, reason string) {
+	state.report.PermalinkConflicts = append(state.report.PermalinkConflicts, PermalinkConflict{
+		Kind:            m.kind,
+		SourceID:        m.sourceID,
+		SourcePath:      m.sourcePath,
+		DestinationPath: m.destination,
+		Reason:          reason,
+	})
+}
+
+func redirectFingerprint(target string, status int) string {
+	return strconv.Itoa(status) + "|" + target
+}
+
+type existingRedirectRule struct {
+	id     uuid.UUID
+	target string
+	status int
+}
+
+func lookupRedirectRuleTx(ctx context.Context, tx pgx.Tx, sourcePath string) (*existingRedirectRule, error) {
+	var rule existingRedirectRule
+	err := tx.QueryRow(ctx, `SELECT id, target, status FROM redirects WHERE source_path = $1`, sourcePath).
+		Scan(&rule.id, &rule.target, &rule.status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rule, nil
+}
+
+func importRedirectOwnerTx(ctx context.Context, tx pgx.Tx, sourceRef, sourcePath string) (*uuid.UUID, string, error) {
+	var ownerID *uuid.UUID
+	var hash string
+	err := tx.QueryRow(ctx, `SELECT target_id, hash FROM wordpress_import_map
+		WHERE source_ref = $1 AND kind = 'redirect' AND source_id = $2`, sourceRef, sourcePath).Scan(&ownerID, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return ownerID, hash, nil
+}
+
+// processRedirect writes one scan-classified mapping in the same resumable
+// unit sequence as the objects. It treats validation and ownership failures as
+// report data, not job errors: the import must finish and tell the administrator
+// exactly which old address was left alone.
+func (w *ExecuteWorker) processRedirect(ctx context.Context, tx pgx.Tx, runID uuid.UUID, sourceRef string,
+	m *importRedirectMapping, state *executeState, refs *importReferences) error {
+	if m == nil {
+		return errors.New("redirect unit was not prepared")
+	}
+	if m.outcome == permalinkKeptOutcome {
+		return nil
+	}
+	if m.outcome != permalinkRedirectOutcome {
+		reason := m.reason
+		if reason == "" {
+			reason = "the scan could not turn this permalink into a safe redirect"
+		}
+		addPermalinkConflict(state, m, reason+"; no redirect was created, so add a safe redirect by hand if this address must keep working")
+		return nil
+	}
+
+	targetID, targetType, err := importTargetTx(ctx, tx, sourceRef, m.objectKind, m.objectSourceID)
+	if err != nil {
+		return err
+	}
+	if targetID == nil {
+		reason := "the object this address belongs to was not imported, so there is no trusted destination"
+		if targetType == "failed" || targetType == "skipped" {
+			reason = "the object this address belongs to has no imported target; review its import result, then add the redirect manually when a destination exists"
+		}
+		addPermalinkConflict(state, m, reason)
+		return nil
+	}
+	ok, reason, err := w.redirectDestinationServedTx(ctx, tx, m, *targetID, refs)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		addPermalinkConflict(state, m, reason)
+		return nil
+	}
+
+	in := redirects.Input{SourcePath: m.sourcePath, Target: m.destination, Status: 301}
+	fingerprint := redirectFingerprint(in.Target, in.Status)
+	existing, err := lookupRedirectRuleTx(ctx, tx, m.sourcePath)
+	if err != nil {
+		return err
+	}
+	ownerID, ownerHash, err := importRedirectOwnerTx(ctx, tx, sourceRef, m.sourcePath)
+	if err != nil {
+		return err
+	}
+	if existing != nil && existing.target == in.Target && existing.status == in.Status {
+		state.report.RedirectsSkipped++
+		if ownerID != nil && *ownerID == existing.id && ownerHash != fingerprint {
+			obj := ObjectIdentity{Kind: "redirect", SourceID: m.sourcePath, Hash: fingerprint}
+			return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &existing.id, "redirect")
+		}
+		return nil
+	}
+	if existing == nil && ownerID != nil {
+		addPermalinkConflict(state, m, "the redirect created by a previous import is no longer present; recreate it manually at the reported destination if it is still needed")
+		return nil
+	}
+	if existing != nil {
+		if ownerID != nil && *ownerID == existing.id && ownerHash != redirectFingerprint(existing.target, existing.status) {
+			addPermalinkConflict(state, m, "the redirect previously created by the import was changed; correct it to the reported destination in Redirects")
+		} else {
+			addPermalinkConflict(state, m, "a redirect already exists for this source path; edit it to the reported destination in Redirects")
+		}
+		return nil
+	}
+	if existing == nil {
+		served, err := publicSitePathServedTx(ctx, tx, m.sourcePath, refs)
+		if err != nil {
+			return err
+		}
+		if served {
+			addPermalinkConflict(state, m, "the source path is already served by the site, so the import did not shadow it; review the permalink or move that content first")
+			return nil
+		}
+	}
+
+	row, written, err := w.redirects.CreateExactTx(ctx, tx, in)
+	if errors.Is(err, redirects.ErrConflict) {
+		addPermalinkConflict(state, m, "a redirect already exists for this source path; edit it to the reported destination in Redirects")
+		return nil
+	}
+	var validation redirects.ValidationError
+	if errors.As(err, &validation) {
+		addPermalinkConflict(state, m, "the redirect is unsafe: "+validation.Msg+"; change the conflicting redirect or correct the export, then add the redirect manually")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if written {
+		state.report.RedirectsCreated++
+	} else {
+		state.report.RedirectsSkipped++
+	}
+	if !written && (ownerID == nil || *ownerID != row.ID) {
+		return nil
+	}
+	obj := ObjectIdentity{Kind: "redirect", SourceID: m.sourcePath, Hash: fingerprint}
+	return markImportTargetTx(ctx, tx, runID, sourceRef, obj, &row.ID, "redirect")
+}
+
+func (w *ExecuteWorker) redirectDestinationServedTx(ctx context.Context, tx pgx.Tx, m *importRedirectMapping, targetID uuid.UUID, refs *importReferences) (bool, string, error) {
+	switch m.objectKind {
+	case "post", "page":
+		var typ, slug, lang, status string
+		err := tx.QueryRow(ctx, `SELECT type, slug, lang, status FROM entries WHERE id = $1`, targetID).Scan(&typ, &slug, &lang, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, "the imported entry does not exist", nil
+		}
+		if err != nil {
+			return false, "", err
+		}
+		if status != "published" {
+			return false, "the imported entry is not published, so the destination is not public", nil
+		}
+		if got := redirects.EntryPath(redirects.EntryRef{Type: typ, Slug: slug, Lang: lang}, refs.languages); got != m.destination {
+			return false, "the imported entry is not public at the scan destination", nil
+		}
+		return true, "", nil
+	case "term":
+		var taxonomy, slug, lang string
+		err := tx.QueryRow(ctx, `SELECT taxonomy, slug, lang FROM terms WHERE id = $1`, targetID).Scan(&taxonomy, &slug, &lang)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, "the imported term does not exist", nil
+		}
+		if err != nil {
+			return false, "", err
+		}
+		if got := redirects.TermPath(redirects.TermRef{Taxonomy: taxonomy, Slug: slug, Lang: lang}, refs.languages); got != m.destination {
+			return false, "the imported term is not public at the scan destination", nil
+		}
+		return true, "", nil
+	case "author":
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, targetID).Scan(&exists); err != nil {
+			return false, "", err
+		}
+		if !exists {
+			return false, "the imported author account does not exist", nil
+		}
+		if got := redirects.BlogPath(refs.lang, refs.languages); got != m.destination {
+			return false, "the author archive destination is not the public blog index", nil
+		}
+		return true, "", nil
+	case "media":
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id = $1)`, targetID).Scan(&exists); err != nil {
+			return false, "", err
+		}
+		if !exists {
+			return false, "the imported attachment does not exist", nil
+		}
+		if m.destination == redirects.BlogPath(refs.lang, refs.languages) {
+			return true, "", nil
+		}
+		served, err := entryPathServedTx(ctx, tx, m.destination)
+		if err != nil {
+			return false, "", err
+		}
+		if !served {
+			return false, "the attachment's destination is not a public entry", nil
+		}
+		return true, "", nil
+	default:
+		return false, "the permalink belongs to an object kind the importer does not redirect", nil
+	}
+}
+
+func entryPathServedTx(ctx context.Context, tx pgx.Tx, path string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM entries e
+		JOIN languages l ON l.code = e.lang AND l.active
+		WHERE e.status = 'published' AND (
+			(e.type = 'post' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END || 'blog/' || e.slug || '/') OR
+			(e.type = 'page' AND e.slug = 'home' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END) OR
+			(e.type = 'page' AND e.slug <> 'home' AND $1 = CASE WHEN l.is_default OR l.url_prefix = '' THEN '/' ELSE '/' || l.url_prefix || '/' END || e.slug || '/')
+		)
+	)`, path).Scan(&exists)
+	return exists, err
+}
+
+func publicSitePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *importReferences) (bool, error) {
+	defaultLang := ""
+	for _, language := range refs.languages {
+		if language.IsDefault {
+			defaultLang = language.Code
+			break
+		}
+	}
+	if redirects.RendererOwnedFilePath(path, refs.languages) {
+		return true, nil
+	}
+	for _, language := range refs.languages {
+		home := redirects.HomePath(language.Code, refs.languages)
+		blog := redirects.BlogPath(language.Code, refs.languages)
+		if path == home || strings.TrimSuffix(path, "/") == home+"search" || path == blog || path == strings.TrimSuffix(blog, "/") || path == redirects.FirstPageAliasPath(blog) {
+			return true, nil
+		}
+		served, err := blogArchivePageServedTx(ctx, tx, path, blog, language.Code, defaultLang)
+		if err != nil || served {
+			return served, err
+		}
+	}
+	exists, err := entryPathServedTx(ctx, tx, path)
+	if err != nil || exists {
+		return exists, err
+	}
+	exists, err = termArchivePathServedTx(ctx, tx, path, refs)
+	if err != nil || exists {
+		return exists, err
+	}
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM media WHERE $1 = '/media/' || storage_key
+	)`, path).Scan(&exists)
+	return exists, err
+}
+
+func laterArchivePageLive(page int, published int64) bool {
+	return page > 1 && int64(page) <= (published+redirects.ArchivePageSize-1)/redirects.ArchivePageSize
+}
+
+func blogArchivePageServedTx(ctx context.Context, tx pgx.Tx, path, base, lang, defaultLang string) (bool, error) {
+	page, ok := redirects.PagedPathPage(base, path)
+	if !ok {
+		return false, nil
+	}
+	var published int64
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM entries e
+		WHERE e.status = 'published' AND e.type = 'post' AND (
+			e.lang = $1 OR ($1 <> $2 AND e.lang = $2
+				AND EXISTS (SELECT 1 FROM site_settings s WHERE s.post_language_fallback = 'default')
+				AND NOT EXISTS (SELECT 1 FROM entries t
+					WHERE t.translation_group = e.translation_group AND t.lang = $1 AND t.status = 'published'))
+		)`, lang, defaultLang).Scan(&published)
+	if err != nil {
+		return false, err
+	}
+	return laterArchivePageLive(page, published), nil
+}
+
+type publicArchiveTerm struct {
+	id  uuid.UUID
+	ref redirects.TermRef
+}
+
+func termArchivePathServedTx(ctx context.Context, tx pgx.Tx, path string, refs *importReferences) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT t.id, t.taxonomy, t.slug, t.lang
+		FROM terms t
+		JOIN languages l ON l.code = t.lang AND l.active`)
+	if err != nil {
+		return false, err
+	}
+	terms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (publicArchiveTerm, error) {
+		var term publicArchiveTerm
+		err := row.Scan(&term.id, &term.ref.Taxonomy, &term.ref.Slug, &term.ref.Lang)
+		return term, err
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, term := range terms {
+		base := redirects.TermPath(term.ref, refs.languages)
+		if path == base || path == redirects.FirstPageAliasPath(base) {
+			return true, nil
+		}
+		page, ok := redirects.PagedPathPage(base, path)
+		if !ok {
+			continue
+		}
+		var published int64
+		if err := tx.QueryRow(ctx, `SELECT count(e.id)::bigint
+			FROM entry_terms et
+			JOIN entries e ON e.id = et.entry_id AND e.status = 'published' AND e.lang = $2
+			WHERE et.term_id = $1`, term.id, term.ref.Lang).Scan(&published); err != nil {
+			return false, err
+		}
+		if laterArchivePageLive(page, published) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type rowQuerier interface {

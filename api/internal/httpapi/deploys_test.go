@@ -2,17 +2,144 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/content"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
+
+func TestPublishEntryRecordsActorAndSummary(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	authStore := auth.NewStore(pool)
+	app := New(Deps{Pool: pool, Store: content.NewStore(pool, notifier), Auth: authStore, Deploys: notifier})
+	editor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Ed Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	editorTok, _, err := authStore.CreateToken(ctx, editor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+	admin, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(ctx, admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries", editorTok, map[string]any{
+		"type": "post", "slug": "hello", "lang": "en", "title": "Hello", "body": []any{},
+	})
+	if status != fiber.StatusCreated {
+		t.Fatalf("POST /entries = %d %s, want 201", status, raw)
+	}
+	entry := decodeData[content.Entry](t, raw)
+	status, raw = apiRequest(t, app, http.MethodPost, "/api/v1/admin/entries/"+entry.ID.String()+"/status", editorTok, map[string]any{"status": "published"})
+	if status != fiber.StatusOK {
+		t.Fatalf("POST /entries/%s/status = %d %s, want 200", entry.ID, status, raw)
+	}
+
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(ctx, &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err != nil {
+		t.Fatalf("deploy worker: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", adminTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys = %d %s, want 200", status, raw)
+	}
+	runs := decodeData[[]deploy.Run](t, raw)
+	if len(runs) != 1 || runs[0].Actor == nil || runs[0].Actor.Name != "Ed Editor" || runs[0].Summary != "Published 'Hello'" {
+		t.Fatalf("deploy runs = %+v, want Ed Editor's Published 'Hello' run", runs)
+	}
+}
+
+func TestManualDeployRecordsActorAndSummary(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	notifier := deploy.NewNotifier(jobs, deploy.Settings{Debounce: 5 * time.Second})
+	authStore := auth.NewStore(pool)
+	app := New(Deps{Pool: pool, Auth: authStore, Deploys: notifier})
+	admin, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Alice Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	adminTok, _, err := authStore.CreateToken(ctx, admin.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create administrator token: %v", err)
+	}
+
+	status, raw := apiRequest(t, app, http.MethodPost, "/api/v1/admin/deploys", adminTok, nil)
+	if status != fiber.StatusAccepted {
+		t.Fatalf("POST /deploys = %d %s, want 202", status, raw)
+	}
+	var pendingActor *uuid.UUID
+	var pendingKind, pendingSummary string
+	if err := pool.QueryRow(ctx, `SELECT kind, actor_id, summary FROM pending_publish_changes`).Scan(&pendingKind, &pendingActor, &pendingSummary); err != nil {
+		t.Fatalf("read pending republish: %v", err)
+	}
+	if pendingKind != deploy.KindRepublish || pendingActor == nil || *pendingActor != admin.ID || pendingSummary != "Republished the site" {
+		t.Fatalf("pending republish = (%q, %v, %q), want Alice Admin's republish", pendingKind, pendingActor, pendingSummary)
+	}
+
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(ctx, &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "manual"}}); err != nil {
+		t.Fatalf("deploy worker: %v", err)
+	}
+	runs, err := deploy.ListRuns(ctx, pool, 10, 0)
+	if err != nil {
+		t.Fatalf("list runs: %v", err)
+	}
+	if len(runs) != 1 || runs[0].Kind != deploy.KindRepublish || runs[0].Summary != "Republished the site" ||
+		runs[0].Actor == nil || runs[0].Actor.Name != "Alice Admin" {
+		t.Fatalf("runs = %+v, want Alice Admin's republish", runs)
+	}
+
+	// Deleting the user leaves the row readable and its actor null.
+	other, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Other Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create other administrator: %v", err)
+	}
+	otherTok, _, err := authStore.CreateToken(ctx, other.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create other administrator token: %v", err)
+	}
+	status, raw = apiRequest(t, app, http.MethodDelete, "/api/v1/admin/users/"+admin.ID.String(), otherTok, nil)
+	if status != fiber.StatusNoContent && status != fiber.StatusOK {
+		t.Fatalf("DELETE /users/%s = %d %s, want success", admin.ID, status, raw)
+	}
+	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", otherTok, nil)
+	if status != fiber.StatusOK {
+		t.Fatalf("GET /deploys after user delete = %d %s, want 200", status, raw)
+	}
+	runs = decodeData[[]deploy.Run](t, raw)
+	if len(runs) != 1 || runs[0].Actor != nil {
+		t.Fatalf("runs after user delete = %+v, want actor null", runs)
+	}
+}
 
 func TestDeployHistoryAPI(t *testing.T) {
 	pool := testdb.Open(t)

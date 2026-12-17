@@ -90,13 +90,58 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[RunArgs]) error {
 	if err := w.saveCheckpoint(ctx, job.Args.RunID, sourceRef, state, pending, lastOffset); err != nil {
 		return w.fail(ctx, job, stageError{"could not record the scan checkpoint", err})
 	}
-	if _, err := w.pool.Exec(ctx, `UPDATE wordpress_import_runs
-		SET status = 'scanned', report = $2, error = '', finished_at = now()
-		WHERE id = $1`, job.Args.RunID, state.report()); err != nil {
+	permalinkFile, err := w.driver.Open(ctx, storageKey)
+	if err != nil {
+		return w.fail(ctx, job, stageError{"could not open the uploaded file", err})
+	}
+	mappings, err := scanPermalinkMappings(ctx, permalinkFile, sourceRef)
+	closeErr := permalinkFile.Close()
+	if err != nil {
+		return w.fail(ctx, job, stageError{"could not scan permalink mappings", err})
+	}
+	if closeErr != nil {
+		return w.fail(ctx, job, stageError{"could not scan permalink mappings", closeErr})
+	}
+	report := state.report()
+	report.Permalinks.Objects = mappings
+	report.Permalinks.Notices = permalinkNotices(sourceRef)
+	report.Permalinks.Kept, report.Permalinks.NeedRedirect = permalinkEntryCounts(mappings)
+	if err := w.finishScan(ctx, job.Args.RunID, sourceRef, report, mappings); err != nil {
 		return w.fail(ctx, job, stageError{"could not record the scan report", err})
 	}
 	notifyImport(ctx, w.pool, job.Args.RunID, "scanned")
 	return nil
+}
+
+// finishScan writes the permalink mappings and the finished report in one
+// transaction. A retry after a crash here therefore rewrites the same rows
+// instead of leaving a report that disagrees with the import map.
+func (w *Worker) finishScan(ctx context.Context, runID uuid.UUID, sourceRef string, report Report, mappings []PermalinkMapping) error {
+	_, err := db.InTx(ctx, w.pool, func(tx pgx.Tx) (struct{}, error) {
+		for _, mapping := range mappings {
+			if mapping.ObjectKind == "" || mapping.ObjectSourceID == "" || mapping.Outcome == "" {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO wordpress_import_map (source_ref, kind, source_id, hash, first_run_id, last_run_id, source_path, destination_path, permalink_outcome, permalink_reason, permalink_scan_run_id)
+				VALUES ($1, $2, $3, '', $4, $4, $5, $6, $7, $8, $4)
+				ON CONFLICT (source_ref, kind, source_id) DO UPDATE
+				SET last_run_id = EXCLUDED.last_run_id, source_path = EXCLUDED.source_path,
+					destination_path = EXCLUDED.destination_path, permalink_outcome = EXCLUDED.permalink_outcome,
+					permalink_reason = EXCLUDED.permalink_reason, permalink_scan_run_id = EXCLUDED.permalink_scan_run_id,
+					updated_at = now()`,
+				sourceRef, mapping.ObjectKind, mapping.ObjectSourceID, runID,
+				mapping.SourcePath, mapping.DestinationPath, mapping.Outcome, mapping.Reason); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE wordpress_import_runs
+			SET status = 'scanned', report = $2, error = '', finished_at = now()
+			WHERE id = $1`, runID, report); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 func (w *Worker) loadCheckpoint(ctx context.Context, runID uuid.UUID) (*scanState, int64, error) {
