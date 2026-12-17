@@ -22,6 +22,7 @@ import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppTokensRouteImport } from './routes/_app/tokens'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
+import { Route as AppAccountSecurityRouteImport } from './routes/_app/account/security'
 import { Route as AppEntriesIndexRouteImport } from './routes/_app/entries/index'
 import { Route as AppEntriesIdRouteImport } from './routes/_app/entries/$id'
 import { Route as AppMenusIndexRouteImport } from './routes/_app/menus/index'
@@ -31,6 +32,7 @@ import { Route as AppSettingsLanguagesRouteImport } from './routes/_app/settings
 import { Route as AppTermsIndexRouteImport } from './routes/_app/terms/index'
 import { Route as AppTranslationsIndexRouteImport } from './routes/_app/translations/index'
 import { Route as AppTranslationsIdRouteImport } from './routes/_app/translations/$id'
+import { Route as AppEntriesIdReviewRouteImport } from './routes/_app/entries/$id_.review'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -96,6 +98,11 @@ const AppUsersRoute = AppUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountSecurityRoute = AppAccountSecurityRouteImport.update({
+  id: '/account/security',
+  path: '/account/security',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppEntriesIndexRoute = AppEntriesIndexRouteImport.update({
   id: '/entries/',
   path: '/entries/',
@@ -141,6 +148,11 @@ const AppTranslationsIdRoute = AppTranslationsIdRouteImport.update({
   path: '/translations/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppEntriesIdReviewRoute = AppEntriesIdReviewRouteImport.update({
+  id: '/entries/$id_/review',
+  path: '/entries/$id/review',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -155,6 +167,7 @@ export interface FileRoutesByFullPath {
   '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
   '/users': typeof AppUsersRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
@@ -164,6 +177,7 @@ export interface FileRoutesByFullPath {
   '/settings/': typeof AppSettingsIndexRoute
   '/terms/': typeof AppTermsIndexRoute
   '/translations/': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesByTo {
   '/_kit': typeof KitRoute
@@ -178,6 +192,7 @@ export interface FileRoutesByTo {
   '/tokens': typeof AppTokensRoute
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
+  '/account/security': typeof AppAccountSecurityRoute
   '/entries/$id': typeof AppEntriesIdRoute
   '/menus/$id': typeof AppMenusIdRoute
   '/settings/languages': typeof AppSettingsLanguagesRoute
@@ -187,6 +202,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsIndexRoute
   '/terms': typeof AppTermsIndexRoute
   '/translations': typeof AppTranslationsIndexRoute
+  '/entries/$id/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -203,6 +219,7 @@ export interface FileRoutesById {
   '/_app/tokens': typeof AppTokensRoute
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/account/security': typeof AppAccountSecurityRoute
   '/_app/entries/$id': typeof AppEntriesIdRoute
   '/_app/menus/$id': typeof AppMenusIdRoute
   '/_app/settings/languages': typeof AppSettingsLanguagesRoute
@@ -212,6 +229,7 @@ export interface FileRoutesById {
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/terms/': typeof AppTermsIndexRoute
   '/_app/translations/': typeof AppTranslationsIndexRoute
+  '/_app/entries/$id_/review': typeof AppEntriesIdReviewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -228,6 +246,7 @@ export interface FileRouteTypes {
     | '/security'
     | '/tokens'
     | '/users'
+    | '/account/security'
     | '/entries/$id'
     | '/menus/$id'
     | '/settings/languages'
@@ -237,6 +256,7 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/terms/'
     | '/translations/'
+    | '/entries/$id/review'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/_kit'
@@ -251,6 +271,7 @@ export interface FileRouteTypes {
     | '/tokens'
     | '/users'
     | '/'
+    | '/account/security'
     | '/entries/$id'
     | '/menus/$id'
     | '/settings/languages'
@@ -260,6 +281,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/terms'
     | '/translations'
+    | '/entries/$id/review'
   id:
     | '__root__'
     | '/_app'
@@ -275,6 +297,7 @@ export interface FileRouteTypes {
     | '/_app/tokens'
     | '/_app/users'
     | '/_app/'
+    | '/_app/account/security'
     | '/_app/entries/$id'
     | '/_app/menus/$id'
     | '/_app/settings/languages'
@@ -284,6 +307,7 @@ export interface FileRouteTypes {
     | '/_app/settings/'
     | '/_app/terms/'
     | '/_app/translations/'
+    | '/_app/entries/$id_/review'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -387,6 +411,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppUsersRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/account/security': {
+      id: '/_app/account/security'
+      path: '/account/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AppAccountSecurityRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/entries/': {
       id: '/_app/entries/'
       path: '/entries'
@@ -450,6 +481,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTranslationsIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/entries/$id_/review': {
+      id: '/_app/entries/$id_/review'
+      path: '/entries/$id/review'
+      fullPath: '/entries/$id/review'
+      preLoaderRoute: typeof AppEntriesIdReviewRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -462,6 +500,7 @@ interface AppRouteChildren {
   AppTokensRoute: typeof AppTokensRoute
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppAccountSecurityRoute: typeof AppAccountSecurityRoute
   AppEntriesIdRoute: typeof AppEntriesIdRoute
   AppMenusIdRoute: typeof AppMenusIdRoute
   AppSettingsLanguagesRoute: typeof AppSettingsLanguagesRoute
@@ -471,6 +510,7 @@ interface AppRouteChildren {
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppTermsIndexRoute: typeof AppTermsIndexRoute
   AppTranslationsIndexRoute: typeof AppTranslationsIndexRoute
+  AppEntriesIdReviewRoute: typeof AppEntriesIdReviewRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -482,6 +522,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTokensRoute: AppTokensRoute,
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
+  AppAccountSecurityRoute: AppAccountSecurityRoute,
   AppEntriesIdRoute: AppEntriesIdRoute,
   AppMenusIdRoute: AppMenusIdRoute,
   AppSettingsLanguagesRoute: AppSettingsLanguagesRoute,
@@ -491,6 +532,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppTermsIndexRoute: AppTermsIndexRoute,
   AppTranslationsIndexRoute: AppTranslationsIndexRoute,
+  AppEntriesIdReviewRoute: AppEntriesIdReviewRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

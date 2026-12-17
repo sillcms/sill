@@ -440,7 +440,9 @@ export function EntryEditor({
   const review = reviewBadge(entry.review_state);
   const reviewBadgeEl = review && (
     <span className="ed-review">
-      <span className={`ui-stage ui-stage-${review.tone}`}>{review.label}</span>
+      <Link to="/entries/$id/review" params={{ id: entry.id }} className="ed-review-link">
+        <span className={`ui-stage ui-stage-${review.tone}`}>{review.label}</span>
+      </Link>
       {entry.reviewer_name && <span className="ed-review-who">{entry.reviewer_name}</span>}
     </span>
   );

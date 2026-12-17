@@ -67,6 +67,9 @@ snapshot --path <file>                                        ARIA snapshot, und
 shot     --path <file> [--mobile] [--dark]                    1440x900 page, or 390x844 with --mobile
 api  GET|POST|PUT|DELETE <path> [--as <role>] [--body <json>] [--out <file>]
 http GET|HEAD <path> [--out <file>]                           front door: status, location, rendered, cache-control, title
+totp                                                          fill the authenticator code field from the saved setup key
+passkey-register --name <name>                                add a passkey with a virtual authenticator (Chromium only)
+save-session --as <role>                                      store the browser's session for later api --as <role>
 ```
 
 Names match exactly. Find them in an ARIA snapshot, never from CSS classes. `--timeout <ms>` (default 10000) changes how long a command waits. `api` calls the admin or public API with a session for `--as` (default `admin`). `http` reports `rendered: true` when the request reached Astro, which means it missed the page cache.

@@ -101,6 +101,7 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings/languages', undefined)).toEqual([{ label: 'Languages' }]);
     expect(crumbs(navGroups('editor', counts), '/settings', undefined)).toEqual([{ label: 'Settings' }]);
+    expect(crumbs(navGroups('author', counts), '/account/security', undefined)).toEqual([{ label: 'Account security' }]);
   });
 
   test('a detail page links back to its section', () => {
@@ -116,11 +117,20 @@ describe('crumbs', () => {
     expect(crumbs(groups, '/entries/abc', 'page')).toEqual([{ label: 'Pages', to: '/entries?type=page' }, { label: 'Edit' }]);
     expect(activeItem(groups, '/entries/abc', 'post')?.id).toBe('posts');
   });
+
+  test('an entry review links back to its editor', () => {
+    expect(crumbs(groups, '/entries/abc/review', 'post', 'Winter menu is here')).toEqual([
+      { label: 'Posts', to: '/entries?type=post' },
+      { label: 'Winter menu is here', to: '/entries/abc' },
+      { label: 'Review' },
+    ]);
+  });
 });
 
 describe('entryIdFromPath', () => {
-  test('matches only the entry editor', () => {
+  test('matches the entry editor and review', () => {
     expect(entryIdFromPath('/entries/abc')).toBe('abc');
+    expect(entryIdFromPath('/entries/abc/review')).toBe('abc');
     expect(entryIdFromPath('/entries')).toBeUndefined();
     expect(entryIdFromPath('/entries/abc/revisions')).toBeUndefined();
   });
