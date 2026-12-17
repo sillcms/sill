@@ -385,12 +385,31 @@ func TestHookRunQueuesWhenActorIsDeletedConcurrently(t *testing.T) {
 		t.Fatalf("begin deletion: %v", err)
 	}
 	defer func() { _ = del.Rollback(ctx) }()
+	var deletePID int
+	if err := del.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&deletePID); err != nil {
+		t.Fatalf("read deletion backend pid: %v", err)
+	}
 	if _, err := del.Exec(ctx, `DELETE FROM users WHERE id = $1`, editor.ID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- store.Run(ctx, "backup", &editor.ID) }()
-	time.Sleep(300 * time.Millisecond)
+
+	blocked := false
+	deadline := time.Now().Add(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for !blocked && time.Now().Before(deadline) {
+		<-ticker.C
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%INSERT INTO deploys%')`, deletePID).Scan(&blocked); err != nil {
+			t.Fatalf("watch for blocked enqueue: %v", err)
+		}
+	}
+	if !blocked {
+		t.Fatal("deletion did not block the hook enqueue before the deadline")
+	}
 	if err := del.Commit(ctx); err != nil {
 		t.Fatalf("commit deletion: %v", err)
 	}
@@ -402,13 +421,16 @@ func TestHookRunQueuesWhenActorIsDeletedConcurrently(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not finish after the deletion committed")
 	}
+	runID := queuedHookRunID(t, pool, "backup")
 	var rows, jobs int
+	var actorNull bool
 	if err := pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM deploys WHERE kind = 'hook' AND hook_name = 'backup'),
-		(SELECT count(*) FROM river_job WHERE kind = 'deploy_hook')`).Scan(&rows, &jobs); err != nil {
+		(SELECT count(*) FROM river_job WHERE kind = 'deploy_hook' AND (args->>'run_id')::bigint = $1),
+		(SELECT actor_id IS NULL FROM deploys WHERE id = $1)`, runID).Scan(&rows, &jobs, &actorNull); err != nil {
 		t.Fatalf("count rows and jobs: %v", err)
 	}
-	if rows-before != 1 || jobs < 1 {
-		t.Fatalf("hook rows added = %d, hook jobs = %d, want 1 row and a queued job", rows-before, jobs)
+	if rows-before != 1 || jobs != 1 || !actorNull {
+		t.Fatalf("hook rows added = %d, jobs for run = %d, actor NULL = %v, want 1 row, 1 job and true", rows-before, jobs, actorNull)
 	}
 }
