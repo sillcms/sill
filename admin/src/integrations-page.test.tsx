@@ -2,12 +2,19 @@
 import './test-dom';
 import { afterEach, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AnalyticsConnection } from './analytics';
 import { type Profile, sessionQuery } from './api';
-import { Route as IntegrationsRoute } from './routes/_app/integrations';
+import { routeTree } from './routeTree.gen';
+
+// The real route tree mounts the shell, which opens the admin event stream; this one never connects.
+class SilentEventSource {
+  addEventListener() {}
+  close() {}
+}
+Object.assign(globalThis, { EventSource: SilentEventSource });
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -37,7 +44,7 @@ function profile(role: Profile['role']): Profile {
 type Call = { method: string; path: string; body: unknown };
 
 // A fake API holding one analytics connection, answering the three routes the screen uses.
-function fakeApi(start: AnalyticsConnection, opts: { lastVisitAt?: string; rejectSiteId?: string } = {}) {
+function fakeApi(start: AnalyticsConnection, opts: { lastVisitAt?: string; rejectSiteId?: string; rejectProvider?: boolean } = {}) {
   let saved = start;
   const calls: Call[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -47,6 +54,12 @@ function fakeApi(start: AnalyticsConnection, opts: { lastVisitAt?: string; rejec
     calls.push({ method, path: url.pathname, body });
     if (url.pathname === '/api/v1/admin/integrations/analytics' && method === 'PUT') {
       const next = AnalyticsInputSchemaLike(body);
+      if (opts.rejectProvider) {
+        return Response.json(
+          { title: 'Unprocessable Entity', status: 422, detail: 'validation failed', errors: [{ field: 'provider', message: 'provider is not supported' }] },
+          { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
+        );
+      }
       if (opts.rejectSiteId !== undefined && next.site_id === opts.rejectSiteId) {
         return Response.json(
           { title: 'Unprocessable Entity', status: 422, detail: 'validation failed', errors: [{ field: 'site_id', message: 'site_id must be a lowercase domain name without a scheme or path' }] },
@@ -81,11 +94,12 @@ const connected: AnalyticsConnection = { provider: 'plausible', site_id: 'exampl
 async function mount(role: Profile['role']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, profile(role));
-  const component = IntegrationsRoute.options.component;
-  if (!component) throw new Error('the integrations route has no component');
-  const root = createRootRoute();
-  const page = createRoute({ getParentRoute: () => root, path: '/integrations', component });
-  const router = createRouter({ routeTree: root.addChildren([page]), history: createMemoryHistory({ initialEntries: ['/integrations'] }) });
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/integrations'] }),
+    context: { queryClient: client },
+    origin: 'http://localhost',
+  });
   await router.load();
   const host = document.createElement('div');
   document.body.append(host);
@@ -183,6 +197,20 @@ test('a 422 from the server lands on the site ID field', async () => {
     await until(() => text().includes('site_id must be a lowercase domain name'), 'the server error');
     expect(siteIdInput().getAttribute('aria-invalid')).toBe('true');
     expect(text()).toContain('Not connected');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a 422 naming the provider shows in the form alert', async () => {
+  fakeApi(disconnected, { rejectProvider: true });
+  const page = await mount('administrator');
+  try {
+    await until(() => document.querySelector('input[name="site_id"]') !== null, 'the form');
+    await typeSiteId('example.com');
+    await submit();
+    await until(() => text().includes('validation failed'), 'the form alert');
+    expect(document.querySelector('form[aria-label="Analytics connection"] [role="alert"]')?.textContent).toContain('validation failed');
   } finally {
     await page.unmount();
   }

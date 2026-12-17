@@ -31,7 +31,8 @@ import { Dialog, DialogClose } from './ui/Overlay';
 import { Card, LoadError } from './ui/Page';
 import { Select } from './ui/Select';
 
-const formFields = ['provider', 'site_id', 'show_home_card'] as const;
+// Only the Site ID is a visible field; a 422 naming any other field lands in the form alert.
+const formFields = ['site_id'] as const;
 
 // The setup checklist and the directory both read the connection, so a change refreshes them.
 function connectionChanged(queryClient: QueryClient, saved: AnalyticsConnection) {
@@ -179,14 +180,21 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
           {save.isPending ? 'Saving…' : connected ? 'Save changes' : 'Connect'}
         </Button>
         {connected && (
-          <Button variant="danger" onClick={() => setConfirming(true)}>
+          <Button variant="danger" onClick={() => {
+            disconnect.reset();
+            setConfirming(true);
+          }}>
             Disconnect
           </Button>
         )}
       </div>
       <Dialog
         open={confirming}
-        onOpenChange={(open) => !open && !disconnect.isPending && setConfirming(false)}
+        onOpenChange={(open) => {
+          if (!open && disconnect.isPending) return;
+          disconnect.reset();
+          setConfirming(open);
+        }}
         size="sm"
         role="alertdialog"
         title="Disconnect analytics?"
@@ -194,7 +202,7 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
         footer={
           <>
             <DialogClose>
-              <Button>Cancel</Button>
+              <Button disabled={disconnect.isPending}>Cancel</Button>
             </DialogClose>
             <Button variant="danger" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
               {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
@@ -212,6 +220,7 @@ function AnalyticsForm({ connection }: { connection: AnalyticsConnection }) {
         open={blocker.status === 'blocked'}
         onOpenChange={(open) => !open && blocker.reset?.()}
         size="sm"
+        role="alertdialog"
         title="Leave without saving?"
         description={save.isPending ? 'A save is still running.' : 'Your analytics changes are not saved yet.'}
         footer={
