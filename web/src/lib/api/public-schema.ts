@@ -210,7 +210,7 @@ export interface components {
             /** Format: uri */
             url: string;
             title: string;
-            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them. */
+            /** @description Portable Text blocks. Image block src values are absolute URLs; an image block from the media library also carries its blurhash and dominant_color, and its focal_x and focal_y, when the file has them, and its version (first 8 hex characters of the file's sha256). */
             body: Record<string, never>[];
             /** @description SEO metadata. og_image is an absolute URL when present. */
             seo: Record<string, never>;
@@ -238,6 +238,8 @@ export interface components {
                 focal_x?: number;
                 /** @description Down, from 0 at the top to 1 at the bottom. Absent when focal_x is. */
                 focal_y?: number;
+                /** @description First 8 hex characters of the file's sha256. The site adds it to resized image URLs, so replacing the file changes them. */
+                version?: string;
             } | null;
             /** Format: date-time */
             published_at: string | null;

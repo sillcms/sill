@@ -27,13 +27,13 @@ const onUnknown = (type: string) => console.warn(`[cms] no renderer for block "$
 <article class="tt5-singular">
   {!isPost && imageSrc && (
     <figure class="tt5-content tt5-featured tt5-featured-page">
-      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} priority />
+      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover?.version} priority />
     </figure>
   )}
   <h1 class="tt5-content">{entry.title}</h1>
   {isPost && imageSrc && (
     <figure class="tt5-content tt5-featured">
-      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} priority />
+      <CmsImage class="tt5-featured-image" src={imageSrc} alt={cover?.alt ?? ""} display={{ width: 645, height: 430 }} original={knownBox(cover)} placeholder={cover} focal={cover} version={cover?.version} priority />
     </figure>
   )}
   {isPost && (published || categories.length > 0) && (

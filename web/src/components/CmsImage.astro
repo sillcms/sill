@@ -13,8 +13,10 @@ interface Props {
   class?: string;
   placeholder?: Placeholder | null | undefined;
   focal?: Focal | null | undefined;
+  // First 8 hex of the file's sha256, so a replaced file gets new copy URLs.
+  version?: string | undefined;
 }
-const { src, alt, display, original, priority = false, class: baseClass, placeholder, focal } = Astro.props;
+const { src, alt, display, original, priority = false, class: baseClass, placeholder, focal, version } = Astro.props;
 // Only the image itself takes the focal point; the placeholder is a blur.
 const className = [baseClass, focalClass(focal)].filter(Boolean).join(" ") || undefined;
 const plan = responsiveImage(display, original);
@@ -33,6 +35,7 @@ const image = resized
       format: "webp",
       quality: imageQuality,
       priority,
+      version,
     })
   : undefined;
 const { width: _width, height: _height, ...attributes } = image?.attributes ?? {};

@@ -57,7 +57,7 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 	return deploy.PublisherFunc(func(ctx context.Context, event deploy.PublishEvent) error {
 		if !urls {
 			// Only a URL purge reads media-file tags; no response carries one.
-			event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool { return strings.HasPrefix(tag, media.FileTagPrefix) })
+			event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), isMediaFileTag)
 		}
 		if pool != nil {
 			// An unreadable flag purges: a needless purge is only slower.
@@ -65,7 +65,7 @@ func cdnPublisher(cfg config.Config, pool *pgxpool.Pool, staticActive func(conte
 				// Deleted or replaced media still go: the CDN keeps a public
 				// image for a year, and Clear cache does not reach it.
 				event.Tags = slices.DeleteFunc(slices.Clone(event.Tags), func(tag string) bool {
-					return !strings.HasPrefix(tag, "media:") && !strings.HasPrefix(tag, media.FileTagPrefix)
+					return !strings.HasPrefix(tag, "media:") && !isMediaFileTag(tag)
 				})
 				if len(event.Tags) == 0 {
 					slog.InfoContext(ctx, "cdn purge skipped", "event", "deploy.cdn_purge_skipped")
@@ -139,4 +139,10 @@ func cdnTagHeader(cfg config.Config) string {
 		return ""
 	}
 	return cfg.CDNTagHeader
+}
+
+// isMediaFileTag reports whether tag names a stored file (media-file:<key> or
+// media-file-version:<version>:<key>), which only a URL purge can use.
+func isMediaFileTag(tag string) bool {
+	return strings.HasPrefix(tag, media.FileTagPrefix) || strings.HasPrefix(tag, media.FileVersionTagPrefix)
 }

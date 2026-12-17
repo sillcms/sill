@@ -33,9 +33,9 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 	}
 	mime := storage.Sniff(data)
 	item, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (Item, error) {
-		var key, current string
+		var key, current, oldVersion string
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT storage_key,mime,uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &owner)
+		err := tx.QueryRow(ctx, `SELECT storage_key,mime,left(sha256,8),uploaded_by FROM media WHERE id=$1 AND status='live' FOR UPDATE`, id).Scan(&key, &current, &oldVersion, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Item{}, ErrNotFound
 		}
@@ -68,7 +68,7 @@ func (s *Store) Replace(ctx context.Context, id uuid.UUID, r io.Reader, max int6
 		if err != nil {
 			return Item{}, err
 		}
-		return m, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
+		return m, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, oldVersion))
 	})
 	if err != nil {
 		return Item{}, err

@@ -170,6 +170,9 @@ type Cover struct {
 	// centre.
 	FocalX *float64 `json:"focal_x,omitempty"`
 	FocalY *float64 `json:"focal_y,omitempty"`
+	// Version is the first 8 hex characters of the file's sha256, which the site
+	// puts in resized image URLs so a replaced file gets new addresses.
+	Version string `json:"version,omitempty"`
 }
 
 // Author is the user an entry is assigned to. Name is the display name when

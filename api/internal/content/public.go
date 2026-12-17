@@ -198,7 +198,7 @@ func publicCover(mediaCol, langCol string) string {
 	return `(SELECT json_build_object('id', m.id, 'url', '/media/' || m.storage_key, 'mime', m.mime,
 			'width', m.width, 'height', m.height, 'alt', COALESCE(mt.alt, m.alt),
 			'blurhash', m.blurhash, 'dominant_color', m.dominant_color,
-			'focal_x', m.focal_x, 'focal_y', m.focal_y)
+			'focal_x', m.focal_x, 'focal_y', m.focal_y, 'version', left(m.sha256, 8))
 		FROM media m LEFT JOIN media_translations mt ON mt.media_id = m.id AND mt.lang = ` + langCol + `
 			AND NOT EXISTS (SELECT 1 FROM languages l WHERE l.code = ` + langCol + ` AND l.is_default)
 		WHERE m.id = ` + mediaCol + ` AND m.status = 'live')`

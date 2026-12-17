@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	pathpkg "path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -806,21 +807,46 @@ var errImageRendersBusy = errors.New("image renders busy")
 // ImagePaths returns the /_image/ path of every resized copy the site can link
 // for the media file at href, a /media/ path or a public media object URL,
 // written as web/src/lib/image-service.ts writes them: Astro orders the query
-// href, w, q, f, and a CDN caches each spelling separately.
-func ImagePaths(href string) []string {
+// href, w, q, f, and a CDN caches each spelling separately. Each version, the
+// file's 8-hex v parameter, adds the copies the site links with &v= after f;
+// a version of any other shape is skipped.
+func ImagePaths(href string, versions ...string) []string {
 	href = url.QueryEscape(href)
-	paths := make([]string, len(imageWidths))
-	for i, w := range imageWidths {
-		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	paths := make([]string, 0, len(imageWidths)*(1+len(versions)))
+	for _, w := range imageWidths {
+		paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat)
+	}
+	for _, v := range versions {
+		if !imageVersion.MatchString(v) {
+			continue
+		}
+		for _, w := range imageWidths {
+			paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat+"&v="+v)
+		}
 	}
 	return paths
 }
 
+// imageVersion is the optional v parameter: the first 8 hex characters of the
+// file's sha256, which the site adds so a replaced file gets new URLs.
+var imageVersion = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
 // canonicalImageQuery validates a /_image/ query and returns it re-encoded in
-// sorted order, so the same transform always has one cache key.
+// sorted order, so the same transform always has one cache key. The version v
+// is checked for its shape only and left out of the result: every v shares the
+// one cache entry and the renderer never sees it.
 func canonicalImageQuery(raw, publicBase string) (string, bool) {
 	values, err := url.ParseQuery(raw)
-	if err != nil || len(values) != 4 {
+	if err != nil {
+		return "", false
+	}
+	if version, ok := values["v"]; ok {
+		if len(version) != 1 || !imageVersion.MatchString(version[0]) {
+			return "", false
+		}
+		values.Del("v")
+	}
+	if len(values) != 4 {
 		return "", false
 	}
 	for _, list := range values {

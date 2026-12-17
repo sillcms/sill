@@ -122,8 +122,9 @@ func TestReplacedBodyImageTakesTheNewSize(t *testing.T) {
 	}
 	var created struct {
 		Data struct {
-			ID  string `json:"id"`
-			URL string `json:"url"`
+			ID     string `json:"id"`
+			URL    string `json:"url"`
+			SHA256 string `json:"sha256"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &created); err != nil {
@@ -159,11 +160,28 @@ func TestReplacedBodyImageTakesTheNewSize(t *testing.T) {
 	if status, body = replaceFile(t, app, owner, created.Data.ID, "b.png", sizedPNG(t, 12, 6)); status != http.StatusOK {
 		t.Fatalf("replace = %d %s", status, body)
 	}
+	var replaced struct {
+		Data struct {
+			SHA256 string `json:"sha256"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &replaced); err != nil {
+		t.Fatal(err)
+	}
+	// The version in resized image URLs follows the bytes, so a replace
+	// gives every copy a new address.
+	wantVersion := replaced.Data.SHA256[:8]
+	if wantVersion == created.Data.SHA256[:8] {
+		t.Fatalf("replace kept sha256 %s", wantVersion)
+	}
 
 	check := func(name string, image map[string]any) {
 		t.Helper()
 		if image["width"] != float64(12) || image["height"] != float64(6) {
 			t.Fatalf("%s image size = %v x %v, want 12 x 6", name, image["width"], image["height"])
+		}
+		if image["version"] != wantVersion {
+			t.Fatalf("%s image version = %v, want %s", name, image["version"], wantVersion)
 		}
 	}
 	status, raw := get("/api/public/v1/entries/post/" + lang + "/replaced-body")
