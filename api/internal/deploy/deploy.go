@@ -580,11 +580,14 @@ func creditRunActor(ctx context.Context, pool *pgxpool.Pool, runID int64, actor 
 // its payload held. A run counts as interrupted when its River job is no longer
 // running, or when it belongs to this job's earlier attempt.
 func recoverInterruptedTx(ctx context.Context, tx pgx.Tx, jobID *int64) ([]runPayload, error) {
-	rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1
-		WHERE status = 'running' AND payload IS NOT NULL
-		AND (($2::bigint IS NOT NULL AND job_id = $2) OR NOT EXISTS (
-			SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
-		RETURNING payload`, interruptedReason, jobID)
+	rows, err := tx.Query(ctx, `UPDATE deploys SET status = 'failed', detail = $1, finished_at = now(), failure_reason = $1, payload = NULL
+		FROM (SELECT id, payload FROM deploys
+			WHERE status = 'running' AND payload IS NOT NULL
+			AND (($2::bigint IS NOT NULL AND job_id = $2) OR NOT EXISTS (
+				SELECT 1 FROM river_job j WHERE j.id = deploys.job_id AND j.state = 'running'))
+			FOR UPDATE) old
+		WHERE deploys.id = old.id
+		RETURNING old.payload`, interruptedReason, jobID)
 	if err != nil {
 		return nil, fmt.Errorf("recover interrupted deploys: %w", err)
 	}

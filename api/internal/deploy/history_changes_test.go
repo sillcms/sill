@@ -407,6 +407,40 @@ func TestWorkerRecoversInterruptedRunWithOriginalSummary(t *testing.T) {
 	}
 }
 
+func TestRecoveryHandsBatchToRetryAndClearsFailedPayload(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	actor := createEditor(t, pool, "Payload Editor")
+	tag := "entry:payload-clear-" + uuid.NewString()[:8]
+	summary := "Published 'Payload clear'"
+	recordPublicChange(t, pool, tag, Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary})
+	jobID := time.Now().UnixNano()
+	w := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	abandoned, err := w.startRun(ctx, staticJob(jobID, "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start abandoned run: %v", err)
+	}
+	retry, err := w.startRun(ctx, staticJob(jobID, "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start retry: %v", err)
+	}
+	if !slices.ContainsFunc(retry.tags, func(p payloadTag) bool { return p.Tag == tag }) ||
+		len(retry.changes) != 1 || retry.changes[0].Summary != summary {
+		t.Fatalf("retry tags = %+v, changes = %+v, want the abandoned batch", retry.tags, retry.changes)
+	}
+	var failedPayloadNull, retryPayloadSet bool
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT payload IS NULL FROM deploys WHERE id = $1 AND status = 'failed'),
+		(SELECT payload IS NOT NULL FROM deploys WHERE id = $2 AND status = 'running')`,
+		abandoned.id, retry.id).Scan(&failedPayloadNull, &retryPayloadSet); err != nil {
+		t.Fatalf("read payloads: %v", err)
+	}
+	if !failedPayloadNull || !retryPayloadSet {
+		t.Fatalf("failed row payload null = %v, retry payload set = %v, want both true", failedPayloadNull, retryPayloadSet)
+	}
+}
+
 func TestWorkerRecoversManualRepublishAsFullPublish(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
