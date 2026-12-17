@@ -552,12 +552,14 @@ func TestImageEndpointIgnoresVersionInCacheKey(t *testing.T) {
 	app := newImageTestDoor(t, origin, store)
 	base := "/_image/?href=%2Fmedia%2F2026%2F12%2F0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10.jpg&w=640&f=webp&q=85"
 
-	_, header, _ := request(t, app, http.MethodGet, base+"&v=0123abcd", nil)
-	if got := header.Get("Cache-Control"); got != imageCacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, imageCacheControl)
-	}
-	for _, path := range []string{base + "&v=89abcdef", base} {
-		request(t, app, http.MethodGet, path, nil)
+	for _, path := range []string{base + "&v=0123abcd", base + "&v=89abcdef", base} {
+		status, header, body := request(t, app, http.MethodGet, path, nil)
+		if status != http.StatusOK || string(body) != "webp" {
+			t.Fatalf("GET %s = %d %q, want 200 \"webp\"", path, status, body)
+		}
+		if got := header.Get("Cache-Control"); got != imageCacheControl {
+			t.Fatalf("GET %s Cache-Control = %q, want %q", path, got, imageCacheControl)
+		}
 	}
 	if renders.Load() != 1 || len(store.entries) != 1 {
 		t.Fatalf("renders = %d, cached entries = %d, want 1 and 1", renders.Load(), len(store.entries))

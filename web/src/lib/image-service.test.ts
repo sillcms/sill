@@ -60,6 +60,15 @@ test("a copy's URL carries v only when the file's version is known", () => {
   }
 });
 
+test("the version stays out of the <img> attributes and into the static file name", async () => {
+  const options = { src: `${mediaOrigin}${file}`, width: 640, height: 320, format: "webp", quality: 85, version: "0123abcd" };
+  const attributes = await service.getHTMLAttributes?.(options, imageConfig, logger);
+  expect(attributes).toBeDefined();
+  expect(Object.keys(attributes ?? {})).not.toContain("version");
+  expect(attributes?.width).toBe(640);
+  expect(service.propertiesToHash).toContain("version");
+});
+
 test("a media href is a plain /media/ path or a URL under the public media base, never a pending upload", () => {
   const name = "2026/12/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e10/0b6f8a4e-6d1c-4c8e-9a51-3f2a1d7c9e11.png";
   const base = "https://media.example.com/cdn/site/";

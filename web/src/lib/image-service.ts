@@ -59,6 +59,14 @@ const service: LocalImageService = {
     if (typeof options.version === "string" && versionPattern.test(options.version)) params.set("v", options.version);
     return `${path}?${params}`;
   },
+  // version only changes the URL; it is not an attribute of the <img>.
+  getHTMLAttributes(options, imageConfig, logger) {
+    const { version: _version, ...rest } = options;
+    return sharp.getHTMLAttributes?.(rest, imageConfig, logger) ?? {};
+  },
+  // A static export names the file from these, so a replaced file of the same
+  // size gets a new name.
+  propertiesToHash: ["src", "width", "height", "format", "quality", "fit", "position", "background", "version"],
   parseURL(url, imageConfig, logger) {
     if (!allowedTransform(url.searchParams)) return undefined;
     const href = url.searchParams.get("href") ?? "";

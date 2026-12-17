@@ -138,6 +138,31 @@ var allowed = map[string]string{
 // file's URLs from this tag; a CDN that purges by tag is never sent it.
 const FileTagPrefix = "media-file:"
 
+// FileVersionTagPrefix starts the "media-file-version:<version>:<storage key>"
+// tag Delete and Replace publish beside media-file:<key>. The version is the
+// first 8 hex characters of the sha256 of the file that was removed or
+// replaced, which the site put in the /_image/ URLs it linked, so a CDN that
+// purges by URL can drop those copies. No response carries it.
+const FileVersionTagPrefix = "media-file-version:"
+
+// fileVersionTag returns the FileVersionTagPrefix tag for a file's version, or
+// "" when the version is empty.
+func fileVersionTag(version, key string) string {
+	if version == "" {
+		return ""
+	}
+	return FileVersionTagPrefix + version + ":" + key
+}
+
+// fileTags returns the tags a delete or replace of a file publishes.
+func fileTags(id uuid.UUID, key, version string) []string {
+	tags := []string{"media:" + id.String(), FileTagPrefix + key}
+	if tag := fileVersionTag(version, key); tag != "" {
+		tags = append(tags, tag)
+	}
+	return tags
+}
+
 func storageKey(id uuid.UUID, at time.Time, ext string) string {
 	return fmt.Sprintf("%04d/%02d/%s%s", at.Year(), at.Month(), id, ext)
 }
@@ -393,26 +418,28 @@ func (s *Store) UpdateText(ctx context.Context, id uuid.UUID, lang string, text 
 }
 
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error {
-	key, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (string, error) {
+	type removed struct{ key, version string }
+	gone, err := db.InTx(ctx, s.pool, func(tx pgx.Tx) (removed, error) {
 		// The key comes from the deleted row itself: a signed-upload completion can
 		// move it to its final key until the row lock is ours.
-		var key string
+		var r removed
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,uploaded_by`, id).Scan(&key, &owner)
+		err := tx.QueryRow(ctx, `DELETE FROM media WHERE id=$1 RETURNING storage_key,left(sha256,8),uploaded_by`, id).Scan(&r.key, &r.version, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", ErrNotFound
+			return removed{}, ErrNotFound
 		}
 		if err != nil {
-			return "", err
+			return removed{}, err
 		}
 		if !canManage(user, owner) {
-			return "", ErrForbidden
+			return removed{}, ErrForbidden
 		}
-		return key, s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
+		return r, s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, r.key, r.version))
 	})
 	if err != nil {
 		return err
 	}
+	key := gone.key
 	if err := s.driver.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
@@ -420,7 +447,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	// between can cache a resized copy for a year. Purging again once the object
 	// is gone drops that copy.
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return s.notify.PublicContentChangedTx(ctx, tx, []string{"media:" + id.String(), FileTagPrefix + key})
+		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, gone.version))
 	})
 }
 

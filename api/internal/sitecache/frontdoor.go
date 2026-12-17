@@ -807,12 +807,22 @@ var errImageRendersBusy = errors.New("image renders busy")
 // ImagePaths returns the /_image/ path of every resized copy the site can link
 // for the media file at href, a /media/ path or a public media object URL,
 // written as web/src/lib/image-service.ts writes them: Astro orders the query
-// href, w, q, f, and a CDN caches each spelling separately.
-func ImagePaths(href string) []string {
+// href, w, q, f, and a CDN caches each spelling separately. Each version, the
+// file's 8-hex v parameter, adds the copies the site links with &v= after f;
+// a version of any other shape is skipped.
+func ImagePaths(href string, versions ...string) []string {
 	href = url.QueryEscape(href)
-	paths := make([]string, len(imageWidths))
-	for i, w := range imageWidths {
-		paths[i] = "/_image/?href=" + href + "&w=" + w + "&q=" + imageQuality + "&f=" + imageFormat
+	paths := make([]string, 0, len(imageWidths)*(1+len(versions)))
+	for _, w := range imageWidths {
+		paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat)
+	}
+	for _, v := range versions {
+		if !imageVersion.MatchString(v) {
+			continue
+		}
+		for _, w := range imageWidths {
+			paths = append(paths, "/_image/?href="+href+"&w="+w+"&q="+imageQuality+"&f="+imageFormat+"&v="+v)
+		}
 	}
 	return paths
 }

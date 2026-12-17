@@ -172,7 +172,7 @@ func TestReplaceOverwritesTheKeyAndKeepsTheFile(t *testing.T) {
 	if files := storedFiles(t, f.root); !slices.Equal(files, []string{before.StorageKey}) {
 		t.Fatalf("stored files = %v, want only %s", files, before.StorageKey)
 	}
-	want := []string{"media:" + before.ID.String(), FileTagPrefix + before.StorageKey}
+	want := []string{"media:" + before.ID.String(), FileTagPrefix + before.StorageKey, FileVersionTagPrefix + before.SHA256[:8] + ":" + before.StorageKey}
 	calls := f.notify.Calls()
 	if len(calls) == 0 {
 		t.Fatal("Replace published no purge")

@@ -253,3 +253,25 @@ func TestExpandMediaTagsGivePublicMediaURLs(t *testing.T) {
 		})
 	}
 }
+
+func TestExpandMediaTagsGiveVersionedImageURLs(t *testing.T) {
+	f := setup(t)
+	live := uuid.New()
+	liveKey := "2026/12/" + live.String() + ".png"
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO media (id,storage_key,filename,mime,size,alt,sha256,status) VALUES ($1,$2,'a.png','image/png',1,'','89abcdef0123','live')`, live, liveKey); err != nil {
+		t.Fatal(err)
+	}
+	goneKey := "2026/11/" + uuid.NewString() + ".jpg"
+	got := expand(t, f, "media:"+live.String(), "media-file:"+goneKey, "media-file-version:0123abcd:"+goneKey, "media-file-version:bogus:"+goneKey)
+	for key, version := range map[string]string{liveKey: "89abcdef", goneKey: "0123abcd"} {
+		href := strings.ReplaceAll("/media/"+key, "/", "%2F")
+		var want []string
+		for _, w := range []string{"640", "750", "828", "960", "1080", "1280", "1600", "1920"} {
+			want = append(want, "/_image/?href="+href+"&w="+w+"&q=85&f=webp&v="+version)
+		}
+		checkPaths(t, got, want, nil)
+	}
+	if n := len(got); n != 2*17 {
+		t.Fatalf("Expand gave %d URLs, want 2 files with a file and 16 copies each: %v", n, got)
+	}
+}
