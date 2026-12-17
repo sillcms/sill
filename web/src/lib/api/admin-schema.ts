@@ -1955,7 +1955,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a WordPress export and start a scan
-         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
+         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, records each permalink mapping's exact source and destination paths and whether it is kept, redirected or unavailable for an automatic redirect, and lists objects using unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
          */
         post: operations["startWordPressScan"];
         delete?: never;
@@ -1992,7 +1992,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3327,12 +3327,47 @@ export interface components {
                 permalinks: {
                     /** @description Published posts and pages whose source permalink path is exactly the path Sill serves them at */
                     kept: number;
-                    /** @description Published posts and pages whose source path differs, so keeping their address needs a redirect */
+                    /** @description Published posts and pages whose permalink mapping is not kept, so the address needs a redirect or manual migration action */
                     need_redirect: number;
+                    /** @description Exact permalink mapping for every public object class the importer knows: posts, pages, categories, tags, authors and attachments */
+                    objects: {
+                        /** @enum {string} */
+                        kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                        /** @description The object's WordPress ID, term ID, or author ID/login when the export carries no numeric ID */
+                        source_id: string;
+                        /** @description The WordPress URL path without its query string */
+                        source_path: string;
+                        /** @description The Sill path the object is imported to, or the public fallback used for an author or attachment address */
+                        destination_path: string;
+                        /** @enum {string} */
+                        outcome: "kept" | "redirect" | "unavailable";
+                        /** @description Why a permalink is unavailable for an automatic redirect */
+                        reason?: string;
+                        /** @description The WordPress post permalink structure inferred from this link, using tokens such as %year% and %postname% */
+                        structure?: string;
+                    }[];
+                    /** @description Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root */
+                    notices: string[];
                 };
             };
             /** @description What an import run wrote; present once it has finished */
             import_report?: {
+                /** @description Import-owned 301 redirect rows written for moved permalinks */
+                redirects_created: number;
+                /** @description Moved permalinks whose exact redirect already existed and was left unchanged */
+                redirects_skipped: number;
+                /** @description Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write */
+                permalink_notices: string[];
+                /** @description Permalinks the import deliberately did not write because the mapping was unsafe, unavailable, collided with an existing redirect, or had no public imported destination */
+                permalink_conflicts: {
+                    /** @enum {string} */
+                    kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                    source_id: string;
+                    source_path: string;
+                    destination_path: string;
+                    /** @description Safe administrator-facing reason naming the action needed */
+                    reason: string;
+                }[];
                 users_created: number;
                 /** @description Authors mapped to an account that already existed before this import */
                 users_existing: number;
@@ -4162,6 +4197,8 @@ export interface components {
              * @description Set when an entry's URL change created the redirect and no editor has changed it since
              */
             entry_id: string | null;
+            /** @description Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it */
+            only_when_missing: boolean;
             /** Format: uuid */
             created_by: string | null;
             created_by_name: string | null;
