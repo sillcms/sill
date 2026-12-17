@@ -3,7 +3,10 @@ package deploy
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +66,21 @@ func staticJob(id int64, reason string) *river.Job[StaticDeployArgs] {
 	return &river.Job[StaticDeployArgs]{
 		JobRow: &rivertype.JobRow{ID: id},
 		Args:   StaticDeployArgs{Reason: reason},
+	}
+}
+
+func addressPurgeJob(id int64) *river.Job[StaticDeployArgs] {
+	return &river.Job[StaticDeployArgs]{
+		JobRow: &rivertype.JobRow{ID: id},
+		Args:   StaticDeployArgs{Reason: "content_changed", AddressPurge: true},
+	}
+}
+
+func settleInterruptedRuns(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	if err := worker.Work(context.Background(), staticJob(time.Now().UnixNano(), "manual")); err != nil {
+		t.Fatalf("settle prior interrupted runs: %v", err)
 	}
 }
 
@@ -386,6 +404,201 @@ func TestWorkerRecoversInterruptedRunWithOriginalSummary(t *testing.T) {
 	if len(outcomes) != 2 || outcomes[0].status != "failed" || outcomes[0].summary != summary ||
 		outcomes[0].reason != interruptedReason || outcomes[1].status != "succeeded" || outcomes[1].summary != summary {
 		t.Fatalf("recovery outcomes = %+v, want the abandoned row failed and the retry succeeded with %q", outcomes, summary)
+	}
+}
+
+func TestWorkerRecoversManualRepublishAsFullPublish(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return RecordChangeTx(ctx, tx, Change{Kind: KindRepublish, Summary: "Republished the site"})
+	}); err != nil {
+		t.Fatalf("record manual republish: %v", err)
+	}
+	firstJob := staticJob(time.Now().UnixNano(), "manual")
+	first := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	if _, err := first.startRun(ctx, firstJob, false); err != nil {
+		t.Fatalf("start abandoned manual republish: %v", err)
+	}
+	recordPublicChange(t, pool, PathTag("/recovered-manual"), Change{Kind: KindPublish})
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
+		t.Fatalf("recover manual republish from an address purge: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("deploy hook called %d times for a recovered manual republish, want 1", got)
+	}
+}
+
+func TestWorkerRecoversFullRunOfPathTagsAsFullPublish(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	seedTags(t, pool, PathTag("/full-recovery"))
+	firstJob := staticJob(time.Now().UnixNano(), "manual")
+	first := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	if _, err := first.startRun(ctx, firstJob, false); err != nil {
+		t.Fatalf("start abandoned full publish: %v", err)
+	}
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
+		t.Fatalf("recover full publish from an address purge: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("deploy hook called %d times for a recovered full publish, want 1", got)
+	}
+}
+
+func TestWorkerTreatsUnclassifiedRecoveredPayloadAsFullPublish(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	recordPublicChange(t, pool, PathTag("/legacy-recovery"), Change{Kind: KindPublish})
+	firstJob := addressPurgeJob(time.Now().UnixNano())
+	first := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := first.startRun(ctx, firstJob, false)
+	if err != nil {
+		t.Fatalf("start abandoned unclassified payload: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET payload = payload - 'address_purge' WHERE id = $1`, run.id); err != nil {
+		t.Fatalf("remove payload classification: %v", err)
+	}
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
+		t.Fatalf("recover unclassified payload: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("deploy hook called %d times for an unclassified recovered payload, want 1", got)
+	}
+}
+
+func TestWorkerRestoredManualRepublishStaysFullPublish(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return RecordChangeTx(ctx, tx, Change{Kind: KindRepublish, Summary: "Republished the site"})
+	}); err != nil {
+		t.Fatalf("record manual republish: %v", err)
+	}
+	firstJob := staticJob(time.Now().UnixNano(), "manual")
+	first := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := first.startRun(ctx, firstJob, false)
+	if err != nil {
+		t.Fatalf("start manual republish: %v", err)
+	}
+	if err := first.finishRun(ctx, run, errors.New("publish failed"), &runReport{}); err != nil {
+		t.Fatalf("restore failed manual republish: %v", err)
+	}
+	recordPublicChange(t, pool, PathTag("/restored-manual"), Change{Kind: KindPublish})
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	second := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	if err := second.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
+		t.Fatalf("drain restored manual republish from an address purge: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("deploy hook called %d times for a restored manual republish, want 1", got)
+	}
+}
+
+func TestWorkerAddressPurgeStaysCheap(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	settleInterruptedRuns(t, pool)
+	recordPublicChange(t, pool, PathTag("/cheap-purge"), Change{Kind: KindPublish})
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer server.Close()
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+	if err := worker.Work(ctx, addressPurgeJob(time.Now().UnixNano())); err != nil {
+		t.Fatalf("address purge: %v", err)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("deploy hook called %d times for a genuine address purge, want 0", got)
+	}
+}
+
+func TestRecoveredFullRunKeepsStaticBuild(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	seedTags(t, pool, PathTag("/static-recovery"))
+	firstJob := staticJob(time.Now().UnixNano(), "manual")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	if _, err := worker.startRun(ctx, firstJob, true); err != nil {
+		t.Fatalf("start abandoned static publish: %v", err)
+	}
+	run, err := worker.startRun(ctx, addressPurgeJob(firstJob.ID+1), true)
+	if err != nil {
+		t.Fatalf("recover static publish: %v", err)
+	}
+	var buildsStatic bool
+	if err := pool.QueryRow(ctx, `SELECT static_build FROM deploys WHERE id = $1`, run.id).Scan(&buildsStatic); err != nil {
+		t.Fatalf("read recovered static build: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, nil, &runReport{}); err != nil {
+		t.Fatalf("finish recovered static run: %v", err)
+	}
+	if !buildsStatic {
+		t.Fatal("recovered full publish is recorded as not building the static site")
+	}
+}
+
+func TestRetriedAddressPurgeStaysCheap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		restore bool
+	}{
+		{name: "recovered"},
+		{name: "restored", restore: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testPool(t)
+			ctx := context.Background()
+			clearPendingWork(t, pool)
+			settleInterruptedRuns(t, pool)
+			recordPublicChange(t, pool, PathTag("/cheap-retry"), Change{Kind: KindPublish})
+			firstJob := addressPurgeJob(time.Now().UnixNano())
+			worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+			run, err := worker.startRun(ctx, firstJob, false)
+			if err != nil {
+				t.Fatalf("start address purge: %v", err)
+			}
+			if tc.restore {
+				if err := worker.finishRun(ctx, run, errors.New("publish failed"), &runReport{}); err != nil {
+					t.Fatalf("restore address purge: %v", err)
+				}
+			}
+
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+			defer server.Close()
+			worker = NewWorker(pool, Settings{Debounce: time.Millisecond}, NewWebhookPublisher(Settings{HookURL: server.URL}))
+			if err := worker.Work(ctx, addressPurgeJob(firstJob.ID+1)); err != nil {
+				t.Fatalf("retry address purge: %v", err)
+			}
+			if got := calls.Load(); got != 0 {
+				t.Fatalf("deploy hook called %d times for a retried address purge, want 0", got)
+			}
+		})
 	}
 }
 

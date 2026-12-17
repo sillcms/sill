@@ -368,7 +368,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 		tags = append(tags, tag.Tag)
 	}
 	report := &runReport{}
-	event := PublishEvent{Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: job.Args.AddressPurge, static: mode, report: report}
+	event := PublishEvent{Reason: job.Args.Reason, Tags: uniqueTags(tags), ChangedAt: changedAt, AddressPurge: run.addressPurge, static: mode, report: report}
 
 	publishErr := w.publish(ctx, event)
 	// The job context may have expired with the build; the outcome is still recorded.
@@ -395,11 +395,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[StaticDeployArgs]) err
 // startedRun is a deploy run recorded as running, with the pending work it
 // drained or recovered from an interrupted attempt.
 type startedRun struct {
-	id        int64
-	tags      []payloadTag
-	changedAt time.Time
-	changes   []pendingChange
-	actorID   *uuid.UUID
+	id           int64
+	tags         []payloadTag
+	changedAt    time.Time
+	changes      []pendingChange
+	actorID      *uuid.UUID
+	addressPurge bool
 }
 
 // payloadTag is one drained tag with the values a retry restores.
@@ -419,9 +420,10 @@ type pendingChange struct {
 // runPayload is the pending work a running deploy row holds, so an attempt
 // that dies mid-run loses none of it.
 type runPayload struct {
-	Tags    []payloadTag    `json:"tags"`
-	Changes []payloadChange `json:"changes"`
-	ActorID *uuid.UUID      `json:"actor_id,omitempty"`
+	Tags         []payloadTag    `json:"tags"`
+	Changes      []payloadChange `json:"changes"`
+	ActorID      *uuid.UUID      `json:"actor_id,omitempty"`
+	AddressPurge bool            `json:"address_purge"`
 }
 
 type payloadChange struct {
@@ -471,7 +473,7 @@ func lockPendingTx(ctx context.Context, tx pgx.Tx) error {
 // credited after that transaction because pending_publish_changes has no user
 // foreign key: the drain never waits on a user row while holding pending rows.
 func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs], buildsStatic bool) (startedRun, error) {
-	var r startedRun
+	r := startedRun{addressPurge: job.Args.AddressPurge}
 	var jobID *int64
 	if job.JobRow != nil {
 		jobID = &job.ID
@@ -496,6 +498,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 		var recoveredTags []payloadTag
 		var recoveredChanges []pendingChange
 		for _, payload := range recovered {
+			r.addressPurge = r.addressPurge && payload.AddressPurge
 			recoveredTags = append(recoveredTags, payload.Tags...)
 			for _, c := range payload.Changes {
 				recoveredChanges = append(recoveredChanges, pendingChange{
@@ -513,12 +516,12 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 				r.changedAt = tag.ChangedAt
 			}
 		}
-		if payloadTagsOnly(job.Args.AddressPurge, r.tags) {
+		if payloadTagsOnly(r.addressPurge, r.tags) {
 			buildsStatic = false
 		}
 		desc := describeRun(job.Args.Reason, r.changes, r.tags)
 		r.actorID = desc.ActorID
-		payload, err := json.Marshal(newRunPayload(r.tags, r.changes, r.actorID))
+		payload, err := json.Marshal(newRunPayload(r))
 		if err != nil {
 			return err
 		}
@@ -543,9 +546,9 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 	return r, nil
 }
 
-func newRunPayload(tags []payloadTag, changes []pendingChange, actorID *uuid.UUID) runPayload {
-	p := runPayload{Tags: append([]payloadTag(nil), tags...), Changes: []payloadChange{}, ActorID: actorID}
-	for _, c := range changes {
+func newRunPayload(r startedRun) runPayload {
+	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge}
+	for _, c := range r.changes {
 		p.Changes = append(p.Changes, payloadChange{
 			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, At: c.at,
 		})
@@ -730,7 +733,12 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 			if err := lockPendingTx(ctx, tx); err != nil {
 				return err
 			}
-			if err := restoreTagsTx(ctx, tx, r.tags); err != nil {
+			tags := r.tags
+			if !r.addressPurge && payloadTagsOnly(true, tags) {
+				now := time.Now()
+				tags = append(append([]payloadTag(nil), tags...), payloadTag{Tag: "site", ChangedAt: now, Since: now})
+			}
+			if err := restoreTagsTx(ctx, tx, tags); err != nil {
 				return fmt.Errorf("restore drained tags: %w", err)
 			}
 			if err := restoreChangesTx(ctx, tx, r.changes); err != nil {
