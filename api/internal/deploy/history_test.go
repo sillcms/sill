@@ -239,9 +239,9 @@ func TestWorkerDetailHoldsNoServerPath(t *testing.T) {
 	}
 }
 
-// A run that drains only tags a KindTagsOnly follow-up recorded repeats the
+// A run that drains only tags a KindRepurge follow-up recorded repeats the
 // purge of a change an earlier run lists. History shows it only if it fails.
-func TestWorkerRecordsATagsOnlyRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testing.T) {
+func TestWorkerRecordsARepurgeRunAsACachePurgeHistoryShowsOnlyOnFailure(t *testing.T) {
 	pool := testdb.Open(t)
 	record := func(change deploy.Change) {
 		t.Helper()
@@ -257,7 +257,7 @@ func TestWorkerRecordsATagsOnlyRunAsACachePurgeHistoryShowsOnlyOnFailure(t *test
 			t.Fatal(err)
 		}
 	}
-	tagsOnly := func() { t.Helper(); record(deploy.Change{Kind: deploy.KindTagsOnly}) }
+	repurge := func() { t.Helper(); record(deploy.Change{Kind: deploy.KindRepurge}) }
 	var fail bool
 	var purged [][]string
 	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(_ context.Context, e deploy.PublishEvent) error {
@@ -268,7 +268,7 @@ func TestWorkerRecordsATagsOnlyRunAsACachePurgeHistoryShowsOnlyOnFailure(t *test
 		return nil
 	}))
 
-	tagsOnly()
+	repurge()
 	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestWorkerRecordsATagsOnlyRunAsACachePurgeHistoryShowsOnlyOnFailure(t *test
 
 	// Drained with the change it follows, the marker is not counted.
 	record(deploy.Change{Kind: deploy.KindPublish, Summary: "Deleted file 'x.png'"})
-	tagsOnly()
+	repurge()
 	if err := worker.Work(t.Context(), staticJob("content_changed")); err != nil {
 		t.Fatalf("Work: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestWorkerRecordsATagsOnlyRunAsACachePurgeHistoryShowsOnlyOnFailure(t *test
 	}
 
 	fail = true
-	tagsOnly()
+	repurge()
 	if err := worker.Work(t.Context(), staticJob("content_changed")); err == nil {
 		t.Fatal("Work succeeded, want the purge failure")
 	}

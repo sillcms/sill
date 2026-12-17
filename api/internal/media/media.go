@@ -454,7 +454,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, user *auth.User) error
 	// cache_purge run, which history leaves out.
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return s.notify.PublicContentChangedTx(ctx, tx, fileTags(id, key, gone.version),
-			deploy.Change{Kind: deploy.KindTagsOnly})
+			deploy.Change{Kind: deploy.KindRepurge})
 	})
 }
 
