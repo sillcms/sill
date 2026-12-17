@@ -22,8 +22,8 @@ const EntryTemplate = ((entry &&
 const NotFoundTemplate = (themeTemplate(theme.meta.key, { kind: "not-found" })?.component ?? theme.NotFound) as ThemeComponent<NotFoundProps>;
 const releaseEntries = preview.state === "ok" ? (preview.releaseEntries ?? []) : [];
 const templateFor = (item: EntryProps["entry"]) =>
-  (themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
-    ?.component ?? theme.Entry) as ThemeComponent<EntryProps>;
+  themeTemplate(theme.meta.key, item.type === "post" ? { kind: "single", type: "post", slug: item.slug } : { kind: "page", slug: item.slug })
+    ?.component ?? theme.Entry;
 const lang = entry?.lang ?? langs.find((language) => language.is_default)?.code ?? "en";
 ---
 {entry && releaseEntries.length > 1 ? (

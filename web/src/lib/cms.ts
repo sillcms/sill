@@ -243,7 +243,7 @@ export async function previewEntry(token: string, fetcher: typeof fetch = fetch)
   if (res.status === 410) return { state: "expired" };
   if (res.status === 404) return { state: "not-found" };
   if (!res.ok) throw new Error(`CMS /preview: ${res.status}`);
-  const { data, entries } = (await res.json()) as { data: Entry; entries?: Entry[] };
+  const { data, entries }: { data: Entry; entries?: Entry[] } = await res.json();
   const result = { state: "ok", entry: data, translations: data.translations ?? [], terms: data.terms ?? [] } as const;
   return entries ? { ...result, releaseEntries: entries } : result;
 }
