@@ -135,7 +135,7 @@ test("an import fallback is written only where the finished build has nothing at
 });
 
 test("an import fallback never goes ahead of a generated or editor rule for its source", async () => {
-  const terms = [{ taxonomy: "category", slug: "news", lang: "en" }] as Term[];
+  const terms: Term[] = [{ id: "t", taxonomy: "category", slug: "news", lang: "en", name: "News", description: "", translation_group: "g" }];
   const list = [
     imported("/category/news/page/1/"),
     imported("/old/story/"),
