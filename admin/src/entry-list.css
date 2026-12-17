@@ -10,8 +10,6 @@
 .el-ph h1 {
   margin: 0;
   font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 .el-ph p {
@@ -104,6 +102,10 @@
 
 .el-tbl .ui-tbl td {
   height: 40px;
+}
+
+.el-tbl .ui-stage + .ui-stage {
+  margin-left: var(--sp-6);
 }
 
 .el-tbl .el-ck {

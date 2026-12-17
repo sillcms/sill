@@ -1094,8 +1094,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Home pipeline counts: drafts, overdue, scheduled and published this week
-         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. Callers without entries:edit_any count only their own entries.
+         * Home pipeline counts: drafts, overdue, review states, agent drafts, scheduled and published this week
+         * @description Counts leave out trashed entries and cover one language, the default when lang is omitted. overdue counts unpublished entries whose due_at has passed; scheduled counts scheduled entries and live entries with a scheduled working draft; the week starts on Monday in the site's time zone. in_review and changes_requested count entries in those review states. by_agent counts drafts whose last change came through an API token or OAuth app, keyed by that token or client's recorded name. Callers without entries:edit_any count only their own entries.
          */
         get: operations["adminPipelineCounts"];
         put?: never;
@@ -1114,8 +1114,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Work waiting on the caller: overdue drafts, due this week and missing alt text
-         * @description overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any both keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
+         * Work waiting on the caller: reviews, overdue drafts, due this week and missing alt text
+         * @description reviews_waiting lists entries in review with the caller as reviewer, oldest submitted first and at most 20. overdue_drafts and due_this_week list unpublished entries the caller is the editor of, in every language, oldest due first and at most 20 each; the week ends on Sunday in the site's time zone. missing_alt counts each image without alt text in the default language paired with an entry the caller wrote or edits, live or in its working draft, and lists up to 10 pairs. Without entries:edit_any the entry lists keep only entries the caller wrote, as the entry list does; without media:upload missing_alt is empty.
          */
         get: operations["adminMyAssignments"];
         put?: never;
@@ -2015,7 +2015,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a WordPress export and start a scan
-         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, which source permalinks Sill can keep, and which objects use unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
+         * @description Validates the whole WXR file, stores it for the scan job and answers 202 with the queued run. A scan writes no content, users, terms, media, menus or redirects: the report counts what the export holds, records each permalink mapping's exact source and destination paths and whether it is kept, redirected or unavailable for an automatic redirect, and lists objects using unsupported page-builder markup (Elementor, Divi, WPBakery) without claiming a conversion. Files over 64 MiB are refused. Needs imports:manage (administrators).
          */
         post: operations["startWordPressScan"];
         delete?: never;
@@ -2052,7 +2052,7 @@ export interface paths {
         put?: never;
         /**
          * Import the content of a scanned WordPress export
-         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
+         * @description Starts one import run from a finished scan and answers 202 with it. The worker imports authors, categories, tags, media attachments it can fetch from public HTTP or HTTPS URLs, posts and pages; Gutenberg block markup is converted to Sill content, imported images become local media in featured and inline positions, and unsupported objects stay skipped for their own later migrations. Permalinks the scan classified as kept create no redirect; representable moved permalinks become exact 301 redirects in the same resumable run, while collisions, loops, unsafe paths and unavailable mappings are listed in permalink_conflicts and never overwrite an editor's redirect. Attachment fetches refuse loopback, private, link-local and other non-public addresses, including after redirects; unavailable, oversized or unsupported files are listed in media_errors and do not stop the run. Navigation menus whose location already has a menu in the import language are skipped without changing that menu and are listed in menu_errors. WXR authors never carry passwords or roles. An author whose email already exists in Sill is linked to that account unchanged; every other author is created as a contributor without a usable password and listed in account_follow_up for a password reset. Password-protected posts and pages become drafts because Sill has no password-protected public entries. Repeating the start for the same scan returns the same import run. Needs imports:manage (administrators).
          */
         post: operations["startWordPressImport"];
         delete?: never;
@@ -3387,12 +3387,47 @@ export interface components {
                 permalinks: {
                     /** @description Published posts and pages whose source permalink path is exactly the path Sill serves them at */
                     kept: number;
-                    /** @description Published posts and pages whose source path differs, so keeping their address needs a redirect */
+                    /** @description Published posts and pages whose permalink mapping is not kept, so the address needs a redirect or manual migration action */
                     need_redirect: number;
+                    /** @description Exact permalink mapping for every public object class the importer knows: posts, pages, categories, tags, authors and attachments */
+                    objects: {
+                        /** @enum {string} */
+                        kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                        /** @description The object's WordPress ID, term ID, or author ID/login when the export carries no numeric ID */
+                        source_id: string;
+                        /** @description The WordPress URL path without its query string */
+                        source_path: string;
+                        /** @description The Sill path the object is imported to, or the public fallback used for an author or attachment address */
+                        destination_path: string;
+                        /** @enum {string} */
+                        outcome: "kept" | "redirect" | "unavailable";
+                        /** @description Why a permalink is unavailable for an automatic redirect */
+                        reason?: string;
+                        /** @description The WordPress post permalink structure inferred from this link, using tokens such as %year% and %postname% */
+                        structure?: string;
+                    }[];
+                    /** @description Cautions about the whole mapping to check by hand, such as a site exported from a folder below the domain root, whose author, category and tag archive addresses are mapped as if at the root */
+                    notices: string[];
                 };
             };
             /** @description What an import run wrote; present once it has finished */
             import_report?: {
+                /** @description Import-owned 301 redirect rows written for moved permalinks */
+                redirects_created: number;
+                /** @description Moved permalinks whose exact redirect already existed and was left unchanged */
+                redirects_skipped: number;
+                /** @description Cautions about the permalink redirects to act on: the scan's own notices, and a request to scan again when the scan was made before Sill kept WordPress permalinks and so gave the import no redirects to write */
+                permalink_notices: string[];
+                /** @description Permalinks the import deliberately did not write because the mapping was unsafe, unavailable, collided with an existing redirect, or had no public imported destination */
+                permalink_conflicts: {
+                    /** @enum {string} */
+                    kind: "post" | "page" | "category" | "tag" | "author" | "attachment";
+                    source_id: string;
+                    source_path: string;
+                    destination_path: string;
+                    /** @description Safe administrator-facing reason naming the action needed */
+                    reason: string;
+                }[];
                 users_created: number;
                 /** @description Authors mapped to an account that already existed before this import */
                 users_existing: number;
@@ -3641,8 +3676,9 @@ export interface components {
             updated_at: string;
             /** @description Starts at 1 and goes up by one on every write to the entry, including status changes. Send it back in If-Match when saving. */
             version: number;
-            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's. */
+            /** @description Admin reads only, present when true: the published entry has saved edits in its working draft that are not live yet. The entry fields shown are the draft's, and live holds the published fields they replace. */
             has_draft?: boolean;
+            live?: components["schemas"]["EntryLive"];
             /**
              * Format: date-time
              * @description When the working draft was last saved; present with has_draft.
@@ -3765,6 +3801,30 @@ export interface components {
             draft_scheduled_by?: components["schemas"]["EntryActor"];
             /** @description Admin entry detail only, how many revisions the entry keeps. */
             revision_count?: number;
+        };
+        /** @description The published content fields a working draft replaces. Present with has_draft on admin reads of one entry. */
+        EntryLive: {
+            title: string;
+            slug: string;
+            body: components["schemas"]["Body"];
+            seo: components["schemas"]["Seo"];
+            /**
+             * Format: uuid
+             * @description The live entry's cover image; absent when it has none.
+             */
+            cover_media_id?: string;
+            excerpt: string;
+            /** @description Admin reads only, present when the live entry has a cover image. */
+            cover?: {
+                /** Format: uuid */
+                id: string;
+                /** @description Site path of the image, e.g. /media/2026/12/cover.png. */
+                url: string;
+                mime: string;
+                width?: number;
+                height?: number;
+                alt: string;
+            };
         };
         EntryInput: {
             /** @enum {string} */
@@ -4197,6 +4257,8 @@ export interface components {
              * @description Set when an entry's URL change created the redirect and no editor has changed it since
              */
             entry_id: string | null;
+            /** @description Set on a redirect a WordPress import wrote: it applies only where the site would otherwise answer 404. An editor's change clears it */
+            only_when_missing: boolean;
             /** Format: uuid */
             created_by: string | null;
             created_by_name: string | null;
@@ -4606,6 +4668,12 @@ export interface components {
             overdue: number;
             scheduled: number;
             published_this_week: number;
+            in_review: number;
+            changes_requested: number;
+            /** @description Draft counts keyed by the API token or OAuth client name recorded for the draft's last change */
+            by_agent: {
+                [key: string]: number;
+            };
         };
         AssignedEntry: {
             /** Format: uuid */
@@ -4618,9 +4686,21 @@ export interface components {
             /** Format: date-time */
             due_at: string;
         };
+        ReviewWaitingEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            type: "post" | "page";
+            lang: string;
+            title: string;
+            status: string;
+            /** Format: date-time */
+            submitted_at: string;
+        };
         MyAssignments: {
             overdue_drafts: components["schemas"]["AssignedEntry"][];
             due_this_week: components["schemas"]["AssignedEntry"][];
+            reviews_waiting: components["schemas"]["ReviewWaitingEntry"][];
             missing_alt: {
                 count: number;
                 items: {
@@ -4995,14 +5075,42 @@ export interface components {
         PasskeyCreationOptions: {
             /** @description WebAuthn publicKey creation options for navigator.credentials.create(); challenge and credential IDs are base64url strings */
             publicKey: {
+                /** @description Base64url-encoded challenge */
                 challenge?: string;
-                rp?: Record<string, never>;
-                user?: Record<string, never>;
-                pubKeyCredParams?: Record<string, never>[];
+                rp?: {
+                    id: string;
+                    name: string;
+                };
+                user?: {
+                    /** @description Base64url-encoded user handle */
+                    id: string;
+                    name: string;
+                    displayName: string;
+                };
+                pubKeyCredParams?: {
+                    /** @constant */
+                    type: "public-key";
+                    alg: number;
+                }[];
                 timeout?: number;
-                excludeCredentials?: Record<string, never>[];
-                authenticatorSelection?: Record<string, never>;
-                attestation?: string;
+                excludeCredentials?: {
+                    /** @constant */
+                    type: "public-key";
+                    /** @description Base64url-encoded credential ID */
+                    id: string;
+                    transports?: string[];
+                }[];
+                authenticatorSelection?: {
+                    /** @enum {string} */
+                    authenticatorAttachment?: "platform" | "cross-platform";
+                    requireResidentKey?: boolean;
+                    /** @enum {string} */
+                    residentKey?: "discouraged" | "preferred" | "required";
+                    /** @enum {string} */
+                    userVerification?: "required" | "preferred" | "discouraged";
+                };
+                /** @enum {string} */
+                attestation?: "none" | "indirect" | "direct" | "enterprise";
             };
         };
         PasskeyAssertionOptions: {
@@ -5020,7 +5128,19 @@ export interface components {
             rawId: string;
             /** @constant */
             type: "public-key";
-            response: Record<string, never>;
+            response: {
+                /** @description Base64url-encoded attestation object, during registration */
+                attestationObject?: string;
+                /** @description Base64url-encoded collected client data */
+                clientDataJSON: string;
+                transports?: string[];
+                /** @description Base64url-encoded authenticator data, during sign-in */
+                authenticatorData?: string;
+                /** @description Base64url-encoded assertion signature, during sign-in */
+                signature?: string;
+                /** @description Base64url-encoded user handle, during sign-in */
+                userHandle?: string;
+            };
             clientExtensionResults?: Record<string, never>;
         };
         TwoFactorChallenge: {
@@ -5923,8 +6043,8 @@ export interface operations {
                 publish_from?: string;
                 /** @description End of the publish window, inclusive RFC 3339 time. The window is at most 62 days and must not end before publish_from, or the request fails with 422 */
                 publish_to?: string;
-                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last */
-                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date";
+                /** @description A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first */
+                sort?: "-updated_at" | "updated_at" | "-created_at" | "created_at" | "title" | "-title" | "-publish_date" | "publish_date" | "scheduled_at";
             };
             header?: never;
             path?: never;

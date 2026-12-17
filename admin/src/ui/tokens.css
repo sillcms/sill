@@ -6,110 +6,119 @@
 :root {
   color-scheme: light dark;
 
-  /* Neutrals */
-  --page: light-dark(#ffffff, #1e1e1f);
-  --bg: light-dark(#ffffff, #262628);
-  --side: light-dark(#fafafa, #1b1b1c);
-  --muted: light-dark(#f5f5f5, #2f2f31);
-  --fill: light-dark(#fafafa, #2a2a2c);
-  --sheet: light-dark(#f5f5f5, #19191a);
-  --line: light-dark(#e5e5e5, #343436);
-  --line2: light-dark(#f0f0f0, #2e2e30);
-  --line3: light-dark(#d4d4d4, #77756e);
-  --icon: light-dark(#a3a3a3, #8f8d88);
-  --mut: light-dark(#737373, #a8a6a1);
-  --sub: light-dark(#525252, #c0beb9);
-  --ink2: light-dark(#404040, #d6d4cf);
-  --ink: light-dark(#171717, #eceae6);
-  --pri: light-dark(#171717, #eceae6);
-  --pri-ink: light-dark(#ffffff, #1b1b1c);
-  --pri-line: light-dark(#404040, #d6d4cf);
-  --ring: light-dark(#737373, #c0beb9);
-  --scrim: light-dark(rgb(10 10 10 / 0.38), rgb(10 10 10 / 0.55));
+  /* Neutrals, from the Sill design system (tokens.json): cream page, white or plum cards,
+     lavender tints, ink text and violet as the one accent. */
+  --page: light-dark(#faf7f2, #1c1538);
+  --bg: light-dark(#ffffff, #251d47);
+  --side: light-dark(#faf7f2, #1c1538);
+  --muted: light-dark(#efeaff, #2e2559);
+  --fill: light-dark(#f7f4fe, #2a2150);
+  --sheet: light-dark(#f3efe8, #170f30);
+  --line: light-dark(rgb(36 28 74 / 0.12), rgb(243 239 255 / 0.14));
+  --line2: light-dark(rgb(36 28 74 / 0.07), rgb(243 239 255 / 0.08));
+  /* Control edges: input borders, dashed drop zones, the off switch track. */
+  --line3: light-dark(#cbc5da, #7c739f);
+  --icon: light-dark(#8a84a3, #7c739f);
+  --mut: light-dark(#6b6489, #a9a0cc);
+  --sub: light-dark(#4e4670, #cfc7ec);
+  --ink2: light-dark(#3a3160, #e2dcf7);
+  --ink: light-dark(#241c4a, #f3efff);
+  --pri: light-dark(#6347e0, #6347e0);
+  --pri-ink: light-dark(#ffffff, #ffffff);
+  --pri-line: light-dark(#4b31c4, #5238d0);
+  /* Violet as text, and a focus ring that keeps 3:1 on the plum page. */
+  --link: light-dark(#5a3ed6, #b3a3ff);
+  --ring: light-dark(#6347e0, #b3a3ff);
+  --logo: light-dark(#241c4a, #ffffff);
+  --scrim: light-dark(rgb(28 21 56 / 0.38), rgb(8 5 20 / 0.6));
 
   /* Workflow stages */
-  --idea-bg: light-dark(#fffbeb, #39362d);
-  --idea-bd: light-dark(#fde68a, #554d33);
-  --idea-dot: light-dark(#d97706, #b19a49);
-  --idea-fg: light-dark(#78350f, #e0d4ac);
-  --draft-bg: light-dark(#f0f9ff, #28393b);
-  --draft-bd: light-dark(#bae6fd, #2c5556);
-  --draft-dot: light-dark(#0284c7, #37afaf);
-  --draft-fg: light-dark(#0c4a6e, #aae0e0);
-  --rev-bg: light-dark(#f5f3ff, #322e33);
-  --rev-bd: light-dark(#ddd6fe, #45404a);
-  --rev-dot: light-dark(#7c3aed, #8f7a95);
-  --rev-fg: light-dark(#4c1d95, #d9cfdc);
+  --idea-bg: light-dark(#fffbeb, #3a2f2a);
+  --idea-bd: light-dark(#fde68a, #5a4630);
+  --idea-dot: light-dark(#d97706, #e0a04a);
+  --idea-fg: light-dark(#78350f, #f2d9a6);
+  --draft-bg: light-dark(#eeebf5, #2e2652);
+  --draft-bd: light-dark(#dcd6ea, #41376e);
+  --draft-dot: light-dark(#8a84a3, #a9a0cc);
+  --draft-fg: light-dark(#4e4670, #cfc7ec);
+  --rev-bg: light-dark(#efeaff, #2e2559);
+  --rev-bd: light-dark(#e2d9ff, #3a2f6e);
+  --rev-dot: light-dark(#6347e0, #b3a3ff);
+  --rev-fg: light-dark(#4b31c4, #d9d0ff);
   /* A comment mark's underline: at least 3:1 on the page, the mark and the active mark. */
-  --rev-mark: light-dark(#7c3aed, #a98fb0);
-  --pub-bg: light-dark(#ecfdf5, #2a332d);
-  --pub-bd: light-dark(#a7f3d0, #304534);
-  --pub-dot: light-dark(#059669, #42824c);
-  --pub-fg: light-dark(#064e3b, #bddfc0);
+  --rev-mark: light-dark(#6347e0, #b3a3ff);
+  --pub-bg: light-dark(#ddf3e6, #163a27);
+  --pub-bd: light-dark(#b5e2c7, #24573b);
+  --pub-dot: light-dark(#1f7a4f, #6fd49a);
+  --pub-fg: light-dark(#17603e, #6fd49a);
 
   /* Status */
   --err: light-dark(#b91c1c, #f5c6ce);
-  --err-bg: light-dark(#fef2f2, #3a2f34);
-  --err-bd: light-dark(#fecaca, #573d44);
-  --err-dot: light-dark(#dc2626, #c06f81);
-  --err-fill: light-dark(#b91c1c, #d58d9b);
-  --warn: light-dark(#92400e, #e0d4ac);
-  --warn-bg: light-dark(#fffbeb, #38352c);
-  --warn-bd: light-dark(#fde68a, #524b33);
-  --warn-dot: light-dark(#d97706, #b19a49);
-  --ok: light-dark(#047857, #bddfc0);
-  --ok-bg: light-dark(#ecfdf5, #2a322d);
-  --ok-bd: light-dark(#a7f3d0, #2f4334);
-  --ok-dot: light-dark(#059669, #42824c);
-  --ok-fill: light-dark(#047857, #7eb484);
-  --fill-ink: light-dark(#ffffff, #1b1b1c);
-  --info: light-dark(#1d4ed8, #c1d5f9);
-  --info-bg: light-dark(#eff6ff, #2c323f);
-  --info-bd: light-dark(#bfdbfe, #354461);
-  --info-dot: light-dark(#1d4ed8, #5684da);
-  --ins-bg: light-dark(#dcfce7, #2c3a30);
-  --ins-fg: light-dark(#14532d, #bddfc0);
-  --del-bg: light-dark(#ffe4e6, #45353a);
+  --err-bg: light-dark(#fef2f2, #3a2340);
+  --err-bd: light-dark(#fecaca, #5c3456);
+  --err-dot: light-dark(#dc2626, #e07a8f);
+  --err-fill: light-dark(#b91c1c, #e07a8f);
+  --warn: light-dark(#8a3d0b, #f5b98a);
+  --warn-bg: light-dark(#fdebd9, #3d2412);
+  --warn-bd: light-dark(#f6d2ae, #5a3820);
+  --warn-dot: light-dark(#b4500f, #f5b98a);
+  --ok: light-dark(#17603e, #6fd49a);
+  --ok-bg: light-dark(#ddf3e6, #163a27);
+  --ok-bd: light-dark(#b5e2c7, #24573b);
+  --ok-dot: light-dark(#1f7a4f, #6fd49a);
+  --ok-fill: light-dark(#1f7a4f, #6fd49a);
+  --fill-ink: light-dark(#ffffff, #1c1538);
+  --info: light-dark(#2f5fd0, #9db8ff);
+  --info-bg: light-dark(#e2eaff, #1c2b57);
+  --info-bd: light-dark(#c3d3ff, #2d4380);
+  --info-dot: light-dark(#2f5fd0, #9db8ff);
+  --ins-bg: light-dark(#dcfce7, #163a27);
+  --ins-fg: light-dark(#14532d, #a8e9c2);
+  --del-bg: light-dark(#ffe4e6, #45263f);
   --del-fg: light-dark(#9f1239, #f5c6ce);
-  --sw-thumb: light-dark(#ffffff, #eceae6);
+  --sw-thumb: light-dark(#ffffff, #f3efff);
   /* On the light dark-mode track, the thumb turns dark so it stays visible. */
-  --sw-thumb-on: light-dark(#ffffff, #1b1b1c);
+  --sw-thumb-on: light-dark(#ffffff, #ffffff);
   --hl: light-dark(rgb(220 249 134 / 0.6), rgb(214 196 120 / 0.22));
-  --violet: light-dark(#7c3aed, #8f7a95);
+  --violet: light-dark(#6347e0, #6347e0);
 
   /* People and agents */
-  --av-ink: light-dark(#262626, #e8e6e1);
-  --av1: light-dark(#e0f2fe, #2c5a5b);
-  --av2: light-dark(#fef3c7, #5b5235);
-  --av3: light-dark(#ede9fe, #523b4f);
-  --av4: light-dark(#dcfce7, #314936);
-  --av5: light-dark(#ffe4e6, #61424a);
-  --agent-bg: light-dark(#ede9fe, #33303a);
-  --agent-fg: light-dark(#5b21b6, #d9d3e3);
+  --av-ink: light-dark(#241c4a, #f3efff);
+  --av1: light-dark(#e2eaff, #1c2b57);
+  --av2: light-dark(#fdebd9, #3d2412);
+  --av3: light-dark(#e2d9ff, #3a2f6e);
+  --av4: light-dark(#ddf3e6, #163a27);
+  --av5: light-dark(#ffe4e6, #45263f);
+  --agent-bg: light-dark(#efeaff, #2e2559);
+  --agent-fg: light-dark(#4b31c4, #d9d0ff);
 
   /* Toasts sit dark on the light theme and raised, with a hairline, on the dark one. */
   --toast-bw: 0px;
-  --toast-bg: light-dark(#171717, #38383a);
-  --toast-fg: light-dark(#fafafa, #eceae6);
-  --toast-bd: light-dark(#171717, #454547);
-  --toast-act-bd: light-dark(#404040, #77756e);
+  --toast-bg: light-dark(#241c4a, #2e2559);
+  --toast-fg: light-dark(#faf7f2, #f3efff);
+  --toast-bd: light-dark(#241c4a, #3a2f6e);
+  --toast-act-bd: light-dark(#6b6489, #7c739f);
 
-  /* Home greeting and sparklines (dark values from the design; light ones follow the neutrals) */
-  --greet-from: light-dark(#ffffff, #302e2a);
-  --greet-mid: light-dark(#ffffff, #262628);
-  --greet-to: light-dark(#ffffff, #303339);
-  --spark: light-dark(#a3a3a3, #c9c6bf);
+  /* Home greeting and sparklines */
+  --greet-from: light-dark(#ffffff, #2a2150);
+  --greet-mid: light-dark(#ffffff, #251d47);
+  --greet-to: light-dark(#ffffff, #2e2559);
+  --spark: light-dark(#8a84a3, #a9a0cc);
 
-  /* Shadows: floating surfaces only (menus, popovers, dialogs, a dragged card) */
-  --float: 0 12px 32px -12px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.04);
-  --raise: 0 1px 2px rgb(0 0 0 / 0.08);
+  /* Shadows. Cards keep their 1px border in --line; --hairline is the design system's inset edge
+     for a surface that has no border. --float is for floating surfaces only (menus, popovers,
+     dialogs, a dragged card). */
+  --hairline: inset 0 0 0 1px var(--line);
+  --raised: 0 1px 2px rgb(36 28 74 / 0.06), 0 8px 24px -8px rgb(36 28 74 / 0.18);
+  --float: 0 1px 2px rgb(36 28 74 / 0.06), 0 12px 32px -12px rgb(36 28 74 / 0.3), 0 0 0 1px rgb(36 28 74 / 0.06);
+  --raise: 0 1px 2px rgb(36 28 74 / 0.08);
   --thumb-filter: none;
 
   /* Radius */
   --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 10px;
-  --r-xl: 14px;
+  --r-md: 9px;
+  --r-lg: 12px;
+  --r-xl: 16px;
   --r-full: 999px;
 
   /* Spacing */
@@ -125,26 +134,33 @@
   --sp-48: 48px;
 
   /* Type */
-  --font-sans: Geist, system-ui, sans-serif;
-  --font-serif: 'Source Serif 4 Variable', Georgia, serif;
-  --font-mono: 'Geist Mono', ui-monospace, monospace;
+  /* Schibsted Grotesk for display headings and UI, Fragment Mono for code and paths. */
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: 'Fragment Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
   --text-title: 22px;
   --leading: 1.45;
 
-  /* Motion */
-  --ease-out: ease-out;
-  --ease-emph: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-snap: cubic-bezier(0.22, 0.8, 0.24, 1);
-  --dur-pop: 120ms;
-  --dur-dialog-in: 180ms;
-  --dur-dialog-out: 120ms;
+  /* Motion: ease-out for entering and presses, ease-in-out for things crossing the screen,
+     plain ease for hover and colour. UI motion stays under 300ms; only the toast takes 400ms. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-colour: ease;
+  --ease-emph: var(--ease-out);
+  --ease-snap: var(--ease-in-out);
+  --dur-press: 160ms;
+  --dur-ui: 200ms;
+  --dur-stage: 250ms;
+  --dur-pop: 150ms;
+  --dur-dialog-in: 200ms;
+  --dur-dialog-out: 150ms;
   --dur-switch: 200ms;
   --dur-lift: 160ms;
-  --dur-room: 240ms;
-  --dur-toast: 200ms;
+  --dur-room: 250ms;
+  --dur-toast: 400ms;
   --hold-success: 2s;
   /* Popups grow and slide in from their trigger; reduced motion keeps only the fade. */
   --enter-scale: 0.96;
@@ -156,21 +172,24 @@
 /* Non-colour tokens have no light-dark(), so the theme selectors set them. */
 [data-theme='dark'] {
   color-scheme: dark;
-  --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(243 239 255 / 0.08);
+  --raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.5);
   --thumb-filter: brightness(0.9);
   --toast-bw: 1px;
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  --float: 0 12px 32px -12px rgb(0 0 0 / 0.35), 0 0 0 1px rgb(0 0 0 / 0.04);
+  --float: 0 1px 2px rgb(36 28 74 / 0.06), 0 12px 32px -12px rgb(36 28 74 / 0.3), 0 0 0 1px rgb(36 28 74 / 0.06);
+  --raised: 0 1px 2px rgb(36 28 74 / 0.06), 0 8px 24px -8px rgb(36 28 74 / 0.18);
   --thumb-filter: none;
   --toast-bw: 0px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
+    --float: 0 12px 32px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(243 239 255 / 0.08);
+    --raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.5);
     --thumb-filter: brightness(0.9);
     --toast-bw: 1px;
   }
@@ -182,7 +201,9 @@
     --enter-shift: 0px;
     --lift-scale: 1;
     --lift-tilt: 0deg;
+    --dur-press: 0ms;
     --dur-switch: 0ms;
+    --dur-stage: 0ms;
     --dur-room: 0ms;
   }
 }

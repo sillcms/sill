@@ -52,9 +52,10 @@ prefixes. Add a body when the why is not obvious.
 - **Lint:** the `check` job also runs golangci-lint (config in `api/.golangci.yml`) and fails only
   on issues in lines the pull request changes. Run the same check locally from `api/`:
   `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev=origin/main ./...`.
-- **Review:** a reviewer from a model family other than the builder's reviews the change (Fable for
-  process text), and the review is posted on the pull request and names the commit it reviewed. Fix
-  each finding, or answer it with the reason it is not a bug.
+- **Review:** a reviewer from a model family other than the builder's reviews the change (GPT-6.2
+  Astra for process text), and the review is posted on the pull request and names the commit it
+  reviewed. Fix each blocking finding or answer it with the reason it is not a bug; rule 5 in
+  [the decision policy](docs/decision-policy.md) covers minor findings and accepted answers.
 
 ## Merging
 

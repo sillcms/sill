@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Columns3,
   ExternalLink,
   FileText,
   Forward,
@@ -56,6 +57,7 @@ import './shell.css';
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
+  board: Columns3,
   page: FileText,
   post: Newspaper,
   image: Image,
@@ -89,7 +91,8 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
 const SlotContext = createContext<Slots>({});
-const ContentLanguage = createContext<string | undefined>(undefined);
+// Exported so a screen test can supply the language the shell would.
+export const ContentLanguage = createContext<string | undefined>(undefined);
 
 export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
   const slot = useContext(SlotContext)[name];
@@ -205,10 +208,11 @@ function Sidebar({
   return (
     <nav aria-label="Admin" className={cx('shell-side', slim && 'shell-side-slim')}>
       <div className="shell-brand">
-        <span className="shell-logo" aria-hidden>
-          S
-        </span>
-        <span className="shell-brand-n">Sill</span>
+        {slim ? (
+          <span className="sill-mark sill-icon shell-icon" role="img" aria-label="Sill" />
+        ) : (
+          <span className="sill-mark sill-wordmark shell-word" role="img" aria-label="Sill" />
+        )}
       </div>
       {groups.map((group) => (
         <div key={group.label} className="shell-ngrp" role="group" aria-label={group.label}>
@@ -286,6 +290,9 @@ function AccountMenu({ user, slim }: { user: User; slim: boolean }) {
       }
     >
       <MenuGroup label={user.email}>
+        <MenuItem icon={<ShieldCheck size={16} aria-hidden />} onClick={() => void navigate({ to: '/account/security' })}>
+          Account security
+        </MenuItem>
         <MenuItem icon={<LogOut size={16} aria-hidden />} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           Sign out
         </MenuItem>

@@ -135,6 +135,28 @@ func TestInputValidation(t *testing.T) {
 	}
 }
 
+func TestCreateExactTxRejectsPatternSource(t *testing.T) {
+	pool := testPool(t)
+	store := NewStore(pool, &testdb.Notifier{})
+	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		_, written, err := store.CreateExactTx(t.Context(), tx, Input{SourcePath: "/old-" + token() + "/*", Target: "/new/", Status: 301})
+		if err == nil {
+			return errors.New("CreateExactTx accepted a pattern source")
+		}
+		if written {
+			return errors.New("CreateExactTx wrote a pattern source")
+		}
+		var validation ValidationError
+		if !errors.As(err, &validation) || validation.Field != "source_path" {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("CreateExactTx with a pattern source: %v", err)
+	}
+}
+
 func TestInputValidationSelfRedirectNamesTarget(t *testing.T) {
 	err := (Input{SourcePath: "/*", Target: "/", Status: 301}).validate()
 	var validation ValidationError

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evidenceFile, redactArgs, redactValue } from "./evidence.ts";
+import { evidenceFile, privateDir, redactArgs, redactValue, writePrivate } from "./evidence.ts";
 
 describe("redactArgs", () => {
   test("hides secret fields in --body and keeps the rest", () => {
@@ -79,5 +81,34 @@ describe("evidenceFile", () => {
     expect(() => evidenceFile(evidence, "../stack/run.json")).toThrow();
     expect(() => evidenceFile(evidence, "media/../../x")).toThrow();
     expect(() => evidenceFile(evidence, "")).toThrow();
+  });
+});
+
+describe("private evidence", () => {
+  test("writePrivate writes the data and makes an existing readable file owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vs-private-"));
+    try {
+      const file = join(dir, "enrollment.aria.yml");
+      writeFileSync(file, "old");
+      chmodSync(file, 0o644);
+      writePrivate(file, "setup key");
+      expect(readFileSync(file, "utf8")).toBe("setup key");
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("privateDir makes an existing readable folder owner-only", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vs-private-"));
+    try {
+      const evidence = join(dir, "evidence");
+      mkdirSync(evidence, { mode: 0o755 });
+      chmodSync(evidence, 0o755);
+      privateDir(evidence);
+      expect(statSync(evidence).mode & 0o777).toBe(0o700);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -22,8 +22,11 @@ export const SORTS = [
   '-title',
   '-publish_date',
   'publish_date',
+  'scheduled_at',
 ] as const;
 export type EntrySort = (typeof SORTS)[number];
+
+export type EntryReviewState = NonNullable<Entry['review_state']>;
 
 export type EntryListFilters = {
   page: number;
@@ -35,6 +38,7 @@ export type EntryListFilters = {
   tag?: string | undefined;
   q?: string | undefined;
   sort?: EntrySort | undefined;
+  reviewState?: EntryReviewState | undefined;
 };
 
 export type EntryPage =
@@ -57,6 +61,7 @@ export function entryListParams(f: EntryListFilters): URLSearchParams {
     const value = f[key];
     if (value) q.set(key, value);
   }
+  if (f.reviewState) q.set('review_state', f.reviewState);
   return q;
 }
 

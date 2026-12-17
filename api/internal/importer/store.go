@@ -55,11 +55,24 @@ func scanRun(row pgx.Row) (Run, error) {
 		case "import":
 			var rep ImportReport
 			if err := json.Unmarshal(report, &rep); err == nil {
+				// Reports written before permalinks were imported lack these.
+				if rep.PermalinkConflicts == nil {
+					rep.PermalinkConflicts = []PermalinkConflict{}
+				}
+				if rep.PermalinkNotices == nil {
+					rep.PermalinkNotices = []string{}
+				}
 				r.ImportReport = &rep
 			}
 		default:
 			var rep Report
 			if err := json.Unmarshal(report, &rep); err == nil {
+				if rep.Permalinks.Objects == nil {
+					rep.Permalinks.Objects = []PermalinkMapping{}
+				}
+				if rep.Permalinks.Notices == nil {
+					rep.Permalinks.Notices = []string{}
+				}
 				r.Report = &rep
 			}
 		}
