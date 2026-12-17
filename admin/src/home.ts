@@ -15,7 +15,7 @@ export const homeKeys = {
   all: ['home'] as const,
   pipeline: (lang: string | undefined) => [...homeKeys.all, 'pipeline', { lang }] as const,
   assignments: () => [...homeKeys.all, 'assignments'] as const,
-  week: (lang: string | undefined, from: string, to: string) => [...homeKeys.all, 'week', { lang, from, to }] as const,
+  week: (lang: string | undefined) => [...homeKeys.all, 'week', { lang }] as const,
   metrics: () => [...homeKeys.all, 'metrics'] as const,
   health: () => [...homeKeys.all, 'health'] as const,
   setup: () => [...homeKeys.all, 'setup'] as const,
@@ -34,11 +34,14 @@ export const myAssignmentsQuery = queryOptions({
   queryFn: async ({ signal }) => (await api<{ data: MyAssignments }>('/me/assignments', { signal })).data,
 });
 
-export const publishWindowQuery = (lang: string | undefined, from: string, to: string) =>
+// The window is worked out on every fetch, so a refetch after a day on an open
+// tab asks for the days that are now ahead, not the ones from when it mounted.
+export const publishWindowQuery = (lang: string | undefined) =>
   queryOptions({
-    queryKey: homeKeys.week(lang, from, to),
+    queryKey: homeKeys.week(lang),
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ limit: '20', publish_from: from, publish_to: to, sort: 'publish_date' });
+      const { from, to } = upcomingWindow(new Date());
+      const params = new URLSearchParams({ limit: '20', publish_from: from, publish_to: to, sort: 'scheduled_at' });
       if (lang) params.set('lang', lang);
       return api<EntryPage>(`/entries?${params}`, { signal });
     },
@@ -74,6 +77,14 @@ export const liveDeployQuery = queryOptions({
 // the site's zone.
 export function upcomingWindow(now: Date): { from: string; to: string } {
   return { from: now.toISOString(), to: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString() };
+}
+
+// The assignments endpoint returns at most this many entries per list, so a
+// list of this length may be a part of a longer one.
+export const ASSIGNED_CAP = 20;
+
+export function cappedCount(shown: number): string {
+  return shown >= ASSIGNED_CAP ? `${ASSIGNED_CAP}+` : String(shown);
 }
 
 export function scheduledTime(entry: Entry): string | undefined {

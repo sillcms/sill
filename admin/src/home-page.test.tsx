@@ -47,12 +47,12 @@ function assignments(): MyAssignments {
   };
 }
 
-async function renderHome(role: Profile['role']): Promise<string> {
+async function renderHome(role: Profile['role'], waiting?: MyAssignments): Promise<string> {
   const client = new QueryClient();
   client.setQueryData(sessionQuery.queryKey, profile(role));
   client.setQueryData(homeKeys.setup(), { items: [], complete: true, dismissed: false });
   client.setQueryData(homeKeys.live(), { live: null, latest_failed: null });
-  client.setQueryData(homeKeys.assignments(), assignments());
+  client.setQueryData(homeKeys.assignments(), waiting ?? assignments());
   client.setQueryData(homeKeys.pipeline('en'), {
     lang: 'en',
     drafts: 1,
@@ -112,4 +112,19 @@ test('the pipeline shows review counts and drafts per agent', async () => {
   expect(html).toContain('Changes requested');
   expect(html).toContain('Agent drafts');
   expect(html).toContain('Claude bot');
+});
+
+test('a list at the 20-entry cap shows 20+ instead of a total', async () => {
+  const data = assignments();
+  data.reviews_waiting = Array.from({ length: 21 }, (_, i) => ({
+    id: `r${i}`,
+    type: 'post' as const,
+    lang: 'en',
+    title: `Review ${i}`,
+    status: 'draft' as const,
+    submitted_at: '2026-01-02T10:00:00Z',
+  }));
+  const html = await renderHome('editor', data);
+  expect(html).toContain('20+');
+  expect(html).not.toContain('>21<');
 });

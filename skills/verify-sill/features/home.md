@@ -1,6 +1,6 @@
 ---
 id: home
-sources: [admin/src/routes/_app/index.tsx, admin/src/home*.ts*, admin/src/home.css, admin/src/capabilities.ts, api/internal/httpapi/home.go, api/internal/content/home.go, api/internal/content/publishing.go, api/internal/httpapi/health.go, api/internal/httpapi/setup.go, api/internal/httpapi/deploys.go, api/internal/settings/setup.go, api/internal/deploy/history.go, api/internal/health/**]
+sources: [admin/src/routes/_app/index.tsx, admin/src/home*.ts*, admin/src/home.css, admin/src/capabilities.ts, api/internal/httpapi/home.go, api/internal/content/home.go, api/internal/content/list_page.go, api/internal/content/content.go, api/internal/content/publishing.go, api/internal/httpapi/health.go, api/internal/httpapi/setup.go, api/internal/httpapi/deploys.go, api/internal/settings/setup.go, api/internal/deploy/history.go, api/internal/health/**]
 last-verified: 45616146 2026-12-14
 ---
 # Home dashboard
@@ -33,13 +33,14 @@ Preconditions:
 - **Pipeline.** `vs drive api GET "/api/v1/admin/entries/counts?lang=en"` returns the same `drafts`, `overdue`, `scheduled`, `in_review`, `changes_requested` and `published_this_week` numbers as the `Content pipeline` card. On the baseline they are drafts 1, overdue 0, scheduled 0, in review 0, changes requested 0 and published this week 3.
 - **Assignments.** `vs drive api GET /api/v1/admin/me/assignments` returns the same overdue, due-this-week, reviews-waiting and missing-alt-text counts as `Needs you`; the baseline says `Nothing is waiting on you.`
 - **Mobile and dark.** `vs drive shot --path home/mobile.png --mobile` and `vs drive shot --path home/dark.png --dark`; open both images. The mobile image is 780 px wide (a 390 px viewport at device scale factor 2); a wider image means the page scrolls sideways.
+- **Cards (as admin, before switching to the editor).** Each card is checked by its heading and text: `Live site` says `No publish has run yet.`, `Next 7 days` says `Nothing is scheduled in the next 7 days.`, `Metrics` shows `1` with `0 in the previous 7 days` (the seed publishes one English post, which counts; pages do not), and `Site health` lists its checks. The setup checklist shows only while setup is incomplete and not dismissed.
 - **Forbidden card.** `vs drive api GET /api/v1/admin/deploys/live --as editor` returns 403. `vs drive open / --as editor` then shows the other cards but no `Live site` heading and no error for it.
-- **Cards.** Each card is checked by its heading and its empty text: `Live site` says `No publish has run yet.`, `Next 7 days` says `Nothing is scheduled in the next 7 days.`, `Metrics` says `No posts were published in the last 7 days.`, `Site health` lists its checks, and the dashboard's Hebrew entry titles keep `dir="auto"`. The setup checklist shows only while setup is incomplete and not dismissed.
+- **Hebrew titles.** The baseline has no Hebrew assignment, so the `dir="auto" lang="he"` title is not driven here; `admin/src/home-page.test.tsx` ("an administrator sees the live site card and Hebrew entry titles keep their direction") covers it.
 - **Proof.** `vs drive snapshot --path home/open.aria.yml` right after the first Open (before the editor open), plus the two API outputs with `--out home/<name>.json`.
 
 ## Gotchas
 
 - `Next 7 days` runs from the moment of the request to seven days ahead, so it does not depend on a time zone. The calendar week in the site's zone is only in the pipeline's `Published this week`, which the server computes.
-- `Next 7 days` reads `GET /api/v1/admin/entries`, which selects only `entries`; the `Metrics` card reads `GET /api/v1/admin/metrics/summary` from `api/internal/content/publishing.go`. Both are in `sources`.
+- `Next 7 days` reads `GET /api/v1/admin/entries` with `sort=scheduled_at`, which orders by when each entry next goes live (`list_page.go`). Its filter reads `entries` and also `entry_drafts`, where a live post's scheduled change keeps its time, and `scheduled_kind` is set in `content.go`. The `Metrics` card reads `GET /api/v1/admin/metrics/summary` from `api/internal/content/publishing.go`. Both are in `sources`.
 - `GET /api/v1/admin/deploys/live` does not record who started a run or what changed yet (needs #424); the card shows only the fields the route returns.
 - The verification stack uses the in-memory page cache, so a Redis failure cannot be induced there. There is no recipe yet for making a health check fail, so `Site health` is checked in its all-ok state only.

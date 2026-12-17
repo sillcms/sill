@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useRouter } from '@tanstack/react-router';
 import { Check, Circle } from 'lucide-react';
-import { useMemo } from 'react';
 import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import {
+  cappedCount,
   dismissSetupChecklist,
   durationText,
   healthReportQuery,
@@ -18,7 +18,6 @@ import {
   publishingSummaryQuery,
   scheduledTime,
   setupChecklistQuery,
-  upcomingWindow,
   type DeployLiveState,
   type DeployRun,
   type MyAssignments,
@@ -100,6 +99,11 @@ function SetupCard() {
         ) : undefined
       }
     >
+      {dismiss.isError && (
+        <div className="pg-empty" role="alert">
+          <p className="pg-empty-t">Could not dismiss the checklist. Try again.</p>
+        </div>
+      )}
       <ul className="hm-setup">
         {query.data.items.map((item) => (
           <li key={item.key}>
@@ -252,9 +256,9 @@ function NeedsYouCard() {
       ) : (
         <>
           <div className="hm-stats">
-            <Stat label="Overdue drafts" value={query.data.overdue_drafts.length} />
-            <Stat label="Due this week" value={query.data.due_this_week.length} />
-            <Stat label="Reviews waiting" value={query.data.reviews_waiting.length} />
+            <Stat label="Overdue drafts" value={cappedCount(query.data.overdue_drafts.length)} />
+            <Stat label="Due this week" value={cappedCount(query.data.due_this_week.length)} />
+            <Stat label="Reviews waiting" value={cappedCount(query.data.reviews_waiting.length)} />
             <Stat label="Missing alt text" value={query.data.missing_alt.count} />
           </div>
           <AssignedList title="Overdue drafts" entries={query.data.overdue_drafts} />
@@ -368,8 +372,7 @@ function PipelineCard({ lang }: { lang: string | undefined }) {
 }
 
 function ThisWeekCard({ lang }: { lang: string | undefined }) {
-  const window = useMemo(() => upcomingWindow(new Date()), []);
-  const query = useQuery({ ...publishWindowQuery(lang, window.from, window.to), enabled: lang !== undefined });
+  const query = useQuery({ ...publishWindowQuery(lang), enabled: lang !== undefined });
   if (query.isError) {
     if (isForbidden(query.error)) return null;
     return (
@@ -508,7 +511,7 @@ function HealthCard() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="hm-stat">
       <span className="hm-num ui-num">{value}</span>
