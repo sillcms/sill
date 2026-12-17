@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -426,15 +427,15 @@ func TestAnalyticsBadAnswerKeepsPreviousReport(t *testing.T) {
 			if status, summary, _ := e.integration(t); status != "attention" || summary != analytics.AttentionSummary {
 				t.Fatalf("status %q summary %q, want attention with the fixed sentence", status, summary)
 			}
-			_, raw := request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/top-pages?limit=100", adminToken, "")
-			if pages := dataOf[[]analytics.TopPage](t, raw); len(pages) != 100 || pages[0].Path != "/page-000" {
+			_, topRaw := request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/top-pages?limit=100", adminToken, "")
+			if pages := dataOf[[]analytics.TopPage](t, topRaw); len(pages) != 100 || pages[0].Path != "/page-000" {
 				t.Fatalf("top pages after a bad answer = %d rows, first %+v", len(pages), pages[0])
 			}
-			_, raw = request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/summary", adminToken, "")
-			if s := dataOf[summaryBody](t, raw); s.Current.Visitors != 70 || s.SyncedAt == nil || s.SyncedAt.After(before) {
+			_, sumRaw := request(t, e.app, http.MethodGet, "/api/v1/admin/analytics/summary", adminToken, "")
+			if s := dataOf[summaryBody](t, sumRaw); s.Current.Visitors != 70 || s.SyncedAt == nil || s.SyncedAt.After(before) {
 				t.Fatalf("summary after a bad answer = %+v, want the previous snapshot", s)
 			}
-			for _, text := range []string{string(raw), e.logs.String()} {
+			for _, text := range []string{string(topRaw), string(sumRaw), e.logs.String()} {
 				if strings.Contains(text, reportKey) {
 					t.Fatalf("output holds the key: %s", text)
 				}
@@ -488,21 +489,15 @@ func TestAnalyticsStaleSyncDiscarded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newReportEnv(t, reportKey)
 			e.connect(t)
-			gate := make(chan struct{})
-			e.setProvider(func(f *fakePlausible) {
-				f.gate, f.entered, f.status = gate, make(chan struct{}, 1), tc.status
-			})
-			done := make(chan error, 1)
-			go func() { done <- e.worker.Work(t.Context(), nil) }()
-			<-e.fake.entered
+			release := e.pause(t, tc.status)
+			done := e.startSync()
+			e.waitEntered(t, done)
 
 			if status, raw := request(t, e.app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, tc.change); status != http.StatusOK {
 				t.Fatalf("change connection = %d %s", status, raw)
 			}
-			close(gate)
-			if err := <-done; err != nil {
-				t.Fatalf("sync: %v", err)
-			}
+			release()
+			e.waitDone(t, done)
 
 			if days, tops := e.counts(t); days != 0 || tops != 0 {
 				t.Fatalf("stale sync stored %d days and %d pages", days, tops)
@@ -517,6 +512,85 @@ func TestAnalyticsStaleSyncDiscarded(t *testing.T) {
 			}
 			if strings.Contains(tc.change, "null") && found {
 				t.Fatalf("integration row %q %q exists after a disconnect", status, summary)
+			}
+		})
+	}
+}
+
+// pause makes the fake provider hold every request until the returned release
+// function is called. The test's cleanup calls it too, so a failing test never
+// leaves a handler blocked.
+func (e reportEnv) pause(t *testing.T, status int) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	e.setProvider(func(f *fakePlausible) {
+		f.gate, f.entered, f.status = gate, make(chan struct{}, 1), status
+	})
+	return release
+}
+
+func (e reportEnv) startSync() chan error {
+	done := make(chan error, 1)
+	go func() { done <- e.worker.Work(context.Background(), nil) }()
+	return done
+}
+
+// waitEntered waits for the sync to reach the provider, and fails when the
+// worker ends first or nothing arrives within the deadline.
+func (e reportEnv) waitEntered(t *testing.T, done chan error) {
+	t.Helper()
+	select {
+	case <-e.fake.entered:
+	case err := <-done:
+		t.Fatalf("sync ended before it reached the provider: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("sync never reached the provider")
+	}
+}
+
+func (e reportEnv) waitDone(t *testing.T, done chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("sync did not finish")
+	}
+}
+
+// A sync that was pending while the same site was disconnected and connected
+// again belongs to the old connection: its result, good or bad, must not touch
+// the new one.
+func TestAnalyticsSyncDroppedAfterReconnectOfSameSite(t *testing.T) {
+	for name, status := range map[string]int{"success": 0, "failure": http.StatusInternalServerError} {
+		t.Run(name, func(t *testing.T) {
+			e := newReportEnv(t, reportKey)
+			e.connect(t)
+			release := e.pause(t, status)
+			done := e.startSync()
+			e.waitEntered(t, done)
+
+			if st, raw := request(t, e.app, http.MethodPut, "/api/v1/admin/integrations/analytics", adminToken, `{"provider":null}`); st != http.StatusOK {
+				t.Fatalf("disconnect = %d %s", st, raw)
+			}
+			e.connect(t)
+			release()
+			e.waitDone(t, done)
+
+			if days, tops := e.counts(t); days != 0 || tops != 0 {
+				t.Fatalf("old sync stored %d days and %d pages for the new connection", days, tops)
+			}
+			var synced int
+			if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM analytics_sync`).Scan(&synced); err != nil || synced != 0 {
+				t.Fatalf("old sync stored %d sync rows (%v)", synced, err)
+			}
+			if st, summary, found := e.integration(t); !found || st != "connected" || summary != "Plausible site example.com" {
+				t.Fatalf("integration = %q %q (found %v), want the new connection untouched", st, summary, found)
 			}
 		})
 	}

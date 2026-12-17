@@ -63,7 +63,9 @@ func (s *Store) GetAnalytics(ctx context.Context) (Analytics, error) {
 }
 
 // PutAnalytics replaces the analytics connection and queues the site purge in
-// the same transaction. A nil provider disconnects analytics.
+// the same transaction. It adds one to analytics_revision on every call, and it
+// locks the site_settings row before it touches integrations: the sync result
+// takes the locks in the same order. A nil provider disconnects analytics.
 func (s *Store) PutAnalytics(ctx context.Context, in AnalyticsInput) (Analytics, error) {
 	if err := in.normalize(); err != nil {
 		return Analytics{}, err
@@ -73,7 +75,8 @@ func (s *Store) PutAnalytics(ctx context.Context, in AnalyticsInput) (Analytics,
 			VALUES (true, $1, $2, $3)
 			ON CONFLICT (id) DO UPDATE SET analytics_provider = EXCLUDED.analytics_provider,
 				analytics_site_id = EXCLUDED.analytics_site_id,
-				analytics_show_home_card = EXCLUDED.analytics_show_home_card`,
+				analytics_show_home_card = EXCLUDED.analytics_show_home_card,
+				analytics_revision = site_settings.analytics_revision + 1`,
 			in.Provider, nullable(in.SiteID), in.ShowHomeCard); err != nil {
 			return Analytics{}, err
 		}

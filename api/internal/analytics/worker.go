@@ -56,7 +56,7 @@ func (w *SyncWorker) Work(ctx context.Context, _ *river.Job[SyncArgs]) error {
 	if !w.client.Configured() {
 		return nil
 	}
-	siteID, err := w.store.Site(ctx)
+	siteID, revision, err := w.store.Connection(ctx)
 	if err != nil {
 		return err
 	}
@@ -78,9 +78,9 @@ func (w *SyncWorker) Work(ctx context.Context, _ *river.Job[SyncArgs]) error {
 		}
 		pe, _ := errors.AsType[*ProviderError](err)
 		slog.WarnContext(ctx, "analytics sync failed", "event", "analytics.sync_failed", "status", pe.Status)
-		return w.store.MarkAttention(ctx, siteID)
+		return w.store.MarkAttention(ctx, siteID, revision)
 	}
-	saved, err := w.store.Save(ctx, siteID, from, days, pages)
+	saved, err := w.store.Save(ctx, siteID, revision, from, days, pages)
 	if err != nil {
 		return err
 	}

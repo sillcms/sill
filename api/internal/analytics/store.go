@@ -77,43 +77,56 @@ func (s *Store) today() time.Time {
 
 // Site returns the connected Plausible site id, or "" when none is connected.
 func (s *Store) Site(ctx context.Context) (string, error) {
+	site, _, err := s.Connection(ctx)
+	return site, err
+}
+
+// Connection returns the connected Plausible site id, or "" when none is
+// connected, and the connection revision. A sync reads both before its
+// provider calls and hands the revision back to Save or MarkAttention.
+func (s *Store) Connection(ctx context.Context) (string, int64, error) {
 	var provider, site *string
-	err := s.pool.QueryRow(ctx, `SELECT analytics_provider, analytics_site_id FROM site_settings`).Scan(&provider, &site)
+	var revision int64
+	err := s.pool.QueryRow(ctx, `SELECT analytics_provider, analytics_site_id, analytics_revision FROM site_settings`).Scan(&provider, &site, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", 0, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read analytics connection: %w", err)
+		return "", 0, fmt.Errorf("read analytics connection: %w", err)
 	}
 	if provider == nil || *provider != settings.AnalyticsProviderPlausible || site == nil {
-		return "", nil
+		return "", revision, nil
 	}
-	return *site, nil
+	return *site, revision, nil
 }
 
 // lockConnection locks the site settings row and reports whether siteID is
-// still the connected Plausible site. Called first in the transaction that
-// applies a sync result, it makes a switch or disconnect made while the
-// provider calls were pending win over the stale result.
-func lockConnection(ctx context.Context, tx pgx.Tx, siteID string) (bool, error) {
+// still the connected Plausible site at the revision the sync read. Called
+// first in the transaction that applies a sync result, it makes a switch,
+// disconnect or reconnect made while the provider calls were pending win over
+// the stale result. The settings write locks the same row before it touches
+// integrations, so the two never wait on each other in a cycle.
+func lockConnection(ctx context.Context, tx pgx.Tx, siteID string, revision int64) (bool, error) {
 	var provider, site *string
-	err := tx.QueryRow(ctx, `SELECT analytics_provider, analytics_site_id FROM site_settings FOR UPDATE`).Scan(&provider, &site)
+	var current int64
+	err := tx.QueryRow(ctx, `SELECT analytics_provider, analytics_site_id, analytics_revision FROM site_settings FOR UPDATE`).Scan(&provider, &site, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("lock analytics connection: %w", err)
 	}
-	return provider != nil && *provider == settings.AnalyticsProviderPlausible && site != nil && *site == siteID, nil
+	return current == revision && provider != nil && *provider == settings.AnalyticsProviderPlausible && site != nil && *site == siteID, nil
 }
 
 // Save replaces the site's stored reports with a finished sync. days covers
 // the 14-day window starting on from and replaces every stored day, so a day
 // the provider now leaves out loses its old counts. last_visit_at moves to the
 // end of the newest day with a visit, and stays put when the window had none.
-// The result is dropped, and Save returns false, when siteID is no longer the
-// connected site.
-func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []Day, pages []Page) (bool, error) {
+// The result is dropped, and Save returns false, when the connection
+// changed since the sync read revision: another site, a disconnect, or any
+// later save of the analytics settings.
+func (s *Store) Save(ctx context.Context, siteID string, revision int64, from time.Time, days []Day, pages []Page) (bool, error) {
 	now := s.now().UTC()
 	var lastVisit *time.Time
 	for _, d := range days {
@@ -129,7 +142,7 @@ func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []
 	}
 	saved := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		current, err := lockConnection(ctx, tx, siteID)
+		current, err := lockConnection(ctx, tx, siteID, revision)
 		if err != nil || !current {
 			return err
 		}
@@ -173,10 +186,10 @@ func (s *Store) Save(ctx context.Context, siteID string, from time.Time, days []
 }
 
 // MarkAttention sets the analytics status to attention with the fixed
-// sentence, unless siteID is no longer the connected site.
-func (s *Store) MarkAttention(ctx context.Context, siteID string) error {
+// sentence, unless the connection changed since revision was read.
+func (s *Store) MarkAttention(ctx context.Context, siteID string, revision int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		current, err := lockConnection(ctx, tx, siteID)
+		current, err := lockConnection(ctx, tx, siteID, revision)
 		if err != nil || !current {
 			return err
 		}

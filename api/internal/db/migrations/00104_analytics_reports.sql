@@ -25,7 +25,14 @@ CREATE TABLE IF NOT EXISTS analytics_sync (
     last_visit_at timestamptz
 );
 
+-- The analytics connection revision: every save or disconnect of the analytics
+-- settings adds one. A sync reads it before its provider calls and drops its
+-- result when it changed, so a disconnect and reconnect of the same site still
+-- discards the old run.
+ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS analytics_revision bigint NOT NULL DEFAULT 0;
+
 -- +goose Down
+ALTER TABLE site_settings DROP COLUMN IF EXISTS analytics_revision;
 DROP TABLE IF EXISTS analytics_sync;
 DROP TABLE IF EXISTS analytics_top_pages;
 DROP TABLE IF EXISTS analytics_daily;
