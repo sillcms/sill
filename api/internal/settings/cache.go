@@ -119,7 +119,7 @@ func (s *Store) ClearCache(ctx context.Context, actor uuid.UUID) (CacheStatus, e
 		if _, err := tx.Exec(ctx, `UPDATE cache_clear_state SET cleared_at = now(), cleared_by = $1 WHERE id = true`, actor); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear: %w", err)
 		}
-		if err := deploy.RecordCacheClearTx(ctx, tx); err != nil {
+		if err := deploy.RecordCacheClearTx(ctx, tx, actor, "Cleared the page cache"); err != nil {
 			return CacheStatus{}, fmt.Errorf("record cache clear run: %w", err)
 		}
 		if err := s.notify.PublicContentChangedTx(ctx, tx, []string{"site"}); err != nil {

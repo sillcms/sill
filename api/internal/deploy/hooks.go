@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -156,8 +157,9 @@ func (s *HookStore) Update(ctx context.Context, name string, in HookInput) (Hook
 }
 
 // Run queues one manual delivery. A disabled hook does not run even manually;
-// runs only chooses whether an enabled hook also runs on publish.
-func (s *HookStore) Run(ctx context.Context, name string) error {
+// runs only chooses whether an enabled hook also runs on publish. A nil actorID
+// records the run as the system's.
+func (s *HookStore) Run(ctx context.Context, name string, actorID *uuid.UUID) error {
 	if !s.configured(name) {
 		return ErrHookNotFound
 	}
@@ -172,7 +174,10 @@ func (s *HookStore) Run(ctx context.Context, name string) error {
 	if !state.enabled {
 		return ErrHookDisabled
 	}
-	return s.enqueue(ctx, hookEnqueue{name: name, reason: "manual", changedAt: time.Now()})
+	return s.enqueue(ctx, hookEnqueue{
+		name: name, reason: "manual", changedAt: time.Now(),
+		actorID: actorID, summary: "Ran the " + name + " deploy hook",
+	})
 }
 
 // Publish queues every enabled publish hook for one content publish. Hook
@@ -202,6 +207,7 @@ func (s *HookStore) Publish(ctx context.Context, event PublishEvent) error {
 		for _, name := range names {
 			if err := s.insertRunAndJob(ctx, tx, hookEnqueue{
 				name: name, reason: event.Reason, tags: event.Tags, changedAt: event.ChangedAt,
+				actorID: event.ActorID, summary: event.Summary,
 			}); err != nil {
 				return err
 			}
@@ -244,8 +250,8 @@ func (s *HookStore) lastRuns(ctx context.Context, names []string) (map[string]Ru
 	if s.pool == nil || len(names) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (hook_name) `+runColumns+` FROM deploys
-		WHERE hook_name <> '' AND hook_name = ANY($1) ORDER BY hook_name, id DESC`, names)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (deploys.hook_name) `+runColumns+runFrom+`
+		WHERE deploys.hook_name <> '' AND deploys.hook_name = ANY($1) ORDER BY deploys.hook_name, deploys.id DESC`, names)
 	if err != nil {
 		return nil, fmt.Errorf("read deploy hook runs: %w", err)
 	}
@@ -268,6 +274,10 @@ type hookEnqueue struct {
 	reason    string
 	tags      []string
 	changedAt time.Time
+	// actorID and summary describe the change behind the delivery for the
+	// history row.
+	actorID *uuid.UUID
+	summary string
 }
 
 func (s *HookStore) enqueue(ctx context.Context, in hookEnqueue) error {
@@ -284,7 +294,9 @@ func (s *HookStore) insertRunAndJob(ctx context.Context, tx pgx.Tx, in hookEnque
 		return errors.New("deploy hook queue is not configured")
 	}
 	var runID int64
-	err := tx.QueryRow(ctx, `INSERT INTO deploys (status, kind, hook_name) VALUES ('running', $1, $2) RETURNING id`, KindHook, in.name).Scan(&runID)
+	err := tx.QueryRow(ctx, `INSERT INTO deploys (status, kind, hook_name, actor_id, summary)
+		VALUES ('running', $1, $2, (SELECT id FROM users WHERE id = $3 FOR KEY SHARE), $4) RETURNING id`,
+		KindHook, in.name, in.actorID, in.summary).Scan(&runID)
 	if err != nil {
 		return fmt.Errorf("record deploy hook %s run: %w", in.name, err)
 	}

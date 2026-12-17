@@ -144,3 +144,41 @@ func TestHookPublishRespectsSettings(t *testing.T) {
 		t.Fatalf("hook jobs = %d, want 2", jobsCount)
 	}
 }
+
+func TestHookRunsRecordActorAndSummary(t *testing.T) {
+	pool := openHookTestDB(t)
+	ctx := t.Context()
+	jobs, err := river.NewClient[pgx.Tx](riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		t.Fatalf("river client: %v", err)
+	}
+	store := NewHookStore(pool, jobs, []HookConfig{{Name: "backup", URL: "http://localhost:49999/hook"}})
+	actor := createEditor(t, pool, "Hook Editor")
+
+	if err := store.Publish(ctx, PublishEvent{
+		Reason: "publish", Tags: []string{"entry:1"}, ChangedAt: time.Now(),
+		ActorID: &actor.ID, Summary: "Published Home",
+	}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if err := store.Run(ctx, "backup", &actor.ID); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	runs, err := ListRuns(ctx, pool, 10, 0)
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	got := map[string]Run{}
+	for _, r := range runs {
+		if r.Kind == KindHook {
+			got[r.Summary] = r
+		}
+	}
+	for _, summary := range []string{"Published Home", "Ran the backup deploy hook"} {
+		r, ok := got[summary]
+		if !ok || r.Actor == nil || r.Actor.ID != actor.ID || r.Actor.Name != "Hook Editor" {
+			t.Fatalf("hook run %q = %+v (found %v), want credited to the editor", summary, r, ok)
+		}
+	}
+}

@@ -4484,6 +4484,12 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        /** @description The user credited with the change the deploy published. */
+        DeployActor: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description One deploy run. failure_reason is one of a fixed set of sentences; the raw error is kept only in the server log. */
         Deploy: {
             /** Format: int64 */
@@ -4495,6 +4501,10 @@ export interface components {
             kind: "unknown" | "publish" | "republish" | "hook" | "cache_clear" | "cache_purge";
             /** @enum {string} */
             status: "running" | "succeeded" | "failed";
+            /** @description Null for a system change, a write not named yet, or a user since deleted. */
+            actor: components["schemas"]["DeployActor"] | null;
+            /** @description What changed in this run; empty on rows recorded before summaries were. */
+            summary: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
