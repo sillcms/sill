@@ -12,11 +12,13 @@ body {
   line-height: var(--leading);
 }
 
+/* Page titles are the admin's display type: Newsreader at its one weight. */
 h1 {
   margin: 0 0 18px;
+  font-family: var(--font-serif);
   font-size: var(--text-title);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 400;
+  letter-spacing: -0.015em;
 }
 
 h2 {
@@ -32,6 +34,36 @@ a {
 
 a:hover {
   text-decoration-color: currentColor;
+}
+
+/* A link in running text is violet; nav items, buttons and rows set their own colour. */
+a:where(:not([class])) {
+  color: var(--link);
+}
+
+/* The Sill logo: the brand file as a mask, filled with --logo (ink on light, white on dark). */
+.sill-mark {
+  display: block;
+  flex: none;
+  background-color: var(--logo);
+  mask: no-repeat center / contain;
+}
+
+.sill-wordmark {
+  aspect-ratio: 300.3 / 241.78;
+  mask-image: url('./brand/sill-wordmark-ink.svg');
+}
+
+.sill-icon {
+  aspect-ratio: 1;
+  mask-image: url('./brand/sill-icon-ink.svg');
+}
+
+@media (forced-colors: active) {
+  .sill-mark {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
 }
 
 /* Kit components style their own buttons; plain buttons are the primary action. */
@@ -82,24 +114,8 @@ a:hover {
   gap: 10px;
 }
 
-.auth-logo {
-  width: 28px;
+.auth-word {
   height: 28px;
-  border-radius: var(--r-md);
-  background: var(--pri);
-  color: var(--pri-ink);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.auth-name {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 600;
 }
 
 .auth-card {
@@ -432,7 +448,7 @@ textarea[aria-invalid='true'] {
   padding: 6px 10px;
   font-family: var(--font-serif);
   font-size: 1.5rem;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .label {
@@ -686,7 +702,7 @@ textarea[aria-invalid='true'] {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--info);
+  color: var(--link);
   font-weight: 400;
   text-decoration: underline;
   text-underline-offset: 2px;

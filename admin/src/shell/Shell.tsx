@@ -223,10 +223,11 @@ function Sidebar({
   return (
     <nav aria-label="Admin" className={cx('shell-side', slim && 'shell-side-slim')}>
       <div className="shell-brand">
-        <span className="shell-logo" aria-hidden>
-          S
-        </span>
-        <span className="shell-brand-n">Sill</span>
+        {slim ? (
+          <span className="sill-mark sill-icon shell-icon" role="img" aria-label="Sill" />
+        ) : (
+          <span className="sill-mark sill-wordmark shell-word" role="img" aria-label="Sill" />
+        )}
       </div>
       {groups.map((group) => (
         <div key={group.label} className="shell-ngrp" role="group" aria-label={group.label}>
