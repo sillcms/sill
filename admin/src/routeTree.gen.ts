@@ -21,6 +21,7 @@ import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
 import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppMediaRouteImport } from './routes/_app/media'
 import { Route as AppNotificationsRouteImport } from './routes/_app/notifications'
+import { Route as AppPublishingRouteImport } from './routes/_app/publishing'
 import { Route as AppRedirectsRouteImport } from './routes/_app/redirects'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppTokensRouteImport } from './routes/_app/tokens'
@@ -102,6 +103,11 @@ const AppMediaRoute = AppMediaRouteImport.update({
 const AppNotificationsRoute = AppNotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPublishingRoute = AppPublishingRouteImport.update({
+  id: '/publishing',
+  path: '/publishing',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRedirectsRoute = AppRedirectsRouteImport.update({
@@ -232,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
   '/notifications': typeof AppNotificationsRoute
+  '/publishing': typeof AppPublishingRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
@@ -267,6 +274,7 @@ export interface FileRoutesByTo {
   '/integrations': typeof AppIntegrationsRoute
   '/media': typeof AppMediaRoute
   '/notifications': typeof AppNotificationsRoute
+  '/publishing': typeof AppPublishingRoute
   '/redirects': typeof AppRedirectsRoute
   '/security': typeof AppSecurityRoute
   '/tokens': typeof AppTokensRoute
@@ -305,6 +313,7 @@ export interface FileRoutesById {
   '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/media': typeof AppMediaRoute
   '/_app/notifications': typeof AppNotificationsRoute
+  '/_app/publishing': typeof AppPublishingRoute
   '/_app/redirects': typeof AppRedirectsRoute
   '/_app/security': typeof AppSecurityRoute
   '/_app/tokens': typeof AppTokensRoute
@@ -344,6 +353,7 @@ export interface FileRouteTypes {
     | '/integrations'
     | '/media'
     | '/notifications'
+    | '/publishing'
     | '/redirects'
     | '/security'
     | '/tokens'
@@ -379,6 +389,7 @@ export interface FileRouteTypes {
     | '/integrations'
     | '/media'
     | '/notifications'
+    | '/publishing'
     | '/redirects'
     | '/security'
     | '/tokens'
@@ -416,6 +427,7 @@ export interface FileRouteTypes {
     | '/_app/integrations'
     | '/_app/media'
     | '/_app/notifications'
+    | '/_app/publishing'
     | '/_app/redirects'
     | '/_app/security'
     | '/_app/tokens'
@@ -534,6 +546,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof AppNotificationsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/publishing': {
+      id: '/_app/publishing'
+      path: '/publishing'
+      fullPath: '/publishing'
+      preLoaderRoute: typeof AppPublishingRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/redirects': {
@@ -707,6 +726,7 @@ interface AppRouteChildren {
   AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppMediaRoute: typeof AppMediaRoute
   AppNotificationsRoute: typeof AppNotificationsRoute
+  AppPublishingRoute: typeof AppPublishingRoute
   AppRedirectsRoute: typeof AppRedirectsRoute
   AppSecurityRoute: typeof AppSecurityRoute
   AppTokensRoute: typeof AppTokensRoute
@@ -740,6 +760,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIntegrationsRoute: AppIntegrationsRoute,
   AppMediaRoute: AppMediaRoute,
   AppNotificationsRoute: AppNotificationsRoute,
+  AppPublishingRoute: AppPublishingRoute,
   AppRedirectsRoute: AppRedirectsRoute,
   AppSecurityRoute: AppSecurityRoute,
   AppTokensRoute: AppTokensRoute,
