@@ -48,6 +48,7 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 
 ## Features
 
+- [Home](home.md): dashboard cards, setup checklist, assignments, pipeline, health.
 - [Entries](entries.md): post and page lists, search, filters, editing, review, publishing.
 - [Media](media.md): upload, search, details, alt text.
 - [Terms](terms.md): categories and tags, create, merge.
@@ -62,7 +63,6 @@ Each feature file has YAML frontmatter with `id`, `sources` (globs of the files 
 These admin routes have no feature file. Add one before relying on the map for them.
 
 - `admin/src/routes/_app/board.tsx` (editorial board)
-- `admin/src/routes/_app/index.tsx` (dashboard)
 - `admin/src/routes/_app/security.tsx`
 - `admin/src/routes/_app/settings/index.tsx`
 - `admin/src/routes/_app/settings/languages.tsx`

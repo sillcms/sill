@@ -777,10 +777,10 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date"],
+              "enum": ["-updated_at", "updated_at", "-created_at", "created_at", "title", "-title", "-publish_date", "publish_date", "scheduled_at"],
               "default": "-updated_at"
             },
-            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last"
+            "description": "A leading - sorts newest or last first. publish_date is the published date, or the scheduled one before publishing; entries with neither come last. scheduled_at is when the entry next goes live: the scheduled change of a live entry, else its own schedule, soonest first"
           }
         ],
         "responses": {

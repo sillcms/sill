@@ -91,7 +91,8 @@ function useStoredState(key: string, fallback: string): [string, (value: string)
 export type SlotName = 'lead' | 'crumb' | 'status' | 'action';
 type Slots = Partial<Record<SlotName, HTMLElement | null>>;
 const SlotContext = createContext<Slots>({});
-const ContentLanguage = createContext<string | undefined>(undefined);
+// Exported so a screen test can supply the language the shell would.
+export const ContentLanguage = createContext<string | undefined>(undefined);
 
 export function PageSlot({ name, children }: { name: SlotName; children: ReactNode }) {
   const slot = useContext(SlotContext)[name];

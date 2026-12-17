@@ -1,0 +1,250 @@
+.hm {
+  gap: var(--sp-20);
+}
+
+.hm-hero {
+  padding: var(--sp-24);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: linear-gradient(120deg, var(--greet-from), var(--greet-mid) 48%, var(--greet-to));
+}
+
+.hm-hero h1 {
+  margin: 0;
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.hm-hero p {
+  margin: var(--sp-4) 0 0;
+  color: var(--mut);
+}
+
+.hm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: var(--sp-16);
+  align-items: start;
+}
+
+.hm-card-setup {
+  grid-column: 1 / -1;
+}
+
+.hm-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-8);
+}
+
+.hm-stats-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.hm-stat {
+  min-width: 0;
+  padding: var(--sp-12);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+
+.hm-num,
+.hm-big {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.hm-num {
+  font-size: 20px;
+}
+
+.hm-big {
+  font-size: 32px;
+}
+
+.hm-stat-label {
+  display: block;
+  margin-block-start: var(--sp-4);
+  color: var(--mut);
+  font-size: var(--text-xs);
+}
+
+.hm-section h3 {
+  margin: 0 0 var(--sp-8);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hm-list,
+.hm-setup,
+.hm-health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.hm-list li,
+.hm-setup li,
+.hm-health li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.hm-list li {
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-block-end: var(--sp-8);
+  border-block-end: 1px solid var(--line2);
+}
+
+.hm-list li:last-child {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.hm-entry-title,
+.hm-file {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.hm-entry-title {
+  text-decoration: none;
+}
+
+.hm-entry-title:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line3);
+}
+
+.hm-file {
+  font-size: var(--text-sm);
+}
+
+.hm-meta {
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+
+.hm-empty {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--text-base);
+}
+
+.hm-setup li {
+  align-items: center;
+  padding: var(--sp-8) 0;
+  border-block-end: 1px solid var(--line2);
+}
+
+.hm-setup li:last-child {
+  border-block-end: 0;
+}
+
+.hm-setup-ic {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-full);
+  color: var(--mut);
+}
+
+.hm-setup-ic.hm-done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.hm-setup-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.hm-setup-link {
+  text-decoration: none;
+}
+
+.hm-setup-link:hover {
+  text-decoration: underline;
+}
+
+.hm-setup-state {
+  flex: none;
+  color: var(--mut);
+  font-size: var(--text-xs);
+}
+
+.hm-failure {
+  padding: var(--sp-12);
+  border: 1px solid var(--err-bd);
+  border-radius: var(--r-md);
+  background: var(--err-bg);
+}
+
+.hm-metric-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-12);
+  flex-wrap: wrap;
+}
+
+.hm-health li {
+  align-items: center;
+  padding-block-end: var(--sp-8);
+  border-block-end: 1px solid var(--line2);
+}
+
+.hm-health li:last-child {
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+
+.hm-health-name {
+  flex: none;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.hm-health-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--mut);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+  .hm-card-wide {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 700px) {
+  .hm-hero {
+    padding: var(--sp-16);
+  }
+
+  .hm-stats,
+  .hm-stats-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
